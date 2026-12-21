@@ -646,7 +646,7 @@ const MUTATIONS = [
   { name: "barrel-drops-the-registry", rule: "PR-9", ...rep(CORE_BARREL_REL, PIN.barrelExport, "} from './retry.js';") },
   // PR-10
   { name: "record-names-an-unauthorised-worker", rule: "PR-10", ...rep(RECORD_REL, '"workerId": "claude-local"', '"workerId": "ghost-worker"') },
-  { name: "record-uses-one-worker-twice", rule: "PR-10", ...rep(RECORD_REL, '"workerId": "claude-reviewer"', '"workerId": "claude-local"') },
+  { name: "record-uses-one-worker-twice", rule: "PR-10", ...rep(RECORD_REL, '"workerId": "codex-reviewer"', '"workerId": "claude-local"') },
   { name: "record-names-another-route", rule: "PR-10", ...rep(RECORD_REL, '"transportId": "openai-primary"', '"transportId": "other-route"') },
   { name: "record-prices-an-unpriced-model", rule: "PR-10", ...rep(RECORD_REL, '"model": "gpt-5.6-terra"', '"model": "gpt-unpriced"') },
   { name: "record-grows-a-capability", rule: "PR-10", ...rep(RECORD_REL, '"capabilities": ["implement"]', '"capabilities": ["implement", "deploy"]') },

@@ -8,10 +8,10 @@
       "notes": "The owner's local Claude Code login. It has no metered price, so none is recorded."
     },
     "reviewer": {
-      "workerId": "claude-reviewer",
+      "workerId": "codex-reviewer",
       "capabilities": ["review"],
       "cost": { "class": "unmetered" },
-      "notes": "The read-only Claude Code reviewer on the owner's login. It has no metered price, so none is recorded. It is the same provider as the implementer."
+      "notes": "The read-only Codex reviewer (codex-cli) on the owner's ChatGPT subscription seat. It has no metered price, so none is recorded. It is a different provider from the implementer."
     },
     "gatekeeper": {
       "transportId": "openai-primary",
