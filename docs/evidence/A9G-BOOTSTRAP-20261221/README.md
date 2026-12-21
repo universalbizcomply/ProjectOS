@@ -12,7 +12,8 @@ under issue #14 Instructions 1 and 2. Murad approved each item there.
 | 5 | Bootstrap doc setup steps | `docs/a9g-bootstrap.md` | PR #18, merged `28d71533` |
 | 6 | First-session seat tests + validate logs | [01-first-session.md](01-first-session.md) | this pack |
 | I2-1 | Codex 0.179 exec `tool_call` wrapper (Murad approval, Instruction 2) | [06-codex-exec-tool-call.md](06-codex-exec-tool-call.md) | PR #22, merged `595ef8d2` |
-| I2-2 | `skillLoad.test.ts` readonly sort (Murad approval, Instruction 2) | PR body | PR #19 |
+| I2-2 | `skillLoad.test.ts` readonly sort (Murad approval, Instruction 2) | PR body | PR #19, merged `dae10852` |
+| I2-3 | `codex-reviewer` worker becomes the reviewer (Murad approval, decision card) | [07-codex-reviewer-worker.md](07-codex-reviewer-worker.md) | this PR |
 
 ## Validate logs committed here
 

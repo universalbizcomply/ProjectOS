@@ -206,7 +206,7 @@
       }
     ],
     "defaultWorkerId": "claude-local",
-    "reviewerWorkerId": "claude-reviewer",
+    "reviewerWorkerId": "codex-reviewer",
     "workers": [
       {
         "workerId": "claude-local",
@@ -234,6 +234,14 @@
         ],
         "timeoutMs": 1200000,
         "notes": "D11 (PROJECTOS-KERNEL-ROLE-REVIEW1A): the independent REVIEWER. It is never the implementer: roleBindingProblems refuses a reviewer that is the implementer or holds any non-read grant, and the adapter's review() always adds --disallowedTools for every write, shell, dispatch and web tool plus --strict-mcp-config. It reads the candidate and answers on stdout; the loop writes the reviewer record. Same provider as claude-local (providerDistinct=false, recorded); the Stage 1 exit proof needs a reviewer of a different provider. --setting-sources project for the same reason as claude-local. Committed by the owner's instruction 2026-10-29: \"Commit the claude-reviewer config, then start PROJECTOS-KERNEL-COST-CAP1A.\""
+      },
+      {
+        "workerId": "codex-reviewer",
+        "kind": "codex-cli",
+        "command": "C:/Users/Murad/.local/share/codex/bin/codex.exe",
+        "args": [],
+        "timeoutMs": 1200000,
+        "notes": "D11: the independent REVIEWER from 2026-12-21, a different provider from claude-local (providerDistinct=true). Standalone Codex 0.179.0 on the owner's ChatGPT subscription seat, no API key. The adapter's review() always runs exec --sandbox read-only with the elevated Windows sandbox, --ignore-user-config, --ignore-rules and --ephemeral, and names every file by its full path (PR #17); an exec wrapper with no reported command is a denial (PR #22). claude-reviewer stays authorised as the fallback. Approved by the owner on 2026-12-21: \"approve adding the codex-reviewer worker\"."
       }
     ]
   },

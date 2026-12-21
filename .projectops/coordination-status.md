@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in PR #19 (Instruction 2, approved 2).
+Last updated: 21 December 2026, by Claude Code (A9G), in the codex-reviewer PR (decision card approved by Murad).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -24,19 +24,23 @@ Protocol: `docs/coordination-protocol.md`
 - PR #18 **merged** (`28d71533`): `docs/a9g-bootstrap.md` setup steps (item 5), docs only.
 - PR #23 **merged** (`8751ec04`): evidence pack `docs/evidence/A9G-BOOTSTRAP-20261221/` (item 6), with committed validate logs: runs 1-4
   and the 184/184 runs at the heads of PRs #16, #17 and #22.
-- PR #19: `skillLoad.test.ts` sorts a copy of a readonly list, so `typecheck:all` (governed check #2) passes.
+- PR #19 **merged** (`dae10852`): `skillLoad.test.ts` sorts a copy of a readonly list, so `typecheck:all` (governed check #2) passes.
+- Codex reviewer: `execution.reviewerWorkerId` is now `codex-reviewer` (kind `codex-cli`, standalone Codex 0.179.0, no args),
+  so a different provider reviews the Claude builder. `claude-reviewer` stays authorised as the fallback.
+  Murad approved the decision card: "approve adding the codex-reviewer worker".
 - `gh` signed in on the A9G as `universalbizcomply`.
 
 ## Blockers
 
-- None open on the A9G bootstrap. The decision card below is waiting on Murad.
+- None open on the A9G bootstrap.
 
 ## Next actions
 
-1. Final `npm run validate` on main after PR #19, and the completion report on issue #14. Owner: Claude Code (A9G).
+1. Final `npm run validate` on main after the codex-reviewer PR, and the completion report on issue #14. Owner: Claude Code (A9G).
 2. Decision inbox Phase 2 (store + CLI), per the plan. Owner: Claude Code (A9G), after Ronnie's instruction.
 
 ## Protected actions awaiting Murad
 
-- Decision card on issue #14: add a `codex-reviewer` worker to the committed config so a different
-  provider reviews the Claude builder. No Codex reviewer is configured today.
+- Decision card on issue #14 (to be posted): `.projectops/provider-roles.json` still names `claude-reviewer` as the
+  reviewer role. Updating it to `codex-reviewer` also needs a one-line change to a mutation anchor in
+  `val-projectos-provider-roles1a.cjs`, which is validator code, so it waits on Murad.
