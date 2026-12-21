@@ -1,0 +1,190 @@
+# ProjectOS — Architecture Blueprint
+### Full plan update, 21 December 2026
+*AI employees that run companies, with humans holding money and exceptions. Ultimate product: the AI phone.*
+
+Rule: ProjectOS core and identity are Murad's own. Borrow patterns/code only where the licence allows selling closed-source; keep copyright notices. AGPL/GPL = ideas only, never code.
+
+---
+
+## 1. Vision and endgame
+
+ProjectOS is a set of **AI employees** that run a company with minimal human involvement. The human holds money, exceptions and anything irreversible. That is the product — governance, not full autonomy.
+
+**Ultimate idea (Murad, 21 Dec 2026): the AI phone.** "Powered by Android but an AI phone. Actual phone where people can use it day to day and run their business from that phone rather than relying on a device elsewhere." The phone is the operations floor: AI employees, decision inbox, voice and channels live in the handset. This is ProjectOS Phone from Murad's V4 sketch (§3) as the endgame the other domains feed into.
+
+Path: (1) JD Testing Galaxy S23+ pilot proves business-from-phone (client only approves money); (2) ProjectOS Phone software/launcher on any Android handset — decision inbox, voice, employees; (3) dedicated device only after software proof (custom launcher/ROM on commodity hardware before any bespoke hardware). Honest note: selling a phone means hardware, carriers, support and returns; selling the AI-phone experience on phones people already own is the reachable version. A branded device is a later, funded decision.
+
+Two pilots prove it:
+1. **JD Testing (client pilot)** — client communication, rescheduling and routine operations automatic under company rules, run from the S23+ (WhatsApp/texting, custom Android app controlling the phone, JD Testing APIs to the employees). Owner involved only in money and approvals.
+2. **RBT Systems (own-company pilot)** — acquiring projects, running projects, health checks, maintenance, marketing across PolyGo, JD Testing, FirmFlow, SportsLocal, OPSoft and future projects, run from the **A9G computer**.
+
+## 2. Project scope
+
+### In scope (the system being built)
+- **Governance core** (built): phases, validators, evidence packs, approvals, spend/usage caps, credential/secret broker, audit, kill switch.
+- **Company layer**: AI-employee org chart, per-employee budgets, decision inbox + daily batch, portfolio view across all projects.
+- **Worker fleet on subscription seats** via the provider broker with multi-model routing (§5). No metered API; no local models yet.
+- **Channels**: email, official WhatsApp Business Cloud API, S23+ Android device agent (dedicated number), voice later (ProjectOS Phone).
+- **Operating loops** (§7): new-client intake, running-system incidents, constant monitoring, marketing for RBT, marketing agency add-on for signed-up businesses.
+- **Local CI on the A9G**; GitHub is code host + PR review only.
+- **Decision inbox** exactly to Murad's spec (§6), phone-first.
+
+### Out of scope (explicitly not now)
+- Full autonomy / auto-approval of money, price promises, contracts, irreversible actions — never.
+- Ollama/local models — deferred by Murad 21 Dec; broker keeps a slot.
+- Metered API as a working path — retired; disabled fallback only, Murad-enabled, auto-expiring.
+- Grok inside ProjectOS — Tom Taylor's side; connects via PolyGo API. Murad is facilitator.
+- Dedicated AI-phone hardware, carriers, bespoke device — after software proof.
+- Self-serve SaaS packaging — done-for-you setup + retainer first; rules-encoding is the moat.
+- Client #2 data on the A9G before D4 tenant isolation closes — hard gate.
+- Cold outreach at scale without campaign approval — burns domains/numbers (§7.5).
+
+### Scope per phase
+See execution plan: Phase 0 foundations → Phase 1 JD Testing shadow → Phase 2 supervised autonomy → Phase 3 RBT on the A9G (monitoring, intake, incident, marketing workstreams) → Phase 4 package/sell + marketing agency tier → AI-phone software, then device decision.
+
+## 3. Murad's V4.0 target architecture (sketch shared 21 Dec 2026)
+
+"From Personal Productivity to Autonomous Business Operations. One Platform · Four Product Domains · Secure · Scalable · AI-Native."
+Image: `~/workspace/user/files/54447909-078A-4149-ABF8-18D69FA74B96-photo-595B5C47-843E-4EF5-A527-D06A0E0850BF.jpg`
+
+- **Users & Environments:** Individual User, Business Owner, Development Team, End Customers, AI Employees.
+- **Four Product Domains:** Personal (life/productivity/devices), Develop (autonomous software delivery: plan, build, test, deploy), Business (operations, employees, customers), Phone (voice & mobile: calls, conversations, devices) — Phone is the endgame (§1).
+- **Access Layer:** Web Portal, Desktop App (Win/macOS/Linux), Mobile Apps (Android & iOS), Voice Interface (phone/VoIP/in-app), API & Integrations.
+- **Core Platform Services:** Intelligence & Orchestration (Intent Interpreter, Planning Engine, Task & Workflow Engine, Agent Coordinator, Provider Broker "select best AI model", Skills & Learning, Context Manager, Result Synthesiser) + Governance & Security (Identity & Access, Policy Engine, Approval Workflows human-in-the-loop, Secret Broker, Audit & Compliance, Cost Control, Isolation & Sandboxing, Emergency Stop).
+- **Execution Layer:** AI Worker Runtime, Isolated Computers, Tool & API Gateway, Code Execution (repos + CI/CD), Voice & Telephony, Device Bridge (mobile/desktop control — the S23+ today).
+- **Data & Memory:** Structured DB (PostgreSQL), Vector & Search Index, Object Storage, Memory Store, Audit Ledger (immutable), Backup & Recovery.
+- **External:** Business Systems (CRM/accounting/booking/marketing/support), Development Platforms (GitHub etc.), Communication Services, Telephony Providers, Device Ecosystem, Other APIs.
+- **Cross-cutting:** Multi-Tenancy, Privacy & Compliance (GDPR), Monitoring & Observability, Billing & Subscriptions, Scalability, Reliability, Extensibility, Internationalisation, Security by Design.
+
+The sketch is the V4 target; the current sprint builds the Business + Develop pilot slice first. Everything decided 21 Dec was already in the sketch: Provider Broker, Approval Workflows, Secret Broker, Cost Control, Emergency Stop (kill switch), Device Bridge, ProjectOS Phone.
+
+## 4. How it runs on the A9G (Murad's question, 21 Dec 2026)
+
+Murad's current manual loop — ChatGPT produces markdown, he copies it into Claude Code in VS Code per project — is what ProjectOS replaces. His worry, stated plainly: without a project inside ChatGPT/Claude/Gemini, would it hallucinate? The answer is structural:
+
+**One project, one folder, one source of truth.** The project lives in its local folder + git on the A9G. No model holds its own copy of the project. The broker hands each seat only the slice it needs for its job. There is no separate ChatGPT project to drift, and nothing for a model to hallucinate *from* — and what it produces is checked before it ships (§4.3). **Models propose, evidence decides, Murad approves.**
+
+### 4.1 The conductor and the seats
+- **Conductor:** the Rust host service (already built) runs in the background on Windows. ProjectOS does not drive VS Code on screen like a person; it starts programs directly and talks to them through their command lines, headless.
+- **Claude Code seat (builder):** started as a background process pointed at the project's local folder, working in its **own git worktree** (private copy) so it never touches main files. Changes return as a branch + evidence pack. VS Code is where Murad looks; opening the folder shows the work live.
+- **ChatGPT/Codex seat (gatekeeper):** gets the evidence pack — plan, diff, validator results — and returns an independent verdict. It needs no project of its own; it reviews the same truth.
+- **Gemini seat (research/long-context):** gets the question and the relevant files/documents, returns findings. It visits the project; it never holds it.
+- **Coordination:** provider broker + phase engine. A job splits into phases; each phase routes to the best seat (§5); seats work in isolation; results are validated locally, synthesised, and anything client-facing or money-related becomes a decision-inbox card.
+
+### 4.2 Subscriptions, visibility
+- Seats are the CLIs **already signed in to Murad's subscription accounts** on the A9G. Headless changes nothing about billing: work draws on subscription allowance, not a metered API invoice. The broker counts usage, queues near caps, reroutes to another seat. No API key in the working path (design merged PR #6).
+- Headless ≠ invisible. Three windows whenever Murad wants them: **Control Center** (live phase status — who, which seat, how far), **decision inbox** (every card needing a call), **evidence packs** (exactly what changed, file by file). Plus VS Code on the folder any time. He chooses when to look; the system doesn't need him watching.
+
+### 4.3 Testing itself — "done" is proven, not claimed
+A phase is never done because a model says so:
+1. **Validators** (~161–184 built) check the work against governed rules.
+2. **Local CI on the A9G** (Murad's decision, PR #6): typecheck, tests, full lane before merge; evidence JSON in ProjectOS state; missing-evidence card detects `--no-verify` bypass.
+3. **Reality Checker** role blocks shipping without proof.
+4. **Independent gatekeeper** (ChatGPT/Codex seat) reviews the evidence pack — the builder never marks its own homework.
+5. Only then does a card reach Murad saying "ready"; protected actions still wait for his approval.
+
+A model can still be wrong. It cannot be wrong *and* ship.
+
+## 5. Provider broker — Perplexity-style multi-model routing
+
+Murad, 21 Dec: Perplexity combines frontier AIs (ChatGPT/OpenAI, Claude, Gemini) and uses whichever skills a job needs — "Can I have this on this one?" Yes: this is the broker's routing brain, already in his V4 sketch ("Provider Broker — select best AI model").
+
+- Routes each phase/task to the best seat: coding → Claude Code, review/second opinion → ChatGPT/Codex, research/long documents → Gemini seat, future providers plug in as new seats, no redesign.
+- **Fan-out + synthesis:** hard jobs go to 2–3 models at once; the Result Synthesiser merges the best parts and flags disagreements.
+- **Fallback:** seat at rate cap → queue or reroute; work slows, never breaks.
+- **Subscription seats first**, always; API only as disabled, Murad-enabled, auto-expiring fallback.
+- Routing rules are **governed config**: changes go through approval; every routing decision is recorded in evidence (which model did the work, and why).
+- Extends the existing `modelBroker` skeleton in the repo (verified 21 Dec) — do not build a second broker. Design: `docs/provider-broker-design.md` (PR #6, merged).
+
+## 6. Decision inbox (Murad's spec, 21 Dec 2026)
+
+Simple language, easy to read, user-friendly. Only actions: **Approve / Not approve / Give feedback** (voice or text).
+Each card, plain English, no jargon: **What** (one sentence), **Why** (one sentence), **Cost/risk/reversible** (one line), **the exact thing being approved, shown in full**.
+Rules: money always separate cards, never bundled; irreversible flagged in plain red words "This cannot be undone"; daily batch sorted money → client-facing → internal, ~5 minutes, or "Nothing needs you today"; silence/expiry = nothing happens; approval binds to the exact payload shown (changed payload voids the card); plain-English validator blocks jargon cards before they reach the owner; feedback returns to the employee as its next governed task; phone-first UI (designed to become the AI-phone inbox).
+Design: `docs/decision-inbox-design.md` (PR #7, merged). Defaults awaiting Murad's ruling (batch 18:00, £500 second-confirmation, 24h client-card expiry) don't block build Phase 1.
+
+## 7. Operating loops — how the company actually runs
+
+These five loops are the Business domain in practice. Same pattern throughout: template-or-approval for every outbound message, money always protected, evidence for every action, Murad at the gates — not in the middle.
+
+### 7.1 New-client intake (Murad's scenario, 21 Dec)
+1. **Client reaches out** (WhatsApp/email): template acknowledgement instantly (approved once, no card needed). Structured discovery follows — one or two questions at a time, not a 40-question form: what are you building, who uses it, what does success look like, deadline, budget range. Answers filed to the client record. Price promises/timelines are never answered by the employee — they become cards.
+2. **Confidence gate:** the system never "feels 100% confident" on its own say-so. It writes a plain-English spec — pages/features in scope, explicitly out of scope — and **the client confirms or corrects it. That sign-off is the confidence. No client sign-off, no build.** Anti-hallucination gate at the front door, matching validators at the back.
+3. **End-to-end plan:** from the signed spec, a full phase plan (phases, acceptance tests, evidence requirements, builder/reviewer seats). One card to Murad: plan, price, timeline. Nothing client-facing goes out before his approve — especially money.
+4. **Enablements from standard stack:** database, frontend, hosting, Android/iOS chosen from Murad's **standard-stack defaults recorded as governed config** (e.g. Postgres/Supabase, usual frontend/hosting, Android-first with iOS from the same codebase where it fits). The system picks the standard unless the spec forces a deviation. Any deviation — new paid service, new platform, app-store accounts, anything costing money or locking in — is a card. App-store submissions, hosting spend, domain purchases: money and identity, always Murad's.
+   *Open item: Murad to confirm the actual standard-stack defaults; until then the employee proposes per project and every choice is a card.*
+5. "Without me" = without Murad in the loop, not without him in control. Three gates: spec sign-off (client's), plan-and-price (Murad's), spend (Murad's). Everything between runs itself.
+
+### 7.2 Running-system incidents (PolyGo/Tom scenario, 21 Dec)
+1. **Report lands** with the project's employee (PolyGo API — where Tom's Grok connects — or email; same inbox). Template acknowledgement with reference, instantly.
+2. **Triage against rules:** known issue/known fix, data problem, bug, or feature request dressed as a bug. Checks logs and the records mentioned; known patterns follow the runbook.
+3. **Reproduce before fix**, in isolation, evidence captured. Can't reproduce → specific questions back to the reporter (card if beyond template). No guessing at fixes.
+4. **Fix as a governed phase:** builder seat in its worktree, validators, local CI, gatekeeper review. Inside granted autonomy (small, reversible, no money, no client data touched) → deploys under the rules; template resolution message with what changed; evidence filed.
+5. **Escalation cards only when a line is crossed:** payments/fees touched, production deploy beyond granted scope, commercial question, repeat failure (same issue third time — card names the pattern). Everything else appears in the daily batch: "PolyGo: 1 issue, fixed and deployed, evidence filed."
+   Contrast with today: Tom emails → sits in Murad's inbox → Murad reads, replies, fixes, replies. The loop removes him from the middle.
+
+### 7.3 Constant monitoring of every project (Murad, 21 Dec)
+Applies to OPSoft, PolyGo, JD Testing, FirmFlow, SportsLocal and every future project built/run by the system. Seed already exists: the watchdog.
+- **Per-project vital signs:** joining/building a project registers what "healthy" means — up, orders flowing, database growth normal, tickets printing, messages answered. Checks run minutes apart (critical) to hourly (rest). JD Testing's current alerts (CRITICAL infra_db_size, ERRORs, possible £0.22 referral shortfall, firing 20–21 Dec into an inbox) are the live example of monitoring without an acting system.
+- **Three layers:** (1) uptime/errors — responds, error rates normal, no crash loops; (2) **business signals** — OPSoft orders/hour look like a normal day, PolyGo contracts actually sending, JD Testing reminders went out (a system can be "up" and still broken: the till that accepts orders but doesn't print tickets); (3) **synthetic end-to-end checks** — the system periodically does what a user does (test order, test message, booking flow) and verifies the whole chain.
+- **Response ladder:** known pattern + known fix → act and log. Unknown/risky → gather evidence first (logs, recent changes/deploys), then a card with diagnosis done. Repeat failures escalate as pattern cards. **Silence is a signal:** checks stopping reporting is itself an alert — a dead monitor looks exactly like a healthy system.
+- **Murad's view:** one portfolio screen, every project green/amber/red with the one line that matters; daily batch summarises; only red arrives immediately, with evidence attached.
+
+### 7.4 Marketing for RBT Systems (Murad, 21 Dec)
+A marketing employee per product, under the same governance.
+- **Does well:** content (AI Engineering page is the live prototype — daily posts, reels, comment drafts for approval); case studies from real work (OPSoft till fix, PolyGo feature shipped → drafted story); lead research (takeaways for OPSoft, venues/promoters for PolyGo, clubs for SportsLocal — list built, enriched, scored); follow-ups so no enquiry goes cold; plain-number weekly reporting.
+- **Outreach guardrails:** cold outreach at scale burns Murad's name, domains and numbers (spam complaints, blacklisting, WhatsApp bans). Rule: system drafts personalised outreach; Murad approves **campaign + list as one card** (exact wording, exact recipients); sends in small batches; stops instantly on complaints/unsubscribes; every reply routes to a human-approved conversation. Warm outreach (past contacts, referrals, content engagers) runs freer under approved templates.
+- **Honest limit:** marketing amplifies proof, it doesn't manufacture reputation. The proof is JD Testing's phone running a real business and Kakoli/Boithok Khana trading on OPSoft daily (~400 orders/month). The system's job: turn proof into a steady drumbeat, handle every response within minutes. Spend always Murad's.
+
+### 7.5 Marketing agency add-on for signed-up businesses (Murad, 21 Dec — extra revenue)
+Businesses that sign up (OPSoft, PolyGo, JD Testing, AI phone) trust RBT with operations and also need customers; most small businesses market badly or overpay an agency. Offer marketing as a paid add-on: "We run your till, we can also run your marketing."
+- Same employees/governance pointed at client growth: posts, offers, review replies, campaigns, follow-ups, plain-number reporting. Marginal cost near zero (employee and templates already exist); value to the client real; honest lock-in — operations and customers through one system doesn't churn.
+- **Client's name, client's gate:** client approves campaigns through **their own decision inbox** (same plain cards, their phone); per-client spend caps; nothing sends in their name without their tap or their approved template. The inbox is the selling point: "Nothing ever goes out in your name that you haven't seen."
+- **Pricing shape:** base subscription + marketing tier on top; performance element only later, once proof exists.
+- **First case study:** Dhaka Fusion and Kakoli marketing run by the system, numbers shown to every prospect.
+- Sequencing honesty: this is a Phase 4 revenue tier, sold after pilot proof — not a sprint item. Building it before JD Testing/RBT proof exists would sell a promise.
+
+## 8. Layer-by-layer sources (what we take from where)
+
+### 8.1 Core governance — ProjectOS itself (built, keep)
+Kernel (@projectos/core), agent CLI, validators, phase model, credential broker, usage caps, Tauri Control Center, Rust host service, watchdog. The moat. Nothing external replaces it.
+
+### 8.2 Company layer — Paperclip (MIT)
+Take: org-chart model, per-agent budgets, approval gates, heartbeat/scheduled work, goal hierarchy. Build ours: decision inbox (§6), daily batch, portfolio roll-up + monitoring screen (§7.3). Reference design, not the product — identity and governance depth are Murad's.
+
+### 8.3 Channel layer — OpenClaw (MIT)
+Take: multi-channel gateway pattern (WhatsApp/Telegram/Slack/email behind one interface), session routing, skills/plugins shape. Build ours: official WhatsApp Business Cloud API primary; S23+ Android app as device agent/fallback on a **dedicated number, never the client's main number**; email adapter. Hard rule: unofficial WhatsApp automation = ban risk.
+
+### 8.4 Worker fleet — Orca (MIT) + Ruflo patterns (MIT, core only)
+Orca: coordinator + parallel workers on subscriptions, git worktree isolation, fleet status. Ruflo (formerly Claude Flow, ~84k★): swarm coordination, shared vector memory, MCP surface. Cautions: solo maintainer, extreme churn, unverified claims — test guardrails, don't trust them; commercial layer around MIT core — core only. Build ours: provider broker (§5) inside governance; every worker action a governed phase with evidence.
+
+### 8.5 Employee runtime — Hermes Agent, Nous Research (MIT, verified 21 Dec)
+Self-improving agent harness: persistent memory, self-written skills, messaging gateway, multi-agent spawning, bring-any-model. Take: employee runtime pattern under ProjectOS governance. Caution: self-learned skills pass validators + approval before touching client work; use own credentials (licence OAuth-reuse clause).
+
+### 8.6 Employee roles — Agency Agents (MIT) + OpenCompany templates
+Agency Agents (~170k+★, 232+ role definitions, 16 departments): role catalogue as starting templates, divisions constitution + consistency checks, **Reality Checker** as governed gatekeeper role (§4.3). Hire selectively — instruction files, not processes; token cost real. OpenCompany: role templates (verify licence before code). RBT role packs: JD Testing coordinator, PolyGo assistant, OPSoft support, FirmFlow builder, SportsLocal improver, marketing per product (§7.4–7.5), intake/discovery (§7.1), incident/monitoring (§7.2–7.3).
+
+### 8.7 Engineering skills — ECC (MIT, formerly Everything Claude Code)
+~319k★, 72 agents, ~328 skills, hooks, rules, AgentShield scanner. Take selectively: planner/architect/reviewer/build-fixer skills, hook patterns, config scanning as a validator. Official channels only (mirrors may carry malware); full install bloats context.
+
+### 8.8 Memory — Hindsight pattern (MIT)
+Per-tenant employee memory (clients, rules, past decisions) inside ProjectOS state. D4 isolation before client #2.
+
+### 8.9 UX standard — Muse/Ronnie patterns (not code)
+Proactive triage, one decision at a time, approval cards with exact content, memory discipline, scheduled checks, honest-gap reporting. The standard for inbox and daily batch.
+
+### 8.10 Local models — deferred; Grok — nothing
+No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only, never code. Grok is Tom's, via PolyGo API; no slot, no dependency.
+
+## 9. Decisions locked 21 Dec 2026
+- AI phone is the ultimate product; software before hardware (§1).
+- Subscription seats only; metered API retired to disabled fallback (§4–5).
+- No local models yet (§8.10).
+- CI runs locally on the A9G, not GitHub Actions (§4.3).
+- Decision inbox spec (§6); plain English enforced.
+- Multi-model routing in the provider broker (§5).
+- Step-zero answers: FirmFlow = accounting software in build; SportsLocal = built sports-management app needing significant improvement (repo name CricLocal); OPSoft fully built on the A9G (`opsoft-ios-lab` is not canonical; tenant rebind is a gated action); Grok = Tom's via PolyGo API; all projects in GitHub, A9G Drive linked (terabytes).
+- Sprint Days 1–3 merged on Day 1: PR #5 (README truth + registry), PR #6 (provider broker + local CI design), PR #7 (decision inbox design).
+
+## 10. Licence summary
+MIT (Paperclip, OpenClaw, Orca, Ruflo core, Hermes, Agency Agents, ECC, Hindsight): use code/patterns, modify, sell closed, keep notices. AGPL (Odysseus): ideas only. OpenCompany: verify before touching code.
