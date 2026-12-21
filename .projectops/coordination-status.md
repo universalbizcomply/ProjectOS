@@ -46,13 +46,16 @@ Protocol: `docs/coordination-protocol.md`
 
 ## Blockers
 
-- Governed check `speed-benchmark` fails on the A9G (see Final state). Murad approved the fix on 21 Dec; in progress
-  on its own branch.
+- Governed check `speed-benchmark` fails on the A9G (see Final state). Murad approved the fix on 21 Dec: PR #32
+  (open, held). The warm-up now has its own bound and the cache answers for more of the suite, but data-only (5 s) and
+  targeted (60 s) cannot be met with today's suite: the 30 always-run validators alone take about 900 s. No target was
+  changed; options are in `docs/evidence/SPEED-BENCHMARK-20261221/` for a decision card.
 
 ## Next actions
 
 1. Decision inbox Phase 2 (store + CLI), Instruction 3. Owner: Claude Code (A9G). In progress.
-2. Speed benchmark fix (Murad approval, 21 Dec). Owner: Claude Code (A9G).
+2. Speed benchmark fix (Murad approval, 21 Dec): PR #32, branch `a9g/speed-benchmark-fix`. Owner: Claude Code (A9G).
+   Codex gatekeeper reviews recorded in the PR's evidence pack; full `npm run validate` on the PR head by the parent seat.
 
 ## Protected actions awaiting Murad
 
@@ -63,3 +66,7 @@ Protocol: `docs/coordination-protocol.md`
 - Reviewer seat: Codex events that only read are still counted as beyond reading (failed reads, empty exec wrappers,
   `wait` tool calls). The adapter fix is a decision card.
 - Antigravity adapter (Instruction 5): starts after Phase 2 merges.
+- Speed benchmark fix PR #32: merge held for Murad's approval card (Instruction 4). Decision card also needed on the
+  data-only and targeted standards (re-scope, speed up the heavy validators, or a git-index-aware key) and on
+  `gatekeeperReplay` (2,246 ms against 2,000 ms on main). The fix also changes one validator's parser,
+  `validate-speed-validation-cache.cjs` (comment stripping only).

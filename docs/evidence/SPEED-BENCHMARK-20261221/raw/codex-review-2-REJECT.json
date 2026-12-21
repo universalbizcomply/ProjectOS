@@ -1,0 +1,124 @@
+{
+  "label": "codex-reviewer reviewing revision 2 (the nine git-index validators and tenant-credentials1a left undeclared; whole-repository list removed), base 150db4cd, same adapter path. Result: exit 0, 11 reads, verdict REJECT: COR-01 HIGH (ten validators still undeclared against the brief's criterion 1 as then written; the brief was restated for revision 3 because always-run is the correct outcome for them), SEC-01 HIGH (directory hashes skipped symbolic links, so a link added to a declared tree replayed a pass).",
+  "events": [
+    {
+      "type": "thread.started",
+      "thread_id": "<removed>"
+    },
+    {
+      "type": "turn.started"
+    },
+    {
+      "type": "agent_message",
+      "phase": "commentary",
+      "text": "I’ll read the brief and all three changed files, then check the diff against the correctness and security criteria. I’ll keep the review read-only."
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/REVIEW-BRIEF.md\"'",
+      "output_excerpt": "# Brief: speed benchmark fix (issue #14, Murad approved \"the speed benchmark fix\")\r\n\r\nPhase goal: find why `projectos/speed/benchmark.cjs` cannot finish its war"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'git -C \"<scratchpad>/review-speed\" diff --stat 150db4cd15dee48f35fdb5cd6fd3f322625e1a8b'",
+      "output_excerpt": "warning: unable to access '<home>/.config/git/ignore': Permission denied\n projectos/speed/benchmark.cjs                      | 30 ++++++++++--\n projecto"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'git -C \"<scratchpad>/review-speed\" diff 150db4cd15dee48f35fdb5cd6fd3f322625e1a8b'",
+      "output_excerpt": "warning: unable to access '<home>/.config/git/ignore': Permission denied\ndiff --git a/projectos/speed/benchmark.cjs b/projectos/speed/benchmark.cjs\ninde"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/speed/benchmark.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n/**\r\n * THE FIVE TIMING STANDARDS, MEASURED AND JUDGED.\r\n *\r\n * The approved plan states five, and this file used to measure two:\r\n *\r\n *   1. wa"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/speed/input-map.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n/**\r\n * STATIC INPUT DECLARATIONS for validators.\r\n *\r\n * Each entry maps a validator name to the list of files and directories (relative to root"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/validators/validate-speed-validation-cache.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n/**\r\n * VALIDATION CACHE CORRECTNESS VALIDATOR.\r\n *\r\n * Proves the structural and behavioral guarantees of the validation cache:\r\n *\r\n * 1. MODUL"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/speed/cached-runner.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n/**\r\n * CACHED VALIDATION RUNNER �?\" wraps the validate-all module list with cache support.\r\n *\r\n * This runner is an ALTERNATIVE to validate-all"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/validators/val-projectos-memory-exit-proof1a.cjs\"'",
+      "output_excerpt": "#!/usr/bin/env node\r\n/**\r\n * PROJECTOS-MEMORY-EXIT-PROOF1A (plan v1.36, last phase) - the Stage 3 exit proof, judged over the recorded evidence.\r\n *\r\n * WHAT TH"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/validators/val-host-store-custody-10i.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n// RUN-TO-COMPLETION HOST ATTESTATION A\u001510I �?\" FIRST-START DURABLE STORE CUSTODY.\r\n//\r\n// Fails closed. Proves the Host's two durable stores are"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/validators/val-projectos-skills-adopt1a.cjs\"'",
+      "output_excerpt": "#!/usr/bin/env node\r\n/**\r\n * PROJECTOS-SKILLS-ADOPT1A (plan v1.36, item 3.2) - skill adoption: the kernel sets the origin, promotion needs the validator, an ind"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"<scratchpad>/review-speed/projectos/speed/validation-cache.cjs\"'",
+      "output_excerpt": "\"use strict\";\r\n/**\r\n * LOCAL, REPOSITORY-SCOPED VALIDATION CACHE �?\" version 1.\r\n *\r\n * Accelerates governed validation without reducing correctness. Every cach"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "agent_message",
+      "phase": "final_answer",
+      "text": "**REJECT** — The change leaves ten validators undeclared and introduces a reproducible cache-soundness gap.\n\n- **COR-01 · HIGH · Correctness** — `projectos/speed/input-map.cjs` adds only 31 of the 41 missing declarations. Ten validators registered in `projectos/speed/cached-runner.cjs` remain undeclared, violating acceptance criterion 1. Keeping them uncached is conservative, but the requested coverage remains incomplete.\n- **SEC-01 · HIGH · Security** — `projectos/speed/input-map.cjs` newly caches `projectos/validators/val-projectos-memory-exit-proof1a.cjs`, which explicitly rejects symbolic links in its evidence directory. However, `projectos/speed/validation-cache.cjs` excludes symbolic links from directory hashes. Adding a symbolic link to an otherwise unchanged passing evidence directory therefore leaves the cache key unchanged and can replay a stale pass.\n\nThe warm-up change in `projectos/speed/benchmark.cjs` preserves sample bounds and scoring targets. The parsing change in `projectos/validators/validate-speed-validation-cache.cjs` preserves the existing checks.\n\nReview performed by static inspection only, as requested.\n\nPROJECTOS-REVIEW 030799c69759a411aa1aef83df62c257 {\"verdict\":\"REJECT\",\"reviews\":[\"correctness\",\"security\"],\"findings\":[{\"id\":\"COR-01\",\"severity\":\"HIGH\",\"category\":\"correctness\",\"summary\":\"projectos/speed/input-map.cjs leaves ten validators registered in projectos/speed/cached-runner.cjs undeclared, violating acceptance criterion 1.\"},{\"id\":\"SEC-01\",\"severity\":\"HIGH\",\"category\":\"security\",\"summary\":\"projectos/speed/input-map.cjs newly caches projectos/validators/val-projectos-memory-exit-proof1a.cjs despite projectos/speed/validation-cache.cjs omitting symbolic links from directory hashes. Adding a forbidden evidence symlink can replay a stale pass.\"}]}"
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 125865,
+        "cached_input_tokens": 111481,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1116,
+        "reasoning_output_tokens": 0
+      }
+    }
+  ]
+}

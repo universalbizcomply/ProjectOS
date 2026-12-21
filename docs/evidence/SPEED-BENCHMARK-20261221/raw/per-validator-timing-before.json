@@ -1,0 +1,1106 @@
+[
+ {
+  "validator": "validate-no-secrets",
+  "ms": 272,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-project-config",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-phase-manifest",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-evidence-pack",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forbidden-actions",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-examples",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-review-agents",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-ecc-routing",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-report-request",
+  "ms": 0,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-report-index",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-report-output",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-phase-reporter",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-staging-deploy-request",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-staging-deploy-guard",
+  "ms": 0,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-staging-deploy-output",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-proof-request",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-proof-plan",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-proof-output",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-proof-factory",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-drift-request",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-drift-snapshot",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-drift-output",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-drift-detector",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-ci-governance-policy",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-ci-workflow-template",
+  "ms": 16,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-ci-output",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-ci-governance",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-dashboard-config",
+  "ms": 0,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-dashboard-data",
+  "ms": 0,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-dashboard-output",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-dashboard-safety",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-dashboard",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-project-plan",
+  "ms": 973,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-current-project-state",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-active-execution-session",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-ready-gate",
+  "ms": 7,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-status",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-version",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-staleness",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-no-secrets",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-plan-discovery-import",
+  "ms": 59,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-projectos-recovery-plan-authority1a",
+  "ms": 22,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-secret-broker",
+  "ms": 1059,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-secret-operation-broker",
+  "ms": 1280,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-session-launcher",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-desktop-bridge",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-e2e-runner",
+  "ms": 1429,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-approval-queue",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-provider-context-guards",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-desktop-e2e",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-reliability-hardening",
+  "ms": 340,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-blueprint",
+  "ms": 7,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-scaffold",
+  "ms": 5,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-provisioner",
+  "ms": 70,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-generation",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-verify",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-snapshot",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-deploy",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-integrations",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-forge-e2e",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-shared-runtime-no-tauri",
+  "ms": 6,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-runtime-no-raw-string-events",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-windows-runtime-primitives-boundary",
+  "ms": 24,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-host-identity-boundary",
+  "ms": 30,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-host-authority-contract-boundary",
+  "ms": 96,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-host-authority-windows-boundary",
+  "ms": 98,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-service-identity-proof-3kideb",
+  "ms": 98,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-service-control-capability-b1",
+  "ms": 119,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-local-ipc-capability-b1",
+  "ms": 111,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-service-proof-runner-capability-b1",
+  "ms": 81,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-service-control-capability-b2",
+  "ms": 43,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-host-authority-pipe-security-contract1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-local-ipc-capability-b3",
+  "ms": 122,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-binding-consumer-surface1a",
+  "ms": 78696,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-windows-service-proof-runner-capability-b4",
+  "ms": 5,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-effect-witness-contract1a",
+  "ms": 4045,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-elevation-observation-engine1a",
+  "ms": 20258,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-operation-phase-binding1a",
+  "ms": 14813,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-protected-plan-store1a",
+  "ms": 10457,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-protected-plan-reducer-permit1a",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-plan-durable-store1a",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-repository-baseline-adapter1a",
+  "ms": 43,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-repository-authority-integration1a",
+  "ms": 10847,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-owner-presence-integration1a",
+  "ms": 25355,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-elevation-integration1a",
+  "ms": 29698,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-effect-grant-integration1a",
+  "ms": 34939,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-runtime-instance-authority1a",
+  "ms": 21031,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-ipc-session-authority1a",
+  "ms": 23530,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-runtime-ipc-permit-integration1a",
+  "ms": 19700,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-production-trusted-clock1a",
+  "ms": 15222,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-production-runtime-provider1a",
+  "ms": 14848,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-production-ipc-provider1a",
+  "ms": 90284,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-production-owner-presence-provider1a",
+  "ms": 18123,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-windows-user-verification-adapter1a",
+  "ms": 5995,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-control-centre-window-observation-bridge1a",
+  "ms": 5052,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-provider-authority-seam1a",
+  "ms": 17418,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-sealed-expected-window-facts1a",
+  "ms": 12813,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-owner-presence-capability-bridge1a",
+  "ms": 11674,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-host-authority-acquisition1a",
+  "ms": 2052,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-canonical-installation-identity1a",
+  "ms": 23688,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-host-authority-observer1a",
+  "ms": 1267,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-installer-canonical-identity-writer1a",
+  "ms": 23161,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-installer-id-source-closeout1b",
+  "ms": 35241,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-elevated-installer-composition1a",
+  "ms": 59416,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-installer-readiness1a",
+  "ms": 81334,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-projectoshost-service-runtime1a",
+  "ms": 21219,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-installed-host-status-contract1a",
+  "ms": 31809,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-record-file-acl-correction1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-cd-b4-release-currentness1a",
+  "ms": 38,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-build-provenance1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-ipc-operation-contract1a",
+  "ms": 348,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-ipc-peer-authentication1a",
+  "ms": 25,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-ipc-kernel-peer-capture1a",
+  "ms": 69,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-ipc-peer-contract-reconciliation1a",
+  "ms": 32,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectoshost-configured-owner-enrolment-record1a",
+  "ms": 4,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-packaged-runtime-contract1a",
+  "ms": 211,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-release-workspace-freshness1a",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-validator-scratch-lifecycle1a",
+  "ms": 324,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-credential-vault1a",
+  "ms": 3690,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-session-router1a",
+  "ms": 2513,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-credential-router-adversarial1a",
+  "ms": 41310,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-v3-owner-presence-confirmation-ux1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-v3-active-phase-consistency1a",
+  "ms": 15,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-v3-webdriver-e2e-isolation1a",
+  "ms": 9,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-v3-validation-evidence1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-zero-relay-continuity",
+  "ms": 5,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-v3-zero-relay-failure-matrix1a",
+  "ms": 1963,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-v3.1-crosswalk",
+  "ms": 6,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "validate-v3.2-ai-provider-independence",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-gatekeeper-contract1a",
+  "ms": 24,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-trust-boundary1a",
+  "ms": 6,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-provider-key-shapes1a",
+  "ms": 4,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-file-inbox-inert1a",
+  "ms": 18,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-live-worker-truth1a",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-gate-decision-evidence1a",
+  "ms": 23,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-portfolio-read-only1a",
+  "ms": 3,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-work-record-not-authority1a",
+  "ms": 60,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-worker-lifecycle-bounded1a",
+  "ms": 39,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-live-gate-owner-floor1a",
+  "ms": 37,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-technical-continuation1a",
+  "ms": 21,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-closure-transport1a",
+  "ms": 7,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-host-store-custody-10i",
+  "ms": 40,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-host-review-path1a",
+  "ms": 61,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-host-review-path1b",
+  "ms": 5,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-agent-workforce1a",
+  "ms": 11,
+  "passed": true,
+  "declaredInputsBefore": true
+ },
+ {
+  "validator": "val-projectos-boot-continue1a",
+  "ms": 327,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-watchdog-core1a",
+  "ms": 12,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-host-state-activation-wiring-10h",
+  "ms": 36,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "validate-v2-closure-evidence",
+  "ms": 2,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "validate-wsl2-provider",
+  "ms": 1,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-kernel-role-review1a",
+  "ms": 118,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-kernel-cost-cap1a",
+  "ms": 37,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-kernel-platform-stop1a",
+  "ms": 467,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-kernel-followup1a",
+  "ms": 187,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "validate-speed-validation-cache",
+  "ms": 14,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-tenant-contract1a",
+  "ms": 1274,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-tenant-rls1a",
+  "ms": 56049,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-credit1a",
+  "ms": 6025,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-search1a",
+  "ms": 15589,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-memory1a",
+  "ms": 11405,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-approvals1a",
+  "ms": 2886,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-tenant-csp1a",
+  "ms": 4630,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-skills1a",
+  "ms": 77473,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-context1a",
+  "ms": 267595,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-tenant-principal1a",
+  "ms": 2009,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-tenant-credentials1a",
+  "ms": 10298,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-routines1a",
+  "ms": 25248,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-providers1a",
+  "ms": 26829,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-mcp1a",
+  "ms": 194525,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-agents1a",
+  "ms": 36071,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-research1a",
+  "ms": 169422,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-port-computer1a",
+  "ms": 45052,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-worker-codex-implementer1a",
+  "ms": 2658,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-stage4-exit-proof1a",
+  "ms": 1402,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-memory-owner-commands1a",
+  "ms": 157,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-proposal-door-wiring1a",
+  "ms": 388,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-provider-roles1a",
+  "ms": 12227,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-memory-stores1a",
+  "ms": 84821,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-memory-provenance1a",
+  "ms": 109607,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-context-manager1a",
+  "ms": 3480,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-skills-adopt1a",
+  "ms": 56502,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-resume1a",
+  "ms": 2927,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-connector-contract1a",
+  "ms": 30547,
+  "passed": true,
+  "declaredInputsBefore": false
+ },
+ {
+  "validator": "val-projectos-memory-exit-proof1a",
+  "ms": 4323,
+  "passed": true,
+  "declaredInputsBefore": false
+ }
+]
