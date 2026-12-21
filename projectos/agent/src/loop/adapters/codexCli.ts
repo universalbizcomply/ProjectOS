@@ -433,25 +433,40 @@ const FETCH_OR_DECODE = new RegExp(
  * PowerShell exits 1 and the output holds BOTH the not-found error records AND the text of the files it
  * did read. `SANDBOX_REFUSAL` runs over that whole output, so a file that merely mentions "approval" or
  * "is denied" turned a plain not-found into "stopped by the sandbox" (10 post-merge review rounds, 7
- * flagged). Exactly that case is excused, and only when all three hold:
- *   1. the command is ONE `Get-Content` invocation: flags, simple values and quoted paths only, with no
- *      `;`, `|`, `&`, `$`, backtick or parenthesis, so nothing but Get-Content wrote to the output;
- *   2. the output carries at least one PowerShell error record and EVERY `FullyQualifiedErrorId` in it is
+ * flagged). Exactly that case is excused, and only when all four hold:
+ *   1. the command is ONE `Get-Content` invocation on ONE line: flags, simple values and quoted paths
+ *      only, separated by spaces or tabs. No line break anywhere, and no `;`, `|`, `&`, `$`, backtick,
+ *      parenthesis or line break inside a quoted path either, so nothing but Get-Content wrote the output;
+ *   2. no strong denial phrase (`STRONG_DENIAL`: "access is denied", "permission denied", EACCES, …)
+ *      appears ANYWHERE in the output. File text cannot be told apart from a refusal printed as plain
+ *      text, so a file that says one of these keeps the old verdict: a refusal. This fails closed;
+ *   3. the output carries at least one PowerShell error record and EVERY `FullyQualifiedErrorId` in it is
  *      `PathNotFound`;
- *   3. every `Get-Content :` error header in it says `Cannot find path`.
+ *   4. every `Get-Content :` error header in it says `Cannot find path`, and there are exactly as many
+ *      headers as error ids. (PowerShell wraps a long path across lines, so the header is matched by its
+ *      start only.)
  * File text can add error records but never remove one: a real refusal (an access-denied record, with
- * its own error id and header) still fails 2 or 3 and is judged by `SANDBOX_REFUSAL` as before. Such a
- * command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
+ * its own error id and header) still fails 2, 3 or 4 and is judged by `SANDBOX_REFUSAL` as before. Only
+ * the weak words of `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied") are left for file text
+ * to carry. Such a command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
  */
-const GET_CONTENT_ONLY =
-  /^Get-Content(?:\s+(?:[\w.:\\/-]+|(?:"[^"`$]*"|'[^']*')(?:\s*,\s*(?:"[^"`$]*"|'[^']*'))*))+$/i;
+const QUOTED_PATH = String.raw`(?:"[^"\`$;|&()\r\n]*"|'[^'\`$;|&()\r\n]*')`;
+const GET_CONTENT_ONLY = new RegExp(
+  String.raw`^Get-Content(?:[ \t]+(?:[\w.:\\/-]+|${QUOTED_PATH}(?:[ \t]*,[ \t]*${QUOTED_PATH})*))+$`,
+  'i',
+);
+/** The strong half of `SANDBOX_REFUSAL`: phrases no missing-file read prints on its own. */
+const STRONG_DENIAL =
+  /blocked by policy|permission denied|access is denied|access to the path .* is denied|unauthorizedaccess|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b/i;
 
 export function onlyMissingFileReads(command: string, output: string): boolean {
-  if (!GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
+  const inner = innerCommand(command).trim();
+  if (/[\r\n]/.test(inner) || !GET_CONTENT_ONLY.test(inner)) return false;
+  if (STRONG_DENIAL.test(output)) return false;
   const ids = [...output.matchAll(/FullyQualifiedErrorId\s*:\s*([^,\s]+)/g)].map((m) => m[1]);
   if (ids.length === 0 || !ids.every((id) => id === 'PathNotFound')) return false;
-  const headers = [...output.matchAll(/^\s*Get-Content\s*:\s*(.*)$/gim)].map((m) => (m[1] as string).trim());
-  return headers.length > 0 && headers.every((h) => /^Cannot find path\b/i.test(h));
+  const headers = [...output.matchAll(/^[ \t]*Get-Content[ \t]*:[ \t]*(.*)$/gim)].map((m) => (m[1] as string).trim());
+  return headers.length === ids.length && headers.every((h) => /^Cannot find path\b/i.test(h));
 }
 
 export function commandProblem(item: Record<string, unknown>, root: string | null): string | null {

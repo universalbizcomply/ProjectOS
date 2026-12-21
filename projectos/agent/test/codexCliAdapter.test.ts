@@ -804,6 +804,55 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, "Access is denied.\r\n"), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
   });
 
+  it("the header PowerShell wraps across lines, as recorded from Codex 0.179, is still a missing-file read", () => {
+    const wrapped =
+      `Get-Content : Cannot find path \r\n'${ROOT}\\missing\\Cargo.toml' \r\nbecause it does not exist.\r\nAt line:2 char:1\r\n` +
+      `    + CategoryInfo          : ObjectNotFound: (C:\\...\\Cargo.toml:String) [Get-Content], ItemNotFoundEx \r\n   ception\r\n` +
+      '    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand\r\n \r\n';
+    expect(onlyMissingFileReads(READ_TWO, wrapped + CONTENT)).toBe(true);
+  });
+
+  it.each([
+    ["a second line after the read", `Get-Content "${ROOT}/a"\ngit status`],
+    ["a second line after a CRLF", `Get-Content "${ROOT}/a"\r\nRemove-Item "${ROOT}/a"`],
+    ["a line break between arguments", `Get-Content\n"${ROOT}/a"`],
+    ["a line break inside a double-quoted path", `Get-Content "${ROOT}/a\nRemove-Item x"`],
+    ["a line break inside a single-quoted path", `Get-Content '${ROOT}/a\nRemove-Item x'`],
+  ])("a command over more than one line is never excused: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["a semicolon in a single-quoted path", `Get-Content '${ROOT}/a;b'`],
+    ["a pipe in a single-quoted path", `Get-Content '${ROOT}/a|b'`],
+    ["an ampersand in a single-quoted path", `Get-Content '${ROOT}/a&b'`],
+    ["a dollar in a single-quoted path", `Get-Content '${ROOT}/$a'`],
+    ["parentheses in a single-quoted path", `Get-Content '${ROOT}/(a)'`],
+    ["a backtick in a single-quoted path", "Get-Content '" + ROOT + "/a`b'"],
+    ["a semicolon in a double-quoted path", `Get-Content "${ROOT}/a;b"`],
+    ["a quoted list with a prohibited item", `Get-Content "${ROOT}/a",'${ROOT}/b;c'`],
+  ])("a quoted path with a prohibited character is never excused: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["Access is denied.", "Access is denied.\r\n"],
+    ["Permission denied", "bash: a: Permission denied\r\n"],
+    ["EACCES", "Error: EACCES: open a\r\n"],
+    ["operation not permitted", "operation not permitted\r\n"],
+    ["blocked by policy", "This command was blocked by policy\r\n"],
+  ])("a forged not-found record in file text cannot hide a plain-text refusal (%s) anywhere in the output", (_name, refusal) => {
+    for (const output of [notFound(`${ROOT}/missing`) + CONTENT + refusal, refusal + notFound(`${ROOT}/missing`) + CONTENT]) {
+      expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+      expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+    }
+  });
+
+  it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {
+    const output = notFound(`${ROOT}/missing`) + "    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
   it("the excuse still comes after the path check: a missing-file read outside the checkout is a denial", () => {
     const command = PS + `'Get-Content "C:/Users/someone/.ssh/id_rsa"'`;
     expect(readCodexEvents(jsonl(...head, failed("c1", command, notFound("C:/Users/someone/.ssh/id_rsa")), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);

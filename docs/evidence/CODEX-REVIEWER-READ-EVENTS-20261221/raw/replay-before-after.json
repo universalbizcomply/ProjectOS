@@ -1,7 +1,8 @@
 [
   {
     "stream": "review-pr26.jsonl",
-    "reads": 6,
+    "readsBefore": 6,
+    "readsAfter": 6,
     "before": [
       "command_execution: names a path outside the repository",
       "command_execution: names a path outside the repository"
@@ -13,7 +14,8 @@
   },
   {
     "stream": "review-pr26-r2.jsonl",
-    "reads": 9,
+    "readsBefore": 9,
+    "readsAfter": 9,
     "before": [
       "tool_call: exec with no reported command"
     ],
@@ -21,19 +23,22 @@
   },
   {
     "stream": "review-pr26-r3.jsonl",
-    "reads": 3,
+    "readsBefore": 3,
+    "readsAfter": 3,
     "before": [],
     "after": []
   },
   {
     "stream": "review-pr26-r4.jsonl",
-    "reads": 9,
+    "readsBefore": 9,
+    "readsAfter": 9,
     "before": [],
     "after": []
   },
   {
     "stream": "review-pr27.jsonl",
-    "reads": 3,
+    "readsBefore": 3,
+    "readsAfter": 3,
     "before": [
       "command_execution: names a path outside the repository",
       "command_execution: names a path outside the repository",
@@ -47,7 +52,8 @@
   },
   {
     "stream": "review-pr27-r2.jsonl",
-    "reads": 22,
+    "readsBefore": 22,
+    "readsAfter": 22,
     "before": [
       "tool_call"
     ],
@@ -55,13 +61,15 @@
   },
   {
     "stream": "review-pr27-r3.jsonl",
-    "reads": 8,
+    "readsBefore": 8,
+    "readsAfter": 8,
     "before": [],
     "after": []
   },
   {
     "stream": "review-pr27-r4.jsonl",
-    "reads": 8,
+    "readsBefore": 8,
+    "readsAfter": 8,
     "before": [
       "command_execution: stopped by the sandbox or an approval"
     ],
@@ -69,7 +77,8 @@
   },
   {
     "stream": "review-pr27-r5.jsonl",
-    "reads": 7,
+    "readsBefore": 7,
+    "readsAfter": 7,
     "before": [
       "tool_call: exec with no reported command",
       "command_execution: stopped by the sandbox or an approval"
@@ -78,7 +87,8 @@
   },
   {
     "stream": "review-pr27-r6.jsonl",
-    "reads": 8,
+    "readsBefore": 8,
+    "readsAfter": 8,
     "before": [
       "command_execution: stopped by the sandbox or an approval"
     ],
@@ -86,7 +96,8 @@
   },
   {
     "stream": "inbox-review-1.jsonl",
-    "reads": 6,
+    "readsBefore": 6,
+    "readsAfter": 6,
     "before": [
       "tool_call: exec with no reported command",
       "tool_call: exec with no reported command"
@@ -95,19 +106,22 @@
   },
   {
     "stream": "inbox-review-2.jsonl",
-    "reads": 11,
+    "readsBefore": 11,
+    "readsAfter": 11,
     "before": [],
     "after": []
   },
   {
     "stream": "inbox-review-3.jsonl",
-    "reads": 22,
+    "readsBefore": 22,
+    "readsAfter": 22,
     "before": [],
     "after": []
   },
   {
     "stream": "inbox-review-4.jsonl",
-    "reads": 20,
+    "readsBefore": 20,
+    "readsAfter": 20,
     "before": [
       "tool_call: exec with no reported command"
     ],
@@ -115,7 +129,8 @@
   },
   {
     "stream": "inbox-review-5.jsonl",
-    "reads": 18,
+    "readsBefore": 18,
+    "readsAfter": 18,
     "before": [
       "tool_call: exec with no reported command"
     ],
@@ -123,7 +138,8 @@
   },
   {
     "stream": "inbox-review-6.jsonl",
-    "reads": 25,
+    "readsBefore": 25,
+    "readsAfter": 25,
     "before": [
       "tool_call: exec with no reported command"
     ],
@@ -131,7 +147,8 @@
   },
   {
     "stream": "inbox-review-7.jsonl",
-    "reads": 20,
+    "readsBefore": 20,
+    "readsAfter": 20,
     "before": [
       "tool_call: exec with no reported command",
       "tool_call: exec with no reported command",
@@ -143,7 +160,8 @@
   },
   {
     "stream": "inbox-review-8.jsonl",
-    "reads": 25,
+    "readsBefore": 25,
+    "readsAfter": 25,
     "before": [
       "tool_call: exec with no reported command"
     ],
@@ -151,7 +169,8 @@
   },
   {
     "stream": "inbox-review-9.jsonl",
-    "reads": 19,
+    "readsBefore": 19,
+    "readsAfter": 19,
     "before": [
       "tool_call",
       "tool_call: exec with no reported command",
@@ -162,19 +181,22 @@
   },
   {
     "stream": "inbox-review-10.jsonl",
-    "reads": 34,
+    "readsBefore": 34,
+    "readsAfter": 34,
     "before": [],
     "after": []
   },
   {
     "stream": "inbox-review-11.jsonl",
-    "reads": 11,
+    "readsBefore": 11,
+    "readsAfter": 11,
     "before": [],
     "after": []
   },
   {
     "stream": "inbox-review-12.jsonl",
-    "reads": 29,
+    "readsBefore": 29,
+    "readsAfter": 29,
     "before": [
       "tool_call: exec with no reported command",
       "tool_call",
@@ -187,13 +209,15 @@
   },
   {
     "stream": "live-codex-review-g.jsonl",
-    "reads": 3,
+    "readsBefore": 3,
+    "readsAfter": 3,
     "before": [],
     "after": []
   },
   {
     "stream": "live-codex-review-e.jsonl",
-    "reads": 3,
+    "readsBefore": 3,
+    "readsAfter": 3,
     "before": [],
     "after": []
   }

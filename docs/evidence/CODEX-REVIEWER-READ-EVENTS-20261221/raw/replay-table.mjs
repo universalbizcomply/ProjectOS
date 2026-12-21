@@ -12,8 +12,8 @@ for (const g of groups) {
     const text = readFileSync(f, 'utf8');
     const a = o.readCodexEvents(text, { root, instruction: '' });
     const b = n.readCodexEvents(text, { root, instruction: '' });
-    rows.push({ stream: basename(f), reads: b.reads, before: a.beyondReading, after: b.beyondReading });
+    rows.push({ stream: basename(f), readsBefore: a.reads, readsAfter: b.reads, before: a.beyondReading, after: b.beyondReading });
   }
 }
 writeFileSync(out, JSON.stringify(rows, null, 2) + '\n');
-for (const r of rows) console.log(r.stream.padEnd(24), String(r.before.length).padStart(2), '->', r.after.length, JSON.stringify(r.after));
+for (const r of rows) console.log(r.stream.padEnd(24), 'reads', r.readsBefore, '->', r.readsAfter, ' beyond', String(r.before.length).padStart(2), '->', r.after.length, JSON.stringify(r.after));
