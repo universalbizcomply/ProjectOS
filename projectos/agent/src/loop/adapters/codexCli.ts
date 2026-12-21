@@ -69,6 +69,27 @@ const FIXED_REVIEW_ARGS: readonly string[] = ['--json', '--color', 'never', '--i
  */
 export const WINDOWS_SANDBOX: readonly string[] = ['-c', 'windows.sandbox="elevated"'];
 
+/**
+ * WHERE THE REVIEWER'S SHELL STARTS. Under the elevated Windows sandbox the reviewer's shell does NOT start
+ * in `--cd`: on the A9G (codex-cli 0.179.0 standalone and 0.179.0-alpha.5.1 from the VS Code extension,
+ * 21 Dec 2026, issue #14 item 4) `Get-Location` printed `C:\` with `--cd` set to the checkout and the
+ * process started inside it. A relative read then misses, and a reviewer that goes looking with `..`
+ * names a path outside the checkout — which `commandLeavesCheckout` rightly reports as a denial, so the
+ * loop refuses the review as possibly steered. So every review prompt starts by naming the checkout and
+ * asking for full paths under it. Full paths under the checkout are inside it for `commandLeavesCheckout`;
+ * nothing about what counts as outside changes. Summaries still cite repository-relative paths, as the
+ * shared instruction asks. Evidence: docs/evidence/A9G-BOOTSTRAP-20261221/04-codex-reviewer-full-paths.md.
+ */
+export function codexReviewPrompt(root: string, instruction: string): string {
+  return (
+    `The repository under review is at ${root}. Your shell does NOT start there (the Windows sandbox starts it in C:\\), ` +
+    `so in every command name each file by its full path under ${root} (a repository-relative path p is ${root}/p), ` +
+    `run git as git -C "${root}" ..., and never use a relative path or '..'. ` +
+    'In your reply, still cite files by their repository-relative path as asked below. ' +
+    instruction
+  );
+}
+
 /** Configured arguments that take a value. Model selection only — nothing that touches authority. */
 const CONFIGURABLE_VALUED: readonly string[] = ['-m', '--model', '--local-provider'];
 /** Configured switches. None of them widens what the reviewer may do. */
@@ -542,9 +563,13 @@ export const codexCliAdapter: WorkerAdapter = {
     return { kind: 'refused', detail: CODEX_NOT_AN_IMPLEMENTER };
   },
 
-  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, instruction: string): WorkerOutcome {
+  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string): WorkerOutcome {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
+    // An empty or flag-like shared instruction is passed through unprefixed, so `codexReviewArgv` still
+    // refuses it: the prefix must not turn a refusable instruction into a valid-looking prompt.
+    const refusable = shared.trim() === '' || shared.startsWith('-');
+    const instruction = refusable ? shared : codexReviewPrompt(brief.repository.root, shared);
     const built = codexReviewArgv(worker, brief.repository.root, instruction);
     if (!built.ok) return { kind: 'refused', detail: built.problem };
     return reviewOutcomeFrom(

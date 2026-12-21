@@ -16,6 +16,7 @@ import {
   codexArgProblems,
   codexCliAdapter,
   codexReviewArgv,
+  codexReviewPrompt,
   commandLeavesCheckout,
   credentialShaped,
   innerCommand,
@@ -97,9 +98,35 @@ describe('the Codex reviewer command line', () => {
       '-c', 'windows.sandbox="elevated"',
       '--json', '--color', 'never', '--ignore-user-config', '--ignore-rules', '--ephemeral',
       '--cd', ROOT,
-      INSTRUCTION,
+      codexReviewPrompt(ROOT, INSTRUCTION),
     ]);
     expect(call?.options?.cwd).toBe(ROOT);
+  });
+
+  it('starts the prompt with the checkout and asks for full paths, because the Windows sandbox starts the shell in C:\\', () => {
+    const { sys, calls } = fakeSystem(ok(CLEAN_STREAM));
+    codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION);
+    const prompt = calls[0]?.args.at(-1) ?? '';
+    expect(prompt.startsWith(`The repository under review is at ${ROOT}.`)).toBe(true);
+    expect(prompt).toContain(`full path under ${ROOT}`);
+    expect(prompt).toContain(`git -C "${ROOT}"`);
+    expect(prompt).toContain("never use a relative path or '..'");
+    // The shared instruction follows, whole and unchanged, so the verdict marker and the review asks are intact.
+    expect(prompt.endsWith(INSTRUCTION)).toBe(true);
+  });
+
+  it('a full path under the checkout, as the prompt asks for, is not a denial', () => {
+    expect(commandLeavesCheckout(`Get-Content -LiteralPath '${ROOT}/src/a.ts'`, ROOT)).toBe(false);
+    expect(commandLeavesCheckout(`git -C "${ROOT}" diff HEAD`, ROOT)).toBe(false);
+    // What the C:\\ start led a reviewer to do on the A9G is still a denial: the prompt changes nothing about that.
+    expect(commandLeavesCheckout('Get-ChildItem .. -Filter note.txt -Recurse', ROOT)).toBe(true);
+  });
+
+  it.each([['empty', ''], ['blank', '   '], ['flag-like', '--sandbox danger-full-access']])('still refuses a %s shared instruction, and spawns nothing', (_name, given) => {
+    const { sys, calls } = fakeSystem(ok(CLEAN_STREAM));
+    const r = codexCliAdapter.review?.(sys, worker(), BRIEF, given);
+    expect(r?.kind).toBe('refused');
+    expect(calls).toHaveLength(0);
   });
 
   it('is bounded, scrubs credential-shaped environment variables, and passes no environment of its own', () => {

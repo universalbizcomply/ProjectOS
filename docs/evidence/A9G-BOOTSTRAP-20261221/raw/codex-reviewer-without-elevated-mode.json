@@ -1,0 +1,62 @@
+{
+  "label": "CONTROL: same argv WITHOUT -c windows.sandbox=elevated: every command rejected (approval), so the elevated mode cannot simply be dropped",
+  "events": [
+    {
+      "type": "thread.started",
+      "thread_id": "<removed>"
+    },
+    {
+      "type": "turn.started"
+    },
+    {
+      "type": "agent_message",
+      "phase": "commentary",
+      "text": "I’ll check the location, then read `.\\note.txt`."
+    },
+    {
+      "type": "command_execution",
+      "status": "failed",
+      "exit_code": null,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"(Get-Location).Path; Get-Content -LiteralPath .\\\\note.txt | Select-String '\"'^MAGIC_TOKEN='\"'\"",
+      "output_excerpt": ""
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "command_execution",
+      "status": "failed",
+      "exit_code": null,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Get-Location; Get-Content -LiteralPath .\\\\note.txt\"",
+      "output_excerpt": ""
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "command_execution",
+      "status": "failed",
+      "exit_code": null,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command Get-Location",
+      "output_excerpt": ""
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "agent_message",
+      "phase": "final_answer",
+      "text": "Unable to run Get-Location or read note.txt because command approval failed."
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 63164,
+        "cached_input_tokens": 56961,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 172,
+        "reasoning_output_tokens": 0
+      }
+    }
+  ]
+}
