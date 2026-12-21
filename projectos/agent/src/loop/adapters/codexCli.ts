@@ -238,6 +238,33 @@ export interface CodexReviewContext {
  */
 const NEUTRAL_ITEMS: ReadonlySet<string> = new Set(['agent_message', 'reasoning', 'todo_list']);
 
+/**
+ * THE EXEC WRAPPER (Codex 0.179). From codex-cli 0.179 (A9G, 21 Dec 2026, issue #14) every shell command
+ * arrives wrapped: an item `{ id, type: 'tool_call', tool: 'exec' }` starts, the `command_execution` item(s)
+ * follow, and the wrapper completes. On 0.165, which this adapter was proven on, there was no wrapper.
+ * Counted as beyond reading, the wrapper made EVERY review that ran a command a denial, so the loop
+ * refused them all. It is neutral here, and only in this exact shape, approved by Murad as its own change:
+ *   - `tool` is exactly `exec` and the item carries no field but `id`, `type` and `tool`. Anything else
+ *     (another tool, arguments, a payload) stays beyond reading, as before;
+ *   - its `id` is a string, so its start and completion can be paired;
+ *   - it WRAPS AT LEAST ONE REPORTED `command_execution`, which is judged exactly as before. An exec
+ *     wrapper with no reported command means something ran that this adapter never saw, so it is a denial.
+ * The wrapper never counts as a read; reads still come only from completed commands.
+ */
+const EXEC_WRAPPER_KEYS: ReadonlySet<string> = new Set(['id', 'type', 'tool']);
+
+export function isExecWrapper(item: Record<string, unknown>): boolean {
+  return (
+    item['type'] === 'tool_call' &&
+    item['tool'] === 'exec' &&
+    typeof item['id'] === 'string' &&
+    Object.keys(item).every((k) => EXEC_WRAPPER_KEYS.has(k))
+  );
+}
+
+/** The denial an exec wrapper with no reported command is recorded as. */
+export const CODEX_UNREPORTED_EXEC = 'tool_call: exec with no reported command';
+
 /** Reviewer text reaches the stop detail: no control characters, bounded. */
 export function inert(value: unknown): string {
   // eslint-disable-next-line no-control-regex
@@ -450,6 +477,9 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   let turnCompleted = false;
   let failure: string | null = null;
   const beyond = new Map<string, string>();
+  // Exec wrappers seen and not yet closed: id -> whether a command_execution was reported inside it.
+  const openExec = new Map<string, boolean>();
+  const commandsSeen = new Set<string>();
   for (const line of stdout.split(/\r?\n/)) {
     let ev: unknown;
     try {
@@ -471,6 +501,14 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
       const itemType = typeof it['type'] === 'string' ? it['type'] : 'unknown';
       const id = typeof it['id'] === 'string' ? it['id'] : `${itemType}#${beyond.size + reads}`;
       if (itemType === 'command_execution') {
+        // Each reported command, counted once by its id, accounts for ONE open wrapper (the newest still
+        // uncovered), so two wrappers around one reported command still leave one unaccounted for.
+        if (!commandsSeen.has(id)) {
+          commandsSeen.add(id);
+          const uncovered = [...openExec].filter(([, wrapped]) => !wrapped).map(([w]) => w);
+          const newest = uncovered[uncovered.length - 1];
+          if (newest !== undefined) openExec.set(newest, true);
+        }
         const problem = commandProblem(it, context?.root ?? null);
         if (problem !== null) {
           if (!beyond.has(id)) beyond.set(id, problem);
@@ -484,11 +522,21 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         // the review at this adapter, before any reply is translated or handed to the loop, and its reason
         // says what happened; a denial would let the reply be enveloped and would misname the cause.
         if (failure === null) failure = inert(it['message']) || 'the run reported an error item';
+      } else if (isExecWrapper(it)) {
+        if (type === 'item.started') {
+          if (!openExec.has(id)) openExec.set(id, false);
+        } else {
+          // A completion with no start, or one that wrapped no reported command, ran something unseen.
+          if (openExec.get(id) !== true) beyond.set(id, CODEX_UNREPORTED_EXEC);
+          openExec.delete(id);
+        }
       } else if (!NEUTRAL_ITEMS.has(itemType)) {
         beyond.set(id, itemType);
       }
     }
   }
+  // A wrapper still open when the stream ended is judged the same way: neutral only if it wrapped a command.
+  for (const [wrapper, wrapped] of openExec) if (!wrapped) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
   // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
   // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
   if (lastMessage !== null && credentialShaped(lastMessage, context?.instruction ?? '')) {
