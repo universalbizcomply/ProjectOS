@@ -123,8 +123,31 @@ export function inexactNumberIn(text: string): string | null {
   return null;
 }
 
+/**
+ * NOTHING NESTS DEEPER THAN AN INBOX FILE CAN (Codex review round 14, F1). A card is at most a few levels deep;
+ * text nested past this is refused before it is parsed or fingerprinted, so it can never exhaust the stack.
+ */
+export const MAX_JSON_DEPTH = 16;
+
+export function nestingDepthOf(text: string): number {
+  let inString = false;
+  let depth = 0;
+  let deepest = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i] as string;
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') deepest = Math.max(deepest, (depth += 1));
+    else if (ch === '}' || ch === ']') depth -= 1;
+  }
+  return deepest;
+}
+
 function parse<T>(text: string | null): T | null {
   if (text === null) return null;
+  if (nestingDepthOf(text) > MAX_JSON_DEPTH) return null;
   // A stored file with a number that is not whole was not written by the inbox, and would round as it is read.
   if (inexactNumberIn(text) !== null) return null;
   try {
@@ -541,6 +564,15 @@ function decideLocked(sys: System, root: string, tenantId: string, asked: Stored
  * equals the fingerprint of that payload. On a mismatch the card is voided, recorded, and refused: it
  * is never carried out, and a new card must be issued.
  */
+/** Any failure while comparing (Codex review round 14, F1) is a mismatch: the card is voided, never left standing. */
+function safeCheck(card: DecisionCard, payload: ExactPayload): StoreResult<unknown> {
+  try {
+    return core.checkExecutable(card, payload);
+  } catch {
+    return err('what was about to be carried out could not be compared with what was approved; it is not carried out');
+  }
+}
+
 /** What the executor holds: the exact payload, or the reason it could not be read exactly (a mismatch). */
 /**
  * THE MARKER IS A SYMBOL (Codex review round 13, F1): no JSON file can carry a symbol key, so a payload an
@@ -574,7 +606,7 @@ function executionLocked(sys: System, root: string, tenantId: string, cardId: st
   }
   const checked = typeof payload !== 'object' || payload === null || Array.isArray(payload)
     ? ({ ok: false, error: 'what was about to be carried out is not a payload; it is not carried out' } as const)
-    : UNREADABLE in payload ? ({ ok: false, error: `${String(payload[UNREADABLE])}; it is not carried out` } as const) : core.checkExecutable(current, payload as ExactPayload);
+    : UNREADABLE in payload ? ({ ok: false, error: `${String(payload[UNREADABLE])}; it is not carried out` } as const) : safeCheck(current, payload as ExactPayload);
   if (checked.ok) return ok(current);
   if (current.state === 'approved' && current.decision !== null) {
     const voided = core.voidCard(current);
@@ -624,7 +656,21 @@ function recordLocked(sys: System, root: string, tenantId: string, cardId: strin
   }
   const next = core.recordExecution(history.value.current, succeeded);
   if (!next.ok) return err(next.error);
-  return appendVersion(sys, root, next.value, history.value.versions.length, by, at, receipt.slice(0, 500));
+  const recorded = appendVersion(sys, root, next.value, history.value.versions.length, by, at, receipt.slice(0, 500));
+  // THE EXPIRY PASSED DURING THE WRITE'S OWN CHECKS (Codex review round 14, F2): the outcome is not dropped. The
+  // lapse and the reported outcome are recorded as when the expiry had passed before, so nothing real is erased.
+  if (!recorded.ok && current.state === 'approved' && core.isExpired(current, sys.now())) {
+    const late = sys.now();
+    const lapsed = core.lapseApproval(current, late);
+    if (!lapsed.ok) return err(lapsed.error);
+    const lapse = appendVersion(sys, root, lapsed.value, versions.length, by, late, LAPSED);
+    if (!lapse.ok) return err(`${recorded.error} (and recording the lapse failed: ${lapse.error})`);
+    const detail = `an outcome was reported after the approval lapsed (${succeeded ? 'done' : 'failed'}): ${receipt}`.slice(0, 500);
+    const kept = appendVersion(sys, root, lapse.value, versions.length + 1, by, late, detail);
+    if (!kept.ok) return err(`${recorded.error} (and keeping the reported outcome failed: ${kept.error})`);
+    return err(`card ${cardId} expired at ${core.expiryShown(current)} while this was being recorded; the approval lapsed and the reported outcome is kept in its record`);
+  }
+  return recorded;
 }
 
 /** A producer voids a waiting card whose underlying thing changed; a new card must be issued. */

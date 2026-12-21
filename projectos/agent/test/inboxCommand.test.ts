@@ -15,7 +15,7 @@ import { inbox as core } from '@projectos/core';
 import { HELP, readOnlyUnderPlatformStop, run as cli } from '../src/cli.js';
 import type { CommandContext, CommandResult } from '../src/context.js';
 import { inbox, inboxDecisionClaimOf, newCardId, type InboxCommandDeps } from '../src/commands/inbox.js';
-import { auditDir, cardDir, decideStoredCard, executionCheck, inexactNumberIn, loadAllCards, loadCardHistory, readAudit, submitCard } from '../src/inboxStore.js';
+import { auditDir, cardDir, decideStoredCard, executionCheck, inexactNumberIn, loadAllCards, nestingDepthOf, recordStoredExecution, loadCardHistory, readAudit, submitCard } from '../src/inboxStore.js';
 import type { OwnerTerminal } from '../src/memory/ownerTerminalVerifier.js';
 import type { System } from '../src/system.js';
 
@@ -1035,6 +1035,38 @@ describe('Codex review round 13 findings, each pinned', () => {
     const audit = readAudit(w.sys, ROOT, 'rbt');
     expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired', 'expired']);
     expect(run(w, ['list']).code).toBe(0);
+  });
+});
+
+describe('Codex review round 14 findings, each pinned', () => {
+  it('F1: a payload nested past any card is a mismatch: voided and recorded, never a stack overflow', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+    w.files.set(`${ROOT}/p.json`, `{"type":"message","body":"Hi","details":${'{"a":'.repeat(200000)}1${'}'.repeat(200000)}}`);
+    const r = run(w, ['check', '--id', id as string, '--payload', 'p.json']);
+    expect(r.code).toBe(2);
+    expect(text(r)).toContain('nests deeper than any payload can');
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'void']);
+    w.files.set(`${ROOT}/cards.json`, `[${'['.repeat(40)}${']'.repeat(40)}]`);
+    expect(text(run(w, ['create', '--file', 'cards.json']))).toContain('nests deeper than any card can');
+    expect(nestingDepthOf('{"a":"{{{{[[["}')).toBe(1);
+  });
+
+  it('F2: an outcome whose write crosses the expiry is kept with the lapse, not dropped', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+    // The clock passes the expiry during the second whole-store read (the one inside the write).
+    let reads = 0;
+    const slow: System = { ...w.sys, listDir: (path) => ((path.endsWith('/cards') && (reads += 1) === 2 ? (w.clock.ms = T0 + 25 * 3_600_000) : 0), w.sys.listDir(path)) };
+    const r = recordStoredExecution(slow, ROOT, 'rbt', id as string, true, 'message 4417 sent', 'executor', new Date(T0).toISOString());
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain('the reported outcome is kept in its record');
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired', 'expired']);
+    expect(audit.ok && audit.value[3]?.detail).toContain('(done): message 4417 sent');
   });
 });
 

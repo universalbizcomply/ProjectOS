@@ -37,6 +37,8 @@ import {
   executionCheck,
   unreadablePayload,
   inexactNumberIn,
+  MAX_JSON_DEPTH,
+  nestingDepthOf,
   expireDueCards,
   loadAllCards,
   loadCardHistory,
@@ -312,6 +314,7 @@ function createCommand(ctx: CommandContext, flags: Flags, who: Who, deps: InboxC
   const path = /^([A-Za-z]:[\\/]|\/)/.test(file) ? file : join(ctx.root, file);
   const text = ctx.sys.readText(path);
   if (text === null) return refused(`there is no file at ${file}`);
+  if (nestingDepthOf(text) > MAX_JSON_DEPTH) return refused(`${file} nests deeper than any card can`);
   const inexact = inexactNumberIn(text);
   if (inexact !== null) return refused(`${file} holds the number ${inexact}, which is not a whole number; write amounts in whole pence and a decimal detail as text`);
   let raw: unknown;
@@ -479,7 +482,9 @@ function checkCommand(ctx: CommandContext, flags: Flags, who: Who): CommandResul
   // check like any other, so an approved card is voided and recorded, not left standing.
   const inexact = inexactNumberIn(text);
   let payload: core.ExactPayload | null = null;
-  let unreadable: string | null = inexact === null ? null : `what was about to be carried out holds the number ${inexact}, which is not a whole number`;
+  let unreadable: string | null =
+    nestingDepthOf(text) > MAX_JSON_DEPTH ? 'what was about to be carried out nests deeper than any payload can'
+    : inexact === null ? null : `what was about to be carried out holds the number ${inexact}, which is not a whole number`;
   if (unreadable === null) {
     try {
       const parsed: unknown = JSON.parse(text);
