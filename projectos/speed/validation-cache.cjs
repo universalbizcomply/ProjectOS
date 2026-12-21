@@ -231,10 +231,16 @@ function computeCacheKey(params) {
       // MEMOISED PER RUN. See `hashSnapshot`: the same directory is declared by up to 79 validators
       // and was re-hashed for every one of them. The digest is identical either way.
       h = snapshotHash("input:" + abs, () => {
-        // NOT FOLLOWED. A declared input that is itself a link or junction could point anywhere, so
-        // it gives no coverage and the validator runs (independent review SEC-01, revision 1).
+        // NOT FOLLOWED, AT ANY DEPTH. A declared input that is a link or junction, or that sits under
+        // one, could point anywhere, so it gives no coverage and the validator runs (independent
+        // review SEC-01, revisions 1 and 6): every component from the repository root down is checked.
+        const rel = path.relative(path.resolve(root), abs);
+        let at = path.resolve(root);
+        for (const part of rel.split(path.sep).filter((s) => s.length > 0)) {
+          at = path.join(at, part);
+          if (fs.lstatSync(at).isSymbolicLink()) return null;
+        }
         const st = fs.lstatSync(abs);
-        if (st.isSymbolicLink()) return null;
         if (st.isDirectory()) return hashDirectory(abs);
         if (st.isFile()) return hashFile(abs);
         return null;

@@ -274,7 +274,7 @@ function buildInputMap() {
   // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
   // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
   //
-  // FOURTEEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
+  // FIFTEEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
   // COR-01 and SEC-01 on the first version of this change):
   // - nine ask git which files are TRACKED or IGNORED (`git ls-files`, `git check-ignore`) across the
   //   repository or their own directories. A cache key is file content, and an index-only change (a
@@ -293,6 +293,9 @@ function buildInputMap() {
   //   their work in a child process the trace cannot see into, so their reads are not known (a
   //   declaration from their source strings missed a dynamic scan of every product directory and
   //   THIRD_PARTY_NOTICES: independent review COR-01 and SEC-01, revision 5).
+  // - validate-speed-validation-cache, which probes paths that must NOT exist (a file appearing at one
+  //   changes its answer without touching any declared input: independent review COR-01, revision 6);
+  //   it takes milliseconds, so caching it would buy nothing.
   // THE RULE, THEREFORE: a validator is declared only when every read was traced in its own process
   // and it starts no process that reads the repository.
   // validate-all.cjs is uncached and stays the authority either way.
@@ -307,7 +310,6 @@ function buildInputMap() {
   map["val-projectos-kernel-cost-cap1a"] = ["projectos/agent", "projectos/core", "projectos/validators"];
   map["val-projectos-kernel-platform-stop1a"] = ["projectos/agent", "projectos/control-center", "projectos/validators"];
   map["val-projectos-kernel-followup1a"] = ["projectos/agent", "projectos/speed", "projectos/validators"];
-  map["validate-speed-validation-cache"] = [".projectops", "projectos/agent", "projectos/core", "projectos/examples", "projectos/schemas", "projectos/speed", "projectos/validators"];
   map["val-projectos-tenant-contract1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
   map["val-projectos-port-memory1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-port-approvals1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
