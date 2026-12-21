@@ -1070,6 +1070,21 @@ describe('Codex review round 14 findings, each pinned', () => {
   });
 });
 
+describe('Codex review round 15 finding, pinned', () => {
+  it('F1: a checkout reassigned while the owner was confirming decides nothing', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    let tenant = 'rbt';
+    const term = terminal([(p) => { const code = retypeCode(p); tenant = 'other'; return code; }]);
+    const d: Partial<InboxCommandDeps> = { ...deps('rbt', term), identity: () => ({ tenant, project: 'jd-testing' }) };
+    const r = run(w, ['decide', '--id', id as string, '--action', 'approve'], d);
+    expect(r.code).toBe(2);
+    expect(text(r)).toContain('changed while you were confirming, so nothing was decided');
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created']);
+  });
+});
+
 describe('exit criterion: a seeded day cleared from the terminal (design §10 Phase 2)', () => {
   it('seven cards, decided one at a time, leave "Nothing needs you today." and a verified audit chain', () => {
     const w = world();

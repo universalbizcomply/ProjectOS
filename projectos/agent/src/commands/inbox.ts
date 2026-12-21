@@ -442,6 +442,12 @@ function decideCommand(ctx: CommandContext, flags: Flags, who: Who, deps: InboxC
     if (!second) return withStatement(refused('the second confirmation was not given, so nothing was decided'));
     secondConfirmation = true;
   }
+  // THE CHECKOUT IS STILL WHAT IT WAS (Codex review round 15, F1): the prompts wait on a person, and the
+  // registry can change meanwhile. The identity is asked again after the last answer; any change decides nothing.
+  const still = identityOf(ctx, deps);
+  if (!still.ok || still.who.tenant !== who.tenant || still.who.project !== who.project) {
+    return withStatement(refused('what this checkout is governed as changed while you were confirming, so nothing was decided', 'run `projectos tenant show`, then decide the card again'));
+  }
   const r = decideStoredCard(ctx.sys, ctx.root, who.tenant, {
     cardId: c.id,
     action,

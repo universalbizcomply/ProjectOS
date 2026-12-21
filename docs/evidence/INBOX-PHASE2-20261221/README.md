@@ -56,7 +56,7 @@ The full `npm run validate` was not run in this worktree; the parent session con
 runs, because of the machine's memory. **No new validator was registered.** The design places the inbox
 validator with the producers, in Phase 3, so the expected count stays **184**.
 
-## Independent review: `codex-reviewer` (providerDistinct), thirteen or more rounds
+## Independent review: `codex-reviewer` (providerDistinct), fifteen rounds
 
 Each round reviewed the worktree's uncommitted diff against `origin/main` `0ce023c1`, using the brief, through
 the committed reviewer path (`resolveReviewer` → the Codex adapter). Sanitised transcripts are in `raw/`:
@@ -76,11 +76,14 @@ local paths are replaced by `<worktree>` and `<scratchpad>`, and thread ids are 
 | 10 | REJECT | F1 a payload with an inexact number was refused before the execution check, leaving the approval standing → it goes through the check as a mismatch, so the card is voided and recorded. F2 the last-moment expiry check skipped not-approve and feedback → every decision is included. F3 stored files were parsed before the inexact-number check → every file the inbox reads is checked first. |
 | 11 | REJECT | F1 a payload file holding a bare JSON value (`"x"`, `5`, `true`) made the execution check throw → anything that is not an object is a mismatch, so the card is voided, never a crash. **This one-line fix came after the last round and was not re-reviewed.** It is pinned by a test over five bare values. |
 | 12 | REJECT | On the branch rebased onto main `150db4cd`, covering the round 11 fix (no round 11 issue was raised again). F1 a forged but consistent approval written straight to the files → **rebutted**: this is the stated raw-writer limit below. F2 an outcome reported after the expiry sweep had already lapsed the approval was lost → it is kept, once, as one more `expired` version straight after the lapse, with the receipt in its audit record. F3 `show` called a carried-out card past its expiry "Nothing was done" → the status line follows the card's state. |
-| 13 | _filled below_ | |
+| 13 | REJECT | F1 an executor payload holding an `unreadable` key was taken for the internal marker, and an object value could throw before the void → the marker is a symbol key, which no JSON file can carry. F2 when `record` itself lapsed the approval, a second contradictory outcome was still accepted → the lapse and the late outcome are always two versions, so the once-only rule holds. |
+| 14 | REJECT | F1 a deeply nested payload could overflow the stack while being fingerprinted, before the void → text nested past 16 levels is refused before parsing (`create`, `check`, every stored read), and any failure while comparing counts as a mismatch. F2 an outcome whose write crossed the expiry was refused and lost → the lapse and the reported outcome are recorded. |
+| 15 | REJECT | The last round under the cap. F1 the checkout's identity was resolved before the prompts and not checked again → it is asked again after the last answer, and any change decides nothing. **Fixed with a test, not re-reviewed.** F2 the system adapter's `listDir` turns a read error into an empty listing, so unreadable folders can look like an empty inbox → **recorded as a stated limit** (below); `system.ts` is shared and was not changed. |
 
 **Stopping rule.** Each round found narrower edge cases than the one before. After round 11, the coordinator
 asked for a review of the rebased code (round 12) and allowed at most three more rounds after it, with real
-defects fixed and rebuttals recorded.
+defects fixed and rebuttals recorded. **The final recorded verdict is REJECT** (round 15). Its F1 got a fix
+and a test, but no reviewer has seen that fix; its F2 is a stated limit.
 
 Every round's findings are pinned by named regression tests in `inboxCommand.test.ts` and `batchAudit.test.ts`.
 
@@ -109,6 +112,11 @@ Phase 3 wires producers. Its validator should hold this import boundary as a reg
   sign anything.
 - **History rewrite.** A force push that rewrites git history is caught by the shared remote and pull-request
   review, not by the store.
+- **A folder that cannot be listed looks empty** (round 15 F2). The system adapter returns an empty listing on
+  a read error. The inbox then shows nothing to decide, and `decide`, `check` and `record` find no card,
+  so nothing is decided or carried out. Committed records are still caught, because every file HEAD holds must
+  be readable. Telling a failed listing from an empty one needs a change to the shared `system.ts`, which is
+  left for a separate decision.
 - **Clock gap.** The clock is read again just before a decision or outcome is written. Only the few steps between
   that read and the write remain.
 - **Cost of every read.** Each read checks the whole tenant store and asks git about the committed history:
