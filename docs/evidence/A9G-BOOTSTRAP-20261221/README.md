@@ -14,6 +14,7 @@ under issue #14 Instructions 1 and 2. Murad approved each item there.
 | I2-1 | Codex 0.179 exec `tool_call` wrapper (Murad approval, Instruction 2) | [06-codex-exec-tool-call.md](06-codex-exec-tool-call.md) | PR #22, merged `595ef8d2` |
 | I2-2 | `skillLoad.test.ts` readonly sort (Murad approval, Instruction 2) | PR body | PR #19, merged `dae10852` |
 | I2-3 | `codex-reviewer` worker becomes the reviewer (Murad approval, decision card) | [07-codex-reviewer-worker.md](07-codex-reviewer-worker.md) | PR #24, merged `8dd2b541` |
+| M-1 | Gemini seat: Gemini CLI refused for individuals; Antigravity CLI 1.6.1 installed and proven headless (Murad approval) | [08-gemini-seat-antigravity.md](08-gemini-seat-antigravity.md) | this PR |
 
 ## Validate logs committed here
 

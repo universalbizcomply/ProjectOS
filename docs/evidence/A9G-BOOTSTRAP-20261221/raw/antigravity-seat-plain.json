@@ -1,0 +1,17 @@
+{
+  "label": "Antigravity CLI 1.6.1 headless seat, subscription sign-in (Google AI Pro), no API key: agy -p \"Reply with exactly: AGY SEAT OK\" --output-format json --print-timeout 300s",
+  "result": {
+    "conversation_id": "<removed>",
+    "status": "SUCCESS",
+    "response": "AGY SEAT OK\n",
+    "duration_seconds": 3.1505128,
+    "num_turns": 1,
+    "usage": {
+      "input_tokens": 12554,
+      "output_tokens": 30,
+      "thinking_tokens": 25,
+      "cache_read_tokens": 0,
+      "total_tokens": 12584
+    }
+  }
+}
