@@ -1,0 +1,42 @@
+{
+  "label": "LIVE, through the branch build's own functions: reviewInstruction -> codexReviewPrompt -> codexReviewArgv -> standalone codex 0.179.0 -> readCodexEvents/parseReviewerVerdict. Scratch repo, one uncommitted change. Result: read by full path inside the checkout, verdict APPROVE parsed; readCodexEvents reports beyondReading=[tool_call] because codex 0.179 wraps each command in a tool_call(exec) item the adapter does not list as neutral - a separate blocker, not fixed here",
+  "events": [
+    {
+      "type": "thread.started",
+      "thread_id": "<removed>"
+    },
+    {
+      "type": "turn.started"
+    },
+    {
+      "type": "agent_message",
+      "phase": "commentary",
+      "text": "I’ll read the brief and `src/add.js`, then compare the change with the specified base commit."
+    },
+    {
+      "type": "command_execution",
+      "status": "completed",
+      "exit_code": 0,
+      "command": "\"C:\\\\windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-Content -LiteralPath \"C:/Users/Murad/AppData/Local/Temp/claude/s/398313118853/scratchpad/live-review-repo/brief.md\"\nGet-Content -LiteralPath \"C:/Users/Murad/AppData/Local/Temp/claude/s/398313118853/scratchpad/live-review-repo/src/add.js\"\ngit -C \"C:/Users/Murad/AppData/Local/Temp/claude/s/398313118853/scratchpad/live-rev",
+      "output_excerpt": "# Brief\r\nAcceptance: add(a, b) returns the sum of two numbers; subtract(a, b) returns a - b.\r\nexport function add(a, b) {\r\n  return a + b;\r\n}\r\n\r\nexport function"
+    },
+    {
+      "type": "tool_call"
+    },
+    {
+      "type": "agent_message",
+      "phase": "final_answer",
+      "text": "Correctness review passed. `src/add.js` satisfies both acceptance criteria in `brief.md`. No findings.\n\nPROJECTOS-REVIEW abababababababababababababababab {\"verdict\":\"APPROVE\",\"reviews\":[\"correctness\"],\"findings\":[]}"
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 32887,
+        "cached_input_tokens": 25938,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 250,
+        "reasoning_output_tokens": 0
+      }
+    }
+  ]
+}
