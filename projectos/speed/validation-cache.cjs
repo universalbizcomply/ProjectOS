@@ -143,12 +143,10 @@ const OWN_CACHE_DIR = path.resolve(__dirname, "..", "..", CACHE_DIR_NAME);
 const LINKED_TREE = Symbol("linked-tree");
 
 function walkDir(dir, out) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (_) {
-    return;
-  }
+  // AN UNREADABLE DIRECTORY IS NO COVERAGE (independent review SEC-01, revision 4). Returning
+  // quietly made it hash like an empty one, so a subtree the cache failed to inspect could replay a
+  // pass; the error now reaches hashDirectory's catch, which returns null, and the validator runs.
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const ent of entries) {
     if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target") continue;
     const p = path.join(dir, ent.name);

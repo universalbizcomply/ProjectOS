@@ -274,7 +274,7 @@ function buildInputMap() {
   // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
   // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
   //
-  // TEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
+  // ELEVEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
   // COR-01 and SEC-01 on the first version of this change):
   // - nine ask git which files are TRACKED or IGNORED (`git ls-files`, `git check-ignore`) across the
   //   repository or their own directories. A cache key is file content, and an index-only change (a
@@ -286,8 +286,10 @@ function buildInputMap() {
   // - val-projectos-tenant-credentials1a, whose trace did not reach a pass, so its reads are not
   //   known (a whole-repository declaration was refused as SEC-01: a top-level link or junction would
   //   take the hashing outside the repository).
-  // `git show <fixed commit>:path` (val-projectos-skills-adopt1a) reads an immutable object and is
-  // declared. validate-all.cjs is uncached and stays the authority either way.
+  // - val-projectos-skills-adopt1a, which asks git to resolve an abbreviated commit
+  //   (`git show e269e5c5:...`): missing history or a newly ambiguous abbreviation changes its answer
+  //   without changing a file (independent review COR-01, revision 4).
+  // validate-all.cjs is uncached and stays the authority either way.
   map["val-host-store-custody-10i"] = ["projectos/host", "projectos/validators"];
   map["val-projectos-host-review-path1b"] = ["projectos/host", "projectos/validators"];
   map["val-projectos-boot-continue1a"] = [".projectops", "docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/validators"];
@@ -316,7 +318,6 @@ function buildInputMap() {
   map["val-projectos-memory-owner-commands1a"] = ["projectos/agent", "projectos/validators"];
   map["val-projectos-proposal-door-wiring1a"] = [".gitignore", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
-  map["val-projectos-skills-adopt1a"] = ["docs", "projectos"];
   map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
   map["val-projectos-memory-exit-proof1a"] = ["docs", "projectos/speed", "projectos/validators"];
 
