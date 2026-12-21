@@ -148,16 +148,24 @@ function walkDir(dir, out) {
   // pass; the error now reaches hashDirectory's catch, which returns null, and the validator runs.
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   for (const ent of entries) {
-    if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target") continue;
     const p = path.join(dir, ent.name);
-    // BY PATH, NOT BY NAME (independent review SEC-02, revision 3): a source directory that happens to
-    // be called validation-cache is part of what a validator reads and must be in its key.
-    if (path.resolve(p) === OWN_CACHE_DIR) continue;
-    // A LINK MEANS NO COVERAGE (independent review SEC-01, revisions 2 and 3). Symbolic links and
-    // Windows junctions (Node reports both as symbolic links) used to be skipped, so adding one
-    // changed no key; recording only the target would not cover what is behind it, and some
-    // validators follow links. So a tree holding one is not cached at all: the validator runs.
+    // A LINK MEANS NO COVERAGE (independent review SEC-01, revisions 2, 3 and 7), checked BEFORE any
+    // exclusion so a link cannot hide behind an excluded name. Symbolic links and Windows junctions
+    // (Node reports both as symbolic links) used to be skipped, so adding one changed no key;
+    // recording only the target would not cover what is behind it, and some validators follow links.
+    // So a tree holding one is not cached at all: the validator runs.
     if (ent.isSymbolicLink()) throw LINKED_TREE;
+    // EXCLUDED DIRECTORIES ARE STILL PRESENT IN THE DIGEST, only their contents are not read
+    // (independent review COR-01, revision 7): dependency and build trees, git's own directory, and
+    // the cache's own directory (by path, not by name: review SEC-02, revision 3). A FILE with one of
+    // those names is an ordinary file and is hashed like any other.
+    if (
+      ent.isDirectory() &&
+      (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target" || path.resolve(p) === OWN_CACHE_DIR)
+    ) {
+      out.push({ path: p, kind: "excluded-dir" });
+      continue;
+    }
     if (ent.isDirectory()) {
       // DIRECTORIES ARE ENTRIES TOO (independent review COR-01, revision 3): an empty directory
       // appearing at a path a validator checks with existsSync must change the key.
