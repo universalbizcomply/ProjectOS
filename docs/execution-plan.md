@@ -1,6 +1,6 @@
 # ProjectOS — Execution Plan
 ### AI employees that run companies, with humans holding money and exceptions
-*Prepared 21 December 2026; full plan update same day (architecture, scope, operating loops, marketing). Honest version — no sugarcoating.*
+*Prepared 21 December 2026; full plan update + fast-track acceleration same day (Murad: complete as fast as possible). Honest version — no sugarcoating.*
 *Companion: `docs/architecture-blueprint.md` (vision, scope, A9G runtime, broker, inbox, operating loops, sources).*
 
 ---
@@ -40,6 +40,9 @@ Fix is batching, not autonomy: decision inbox (plain-English Approve / Not appro
 
 ### 3.5 Marketing honesty
 Marketing amplifies proof; it doesn't manufacture reputation. Cold outreach at scale burns name/domains/numbers. Campaigns approved as one card, small batches, stop on complaints. The marketing agency tier (§5 Phase 4) is real extra revenue at near-zero marginal cost — after proof, not before.
+
+### 3.6 The competitive window is open now, not forever (Murad, 21 Dec 2026)
+December 2026: the giants shipped always-on business agents — OpenAI's ChatGPT dots, Anthropic's Claude Duet, Google's Gemini agent — connected to email/calendar/tools, picking up work unprompted, asking approval before anything that matters. Generic autonomy is arriving. What they still sell is an assistant per employee that the owner must set up, rule-write and supervise; nobody at OpenAI configures a Manchester trade business end to end. **ProjectOS's window is governed, done-for-you, trade-specific autonomy** — his phone, his rules, plain-English money approvals, monitoring, marketing — and it narrows every year their agents improve. Defence: speed to proof + depth in specific trades (restaurants, bookings, testing) where encoded rules/templates beat generic intelligence. Hence the fast-track in §6.1: parallel workstreams, ruthless cuts, first paid pilot as early as proof honestly allows.
 
 ## 4. Architecture (summary; blueprint is authoritative)
 
@@ -106,7 +109,7 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 ### Phase 4 — Package, sell, marketing agency tier (months 4–6+, only after Phase 2 proof)
 - [ ] **Commercial path — done-for-you proof first (Murad, 21 Dec 2026):** RBT proof → paid pilots (5–10 clients Murad sets up personally; JD Testing first when ready, OPSoft restaurants, PolyGo-style operators) → productise the repeated parts → AI phone experience → dedicated device only if earned. Each rung funds the next; no self-serve product build before proof and renewals exist. The product is extracted from what repeatedly worked in pilots, not guessed in advance.
 - [ ] Done-for-you product: setup + rules encoding + retainer. Not self-serve SaaS.
-- [ ] Pricing anchored on owner hours returned + incidents avoided, evidenced from the RBT pilot.
+- [ ] **Entry pricing (Murad, 21 Dec 2026): £149–£249/month starter** — one employee, one channel, owner approvals; setup fee small or waived for first pilots in exchange for case study/testimonial. Murad's market read: JD Testing's owner would flinch at £299–£1,499; people want the same solution cheaper. Sell **outcomes and responsibility** ("your bookings and client messages handled; you approve money on your phone"), never AI/models — mention models and the comparison is £20 seats; sell the job done and the comparison is hiring staff. Tiers rise with proof: monitoring, more employees/channels, marketing tier; £499+ is earned by renewals and evidence, not asked for up front. Pricing anchored on owner hours returned + incidents avoided, evidenced from the RBT pilot.
 - [ ] **Marketing agency add-on** for signed-up businesses: base + marketing tier; client approves via their own decision inbox; per-client spend caps; Dhaka Fusion/Kakoli as first case study; performance element only after proof.
 - [ ] **Commercial model — client chooses (Murad, 21 Dec 2026):** (a) **RBT-managed** — one subscription to RBT, model capacity brokered behind the provider broker with per-client caps, client never sees providers; or (b) **bring-your-own** — client picks and pays their own API subscriptions/keys, plugged into the broker as their seats. Employees link via client APIs + phone device agent; client owner approves money via their own decision inbox. Murad's personal seats run RBT only; client scale uses properly licensed capacity either way (blueprint §7.6).
 - [ ] JD Testing onboarded as client deployment (incl. S23+ phone) once RBT proof exists; case study with permission; further clients only after D4 + incident playbook.
@@ -119,7 +122,7 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 
 | Day | Focus | Done when | Status |
 |---|---|---|---|
-| Mon 21 Dec | Truth pass, registry, broker + local CI design, decision inbox design, full plan update | PRs merged | **Done: PR #5, #6, #7 merged; this update PR open** |
+| Mon 21 Dec | Truth pass, registry, broker + local CI design, decision inbox design, full plan update, A9G bootstrap, commercial model/path | PRs merged | **Done: 8 PRs merged (#5–#8, #10–#12 + this fast-track); PR #9 inbox Phase 1 open awaiting A9G tests** |
 | Tue 22 Dec | Local CI runner + hooks; verify seat CLI shapes on A9G; RLS decision | Green local CI evidence on main | Next |
 | Wed 23 Dec | Decision inbox build (card core → store/CLI → internal producers) | Murad clears real cards from one screen | Design merged |
 | Thu 24 Dec | RBT top-10 rules (PolyGo/OPSoft comms, incident triage) + escalation triggers; dedicated-number plan | Rules reviewed by Murad | — |
@@ -129,6 +132,27 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 | Mon 28 Dec | Buffer only. No new scope. | — | — |
 
 **Sprint rules:** no new scope after Monday (parking lot instead — intake/marketing/agency designs live in blueprint §7, build later); Murad's daily decision batch is the critical path; Christmas week front-loads decisions, back-loads build; every day ends with evidence.
+
+### 6.1 Fast-track acceleration (Murad, 21 Dec 2026 — "complete as fast as we can")
+Evidence for pace: 8 PRs merged on Day 1. Design velocity is proven; the constraint is now A9G verification and Murad's decision batch, not drafting. So workstreams run **in parallel, not sequentially** — each with its own branch/evidence, converging at the daily batch:
+
+| Stream | Work | Converges when |
+|---|---|---|
+| A. A9G bootstrap | Fresh clone, `npm run validate`, Claude Code/Codex headless seat verification, OPSoft tested restore | Seat flags + restore proof reported |
+| B. Decision inbox | PR #9 tests on A9G → merge if green → Phases 2–4 (store+CLI, internal producers, phone-first UI) | Murad clears real cards daily |
+| C. RBT top-10 rules | PolyGo/OPSoft comms, incident triage, escalation triggers, machine-checkable | Rules approved in one batch |
+| D. Monitoring v1 | Vital signs + business signals, one RBT project first, JD Testing alert triage as live case | Green/amber/red with evidence |
+| E. Android skeleton | RBT handset, dedicated number: read, draft, log (shadow only) | Real test message → draft in inbox |
+
+**Critical path = Murad's daily decision batch.** Streams produce cards; nothing waits on a meeting. If the batch slips a day, every stream slips a day — batch first, build second. Defaults still owed (inbox batch time/£500 threshold/expiry, standard-stack) are decided in the first batch, not debated per stream.
+
+**Cut / defer list (protects speed):** no new scope in sprint week (parking lot); intake + marketing loops build only after shadow proof; marketing agency tier after Phase 2; AI-phone software after paid pilots; dedicated device last; local models deferred; self-serve SaaS rejected until renewals exist. Anything not on streams A–E or the cut list needs Murad's explicit card to enter.
+
+**Aggressive but honest milestones:**
+1. **Sprint week (21–28 Dec):** pilot-ready slice — A9G verified, inbox clearing real cards, top-10 rules approved, monitoring v1 live for one project, Android shadow draft end-to-end. Not supervised autonomy; not five-project monitoring.
+2. **RBT shadow (weeks 3–6):** ≥90% draft acceptance, zero unapproved sends — the proof gate. No client touched before this.
+3. **RBT supervised (weeks 7–10):** auto-act per rule, Murad routine-ops −70%. 
+4. **First paid pilot:** immediately after shadow proof, at £149–£249/month starter (JD Testing first when ready, else OPSoft restaurant / PolyGo-style operator) — proof money first, price rises with renewals. Selling before shadow proof would burn the trust that is the product; waiting for perfection would waste the window. Shadow proof is the trigger, not a calendar date.
 
 ## 7. Risks and mitigations
 
@@ -145,6 +169,8 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 | Marketing sold before proof | Promise without evidence | Agency tier gated on Phase 2 proof; restaurants as first case study |
 | Monitor dies silently | False green | Silence-is-a-signal; synthetic checks; business signals |
 | Scope creep into full autonomy/hardware | Incident, years lost | Sell governance; software before device |
+| Giants close the gap (dots/Duet/Gemini agent) | Generic autonomy commoditised | Fast-track §6.1; trade-specific rules; done-for-you proof + renewals before window narrows |
+| Price resistance (£20-seat comparison) | No pilots | £149–£249 entry; sell outcomes/responsibility not AI; tiers rise with proof |
 
 ## 8. Success metrics
 1. Draft acceptance ≥90% before auto-send (per rule).
@@ -157,7 +183,7 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 8. Usage per resolved interaction (subscription counts, not dollars).
 
 ## 9. Immediate next actions
-1. Merge this full-plan update PR (Murad's call).
+1. A9G session (Stream A): fresh clone, validate, seat verification, PR #9 tests, OPSoft restore proof — unblocks Streams B–E.
 2. Local CI runner + seat CLI verification on the A9G (sprint Tue).
 3. Decision inbox build Phase 1 (card core).
 4. RBT top-10 rules; dedicated number for RBT handset; Cloud API assessment. JD Testing: monitoring only for now (built-in AI runs it).
