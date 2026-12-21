@@ -971,6 +971,47 @@ describe('Codex review round 11 finding, pinned', () => {
   });
 });
 
+describe('Codex review round 12 findings, each pinned', () => {
+  it('F2: an outcome reported after the sweep lapsed the approval is kept, once, in the record', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+    w.files.set(`${ROOT}/p.json`, JSON.stringify(message(1)['exactPayload']));
+    expect(run(w, ['check', '--id', id as string, '--payload', 'p.json']).code).toBe(0);
+    w.clock.ms = T0 + 25 * 3_600_000;
+    expect(run(w, ['expire']).code).toBe(0);
+    const r = run(w, ['record', '--id', id as string, '--outcome', 'done', '--receipt', 'message 4417 sent']);
+    expect(r.code).toBe(2);
+    expect(text(r)).toContain('the reported outcome is kept in its record');
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired', 'expired']);
+    expect(audit.ok && audit.value[3]?.detail).toContain('reported after the approval lapsed (done): message 4417 sent');
+    expect(run(w, ['list']).code).toBe(0);
+    expect(text(run(w, ['record', '--id', id as string, '--outcome', 'done', '--receipt', 'again']))).toContain('already has an outcome recorded');
+  });
+
+  it('F2: an expired card that was never approved cannot take a late outcome', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    w.clock.ms = T0 + 25 * 3_600_000;
+    expect(run(w, ['expire']).code).toBe(0);
+    expect(run(w, ['record', '--id', id as string, '--outcome', 'done', '--receipt', 'r']).code).toBe(2);
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'expired']);
+  });
+
+  it('F3: show describes a card by its state, so a carried-out payment past its expiry never says nothing was done', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+    expect(run(w, ['record', '--id', id as string, '--outcome', 'done', '--receipt', 'sent']).code).toBe(0);
+    w.clock.ms = T0 + 25 * 3_600_000;
+    const shown = text(run(w, ['show', '--id', id as string]));
+    expect(shown).toContain('This was carried out.');
+    expect(shown).not.toContain('Nothing was done');
+  });
+});
+
 describe('exit criterion: a seeded day cleared from the terminal (design §10 Phase 2)', () => {
   it('seven cards, decided one at a time, leave "Nothing needs you today." and a verified audit chain', () => {
     const w = world();

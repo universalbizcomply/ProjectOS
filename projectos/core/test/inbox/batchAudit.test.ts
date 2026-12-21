@@ -187,6 +187,18 @@ describe('lapseApproval (Codex review round 2, F2)', () => {
   });
 });
 
+describe('expiryLine follows the state (Codex review round 12, F3)', () => {
+  it('describes a decided, carried-out or lapsed card as what it is', () => {
+    const c = card({ category: 'client' });
+    const decision = { action: 'approve' as const, by: 'owner-terminal', at: at(0), feedbackText: null, feedbackAudioRef: null, payloadHashApproved: c.payloadHash };
+    expect(expiryLine({ ...c, state: 'done', decision }, at(48 * 60))).toBe('This was carried out.');
+    expect(expiryLine({ ...c, state: 'expired', decision }, at(48 * 60))).not.toContain('Nothing was done');
+    expect(expiryLine({ ...c, state: 'rejected' }, at(0))).toBe('Not approved. Nothing was done.');
+    expect(expiryLine({ ...c, state: 'approved', decision }, at(0))).toContain('Approved. It may be carried out until');
+    expect(expiryLine({ ...c, state: 'approved', decision }, at(48 * 60))).toBe('The approval has lapsed; it is not carried out.');
+  });
+});
+
 describe('expiryLine', () => {
   it('says plainly that doing nothing does nothing', () => {
     const c = card({ category: 'client' });

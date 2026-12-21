@@ -114,6 +114,30 @@ export function assembleBatch(cards: readonly DecisionCard[], tenantId: string, 
  * the owner does nothing, which is always: nothing.
  */
 export function expiryLine(card: DecisionCard, nowIso: string): string {
+  // THE LINE FOLLOWS THE STATE (Codex review round 12, F3): a card that was decided, carried out or lapsed is
+  // described as what it is; only a waiting card is described by its expiry.
+  switch (card.state) {
+    case 'done':
+      return 'This was carried out.';
+    case 'failed':
+      return 'This was attempted and did not succeed. It is not tried again.';
+    case 'rejected':
+      return 'Not approved. Nothing was done.';
+    case 'returned':
+      return 'Sent back with feedback. Nothing was done.';
+    case 'void':
+      return 'Withdrawn: what it described changed. A new card must be issued.';
+    case 'expired':
+      return card.decision?.action === 'approve'
+        ? 'The approval lapsed at its expiry before it was recorded as carried out. See its record.'
+        : 'This has expired. Nothing was done.';
+    case 'approved':
+      return isExpired(card, nowIso)
+        ? 'The approval has lapsed; it is not carried out.'
+        : `Approved. It may be carried out until ${expiryShown(card)}.`;
+    default:
+      break;
+  }
   if (isExpired(card, nowIso)) return 'This has expired. Nothing was done.';
   const left = Date.parse(card.expiresAt) - Date.parse(nowIso);
   const hours = Math.floor(left / 3_600_000);

@@ -253,7 +253,10 @@ function movesProblem(versions: readonly DecisionCard[], cardId: string): string
     const prev = versions[i - 1] as DecisionCard;
     const v = versions[i] as DecisionCard;
     const at = `card ${cardId} version ${i + 1}`;
-    if (!NEXT_STATES[prev.state]?.includes(v.state)) return `${at} moves from ${prev.state} to ${v.state}, which no inbox step does`;
+    // ONE LATE OUTCOME (Codex review round 12, F2): after an approval lapsed, the executor's report of what it had
+    // already done is kept as one more `expired` version, straight after the lapse and only once.
+    const lateOutcome = prev.state === 'expired' && v.state === 'expired' && prev.decision?.action === 'approve' && versions[i - 2]?.state === 'approved';
+    if (!lateOutcome && !NEXT_STATES[prev.state]?.includes(v.state)) return `${at} moves from ${prev.state} to ${v.state}, which no inbox step does`;
     const action = DECIDED[v.state];
     if (prev.state === 'waiting' && action !== undefined) {
       const d = v.decision;
@@ -596,6 +599,16 @@ function recordLocked(sys: System, root: string, tenantId: string, cardId: strin
     if (!lapsed.ok) return err(lapsed.error);
     const detail = `${LAPSED}; an outcome was reported after the lapse (${succeeded ? 'done' : 'failed'}): ${receipt}`.slice(0, 500);
     const written = appendVersion(sys, root, lapsed.value, history.value.versions.length, by, at, detail);
+    if (!written.ok) return err(written.error);
+    return err(`card ${cardId} expired at ${core.expiryShown(current)} before this was recorded; the approval lapsed and the reported outcome is kept in its record`);
+  }
+  // THE SWEEP GOT THERE FIRST (Codex review round 12, F2): the approval already lapsed, but the executor reports
+  // what it did (its check passed before the expiry). The report is kept, once, as the lapsed card's record.
+  const versions = history.value.versions;
+  if (current.state === 'expired' && current.decision?.action === 'approve') {
+    if (versions[versions.length - 2]?.state !== 'approved') return err(`card ${cardId} already has an outcome recorded after its approval lapsed`);
+    const detail = `an outcome was reported after the approval lapsed (${succeeded ? 'done' : 'failed'}): ${receipt}`.slice(0, 500);
+    const written = appendVersion(sys, root, current, versions.length, by, at, detail);
     if (!written.ok) return err(written.error);
     return err(`card ${cardId} expired at ${core.expiryShown(current)} before this was recorded; the approval lapsed and the reported outcome is kept in its record`);
   }
