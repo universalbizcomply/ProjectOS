@@ -282,9 +282,12 @@ function computeCacheKey(params) {
           at = path.join(at, part);
           if (fs.lstatSync(at).isSymbolicLink()) return null;
         }
+        // THE INPUT'S TYPE IS PART OF ITS HASH (independent review SEC-01, revision 13): a regular file
+        // holding a directory's serialised digest input must not key like that directory.
         const st = fs.lstatSync(abs);
-        if (st.isDirectory()) return hashDirectory(abs);
-        if (st.isFile()) return hashFile(abs);
+        const typed = (kind, digest) => (digest === null ? null : kind + ":" + digest);
+        if (st.isDirectory()) return typed("dir", hashDirectory(abs));
+        if (st.isFile()) return typed("file", hashFile(abs));
         return null;
       });
     } catch (_) {
