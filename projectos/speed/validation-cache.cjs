@@ -61,8 +61,11 @@ function hashDirectory(dirPath) {
     files.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
     const h = crypto.createHash("sha256");
     for (const f of files) {
-      // Include the relative path in the hash so renames invalidate.
-      h.update(path.relative(dirPath, at(f)).replace(/\\/g, "/"));
+      // Include the relative path in the hash so renames invalidate. ONLY THE PLATFORM SEPARATOR is
+      // rewritten (independent review SEC-01, revision 8): folding every backslash made a POSIX file
+      // literally named "src\z.ts" hash like "src/z.ts". On Windows a name cannot hold a backslash,
+      // so the digest there is byte-for-byte what it was.
+      h.update(path.relative(dirPath, at(f)).split(path.sep).join("/"));
       h.update("\0");
       if (typeof f !== "string") {
         h.update(f.kind + ":");
@@ -139,6 +142,14 @@ function snapshotHash(abs, compute) {
 /** The one directory the cache itself writes, excluded by its path rather than by its name. */
 const OWN_CACHE_DIR = path.resolve(__dirname, "..", "..", CACHE_DIR_NAME);
 
+/**
+ * The repository's own git directory, excluded BY PATH (independent review SEC-01, revision 9). By
+ * name, a nested .git directory inside a declared source tree went unread, yet a validator that scans
+ * that tree reads it. Every declared input is inside the repository, so the only .git the cache must
+ * leave out is the one at the root; any other is walked and hashed.
+ */
+const OWN_GIT_DIR = path.resolve(__dirname, "..", "..", ".git");
+
 /** Thrown out of walkDir when a tree holds a link: such a tree gives no coverage (fail toward run). */
 const LINKED_TREE = Symbol("linked-tree");
 
@@ -156,12 +167,16 @@ function walkDir(dir, out) {
     // So a tree holding one is not cached at all: the validator runs.
     if (ent.isSymbolicLink()) throw LINKED_TREE;
     // EXCLUDED DIRECTORIES ARE STILL PRESENT IN THE DIGEST, only their contents are not read
-    // (independent review COR-01, revision 7): dependency and build trees, git's own directory, and
-    // the cache's own directory (by path, not by name: review SEC-02, revision 3). A FILE with one of
-    // those names is an ordinary file and is hashed like any other.
+    // (independent review COR-01, revision 7): dependency trees, and the repository's git directory
+    // and the cache's own directory (both by path, not by name: reviews SEC-02, revision 3, and
+    // SEC-01, revision 9). A FILE with one of those names is an ordinary file and is hashed like any
+    // other. A DIRECTORY NAMED target IS HASHED (reviews COR-01, revision 8, and SEC-01, revision 10):
+    // validators scan any package's src, including one under a directory called target, and no marker
+    // file proves a directory holds only build output. A Cargo build directory is a few hundred files,
+    // so hashing it costs little; a rebuild then misses the cache, which fails toward run.
     if (
       ent.isDirectory() &&
-      (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target" || path.resolve(p) === OWN_CACHE_DIR)
+      (ent.name === "node_modules" || path.resolve(p) === OWN_GIT_DIR || path.resolve(p) === OWN_CACHE_DIR)
     ) {
       out.push({ path: p, kind: "excluded-dir" });
       continue;
@@ -189,6 +204,12 @@ function environmentFingerprint() {
     process.version,      // Node.js version
     process.platform,     // OS platform
     process.arch,         // CPU architecture
+    // HOW THIS NODE RUNS CODE (independent review COR-01, revision 10): validators run in the runner's
+    // own process, and some refuse to pass without type stripping, so the same Node version with it
+    // switched off, or started with other flags, is a different environment.
+    String(process.features.typescript),
+    process.execArgv.join(" "),
+    process.env.NODE_OPTIONS || "",
   ].join("\0"));
 }
 
