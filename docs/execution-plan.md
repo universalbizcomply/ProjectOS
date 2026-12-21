@@ -165,6 +165,41 @@ Murad wants a really good, user-friendly UI across desktop app, Android app and 
 3. **Android shell next** — same React UI in Tauri mobile on an RBT handset, after shadow proof shows cards are trustworthy; the AI-phone seed.
 4. **iOS last** — same codebase, but Apple signing/TestFlight/review friction; when Murad or a client needs it daily.
 
+### 6.3 Research Center + research portfolio (Murad, 21 Dec 2026)
+Murad: "ProjectOS needs its own research center, to work research projects like Quantum AI, Agent to Agent identification/passport project, Agent to Agent contract." The Research Center is ProjectOS's idea pipeline: research employees investigate, score and stage-gate future products so the portfolio grows by evidence, not by enthusiasm. **Honest guardrail:** it is a pipeline, not 26 simultaneous builds. Maximum a few active research threads at once; every project passes scoring + stage gates (problem proof → feasibility → prototype → Murad decision card) before build resources; **nothing here dilutes the RBT proof sprint** — research runs in spare seat capacity and after daily-batch decisions, never ahead of shadow proof.
+
+**Nearest-to-core first** (they strengthen the governance product itself): **Agent Passport** (identity/permissions/security for AI agents), **Agent-to-Agent Contract Exchange** (authorised AI-to-AI commercial transactions), **AI Compliance Flight Recorder** (AI audit trails, testing, oversight), **AI Marketing Autopilot / Super44** (automated marketing, SEO, GEO, social — feeds the agency tier).
+
+**Research portfolio (26, Murad 21 Dec 2026):**
+1. AI Marketing Autopilot (Super44) — automated marketing, SEO, GEO and social media.
+2. Agent Passport — identity, permissions and security for AI agents.
+3. Product DNA Passport — product origin, material and lifecycle traceability.
+4. Quantum Readiness Scanner — quantum-era cybersecurity preparation.
+5. Reality Proof Network — verification of authentic images, videos and digital evidence.
+6. Agent-to-Agent Contract Exchange — authorised AI-to-AI commercial transactions.
+7. GridFlex Exchange — electricity optimisation and energy flexibility.
+8. RepairOS Network — repair businesses, spare parts, warranties and repair services.
+9. OrbitGuard — satellite tracking and collision-risk intelligence.
+10. WaterLoss Intelligence — leak detection and water-cost reduction.
+11. Experiment Memory Cloud — scientific research and experiment knowledge management.
+12. Compute Waste Exchange — marketplace for unused GPU capacity.
+13. Material Substitute Engine — engineering material alternatives.
+14. AI Compliance Flight Recorder — AI audit trails, testing and oversight.
+15. Device Vulnerability Command — cybersecurity monitoring for connected devices.
+16. NatureLedger — biodiversity and environmental compliance.
+17. PackRule Engine — packaging and recycling compliance.
+18. Zero-Knowledge Eligibility API — privacy-preserving identity and eligibility verification.
+19. Battery Second-Life Intelligence — battery reuse, refurbishment and recycling.
+20. TrustWallet Integration Hub — digital identity wallet integration.
+21. DeadStock Rescue — recovering value from unsold inventory.
+22. PayFair Intelligence — salary transparency and pay equality.
+23. ForestProof — deforestation-free supply-chain verification.
+24. Building Memory Vault — permanent digital building safety records.
+25. AccessProof — continuous digital accessibility testing.
+26. AI Recruitment Marketplace — Uber Eats-style candidate marketplace, starting in Bangladesh, expanding to the US. (Discussed separately; formal addition as #26 unconfirmed — Murad to confirm.)
+
+**Research operating method — the harness (decoded from Boris Cherny / Claude Code image shared by Murad, 21 Dec 2026):** seven layers — **Plan, Context, Tools and hooks, Permissions, Verification, Feedback, Completion**. Work inside a harness, not one long chat: plan mode before any edit (steps with one output and one check each, checks written before the work, plan saved and approved); load only the context each step needs; rules that must hold every time become hooks/scripts, never prompt instructions; permissions checked before running, ask before publishing/sending/spending; every step proves itself with real signals (tests, type checks, screenshots, actual output — pass/fail/unresolved with evidence visible); feedback loops corrections back into durable rules (CLAUDE.md) so the next session does not repeat the mistake; completion checklist written before execution, every item pointing to observable evidence, partial status reported honestly with exact steps left. This aligns directly with ProjectOS governed phases (prompt → implement → local validate → evidence pack → gatekeeper review → Murad approval) and is adopted as the Research Center's — and every employee's — working method. Original creation from the pattern; no copied branding or wording beyond the layer names.
+
 ## 7. Risks and mitigations
 
 | Risk | Impact | Mitigation |
