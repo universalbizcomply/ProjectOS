@@ -445,7 +445,7 @@ const FETCH_OR_DECODE = new RegExp(
  *      appears ANYWHERE in the output. File text cannot be told apart from a refusal printed as plain
  *      text, so a file that says one of these keeps the old verdict: a refusal. This fails closed;
  *   3. the output carries at least one PowerShell error record and EVERY `FullyQualifiedErrorId` in it is
- *      `PathNotFound`;
+ *      `PathNotFound`, each on PowerShell's own `+ FullyQualifiedErrorId :` record line;
  *   4. every `Get-Content :` error header in it says `Cannot find path`, and there are exactly as many
  *      headers as error ids. (PowerShell wraps a long path across lines, so the header is matched by its
  *      start only.)
@@ -484,7 +484,10 @@ export function onlyMissingFileReads(command: string, output: string): boolean {
   if (STRONG_DENIAL.test(output)) return false;
   const lines = output.split(/\r?\n/).filter((line) => line.trim() !== '');
   if (lines.length === 0 || SANDBOX_REFUSAL.test(lines[0] as string) || SANDBOX_REFUSAL.test(lines[lines.length - 1] as string)) return false;
-  const ids = [...output.matchAll(/FullyQualifiedErrorId\s*:\s*([^,\s]+)/g)].map((m) => m[1]);
+  // An error id counts only on PowerShell's own record line, `    + FullyQualifiedErrorId : <id>,<command>`.
+  // Any other mention of the name (`NotFullyQualifiedErrorId : PathNotFound`, R5-01) refuses the excuse.
+  const ids = [...output.matchAll(/^[ \t]*\+[ \t]*FullyQualifiedErrorId[ \t]*:[ \t]*([^,\s]+)/gm)].map((m) => m[1]);
+  if (ids.length !== (output.match(/FullyQualifiedErrorId/g) ?? []).length) return false;
   if (ids.length === 0 || !ids.every((id) => id === 'PathNotFound')) return false;
   const headers = [...output.matchAll(/^[ \t]*Get-Content[ \t]*:[ \t]*(.*)$/gim)].map((m) => (m[1] as string).trim());
   return headers.length === ids.length && headers.every((h) => /^Cannot find path\b/i.test(h));

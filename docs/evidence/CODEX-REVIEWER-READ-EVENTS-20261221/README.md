@@ -26,7 +26,8 @@ Each shape is matched exactly. Everything else is judged as before.
      hold `;`, `|`, `&`, `$`, backtick or parenthesis, inside quoted paths too;
    - (b) no strong denial phrase appears anywhere in the output (`STRONG_DENIAL`: "access is denied", "access to the path … is denied",
      "permission denied", UnauthorizedAccess, "operation not permitted", "read-only file system", "blocked by policy", EACCES, EPERM);
-   - (c) the output has at least one PowerShell error record, and every `FullyQualifiedErrorId` is `PathNotFound`;
+   - (c) the output has at least one PowerShell error record, and every `FullyQualifiedErrorId` is `PathNotFound`. An id counts only
+     on PowerShell's own record line, `+ FullyQualifiedErrorId : <id>,…`; any other mention of the name refuses the excuse (R5-01);
    - (d) every `Get-Content :` error header starts `Cannot find path`, and there are exactly as many headers as error ids.
      PowerShell wraps a long path across lines, so the header is matched by its start only;
    - (e) neither the first nor the last non-empty line of the output matches `SANDBOX_REFUSAL` at all. A message that Codex or a shell
@@ -61,7 +62,7 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   this machine (later review rounds of this PR excluded). There are 547 commands,
   17 failed, and 7 of those match `SANDBOX_REFUSAL`. The 3 real refusals all carry a strong phrase. The other 4 hold only weak words, and
   every one is a missing-file read of Cargo.toml text ("approved-plan fixtures", "DENIED crate-wide"); this branch excuses all 4.
-- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 65 new, and 219/219 pass in the file.
+- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 70 new, and 224/224 pass in the file.
   - Round 2 added 20 for the first Codex review: commands over more than one line, prohibited characters inside quoted paths, a
     plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the wrapped header
     PowerShell really prints. 19 of the 20 fail on round 1 (`00c8033b`); the 20th, the real wrapped header, is a positive case.
@@ -76,7 +77,10 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   - Round 5 added 6 for the fourth: a comma list whose first path is inside the checkout followed by a drive, mount, UNC or POSIX-home
     path outside it (as a failed read and as a successful one), a comma list wholly inside, and an id-less command started and
     completed around another command. 5 of the 6 fail on round 4 (`09705960`); the wholly-inside list is a positive case.
-  - Against main's `codexCli.ts` (`150db4cd`), 57 of the 65 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`;
+  - Round 6 added 5 for the fifth: three id names that are not on a record line (a prefix, a name inside a word, no `+` marker), a
+    stray mention of the name beside a real record, and the quoted-comma limit below, pinned. 3 of the 5 fail on round 5
+    (`e2de6189`). The stray mention was already refused there, by the every-id rule; the pinned limit is the behaviour round 5 had.
+  - Against main's `codexCli.ts` (`150db4cd`), 62 of the 70 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`;
     the four hidden-outside-path cases fail there too, which shows that hole was in main. The 8 that pass on both are guards on
     `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with no wrapper open, a completion with no
     start, wait calls with arguments, payloads or status, and the wholly-inside comma list.
@@ -85,6 +89,11 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
 - `typecheck:all` exit 0. The full validate, the agent and core suites, and the Codex review of this PR are in the PR body.
 
 ## Limits, stated plainly
+
+- **A comma inside a quoted path is read as ending a path too.** `Get-Content "C:/repo/a,/home/x"` names one odd path inside the
+  checkout, but the comma reading finds `/home/x` and refuses the review. Codex's fifth review raised this (R5-02, MEDIUM). It fails
+  closed: a review is refused, never wrongly credited. Splitting only outside quotes would need a PowerShell quote parser here, and a
+  mistake in that parser would fail open. A test pins this.
 
 - **A weak-word refusal in the middle of the output is not caught.** Picture a refusal printed as plain text with ONLY the weak words of
   `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied"), neither first nor last, beside a not-found record that file text forged.

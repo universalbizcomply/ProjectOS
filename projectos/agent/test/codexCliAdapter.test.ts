@@ -936,6 +936,24 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC, CODEX_UNREPORTED_EXEC]);
   });
 
+  it.each([
+    ["a prefixed name", "NotFullyQualifiedErrorId : PathNotFound"],
+    ["a name inside a word", "xFullyQualifiedErrorId : PathNotFound"],
+    ["a name with no record marker", "FullyQualifiedErrorId : PathNotFound"],
+  ])("an error id counts only on PowerShell's own record line: %s is not an error record", (_name, fake) => {
+    const output = "Get-Content : Cannot find path 'x' because it does not exist.\r\n" + fake + ",Microsoft.PowerShell.Commands.GetContentCommand\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("a stray mention of the id name beside a real record refuses the excuse, rather than being ignored", () => {
+    const output = notFound(`${ROOT}/missing`) + "# see NotFullyQualifiedErrorId : ItemNotFound\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("THE STATED LIMIT, pinned: a comma inside a quoted path is read as ending a path too, which fails closed", () => {
+    expect(commandLeavesCheckout(PS + `'Get-Content "${ROOT}/a,/home/x"'`, ROOT)).toBe(true);
+  });
+
   it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {
     const output = notFound(`${ROOT}/missing`) + "    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
