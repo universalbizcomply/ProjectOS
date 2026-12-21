@@ -13,6 +13,7 @@ import {
   CODEX_CLI,
   CODEX_NOT_AN_IMPLEMENTER,
   CODEX_REPLY_WITHHELD,
+  CODEX_UNREPORTED_EXEC,
   codexArgProblems,
   codexCliAdapter,
   codexReviewArgv,
@@ -20,6 +21,7 @@ import {
   commandLeavesCheckout,
   credentialShaped,
   innerCommand,
+  isExecWrapper,
   readCodexEvents,
   sandboxProblem,
 } from '../src/loop/adapters/codexCli.js';
@@ -662,5 +664,81 @@ describe('what happened to a Codex review', () => {
     const overflow = fakeSystem({ code: 1, stdout: '', stderr: '', failure: 'output-overflow' });
     const b = codexCliAdapter.review?.(overflow.sys, worker(), BRIEF, INSTRUCTION);
     expect(b?.kind === 'refused' && b.detail).toContain('more output than the runtime will hold');
+  });
+});
+
+describe("Codex 0.179: the exec tool_call wrapper around a reported command is neutral, and only that", () => {
+  const ROOT_CTX = { root: ROOT, instruction: INSTRUCTION };
+  const wrapStart = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.started", item: { id, type: "tool_call", tool: "exec", ...extra } });
+  const wrapDone = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.completed", item: { id, type: "tool_call", tool: "exec", ...extra } });
+  const cmdStart = (id: string, command = "git diff") => ({ type: "item.started", item: { id, type: "command_execution", command, status: "in_progress" } });
+  const cmdDone = (id: string, command = "git diff") => ({ type: "item.completed", item: { id, type: "command_execution", command, exit_code: 0, status: "completed" } });
+  const reply = { type: "item.completed", item: { id: "m", type: "agent_message", text: `Reviewed.\n${VERDICT_LINE}` } };
+  const head = [{ type: "thread.started", thread_id: "thread-1" }, { type: "turn.started" }];
+  const tail = [reply, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }];
+
+  it("the recorded 0.179 shape: wrapper started, command inside, wrapper completed - no denial, the command is the read", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("item_1"), cmdStart("item_2"), cmdDone("item_2"), wrapDone("item_1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([]);
+    expect(run.reads).toBe(1);
+    expect(run.lastMessage).toContain(VERDICT_LINE);
+  });
+
+  it("two wrappers in sequence, each around its own command, are both neutral and the wrapper is never a read", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1"), wrapDone("w1"), wrapStart("w2"), cmdDone("c2", "cat a.ts"), wrapDone("w2"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([]);
+    expect(run.reads).toBe(2);
+  });
+
+  it("through review(): a 0.179 stream is completed with no permission denials and the verdict parses", () => {
+    const { sys } = fakeSystem(ok(jsonl(...head, wrapStart("item_1"), cmdStart("item_2"), cmdDone("item_2"), wrapDone("item_1"), wrapStart("item_3"), cmdDone("item_4", "cat a.ts"), wrapDone("item_3"), ...tail)));
+    const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION);
+    expect(r?.kind).toBe("completed");
+    if (r?.kind !== "completed") return;
+    expect((JSON.parse(r.stdout) as Record<string, unknown>)["permission_denials"]).toEqual([]);
+    expect(parseReviewerVerdict(reviewerText(r.stdout), NONCE)).toEqual({ ok: true, verdict: "APPROVE", reviews: ["code-review"], findings: [] });
+  });
+
+  it("an exec wrapper that wrapped no reported command is a denial: something ran unseen", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), wrapDone("w1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("an exec wrapper completion with no start is a denial", () => {
+    const run = readCodexEvents(jsonl(...head, cmdDone("c1"), wrapDone("w1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("a wrapper still open when the stream ends is neutral only if it wrapped a command", () => {
+    expect(readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1"), ...tail), ROOT_CTX).beyondReading).toEqual([]);
+    expect(readCodexEvents(jsonl(...head, wrapStart("w1"), ...tail), ROOT_CTX).beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("two wrappers open around ONE reported command leave one unaccounted for, which is a denial", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), wrapStart("w2"), cmdStart("c1"), cmdDone("c1"), wrapDone("w2"), wrapDone("w1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it.each([
+    ["another tool", { tool: "apply_patch" }],
+    ["an unnamed tool", { tool: undefined }],
+    ["exec with arguments", { arguments: { cmd: "x" } }],
+    ["exec with a payload", { input: "Remove-Item x" }],
+  ])("a tool_call that is not the bare exec wrapper (%s) is still beyond reading, as before", (_name, extra) => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1", extra), cmdDone("c1"), wrapDone("w1", extra), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual(["tool_call"]);
+  });
+
+  it("a command inside an exec wrapper is judged exactly as before: naming a path outside the checkout is a denial", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1", "Get-ChildItem .. -Recurse"), wrapDone("w1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+  });
+
+  it("isExecWrapper accepts only { id, type: tool_call, tool: exec } with a string id", () => {
+    expect(isExecWrapper({ id: "a", type: "tool_call", tool: "exec" })).toBe(true);
+    expect(isExecWrapper({ id: 1, type: "tool_call", tool: "exec" })).toBe(false);
+    expect(isExecWrapper({ type: "tool_call", tool: "exec" })).toBe(false);
+    expect(isExecWrapper({ id: "a", type: "tool_call", tool: "exec", status: "completed" })).toBe(false);
+    expect(isExecWrapper({ id: "a", type: "mcp_tool_call", tool: "exec" })).toBe(false);
   });
 });

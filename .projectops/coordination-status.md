@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in PR #17 (issue #14 item 4).
+Last updated: 21 December 2026, by Claude Code (A9G), in PR #22 (Instruction 2, approved 1).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -16,22 +16,25 @@ Protocol: `docs/coordination-protocol.md`
   - Codex 0.179.0: `C:\Users\Murad\.local\share\codex\bin\codex.exe`
 - PR #16 **merged** (`84719ef2`): worker config names `C:/Users/Murad/.local/bin/claude.exe` (item 3);
   validated 184/184 at `def5ace0` before merge.
-- PR #17: Codex reviewer prompt names the checkout and asks for full paths (item 4).
+- PR #17 **merged** (`aac7e7c6`): Codex reviewer prompt names the checkout and asks for full paths (item 4);
+  validated 184/184 at `cdef5734`.
+- PR #22: Codex 0.179 exec `tool_call` wrapper neutral only around a reported command (Instruction 2,
+  approved 1); validated 184/184 at `2a74d476`. Live: a Codex review through the adapter completes with
+  no denials and a parsed verdict.
 - `gh` signed in on the A9G as `universalbizcomply`.
 
 ## Blockers
 
-- Codex gatekeeper reviews are refused on Codex 0.179 until the exec `tool_call` fix merges (approved).
 - `projectos/agent` `typecheck:tests` (governed check #2) fails on main until PR #19 merges (approved).
 
 ## Next actions
 
-1. Codex exec `tool_call` fix PR (approved by Murad 21 Dec, stacked on #17). Owner: Claude Code (A9G).
-2. `skillLoad.test.ts` readonly-sort fix, PR #19 (approved by Murad 21 Dec). Owner: Claude Code (A9G).
-3. Bootstrap doc setup-steps, PR #18 (item 5). Owner: Claude Code (A9G).
-4. First-session evidence pack PR (item 6). Owner: Claude Code (A9G).
-5. Final `npm run validate` on main and report on issue #14. Owner: Claude Code (A9G).
+1. `skillLoad.test.ts` readonly-sort fix, PR #19 (approved by Murad 21 Dec). Owner: Claude Code (A9G).
+2. Bootstrap doc setup-steps, PR #18 (item 5). Owner: Claude Code (A9G).
+3. First-session evidence pack PR (item 6). Owner: Claude Code (A9G).
+4. Final `npm run validate` on main and report on issue #14. Owner: Claude Code (A9G).
 
 ## Protected actions awaiting Murad
 
-- None. Both blocker fixes were approved by Murad on 21 December 2026.
+- Decision card on issue #14: add a `codex-reviewer` worker to the committed config so a different
+  provider reviews the Claude builder. No Codex reviewer is configured today.
