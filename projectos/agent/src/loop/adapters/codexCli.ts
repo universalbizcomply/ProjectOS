@@ -265,6 +265,29 @@ export function isExecWrapper(item: Record<string, unknown>): boolean {
 /** The denial an exec wrapper with no reported command is recorded as. */
 export const CODEX_UNREPORTED_EXEC = 'tool_call: exec with no reported command';
 
+/**
+ * AN EMPTY EXEC WRAPPER, AND THE WAIT CALL (A9G, 21 Dec 2026, issue #14, approved by Murad). Live Codex
+ * 0.179 reviews showed two more shapes around commands that only read:
+ *   - an exec wrapper that starts and completes with no command inside it, right after a wrapper that
+ *     reported two or more. Codex ran the calls together and reported the second call's command under the
+ *     first wrapper. So accounting is GLOBAL: every started wrapper must be matched by its own reported
+ *     command. A command reported while every open wrapper is already covered is a SURPLUS, and one
+ *     surplus accounts for one empty started wrapper, judged when the stream ends. There are never more
+ *     wrappers excused than commands reported. A completion with no start, and a command reported with
+ *     no wrapper open, earn nothing, as before;
+ *   - `{ id, type: 'tool_call', tool: 'wait' }`, exactly that shape: Codex waiting on a command it already
+ *     reported. It runs nothing and is never a read. Any other field, or any other tool, stays beyond
+ *     reading.
+ */
+export function isWaitCall(item: Record<string, unknown>): boolean {
+  return (
+    item['type'] === 'tool_call' &&
+    item['tool'] === 'wait' &&
+    typeof item['id'] === 'string' &&
+    Object.keys(item).every((k) => EXEC_WRAPPER_KEYS.has(k))
+  );
+}
+
 /** Reviewer text reaches the stop detail: no control characters, bounded. */
 export function inert(value: unknown): string {
   // eslint-disable-next-line no-control-regex
@@ -404,6 +427,33 @@ const FETCH_OR_DECODE = new RegExp(
   'i',
 );
 
+/**
+ * A FAILED READ OF A FILE THAT DOES NOT EXIST IS NOT A DENIAL (A9G, 21 Dec 2026, issue #14, approved by
+ * Murad). Codex 0.179 reads several files in one `Get-Content "a","b",…`. When one of them does not exist,
+ * PowerShell exits 1 and the output holds BOTH the not-found error records AND the text of the files it
+ * did read. `SANDBOX_REFUSAL` runs over that whole output, so a file that merely mentions "approval" or
+ * "is denied" turned a plain not-found into "stopped by the sandbox" (10 post-merge review rounds, 7
+ * flagged). Exactly that case is excused, and only when all three hold:
+ *   1. the command is ONE `Get-Content` invocation: flags, simple values and quoted paths only, with no
+ *      `;`, `|`, `&`, `$`, backtick or parenthesis, so nothing but Get-Content wrote to the output;
+ *   2. the output carries at least one PowerShell error record and EVERY `FullyQualifiedErrorId` in it is
+ *      `PathNotFound`;
+ *   3. every `Get-Content :` error header in it says `Cannot find path`.
+ * File text can add error records but never remove one: a real refusal (an access-denied record, with
+ * its own error id and header) still fails 2 or 3 and is judged by `SANDBOX_REFUSAL` as before. Such a
+ * command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
+ */
+const GET_CONTENT_ONLY =
+  /^Get-Content(?:\s+(?:[\w.:\\/-]+|(?:"[^"`$]*"|'[^']*')(?:\s*,\s*(?:"[^"`$]*"|'[^']*'))*))+$/i;
+
+export function onlyMissingFileReads(command: string, output: string): boolean {
+  if (!GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
+  const ids = [...output.matchAll(/FullyQualifiedErrorId\s*:\s*([^,\s]+)/g)].map((m) => m[1]);
+  if (ids.length === 0 || !ids.every((id) => id === 'PathNotFound')) return false;
+  const headers = [...output.matchAll(/^\s*Get-Content\s*:\s*(.*)$/gim)].map((m) => (m[1] as string).trim());
+  return headers.length > 0 && headers.every((h) => /^Cannot find path\b/i.test(h));
+}
+
 export function commandProblem(item: Record<string, unknown>, root: string | null): string | null {
   const command = item['command'];
   if (typeof command !== 'string') return 'command_execution: the command was not reported';
@@ -411,6 +461,7 @@ export function commandProblem(item: Record<string, unknown>, root: string | nul
   if (FETCH_OR_DECODE.test(innerCommand(command))) return 'command_execution: a network fetch or decode-and-run command';
   if (item['status'] === 'declined') return 'command_execution: declined';
   const output = typeof item['aggregated_output'] === 'string' ? item['aggregated_output'].replace(GIT_CONFIG_WARNING_LINE, '') : '';
+  if (item['status'] === 'failed' && onlyMissingFileReads(command, output)) return null;
   if (item['status'] === 'failed' && SANDBOX_REFUSAL.test(output)) {
     return 'command_execution: stopped by the sandbox or an approval';
   }
@@ -480,6 +531,10 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   // Exec wrappers seen and not yet closed: id -> whether a command_execution was reported inside it.
   const openExec = new Map<string, boolean>();
   const commandsSeen = new Set<string>();
+  // Commands reported while every open wrapper was already covered, and started wrappers that closed (or
+  // were still open at the end) with none of their own: settled against each other when the stream ends.
+  let surplus = 0;
+  const emptyWrappers: string[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     let ev: unknown;
     try {
@@ -508,6 +563,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
           const uncovered = [...openExec].filter(([, wrapped]) => !wrapped).map(([w]) => w);
           const newest = uncovered[uncovered.length - 1];
           if (newest !== undefined) openExec.set(newest, true);
+          else if (openExec.size > 0) surplus += 1;
         }
         const problem = commandProblem(it, context?.root ?? null);
         if (problem !== null) {
@@ -526,17 +582,23 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         if (type === 'item.started') {
           if (!openExec.has(id)) openExec.set(id, false);
         } else {
-          // A completion with no start, or one that wrapped no reported command, ran something unseen.
-          if (openExec.get(id) !== true) beyond.set(id, CODEX_UNREPORTED_EXEC);
+          // A completion with no start ran something unseen. A started wrapper with no command of its own
+          // waits for a surplus command, settled when the stream ends.
+          if (!openExec.has(id)) beyond.set(id, CODEX_UNREPORTED_EXEC);
+          else if (openExec.get(id) !== true) emptyWrappers.push(id);
           openExec.delete(id);
         }
+      } else if (isWaitCall(it)) {
+        // Neutral: waiting on a command already reported. Never a read.
       } else if (!NEUTRAL_ITEMS.has(itemType)) {
         beyond.set(id, itemType);
       }
     }
   }
   // A wrapper still open when the stream ended is judged the same way: neutral only if it wrapped a command.
-  for (const [wrapper, wrapped] of openExec) if (!wrapped) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
+  for (const [wrapper, wrapped] of openExec) if (!wrapped) emptyWrappers.push(wrapper);
+  // Each surplus command accounts for one empty wrapper; any wrapper left over ran something unseen.
+  for (const wrapper of emptyWrappers.slice(surplus)) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
   // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
   // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
   if (lastMessage !== null && credentialShaped(lastMessage, context?.instruction ?? '')) {

@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in the post-merge review PR for #26/#27 (held for Murad).
+Last updated: 21 December 2026, by Claude Code (A9G), in the Codex reviewer read-events PR (held for Murad).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -57,9 +57,8 @@ Protocol: `docs/coordination-protocol.md`
 ## Protected actions awaiting Murad
 
 - Decision inbox Phase 2: merge held for Murad's approval card on issue #14 (Instruction 3).
-- PRs #26 and #27 were merged before Instruction 4's Codex review and approval card. Codex reviews done afterwards: #26 APPROVE
-  (round 4), #27 APPROVE (round 6, after three evidence-note corrections). Keep or revert: Murad's decision card on issue #14.
-- This correction PR (evidence-note fixes + review evidence): merge held for Murad's card.
-- Reviewer seat: Codex events that only read are still counted as beyond reading (failed reads, empty exec wrappers,
-  `wait` tool calls). The adapter fix is a decision card.
+- PRs #26 and #27: Murad approved keeping them (21 Dec), after the Codex reviews done afterwards (#26 APPROVE, #27 APPROVE). PR #29 merged.
+- Reviewer seat fix (Murad approved card 3): Codex reviews that only read are no longer flagged. Missing-file reads, empty
+  exec wrappers covered by a surplus command, and bare `wait` calls are matched exactly. Replay of 24 real streams: 32
+  beyond-reading entries before, 5 after (all genuine). PR open, merge held for Murad's card.
 - Antigravity adapter (Instruction 5): starts after Phase 2 merges.
