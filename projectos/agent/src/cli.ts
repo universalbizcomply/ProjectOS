@@ -26,6 +26,7 @@ import { stop } from './commands/stop.js';
 import { tenant } from './commands/tenant.js';
 import { memory } from './commands/memory.js';
 import { roles } from './commands/roles.js';
+import { inbox } from './commands/inbox.js';
 import { platformStopDirOf, platformStopRefusal } from './loop/platformStop.js';
 import { CORE_VERSION } from '@projectos/core';
 
@@ -99,6 +100,7 @@ export const HELP: readonly string[] = [
   '  tenant [show|receipt]        Whose work this is (read-only), and the console confirmation of the tenant registry (needs a terminal)',
   '  memory <index|delete|proposals|approve|reject>  Memory: build the index, and delete or decide proposals as the owner (needs a terminal)',
   '  roles                        Which authorised worker or route fills each role, from committed bytes (read-only)',
+  '  inbox [list|show|create|decide|expire|check|record]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];
@@ -150,6 +152,8 @@ export function readOnlyUnderPlatformStop(command: string, positionals: readonly
       return sub === 'proposals';
     case 'roles':
       return sub === undefined;
+    case 'inbox':
+      return sub === undefined || sub === 'list' || sub === 'show';
     default:
       return false;
   }
@@ -172,6 +176,8 @@ export function run(ctx: CommandContext, argv: readonly string[]): CommandResult
       return memory(ctx, flags, positionals);
     case 'roles':
       return roles(ctx, flags, positionals);
+    case 'inbox':
+      return inbox(ctx, flags, positionals);
     case 'phase':
       return phase(ctx, flags, positionals);
     case 'approve':

@@ -285,6 +285,11 @@ const REFUSED_UNDER_STOP: readonly (readonly string[])[] = [
   ['memory', 'delete', '--path', 'p', '--reason', 'r'],
   ['memory', 'approve', '--id', 'mem-x'],
   ['memory', 'reject', '--id', 'mem-x'],
+  ['inbox', 'create', '--file', 'cards.json'],
+  ['inbox', 'decide', '--id', 'card_x', '--action', 'approve'],
+  ['inbox', 'expire'],
+  ['inbox', 'check', '--id', 'card_x', '--payload', 'p.json'],
+  ['inbox', 'record', '--id', 'card_x', '--outcome', 'done', '--receipt', 'r'],
   ['an-unknown-command'],
 ];
 
@@ -305,6 +310,9 @@ const READ_ONLY_UNDER_STOP: readonly (readonly string[])[] = [
   ['tenant', 'show'],
   ['memory', 'proposals'],
   ['roles'],
+  ['inbox'],
+  ['inbox', 'list', '--history'],
+  ['inbox', 'show', '--id', 'card_x'],
   ['closure'],
   ['closure', 'status', '--id', 'P'],
   ['phase'],
