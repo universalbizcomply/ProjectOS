@@ -65,13 +65,7 @@ function hashDirectory(dirPath) {
       h.update(path.relative(dirPath, at(f)).replace(/\\/g, "/"));
       h.update("\0");
       if (typeof f !== "string") {
-        let target = "";
-        try {
-          target = f.kind === "link" ? fs.readlinkSync(f.path) : "";
-        } catch (_) {
-          target = "unreadable";
-        }
-        h.update(f.kind + ":" + target);
+        h.update(f.kind + ":");
         h.update("\0");
         continue;
       }
@@ -142,6 +136,12 @@ function snapshotHash(abs, compute) {
   return h;
 }
 
+/** The one directory the cache itself writes, excluded by its path rather than by its name. */
+const OWN_CACHE_DIR = path.resolve(__dirname, "..", "..", CACHE_DIR_NAME);
+
+/** Thrown out of walkDir when a tree holds a link: such a tree gives no coverage (fail toward run). */
+const LINKED_TREE = Symbol("linked-tree");
+
 function walkDir(dir, out) {
   let entries;
   try {
@@ -150,16 +150,23 @@ function walkDir(dir, out) {
     return;
   }
   for (const ent of entries) {
-    if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target" || ent.name === "validation-cache") continue;
+    if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target") continue;
     const p = path.join(dir, ent.name);
-    if (ent.isDirectory()) walkDir(p, out);
-    else if (ent.isFile()) out.push(p);
-    // A LINK IS PART OF THE TREE, NOT A GAP IN IT. Symbolic links and Windows junctions (which Node
-    // reports as symbolic links) used to be skipped, so adding one changed no key — and several
-    // validators refuse a link in what they judge (independent review SEC-01, revision 2). It is
-    // recorded by its target, never followed, so hashing cannot leave the declared tree. Any other
-    // non-file entry (a socket, a FIFO) is recorded by kind for the same reason.
-    else out.push({ path: p, kind: ent.isSymbolicLink() ? "link" : "other" });
+    // BY PATH, NOT BY NAME (independent review SEC-02, revision 3): a source directory that happens to
+    // be called validation-cache is part of what a validator reads and must be in its key.
+    if (path.resolve(p) === OWN_CACHE_DIR) continue;
+    // A LINK MEANS NO COVERAGE (independent review SEC-01, revisions 2 and 3). Symbolic links and
+    // Windows junctions (Node reports both as symbolic links) used to be skipped, so adding one
+    // changed no key; recording only the target would not cover what is behind it, and some
+    // validators follow links. So a tree holding one is not cached at all: the validator runs.
+    if (ent.isSymbolicLink()) throw LINKED_TREE;
+    if (ent.isDirectory()) {
+      // DIRECTORIES ARE ENTRIES TOO (independent review COR-01, revision 3): an empty directory
+      // appearing at a path a validator checks with existsSync must change the key.
+      out.push({ path: p, kind: "dir" });
+      walkDir(p, out);
+    } else if (ent.isFile()) out.push(p);
+    else out.push({ path: p, kind: "other" });
   }
 }
 
