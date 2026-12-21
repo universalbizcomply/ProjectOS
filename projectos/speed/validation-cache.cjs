@@ -57,12 +57,24 @@ function hashDirectory(dirPath) {
     const files = [];
     walkDir(dirPath, files);
     if (files.length === 0) return null;
-    files.sort();
+    const at = (f) => (typeof f === "string" ? f : f.path);
+    files.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
     const h = crypto.createHash("sha256");
     for (const f of files) {
       // Include the relative path in the hash so renames invalidate.
-      h.update(path.relative(dirPath, f).replace(/\\/g, "/"));
+      h.update(path.relative(dirPath, at(f)).replace(/\\/g, "/"));
       h.update("\0");
+      if (typeof f !== "string") {
+        let target = "";
+        try {
+          target = f.kind === "link" ? fs.readlinkSync(f.path) : "";
+        } catch (_) {
+          target = "unreadable";
+        }
+        h.update(f.kind + ":" + target);
+        h.update("\0");
+        continue;
+      }
       // A DIGEST PER FILE, NOT THE BYTES, so a file read for one declaration is not read again for
       // the declarations that contain it. `projectos` and `projectos/agent/src` are both declared;
       // every file under the second was previously read twice, and the sub-trees together cost
@@ -142,6 +154,12 @@ function walkDir(dir, out) {
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) walkDir(p, out);
     else if (ent.isFile()) out.push(p);
+    // A LINK IS PART OF THE TREE, NOT A GAP IN IT. Symbolic links and Windows junctions (which Node
+    // reports as symbolic links) used to be skipped, so adding one changed no key — and several
+    // validators refuse a link in what they judge (independent review SEC-01, revision 2). It is
+    // recorded by its target, never followed, so hashing cannot leave the declared tree. Any other
+    // non-file entry (a socket, a FIFO) is recorded by kind for the same reason.
+    else out.push({ path: p, kind: ent.isSymbolicLink() ? "link" : "other" });
   }
 }
 
@@ -208,7 +226,10 @@ function computeCacheKey(params) {
       // MEMOISED PER RUN. See `hashSnapshot`: the same directory is declared by up to 79 validators
       // and was re-hashed for every one of them. The digest is identical either way.
       h = snapshotHash("input:" + abs, () => {
-        const st = fs.statSync(abs);
+        // NOT FOLLOWED. A declared input that is itself a link or junction could point anywhere, so
+        // it gives no coverage and the validator runs (independent review SEC-01, revision 1).
+        const st = fs.lstatSync(abs);
+        if (st.isSymbolicLink()) return null;
         if (st.isDirectory()) return hashDirectory(abs);
         if (st.isFile()) return hashFile(abs);
         return null;
