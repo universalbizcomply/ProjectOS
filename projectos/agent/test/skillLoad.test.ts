@@ -125,7 +125,7 @@ describe('skill-load reads committed, pinned, vouched skills and shows them as d
       },
     });
     expect(result.shown).toEqual([]);
-    expect(codes(result).sort()).toEqual(
+    expect([...codes(result)].sort()).toEqual(
       [
         `${recordPath('linked')}|COMMITTED_SYMLINK`,
         `${recordPath('module')}|COMMITTED_NOT_REGULAR`,
