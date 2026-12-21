@@ -104,6 +104,7 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 **Exit proof:** one full week RBT routine ops (monitoring, incident triage, intake drafting, marketing drafts, maintenance) run through ProjectOS with Murad touching only the daily batch.
 
 ### Phase 4 — Package, sell, marketing agency tier (months 4–6+, only after Phase 2 proof)
+- [ ] **Commercial path — done-for-you proof first (Murad, 21 Dec 2026):** RBT proof → paid pilots (5–10 clients Murad sets up personally; JD Testing first when ready, OPSoft restaurants, PolyGo-style operators) → productise the repeated parts → AI phone experience → dedicated device only if earned. Each rung funds the next; no self-serve product build before proof and renewals exist. The product is extracted from what repeatedly worked in pilots, not guessed in advance.
 - [ ] Done-for-you product: setup + rules encoding + retainer. Not self-serve SaaS.
 - [ ] Pricing anchored on owner hours returned + incidents avoided, evidenced from the RBT pilot.
 - [ ] **Marketing agency add-on** for signed-up businesses: base + marketing tier; client approves via their own decision inbox; per-client spend caps; Dhaka Fusion/Kakoli as first case study; performance element only after proof.

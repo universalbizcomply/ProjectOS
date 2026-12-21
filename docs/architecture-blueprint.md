@@ -151,6 +151,15 @@ Clients get **both** options; it is entirely their choice:
 - **How employees link to a client system** (e.g. JD Testing): through the client's own APIs plus the phone device agent (S23+ for JD Testing); the employee connects to the client system, it does not live inside it. The client owner holds money approvals through **their own decision inbox** (§6) — plain cards on their phone.
 - **Licensing honesty:** Murad's personal subscription seats are for running RBT itself on the A9G. Client work at scale uses **properly licensed capacity** under either option — RBT-procured under (a), client-procured under (b). The broker is what makes the two options interchangeable without redesign.
 
+### 7.7 Commercial path — done-for-you proof first (Murad, 21 Dec 2026)
+Sequence, each rung funding the next:
+1. **RBT proof** — ProjectOS runs RBT Systems visibly (inbox, monitoring, incident flow, marketing), Murad only at the gates.
+2. **Paid pilots** — 5–10 clients Murad sets up personally (JD Testing first when ready, OPSoft restaurants, PolyGo-style operators). Each pays, each teaches where the system breaks, each renewal is evidence. Clients choose RBT-managed or bring-your-own subscriptions (§7.6).
+3. **Productise the repeated parts** — the product is extracted from what repeatedly worked in pilots, not designed for strangers in advance.
+4. **AI phone experience** — ProjectOS Phone software/launcher on any Android, distilled from businesses already running on the system.
+5. **Dedicated device only if earned** — hardware decision after software proof and funding exist.
+Straight-to-product is rejected: it builds onboarding/billing/support for hundreds of strangers before one business renews, with the one-person bottleneck intact and no proof. Done-for-you revenue funds the build without investors.
+
 ## 8. Layer-by-layer sources (what we take from where)
 
 ### 8.1 Core governance — ProjectOS itself (built, keep)
@@ -193,6 +202,7 @@ No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only,
 - Step-zero answers: FirmFlow = accounting software in build; SportsLocal = built sports-management app needing significant improvement (repo name CricLocal); OPSoft fully built on the A9G (`opsoft-ios-lab` is not canonical; tenant rebind is a gated action); Grok = Tom's via PolyGo API; all projects in GitHub, A9G Drive linked (terabytes).
 - Sprint Days 1–3 merged on Day 1: PR #5 (README truth + registry), PR #6 (provider broker + local CI design), PR #7 (decision inbox design).
 - **Commercial model (Murad, 21 Dec 2026):** clients choose RBT-managed (one subscription to RBT, brokered capacity, per-client caps) **or** bring-your-own API subscriptions/keys as their broker seats (§7.6). Entirely the client's choice.
+- **Commercial path (Murad, 21 Dec 2026):** done-for-you proof first — RBT proof → paid pilots (5–10 personally set up) → productise repeated parts → AI phone experience → dedicated device only if earned (§7.7). Each rung funds the next.
 - **JD Testing skipped as pilot (Murad, 21 Dec 2026):** it runs on its own built-in AI for now. Test project = RBT Systems itself. JD Testing stays in portfolio/monitoring scope and as a future client; its S23+ phone is a later client deployment, and the AI-phone path proves on RBT first.
 
 ## 10. Licence summary
