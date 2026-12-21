@@ -386,6 +386,10 @@ export function innerCommand(command: string): string {
  */
 export function commandLeavesCheckout(reported: string, root: string | null): boolean {
   const command = innerCommand(reported);
+  // A comma ends a path too: PowerShell reads `C:/repo/a,C:/elsewhere/b` as two paths, but the patterns
+  // below read it as one path inside the checkout (Codex review of PR #31, R4-01). The command is checked
+  // again with every comma read as a space; a path either reading finds outside the checkout is outside.
+  if (command.includes(',') && commandLeavesCheckout(command.replace(/,/g, ' '), root)) return true;
   if (HOME_REFERENCE.test(command) || CODEX_HOME_NAME.test(command) || PARENT_ESCAPE.test(command)) return true;
   if (UNC_PATH.test(command) || POSIX_HOME.test(command)) return true;
   const inside = root === null ? null : comparablePath(root);
@@ -589,8 +593,10 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
       const id = typeof it['id'] === 'string' ? it['id'] : `${itemType}#${beyond.size + reads}`;
       if (itemType === 'command_execution') {
         // Each reported command, counted once by its id, accounts for ONE open wrapper (the newest still
-        // uncovered), so two wrappers around one reported command still leave one unaccounted for.
-        if (!commandsSeen.has(id)) {
+        // uncovered), so two wrappers around one reported command still leave one unaccounted for. Only a
+        // command with its own id earns that credit: an id-less one's fallback id changes with the counters, so
+        // its start and its completion could otherwise count as two commands (Codex review of PR #31, R4-02).
+        if (typeof it['id'] === 'string' && !commandsSeen.has(id)) {
           commandsSeen.add(id);
           const uncovered = [...openExec].filter(([, wrapped]) => !wrapped).map(([w]) => w);
           const newest = uncovered[uncovered.length - 1];

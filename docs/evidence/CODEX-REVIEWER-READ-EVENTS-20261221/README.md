@@ -37,7 +37,13 @@ Each shape is matched exactly. Everything else is judged as before.
    streams hold one real refusal of exactly that kind: a read outside the checkout came back as `Get-Content : Access is denied` with a
    `PathNotFound` id. (b) and (e) fail closed: a missing-file read whose files contain a strong phrase anywhere, or a weak word on the
    output's first or last line, keeps the old verdict, a refusal.
-2. **Global wrapper accounting.** A command reported while every open wrapper is already covered is a *surplus*. A started wrapper with no command of its own is settled when the stream ends: each surplus command accounts for one such wrapper. So no more wrappers are ever excused than commands reported. A completion with no start is still a denial. A command reported while no wrapper is open earns nothing: it is judged as a command on its own, and it never accounts for a wrapper.
+
+   **The outside-the-checkout check now reads a comma as ending a path.** It was already in main: `PATH_TAIL` takes commas, so
+   `C:/repo/a,C:/elsewhere/b` read as one path inside the checkout, for any command, a successful read included. Excusing the
+   comma list made it matter more (Codex review R4-01). `commandLeavesCheckout` now also checks the command with every comma read
+   as a space, and a path that either reading finds outside the checkout is outside. It can only find more, never fewer. The pinned
+   lines (`UNC_PATH`, the UNC/home test, the absolute-path test) are unchanged.
+2. **Global wrapper accounting.** A command reported while every open wrapper is already covered is a *surplus*. A started wrapper with no command of its own is settled when the stream ends: each surplus command accounts for one such wrapper. So no more wrappers are ever excused than commands reported. Only a command with its own id earns credit: an id-less command's fallback id changes with the counters, so its start and completion could have counted twice (R4-02). A completion with no start is still a denial. A command reported while no wrapper is open earns nothing: it is judged as a command on its own, and it never accounts for a wrapper.
 3. **`isWaitCall`** makes exactly `{id: string, type: 'tool_call', tool: 'wait'}` neutral, never a read. Any extra field, and any other tool, still counts as `tool_call`.
 
 The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE` strip, the sandbox-refusal `if`, `NEUTRAL_ITEMS` and `isRead`.
@@ -55,7 +61,7 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   this machine (later review rounds of this PR excluded). There are 547 commands,
   17 failed, and 7 of those match `SANDBOX_REFUSAL`. The 3 real refusals all carry a strong phrase. The other 4 hold only weak words, and
   every one is a missing-file read of Cargo.toml text ("approved-plan fixtures", "DENIED crate-wide"); this branch excuses all 4.
-- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 59 new, and 213/213 pass in the file.
+- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 65 new, and 219/219 pass in the file.
   - Round 2 added 20 for the first Codex review: commands over more than one line, prohibited characters inside quoted paths, a
     plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the wrapped header
     PowerShell really prints. 19 of the 20 fail on round 1 (`00c8033b`); the 20th, the real wrapped header, is a positive case.
@@ -67,9 +73,13 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
     `PathNotFound` under a `Cannot find path` header, and a header other than `Cannot find path` over a `PathNotFound` id. 4 of the
     10 fail on round 3 (`224a7c84`), the U+2028/U+2029 cases. Round 3 already refused the other 6: NEL, vertical tab and form feed
     outside quotes failed its separator rule, and the three guards were each caught by one rule alone.
-  - Against main's `codexCli.ts` (`150db4cd`), 52 of the 59 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`.
-    The 7 that pass on both are guards on `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with
-    no wrapper open, a completion with no start, and wait calls with arguments, payloads or status.
+  - Round 5 added 6 for the fourth: a comma list whose first path is inside the checkout followed by a drive, mount, UNC or POSIX-home
+    path outside it (as a failed read and as a successful one), a comma list wholly inside, and an id-less command started and
+    completed around another command. 5 of the 6 fail on round 4 (`09705960`); the wholly-inside list is a positive case.
+  - Against main's `codexCli.ts` (`150db4cd`), 57 of the 65 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`;
+    the four hidden-outside-path cases fail there too, which shows that hole was in main. The 8 that pass on both are guards on
+    `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with no wrapper open, a completion with no
+    start, wait calls with arguments, payloads or status, and the wholly-inside comma list.
 - **Validators that pin this adapter:** `val-projectos-kernel-followup1a` PASS (88 mutations killed),
   `val-projectos-worker-codex-implementer1a` PASS (223), `val-projectos-worker-lifecycle-bounded1a` PASS.
 - `typecheck:all` exit 0. The full validate, the agent and core suites, and the Codex review of this PR are in the PR body.

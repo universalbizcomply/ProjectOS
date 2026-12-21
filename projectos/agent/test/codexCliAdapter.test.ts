@@ -914,6 +914,28 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
   });
 
+  it.each([
+    ["a drive path", "C:/Users/someone/.ssh/id_rsa"],
+    ["a mount path", "/c/Users/someone/.ssh/id_rsa"],
+    ["a UNC path", "\\\\server\\share\\x"],
+    ["a POSIX home", "/home/someone/x"],
+  ])("a comma list whose first path is inside the checkout cannot hide %s after it", (_name, outside) => {
+    const command = PS + `'Get-Content ${ROOT}/a/Cargo.toml,${outside}'`;
+    expect(commandLeavesCheckout(command, ROOT)).toBe(true);
+    expect(readCodexEvents(jsonl(...head, failed("c1", command, notFound(outside) + CONTENT), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+    expect(readCodexEvents(jsonl(...head, cmdDone("c1", command), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+  });
+
+  it("a comma list of paths all inside the checkout is not outside it", () => {
+    expect(commandLeavesCheckout(PS + `'Get-Content ${ROOT}/a/Cargo.toml,${ROOT}/b/Cargo.toml'`, ROOT)).toBe(false);
+  });
+
+  it("a command with no id never earns wrapper credit, so its start and completion cannot count twice", () => {
+    const idless = (type: string, status: string) => ({ type, item: { type: "command_execution", command: "git diff", ...(type === "item.completed" ? { exit_code: 0 } : {}), status } });
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), wrapStart("w2"), idless("item.started", "in_progress"), cmdDone("c1"), idless("item.completed", "completed"), wrapDone("w2"), wrapDone("w1"), wrapStart("w3"), wrapDone("w3"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC, CODEX_UNREPORTED_EXEC]);
+  });
+
   it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {
     const output = notFound(`${ROOT}/missing`) + "    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
