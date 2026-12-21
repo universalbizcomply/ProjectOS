@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in the provider-roles PR (Murad approval, 21 Dec).
+Last updated: 21 December 2026, by Claude Code (A9G), in the Cargo.lock refresh PR (Murad approval, 21 Dec).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -31,6 +31,8 @@ Protocol: `docs/coordination-protocol.md`
 - `gh` signed in on the A9G as `universalbizcomply`.
 - Reviewer role record: `.projectops/provider-roles.json` names `codex-reviewer` as the reviewer (a different
   provider), matching `execution.reviewerWorkerId`; the PR-10 mutation anchor moved with it (Murad approval, 21 Dec).
+- Rust lockfiles: the 11 `Cargo.lock` files that lagged their manifests are refreshed (no `cargo update`); all 40
+  pass `cargo metadata --locked --offline` (Murad approval, 21 Dec).
 - **Final state, main `8dd2b541`** (after every merge):
   - `npm run validate`: **184/184 PASS, 0 FAIL**, 2 retired.
   - Governed checks (`execution.checks`): core tests 117 files, 5,109 passed; agent tests 142 files, 4,704 passed,
@@ -47,7 +49,7 @@ Protocol: `docs/coordination-protocol.md`
 ## Next actions
 
 1. Decision inbox Phase 2 (store + CLI), Instruction 3. Owner: Claude Code (A9G). In progress.
-2. Speed benchmark fix, Gemini CLI seat, refresh of 11 lagging `Cargo.lock` files (Murad approval, 21 Dec). Owner: Claude Code (A9G).
+2. Speed benchmark fix and Gemini CLI seat (Murad approval, 21 Dec). Owner: Claude Code (A9G).
 
 ## Protected actions awaiting Murad
 
