@@ -56,7 +56,9 @@ function hashDirectory(dirPath) {
   try {
     const files = [];
     walkDir(dirPath, files);
-    if (files.length === 0) return null;
+    // AT LEAST ONE REGULAR FILE (independent review COR-01, revision 15): a tree of empty directories
+    // gave no digest before directories became entries, and must still give none.
+    if (!files.some((f) => typeof f === "string")) return null;
     const at = (f) => (typeof f === "string" ? f : f.path);
     files.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
     const h = crypto.createHash("sha256");
@@ -171,6 +173,12 @@ function walkDir(dir, out) {
   // quietly made it hash like an empty one, so a subtree the cache failed to inspect could replay a
   // pass; the error now reaches hashDirectory's catch, which returns null, and the validator runs.
   const entries = fs.readdirSync(dir, { withFileTypes: true });
+  // A NAME THAT DOES NOT ROUND-TRIP MEANS NO COVERAGE (independent review SEC-01, revision 15): a name
+  // that is not valid UTF-8 (POSIX) or holds an unpaired surrogate (Windows) is read back with a
+  // replacement character, so two directories could alias and one would never be inspected.
+  for (const raw of fs.readdirSync(dir, { encoding: "buffer" })) {
+    if (!Buffer.from(raw.toString("utf8"), "utf8").equals(raw)) throw LINKED_TREE;
+  }
   for (const ent of entries) {
     const p = path.join(dir, ent.name);
     // A LINK MEANS NO COVERAGE (independent review SEC-01, revisions 2, 3 and 7), checked BEFORE any
