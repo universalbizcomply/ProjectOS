@@ -144,6 +144,13 @@ Businesses that sign up (OPSoft, PolyGo, JD Testing, AI phone) trust RBT with op
 - **First case study:** Dhaka Fusion and Kakoli marketing run by the system, numbers shown to every prospect.
 - Sequencing honesty: this is a Phase 4 revenue tier, sold after pilot proof — not a sprint item. Building it before RBT pilot proof exists would sell a promise.
 
+### 7.6 Commercial model — RBT-managed or bring-your-own (Murad, 21 Dec 2026)
+Clients get **both** options; it is entirely their choice:
+- **(a) RBT-managed:** the client pays RBT Systems **one subscription** for the employees and never sees the model providers. RBT manages model capacity behind the provider broker (§5), with **per-client usage caps** so one busy client cannot eat another's allowance; model cost is costed into the client's price with margin. The client buys employees, not tokens.
+- **(b) Bring-your-own:** the client chooses and pays for **their own API subscriptions/keys**, plugged into the broker as **their seats**. Same employees, same governance, same caps and evidence — only who pays the provider changes.
+- **How employees link to a client system** (e.g. JD Testing): through the client's own APIs plus the phone device agent (S23+ for JD Testing); the employee connects to the client system, it does not live inside it. The client owner holds money approvals through **their own decision inbox** (§6) — plain cards on their phone.
+- **Licensing honesty:** Murad's personal subscription seats are for running RBT itself on the A9G. Client work at scale uses **properly licensed capacity** under either option — RBT-procured under (a), client-procured under (b). The broker is what makes the two options interchangeable without redesign.
+
 ## 8. Layer-by-layer sources (what we take from where)
 
 ### 8.1 Core governance — ProjectOS itself (built, keep)
@@ -185,6 +192,7 @@ No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only,
 - Multi-model routing in the provider broker (§5).
 - Step-zero answers: FirmFlow = accounting software in build; SportsLocal = built sports-management app needing significant improvement (repo name CricLocal); OPSoft fully built on the A9G (`opsoft-ios-lab` is not canonical; tenant rebind is a gated action); Grok = Tom's via PolyGo API; all projects in GitHub, A9G Drive linked (terabytes).
 - Sprint Days 1–3 merged on Day 1: PR #5 (README truth + registry), PR #6 (provider broker + local CI design), PR #7 (decision inbox design).
+- **Commercial model (Murad, 21 Dec 2026):** clients choose RBT-managed (one subscription to RBT, brokered capacity, per-client caps) **or** bring-your-own API subscriptions/keys as their broker seats (§7.6). Entirely the client's choice.
 - **JD Testing skipped as pilot (Murad, 21 Dec 2026):** it runs on its own built-in AI for now. Test project = RBT Systems itself. JD Testing stays in portfolio/monitoring scope and as a future client; its S23+ phone is a later client deployment, and the AI-phone path proves on RBT first.
 
 ## 10. Licence summary

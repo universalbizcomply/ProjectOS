@@ -107,6 +107,7 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 - [ ] Done-for-you product: setup + rules encoding + retainer. Not self-serve SaaS.
 - [ ] Pricing anchored on owner hours returned + incidents avoided, evidenced from the RBT pilot.
 - [ ] **Marketing agency add-on** for signed-up businesses: base + marketing tier; client approves via their own decision inbox; per-client spend caps; Dhaka Fusion/Kakoli as first case study; performance element only after proof.
+- [ ] **Commercial model — client chooses (Murad, 21 Dec 2026):** (a) **RBT-managed** — one subscription to RBT, model capacity brokered behind the provider broker with per-client caps, client never sees providers; or (b) **bring-your-own** — client picks and pays their own API subscriptions/keys, plugged into the broker as their seats. Employees link via client APIs + phone device agent; client owner approves money via their own decision inbox. Murad's personal seats run RBT only; client scale uses properly licensed capacity either way (blueprint §7.6).
 - [ ] JD Testing onboarded as client deployment (incl. S23+ phone) once RBT proof exists; case study with permission; further clients only after D4 + incident playbook.
 - [ ] ProjectOS Phone software/launcher (inbox, voice, employees on any Android) as the AI-phone product step; dedicated-device decision only with software proof + funding.
 **Reality check:** selling is 6–12 months away if the pilot proves out. Anyone promising faster is selling the pitch.
