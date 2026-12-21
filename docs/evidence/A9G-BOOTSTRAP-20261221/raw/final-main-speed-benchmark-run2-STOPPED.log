@@ -1,0 +1,18 @@
+=== Validation Timing Benchmark — all five standards ===
+Environment:
+  platform: win32
+  arch: x64
+  nodeVersion: v24.21.0
+  rustVersion: rustc 1.96.1 (31fca3adb 2026-06-26)
+  osRelease: 10.0.26300
+  osType: Windows_NT
+  cpuModel: AMD Ryzen AI 9 HX 470 w/ Radeon 890M           
+  cpuCount: 24
+  totalMemoryGB: 27.6
+  cwd: E:\ProjectOS
+
+Warm-up: 900077ms in its own process — not a measurement
+Git: HEAD 8dd2b5419705c70758bee52ecb519f8b336e1c1c, clean true
+
+
+[STOPPED by the operator after the warm-up timed out again; every later sample would also wait up to 900000ms and fail]

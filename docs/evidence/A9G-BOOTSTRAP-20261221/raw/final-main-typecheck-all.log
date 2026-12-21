@@ -1,0 +1,12 @@
+
+> @projectos/agent@0.1.0 typecheck:all
+> npm run typecheck && npm run typecheck:tests
+
+
+> @projectos/agent@0.1.0 typecheck
+> tsc -p tsconfig.json --noEmit
+
+
+> @projectos/agent@0.1.0 typecheck:tests
+> tsc -p tsconfig.test.json
+

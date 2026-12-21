@@ -13,7 +13,7 @@ under issue #14 Instructions 1 and 2. Murad approved each item there.
 | 6 | First-session seat tests + validate logs | [01-first-session.md](01-first-session.md) | this pack |
 | I2-1 | Codex 0.179 exec `tool_call` wrapper (Murad approval, Instruction 2) | [06-codex-exec-tool-call.md](06-codex-exec-tool-call.md) | PR #22, merged `595ef8d2` |
 | I2-2 | `skillLoad.test.ts` readonly sort (Murad approval, Instruction 2) | PR body | PR #19, merged `dae10852` |
-| I2-3 | `codex-reviewer` worker becomes the reviewer (Murad approval, decision card) | [07-codex-reviewer-worker.md](07-codex-reviewer-worker.md) | this PR |
+| I2-3 | `codex-reviewer` worker becomes the reviewer (Murad approval, decision card) | [07-codex-reviewer-worker.md](07-codex-reviewer-worker.md) | PR #24, merged `8dd2b541` |
 
 ## Validate logs committed here
 
@@ -26,8 +26,11 @@ under issue #14 Instructions 1 and 2. Murad approved each item there.
 | [`raw/validate-pr16-at-def5ace0.log`](raw/validate-pr16-at-def5ace0.log) | PR #16 head | **184/184** |
 | [`raw/validate-pr17-at-cdef5734.log`](raw/validate-pr17-at-cdef5734.log) | PR #17 head | **184/184** |
 | [`raw/validate-pr22-at-2a74d476.log`](raw/validate-pr22-at-2a74d476.log) | PR #22 head | **184/184** |
+| [`raw/validate-final-main-at-dae10852.log`](raw/validate-final-main-at-dae10852.log) | main `dae10852` (after #19) | **184/184** |
+| [`raw/validate-pr24-at-8df3490c.log`](raw/validate-pr24-at-8df3490c.log) | PR #24 head | **184/184** |
+| [`raw/validate-final-main-at-8dd2b541.log`](raw/validate-final-main-at-8dd2b541.log) | **final** main `8dd2b541` (after #24) | **184/184** |
 
-Agent tests: [`raw/pr17-agent-vitest.log`](raw/pr17-agent-vitest.log) (142 files, 4,691 passed, 1 skipped), [`raw/pr22-agent-vitest.log`](raw/pr22-agent-vitest.log) (142 files, 4,704 passed, 1 skipped). The final validate of main after every merge is in the completion report on issue #14.
+Agent tests: [`raw/pr17-agent-vitest.log`](raw/pr17-agent-vitest.log) (142 files, 4,691 passed, 1 skipped), [`raw/pr22-agent-vitest.log`](raw/pr22-agent-vitest.log) (142 files, 4,704 passed, 1 skipped). [`raw/pr24-agent-vitest.log`](raw/pr24-agent-vitest.log) (142 files, 4,704 passed, 1 skipped). Final main `8dd2b541`, the four governed checks: [`raw/final-main-core-tests.log`](raw/final-main-core-tests.log) (117 files, 5,109 passed), [`raw/final-main-agent-tests.log`](raw/final-main-agent-tests.log) (142 files, 4,704 passed, 1 skipped), [`raw/final-main-typecheck-all.log`](raw/final-main-typecheck-all.log) (exit 0), [`raw/final-main-speed-benchmark.log`](raw/final-main-speed-benchmark.log) (**exit 1**: warm-up hit its 900000ms limit, 4 of 5 standards not proven), and a stopped second run [`raw/final-main-speed-benchmark-run2-STOPPED.log`](raw/final-main-speed-benchmark-run2-STOPPED.log) (warm-up hit the limit again).
 
 `raw/` holds the records. They are sanitised for a public repository: session and thread ids, account e-mail,
 org id and a `C:\` directory listing are removed. Validate and test logs are verbatim except for stripped
