@@ -101,8 +101,9 @@ The independent review found these gaps one round at a time. Each one could have
 
 **Environment.** Validators run inside the runner's own process. So the environment fingerprint now also records:
 - `process.features.typescript`, because some validators refuse to pass without type stripping;
-- `process.execArgv`;
-- `NODE_OPTIONS`.
+- `process.execArgv`, as JSON so argument boundaries are kept;
+- `NODE_OPTIONS`;
+- the system temporary directory, because validators using `lib/scratch.cjs` make their scratch trees there.
 
 **Paths and entries**
 - Only the platform separator is rewritten in digest paths. A literal backslash in a POSIX file name stays part of the name.
@@ -184,8 +185,8 @@ Each round reviewed the whole uncommitted diff against main `150db4cd`, in a sep
 | 13 | REJECT | file and directory inputs could share a key | `c0ba7001` |
 | 14 | REJECT | special entries (FIFOs) hashed without content | `ebea614e` |
 | 15 | REJECT | a tree of only empty directories got a key; names that do not round-trip through UTF-8 could alias | `9420d6d3` |
-| 16 | REV16_ROW |
+| 16 | REJECT | the temp directory is not fingerprinted; `execArgv` joined with spaces | `61ce69bf` |
 
 Every finding was a real gap, and each was fixed by failing toward running: the validator is undeclared, or the tree gives no coverage. None was fixed by weakening a check.
 
-REV16_TEXT
+**The review did not converge to APPROVE within 16 rounds.** The findings moved from real declaration errors (rounds 1–5, 11–12) to ever narrower edges of the directory digest and the environment fingerprint (POSIX byte names, FIFOs, temp-directory moves). The fixes for round 16 (`61ce69bf`) have not themselves been reviewed. Whether to run more rounds, or to accept the cache's stated limits, is part of Murad's approval card. Until then, `validate-all.cjs` (uncached) stays the authority for every merge.
