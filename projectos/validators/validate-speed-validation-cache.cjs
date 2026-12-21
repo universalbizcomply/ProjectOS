@@ -33,6 +33,11 @@ function run() {
     const match = src.match(/const MODULES\s*=\s*\[([\s\S]*?)\];/);
     if (!match) { errors.push("cannot extract MODULES from validate-all.cjs"); return errors; }
     validateAllModules = match[1]
+      // LINE COMMENTS FIRST. Both arrays carry `// PHASE — what it adds` lines; split on commas
+      // with the comment still there, a name after one came out glued to the comment's text (and a
+      // comma inside a comment split it again), so the lists compared equal only because both were
+      // garbled the same way, and an input-map entry for such a name read as an unknown validator.
+      .replace(/\/\/[^\n]*/g, "")
       .split(/,/)
       .map(s => s.replace(/["'\s\n\r]/g, ""))
       .filter(s => s.length > 0);
@@ -47,6 +52,11 @@ function run() {
     const match = src.match(/const MODULES\s*=\s*\[([\s\S]*?)\];/);
     if (!match) { errors.push("cannot extract MODULES from cached-runner.cjs"); return errors; }
     cachedRunnerModules = match[1]
+      // LINE COMMENTS FIRST. Both arrays carry `// PHASE — what it adds` lines; split on commas
+      // with the comment still there, a name after one came out glued to the comment's text (and a
+      // comma inside a comment split it again), so the lists compared equal only because both were
+      // garbled the same way, and an input-map entry for such a name read as an unknown validator.
+      .replace(/\/\/[^\n]*/g, "")
       .split(/,/)
       .map(s => s.replace(/["'\s\n\r]/g, ""))
       .filter(s => s.length > 0);

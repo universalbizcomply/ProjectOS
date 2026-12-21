@@ -22,6 +22,10 @@
  * Created in PROJECTOS-SPEED-VALIDATION-CACHE1A.
  */
 
+const fs = require("fs");
+const path = require("path");
+const ROOT = path.resolve(__dirname, "..", "..");
+
 // Common input sets reused across validators
 const SCHEMAS = "projectos/schemas";
 const TEMPLATES = "projectos/templates";
@@ -263,6 +267,71 @@ function buildInputMap() {
   // covers the entire scanned tree. This validator is fast enough that the hashing cost may
   // approach the scan cost, but it still benefits from the suite-level fast path.
   map["validate-no-secrets"] = ["projectos", "knowledge"];
+
+  // --- The 41 validators registered after this map was written (PROJECTOS-KERNEL-HYGIENE1A onwards) ---
+  // Undeclared, each ALWAYS ran: on the A9G (21 December 2026) they were 1,262,665ms of a
+  // 2,084,028ms sweep, so no cached run (the benchmark's warm-up, its data-only and targeted
+  // samples) could finish inside its 900,000ms bound. Each list below is every top-level root that a
+  // runtime trace saw the validator touch, in its own process or as the working directory or a path
+  // argument of a process it started, joined with every root its source names. A source mention of
+  // .projectops is not taken on its own: in these validators it is a fixture path in an in-memory
+  // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
+  // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
+  //
+  // KNOWN LIMIT, THE SAME AS THE 21 DECLARED VALIDATORS ABOVE THAT CALL GIT: a key is file content,
+  // so a validator reading `git ls-files` or `git show HEAD:` can be answered from the cache after
+  // a commit or a `git add` that changed no file content. validate-all.cjs is uncached and stays the
+  // authority; this map only decides what the cached runner may skip.
+  //
+  // WHOLE REPOSITORY for the one validator whose trace did not reach a pass, so its reads are not
+  // known. Every top-level entry is named rather than ".", because `pathsIntersect(".", ".projectops")`
+  // is false and the benchmark's projection would under-report what a change re-runs.
+  const WHOLE_REPOSITORY = fs
+    .readdirSync(ROOT, { withFileTypes: true })
+    .map((e) => e.name)
+    .filter((n) => n !== ".git" && n !== "node_modules")
+    .sort();
+  for (const v of ["val-projectos-tenant-credentials1a"]) map[v] = WHOLE_REPOSITORY;
+  map["val-host-store-custody-10i"] = ["projectos/host", "projectos/validators"];
+  map["val-projectos-host-review-path1b"] = ["projectos/host", "projectos/validators"];
+  map["val-projectos-boot-continue1a"] = [".projectops", "docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/validators"];
+  map["val-watchdog-core1a"] = ["projectos/schemas", "projectos/scripts", "projectos/validators", "projectos/watchdog"];
+  map["val-host-state-activation-wiring-10h"] = ["projectos/host", "projectos/validators"];
+  map["validate-v2-closure-evidence"] = ["docs", "knowledge", "projectos/validators"];
+  map["validate-wsl2-provider"] = ["projectos/bridge", "projectos/validators"];
+  map["val-projectos-kernel-role-review1a"] = ["projectos/agent", "projectos/validators"];
+  map["val-projectos-kernel-cost-cap1a"] = ["projectos/agent", "projectos/core", "projectos/validators"];
+  map["val-projectos-kernel-platform-stop1a"] = ["projectos/agent", "projectos/control-center", "projectos/validators"];
+  map["val-projectos-kernel-followup1a"] = ["projectos/agent", "projectos/speed", "projectos/validators"];
+  map["validate-speed-validation-cache"] = [".projectops", "projectos/agent", "projectos/core", "projectos/examples", "projectos/schemas", "projectos/speed", "projectos/validators"];
+  map["val-projectos-tenant-contract1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-tenant-rls1a"] = ["docs", "projectos/control-center", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-credit1a"] = ["THIRD_PARTY_NOTICES", "docs", "knowledge", "projectos/agent", "projectos/approval", "projectos/bridge", "projectos/control-center", "projectos/core", "projectos/credentials", "projectos/dashboard", "projectos/dashboard-hosting", "projectos/e2e", "projectos/examples", "projectos/forge", "projectos/guards", "projectos/host", "projectos/launcher", "projectos/providers", "projectos/scripts", "projectos/security", "projectos/session-router", "projectos/speed", "projectos/templates", "projectos/validators", "projectos/vscode", "projectos/watchdog", "projectos/worker", "tools"];
+  map["val-projectos-port-search1a"] = ["THIRD_PARTY_NOTICES", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-memory1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-port-approvals1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-tenant-csp1a"] = ["docs", "projectos/control-center", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-skills1a"] = ["THIRD_PARTY_NOTICES", "projectos"];
+  map["val-projectos-port-context1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-tenant-principal1a"] = ["docs", "projectos/agent", "projectos/control-center", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-routines1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-port-providers1a"] = ["THIRD_PARTY_NOTICES", "projectos/agent", "projectos/approval", "projectos/bridge", "projectos/control-center", "projectos/core", "projectos/credentials", "projectos/dashboard-hosting", "projectos/e2e", "projectos/forge", "projectos/guards", "projectos/host", "projectos/launcher", "projectos/providers", "projectos/scripts", "projectos/security", "projectos/session-router", "projectos/speed", "projectos/validators", "projectos/vscode", "projectos/watchdog", "projectos/worker"];
+  map["val-projectos-port-mcp1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-port-agents1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-research1a"] = ["THIRD_PARTY_NOTICES", "projectos/agent", "projectos/approval", "projectos/bridge", "projectos/control-center", "projectos/core", "projectos/credentials", "projectos/dashboard-hosting", "projectos/e2e", "projectos/forge", "projectos/guards", "projectos/host", "projectos/launcher", "projectos/providers", "projectos/scripts", "projectos/security", "projectos/session-router", "projectos/speed", "projectos/validators", "projectos/vscode", "projectos/watchdog", "projectos/worker"];
+  map["val-projectos-port-computer1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-worker-codex-implementer1a"] = ["projectos/agent", "projectos/validators"];
+  map["val-projectos-stage4-exit-proof1a"] = ["docs", "projectos/agent", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-memory-owner-commands1a"] = ["projectos/agent", "projectos/validators"];
+  map["val-projectos-proposal-door-wiring1a"] = [".gitignore", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-memory-stores1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-memory-provenance1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos/agent", "projectos/core", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-context-manager1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-skills-adopt1a"] = ["docs", "projectos"];
+  map["val-projectos-resume1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-memory-exit-proof1a"] = ["docs", "projectos/speed", "projectos/validators"];
 
   return map;
 }
