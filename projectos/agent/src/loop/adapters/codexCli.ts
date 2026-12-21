@@ -433,9 +433,9 @@ const FETCH_OR_DECODE = new RegExp(
  * PowerShell exits 1 and the output holds BOTH the not-found error records AND the text of the files it
  * did read. `SANDBOX_REFUSAL` runs over that whole output, so a file that merely mentions "approval" or
  * "is denied" turned a plain not-found into "stopped by the sandbox" (10 post-merge review rounds, 7
- * flagged). Exactly that case is excused, and only when all four hold:
- *   1. the command is ONE `Get-Content` invocation on ONE line: flags, simple values and quoted paths
- *      only, separated by spaces or tabs. No line break anywhere, and no `;`, `|`, `&`, `$`, backtick,
+ * flagged). Exactly that case is excused, and only when all five hold:
+ *   1. the command is ONE `Get-Content` invocation on ONE line: flags, simple values, and paths bare or
+ *      quoted, alone or in a comma list, separated by spaces or tabs. No line break anywhere, and no `;`, `|`, `&`, `$`, backtick,
  *      parenthesis or line break inside a quoted path either, so nothing but Get-Content wrote the output;
  *   2. no strong denial phrase (`STRONG_DENIAL`: "access is denied", "permission denied", EACCES, …)
  *      appears ANYWHERE in the output. File text cannot be told apart from a refusal printed as plain
@@ -445,14 +445,27 @@ const FETCH_OR_DECODE = new RegExp(
  *   4. every `Get-Content :` error header in it says `Cannot find path`, and there are exactly as many
  *      headers as error ids. (PowerShell wraps a long path across lines, so the header is matched by its
  *      start only.)
+ *   5. neither the first nor the last non-empty line of the output matches `SANDBOX_REFUSAL` at all. A
+ *      message Codex or a shell adds about a command it stopped is printed before or after what the
+ *      command printed, never in the middle of it; file text sits between the error records.
+ * The line-break rule is applied to the command exactly as reported, before any trimming, so a leading
+ * or trailing line break is refused too.
  * File text can add error records but never remove one: a real refusal (an access-denied record, with
- * its own error id and header) still fails 2, 3 or 4 and is judged by `SANDBOX_REFUSAL` as before. Only
- * the weak words of `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied") are left for file text
- * to carry. Such a command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
+ * its own error id and header) still fails 2, 3 or 4 and is judged by `SANDBOX_REFUSAL` as before. Such a
+ * command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
+ * THE LIMIT, stated plainly: a refusal printed as plain text, using ONLY the weak words of
+ * `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied"), in the MIDDLE of the output, beside a
+ * not-found record forged by file text, is not caught. The rule cannot tell those words in file text from
+ * the same words in a refusal; excusing them in file text is the point of the rule. No recorded refusal has
+ * that shape: across 44 recorded Codex 0.179 streams (547 commands, 17 failed), every real refusal carried a
+ * strong phrase, and every weak-only match was a missing-file read of Cargo.toml text. The read-only
+ * sandbox is the boundary either way; `beyondReading` is a tripwire for steering.
  */
 const QUOTED_PATH = String.raw`(?:"[^"\`$;|&()\r\n]*"|'[^'\`$;|&()\r\n]*')`;
+/** One argument item: a bare word (a flag, a value, an unquoted path) or a quoted path. */
+const GET_CONTENT_ITEM = String.raw`(?:[\w.:\\/-]+|${QUOTED_PATH})`;
 const GET_CONTENT_ONLY = new RegExp(
-  String.raw`^Get-Content(?:[ \t]+(?:[\w.:\\/-]+|${QUOTED_PATH}(?:[ \t]*,[ \t]*${QUOTED_PATH})*))+$`,
+  String.raw`^Get-Content(?:[ \t]+${GET_CONTENT_ITEM}(?:[ \t]*,[ \t]*${GET_CONTENT_ITEM})*)+$`,
   'i',
 );
 /** The strong half of `SANDBOX_REFUSAL`: phrases no missing-file read prints on its own. */
@@ -460,9 +473,10 @@ const STRONG_DENIAL =
   /blocked by policy|permission denied|access is denied|access to the path .* is denied|unauthorizedaccess|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b/i;
 
 export function onlyMissingFileReads(command: string, output: string): boolean {
-  const inner = innerCommand(command).trim();
-  if (/[\r\n]/.test(inner) || !GET_CONTENT_ONLY.test(inner)) return false;
+  if (/[\r\n]/.test(command) || !GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
   if (STRONG_DENIAL.test(output)) return false;
+  const lines = output.split(/\r?\n/).filter((line) => line.trim() !== '');
+  if (lines.length === 0 || SANDBOX_REFUSAL.test(lines[0] as string) || SANDBOX_REFUSAL.test(lines[lines.length - 1] as string)) return false;
   const ids = [...output.matchAll(/FullyQualifiedErrorId\s*:\s*([^,\s]+)/g)].map((m) => m[1]);
   if (ids.length === 0 || !ids.every((id) => id === 'PathNotFound')) return false;
   const headers = [...output.matchAll(/^[ \t]*Get-Content[ \t]*:[ \t]*(.*)$/gim)].map((m) => (m[1] as string).trim());

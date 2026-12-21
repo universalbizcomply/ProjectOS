@@ -46,8 +46,7 @@
     ],
     "after": [
       "command_execution: names a path outside the repository",
-      "command_execution: names a path outside the repository",
-      "command_execution: stopped by the sandbox or an approval"
+      "command_execution: names a path outside the repository"
     ]
   },
   {

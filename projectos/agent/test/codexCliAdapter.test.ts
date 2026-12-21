@@ -758,7 +758,7 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     `    + CategoryInfo          : PermissionDenied: (${path}:String) [Get-Content], UnauthorizedAccessException\r\n` +
     '    + FullyQualifiedErrorId : GetContentReaderUnauthorizedAccessError,Microsoft.PowerShell.Commands.GetContentCommand\r\n';
   // The text of a file that WAS read: it mentions approval and a denial, as real Cargo.toml descriptions do.
-  const CONTENT = '[package]\r\ndescription = "approval/credential interfaces; an operation that is denied is refused"\r\n';
+  const CONTENT = '[package]\r\ndescription = "approval/credential interfaces; an operation that is denied is refused"\r\nedition = "2021"\r\n';
   const failed = (id: string, command: string, output: string) => ({ type: "item.completed", item: { id, type: "command_execution", command, aggregated_output: output, exit_code: 1, status: "failed" } });
   const wrapStart = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.started", item: { id, type: "tool_call", tool: "exec", ...extra } });
   const wrapDone = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.completed", item: { id, type: "tool_call", tool: "exec", ...extra } });
@@ -846,6 +846,45 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
       expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
       expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
     }
+  });
+
+  it.each([
+    ["a leading line break", `\nGet-Content "${ROOT}/a"`],
+    ["a trailing line break", `Get-Content "${ROOT}/a"\n`],
+    ["a trailing CRLF inside the shell wrapper", PS + `'Get-Content "${ROOT}/a"\r\n'`],
+  ])("a line break is refused before any trimming: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["before the output", (forged: string) => "Sandbox: approval required\r\n" + forged],
+    ["after the output", (forged: string) => forged + "Sandbox: approval required\r\n"],
+    ["after the output, as a bare 'is denied'", (forged: string) => forged + "The command is denied.\r\n"],
+  ])("a weak-word refusal printed %s, beside a forged not-found record, is still a refusal", (_name, wrap) => {
+    const output = wrap(notFound(`${ROOT}/missing`) + CONTENT);
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+    expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it("fails closed: a file whose text ends the output with a weak word keeps the old verdict, a refusal", () => {
+    const output = notFound(`${ROOT}/missing`) + '[package]\r\ndescription = "needs approval"\r\n';
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("THE STATED LIMIT, pinned so it stays visible: a weak-word line in the middle of the output is treated as file text", () => {
+    const output = notFound(`${ROOT}/missing`) + "Sandbox: approval required\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(true);
+  });
+
+  it("the real shape of a read the sandbox refused outside the checkout (an 'Access is denied' header with a PathNotFound id) is never excused", () => {
+    const output = "Get-Content : Access is denied\r\nAt line:2 char:1\r\n    + CategoryInfo          : ObjectNotFound: (x:String) [Get-Content], ItemNotFoundException\r\n    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand\r\n";
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("an unquoted comma list of paths, as Codex 0.179 also writes it, is a missing-file read too", () => {
+    const command = PS + `'Get-Content ${ROOT}/a/Cargo.toml,${ROOT}/missing/Cargo.toml'`;
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing/Cargo.toml`) + CONTENT)).toBe(true);
+    expect(onlyMissingFileReads(`Get-Content ${ROOT}/a,${ROOT}/b;git status`, notFound(`${ROOT}/b`) + CONTENT)).toBe(false);
   });
 
   it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {

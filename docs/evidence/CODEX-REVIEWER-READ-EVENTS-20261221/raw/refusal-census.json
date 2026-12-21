@@ -1,0 +1,84 @@
+{
+  "totals": {
+    "streams": 44,
+    "commands": 547,
+    "failed": 17,
+    "refusalMatches": 7,
+    "strong": 3,
+    "weakOnly": 4,
+    "excused": 4
+  },
+  "rows": [
+    {
+      "stream": "review-pr26.jsonl",
+      "strong": true,
+      "excused": false,
+      "matchedLines": [
+        "[strong phrase]",
+        "[strong phrase]"
+      ]
+    },
+    {
+      "stream": "review-pr27-r4.jsonl",
+      "strong": false,
+      "excused": true,
+      "matchedLines": [
+        "description = \"Service-private trust and operation contracts for the future ProjectOS Host Service: ",
+        "# Test-only synthetic approved-plan fixtures for integration tests. Non-default; a live graph never",
+        "# enables it, so the fixture approval path can never reach production authority.",
+        "description = \"RUN-TO-COMPLETION HOST ATTESTATION 10E. Resolves and SEALS the two conceptually disti"
+      ]
+    },
+    {
+      "stream": "review-pr27-r5.jsonl",
+      "strong": false,
+      "excused": true,
+      "matchedLines": [
+        "description = \"EFFECT-FREE local-IPC transport CONTRACT for the future ProjectOSHost service-identit",
+        "# The live named-pipe FFI requires unsafe; it is DENIED crate-wide and re-allowed ONLY in the privat",
+        "# The OWNER-APPROVED, READ-ONLY installed-host status read. Non-default. It is the only feature unde",
+        "# one-session owner approval transcribed from the exact phrase. It authorises the status read and"
+      ]
+    },
+    {
+      "stream": "review-pr27-r6.jsonl",
+      "strong": false,
+      "excused": true,
+      "matchedLines": [
+        "description = \"Service-private trust and operation contracts for the future ProjectOS Host Service: ",
+        "# Test-only synthetic approved-plan fixtures for integration tests. Non-default; a live graph never",
+        "# enables it, so the fixture approval path can never reach production authority.",
+        "description = \"RUN-TO-COMPLETION HOST ATTESTATION 10E. Resolves and SEALS the two conceptually disti"
+      ]
+    },
+    {
+      "stream": "review-pr27.jsonl",
+      "strong": true,
+      "excused": false,
+      "matchedLines": [
+        "[strong phrase]",
+        "[strong phrase]"
+      ]
+    },
+    {
+      "stream": "review-pr27.jsonl",
+      "strong": false,
+      "excused": true,
+      "matchedLines": [
+        "description = \"Service-private trust and operation contracts for the future ProjectOS Host Service: ",
+        "# Test-only synthetic approved-plan fixtures for integration tests. Non-default; a live graph never",
+        "# enables it, so the fixture approval path can never reach production authority.",
+        "description = \"RUN-TO-COMPLETION HOST ATTESTATION 10E. Resolves and SEALS the two conceptually disti"
+      ]
+    },
+    {
+      "stream": "speed-review-1.jsonl",
+      "strong": true,
+      "excused": false,
+      "matchedLines": [
+        "[strong phrase]",
+        "[strong phrase]"
+      ]
+    }
+  ]
+}

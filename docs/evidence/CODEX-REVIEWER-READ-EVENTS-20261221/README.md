@@ -19,20 +19,23 @@ this:
 
 Each shape is matched exactly. Everything else is judged as before.
 
-1. **`onlyMissingFileReads`** excuses a failed command as neither a read nor a denial only if all four hold:
-   - (a) it is ONE `Get-Content` invocation on ONE line: flags, simple values and quoted paths only, separated by spaces or tabs.
-     There is no line break anywhere, and no `;`, `|`, `&`, `$`, backtick, parenthesis or line break, inside quoted paths too;
+1. **`onlyMissingFileReads`** excuses a failed command as neither a read nor a denial only if all five hold:
+   - (a) it is ONE `Get-Content` invocation on ONE line: flags, simple values, and paths bare or quoted, alone or in a comma list,
+     separated by spaces or tabs. The reported command may hold no line break at all, checked before any trimming, and nothing may
+     hold `;`, `|`, `&`, `$`, backtick or parenthesis, inside quoted paths too;
    - (b) no strong denial phrase appears anywhere in the output (`STRONG_DENIAL`: "access is denied", "access to the path … is denied",
      "permission denied", UnauthorizedAccess, "operation not permitted", "read-only file system", "blocked by policy", EACCES, EPERM);
    - (c) the output has at least one PowerShell error record, and every `FullyQualifiedErrorId` is `PathNotFound`;
    - (d) every `Get-Content :` error header starts `Cannot find path`, and there are exactly as many headers as error ids.
-     PowerShell wraps a long path across lines, so the header is matched by its start only.
+     PowerShell wraps a long path across lines, so the header is matched by its start only;
+   - (e) neither the first nor the last non-empty line of the output matches `SANDBOX_REFUSAL` at all. A message that Codex or a shell
+     adds about a command it stopped comes before or after what the command printed; file text sits between the error records.
 
    It runs after the path, fetch/decode and declined checks, and before `SANDBOX_REFUSAL`. File text can add error records but cannot
-   remove one. A real access-denied record has its own id and header, so it fails (b), (c) or (d) and is still a refusal. File text
-   cannot be told apart from a refusal printed as plain text, so (b) fails closed: a missing-file read whose other files contain one
-   of those phrases keeps the old verdict, a refusal. Only the weak words of `SANDBOX_REFUSAL` ("sandbox", "approv", a bare
-   "is denied") are left for file text to carry, which is what the recorded false positives contained.
+   remove one. A real access-denied record has its own id or header, so it fails (b), (c) or (d) and is still a refusal. The recorded
+   streams hold one real refusal of exactly that kind: a read outside the checkout came back as `Get-Content : Access is denied` with a
+   `PathNotFound` id. (b) and (e) fail closed: a missing-file read whose files contain a strong phrase anywhere, or a weak word on the
+   output's first or last line, keeps the old verdict, a refusal.
 2. **Global wrapper accounting.** A command reported while every open wrapper is already covered is a *surplus*. A started wrapper with no command of its own is settled when the stream ends: each surplus command accounts for one such wrapper. So no more wrappers are ever excused than commands reported. A completion with no start is still a denial. A command reported while no wrapper is open earns nothing: it is judged as a command on its own, and it never accounts for a wrapper.
 3. **`isWaitCall`** makes exactly `{id: string, type: 'tool_call', tool: 'wait'}` neutral, never a read. Any extra field, and any other tool, still counts as `tool_call`.
 
@@ -42,21 +45,36 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
 
 - **Replay of 24 recorded real Codex 0.179 streams**, judged by main `150db4cd` and by this branch
   ([`raw/replay-before-after.json`](raw/replay-before-after.json), harness [`raw/replay-table.mjs`](raw/replay-table.mjs)):
-  **32 beyond-reading entries before, 5 after**. The 5 that remain are genuine. In #26 round 1 and #27 round 1 the brief sat outside
-  the repository: Codex named a path outside it, and in #27 round 1 hit a real "Access is denied". The replay records the read count under both versions (`readsBefore`, `readsAfter`): they are equal in all 24 streams, 329 reads in all.
-- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 39 new, and 193/193 pass in the file.
-  - Round 2 added 20 of them for the first Codex review's findings: commands over more than one line, prohibited characters inside
-    quoted paths, a plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the
-    wrapped header PowerShell really prints. Run against round 1 (`00c8033b`), 19 of the 20 fail. The 20th, the real wrapped header,
-    passes on both, as a positive case should.
-  - Run against main's `codexCli.ts` (`150db4cd`), 32 of the 39 fail. 27 of those call `onlyMissingFileReads` or `isWaitCall`, which main
-    does not have. The 7 that pass on both are guards on `readCodexEvents`: a real access-denied record, a read outside the checkout,
-    a command with no wrapper open, a completion with no start, and wait calls with arguments, payloads or status.
+  **32 beyond-reading entries before, 4 after**. The 4 that remain are genuine: in #26 round 1 and #27 round 1 the brief sat outside
+  the repository, and Codex named a path outside it, twice in each. (Round 1 of this PR said 5 and called the fifth, in #27 round 1, a
+  real "Access is denied". That was wrong: the real "Access is denied" was one of the reads outside the repository, and the fifth was a
+  missing-file read written as an unquoted comma list, which round 1 did not cover. Round 3 covers it.) The replay records the read count under both versions (`readsBefore`, `readsAfter`): they are equal in all 24 streams, 329 reads in all.
+- **Refusal census** ([`raw/refusal-census.json`](raw/refusal-census.json), harness [`raw/refusal-census.mjs`](raw/refusal-census.mjs)):
+  every failed command in 44 recorded Codex 0.179 streams: the 24 above plus the other Codex review and probe streams recorded on
+  this machine (later review rounds of this PR excluded). There are 547 commands,
+  17 failed, and 7 of those match `SANDBOX_REFUSAL`. The 3 real refusals all carry a strong phrase. The other 4 hold only weak words, and
+  every one is a missing-file read of Cargo.toml text ("approved-plan fixtures", "DENIED crate-wide"); this branch excuses all 4.
+- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 49 new, and 203/203 pass in the file.
+  - Round 2 added 20 for the first Codex review: commands over more than one line, prohibited characters inside quoted paths, a
+    plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the wrapped header
+    PowerShell really prints. 19 of the 20 fail on round 1 (`00c8033b`); the 20th, the real wrapped header, is a positive case.
+  - Round 3 added 10 for the second: a leading or trailing line break, a weak-word refusal before or after the output, a file that ends
+    the output with a weak word, the real access-denied shape, the unquoted comma list, and the stated limit below, pinned. 8 of the 10
+    fail on round 2 (`e9e4f743`); the 2 that pass on both are the pinned limit and the access-denied shape round 2 already refused.
+  - Against main's `codexCli.ts` (`150db4cd`), 42 of the 49 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`.
+    The 7 that pass on both are guards on `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with
+    no wrapper open, a completion with no start, and wait calls with arguments, payloads or status.
 - **Validators that pin this adapter:** `val-projectos-kernel-followup1a` PASS (88 mutations killed),
   `val-projectos-worker-codex-implementer1a` PASS (223), `val-projectos-worker-lifecycle-bounded1a` PASS.
 - `typecheck:all` exit 0. The full validate, the agent and core suites, and the Codex review of this PR are in the PR body.
 
 ## Limits, stated plainly
+
+- **A weak-word refusal in the middle of the output is not caught.** Picture a refusal printed as plain text with ONLY the weak words of
+  `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied"), neither first nor last, beside a not-found record that file text forged.
+  It is excused. The rule cannot tell those words in file text from the same words in a refusal, and excusing them in file text is the
+  point of the fix. A test pins this so it stays visible. No recorded refusal has that shape (see the census). Codex's second review
+  raised it as HIGH (R2-01); (e) closes the edge positions, and the middle is the residual risk the owner is asked to accept.
 
 - These rules read event shapes Codex 0.179 emits today. A new version can change them again: see the "harsh reality" note on issue #14.
 - The wrapper accounting cannot prove *which* command belongs to which wrapper. It proves that the count of wrappers excused never
