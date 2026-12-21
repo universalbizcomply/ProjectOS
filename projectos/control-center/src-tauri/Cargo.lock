@@ -2793,6 +2793,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "projectos-host-gatekeeper-attestation"
+version = "0.0.0"
+dependencies = [
+ "projectos-host-identity",
+ "projectos-packaged-runtime-contract",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "projectos-host-gatekeeper-ledger"
 version = "0.0.0"
 dependencies = [
@@ -2827,9 +2838,28 @@ name = "projectos-host-trusted-roots"
 version = "0.0.0"
 dependencies = [
  "projectos-host-identity",
+ "projectos-host-windows-acl-policy",
+ "projectos-host-windows-activation-plan",
  "projectos-host-windows-root-custody",
  "projectos-project-registry",
  "projectos-windows-runtime-primitives",
+]
+
+[[package]]
+name = "projectos-host-windows-acl-policy"
+version = "0.0.0"
+dependencies = [
+ "projectos-host-windows-root-custody",
+ "thiserror 1.0.69",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "projectos-host-windows-activation-plan"
+version = "0.0.0"
+dependencies = [
+ "projectos-host-windows-acl-policy",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -2850,6 +2880,7 @@ version = "0.0.0"
 dependencies = [
  "projectos-host-authority",
  "projectos-host-core",
+ "projectos-host-gatekeeper-attestation",
  "projectos-host-gatekeeper-ledger",
  "projectos-host-identity",
  "projectos-host-persistence",
@@ -2881,6 +2912,7 @@ name = "projectos-host-windows-service-identity-proof"
 version = "0.0.0"
 dependencies = [
  "projectos-host-authority",
+ "projectos-host-identity",
  "projectos-windows-runtime-primitives",
  "windows",
 ]

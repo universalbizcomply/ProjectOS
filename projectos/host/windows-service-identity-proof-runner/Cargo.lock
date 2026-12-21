@@ -98,6 +98,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "projectos-host-gatekeeper-attestation"
+version = "0.0.0"
+dependencies = [
+ "projectos-host-identity",
+ "projectos-packaged-runtime-contract",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "projectos-host-gatekeeper-ledger"
 version = "0.0.0"
 dependencies = [
@@ -132,6 +143,8 @@ name = "projectos-host-trusted-roots"
 version = "0.0.0"
 dependencies = [
  "projectos-host-identity",
+ "projectos-host-windows-acl-policy",
+ "projectos-host-windows-activation-plan",
  "projectos-host-windows-root-custody",
  "projectos-project-registry",
  "projectos-windows-runtime-primitives",
@@ -181,6 +194,7 @@ version = "0.0.0"
 dependencies = [
  "projectos-host-authority",
  "projectos-host-core",
+ "projectos-host-gatekeeper-attestation",
  "projectos-host-gatekeeper-ledger",
  "projectos-host-identity",
  "projectos-host-persistence",
