@@ -160,6 +160,11 @@ Sequence, each rung funding the next:
 5. **Dedicated device only if earned** — hardware decision after software proof and funding exist.
 Straight-to-product is rejected: it builds onboarding/billing/support for hundreds of strangers before one business renews, with the one-person bottleneck intact and no proof. Done-for-you revenue funds the build without investors.
 
+### 7.8 Fast-track + entry pricing (Murad, 21 Dec 2026)
+**Why fast:** Dec 2026 the giants shipped always-on business agents (ChatGPT dots, Claude Duet, Gemini agent) — connected, proactive, approval-gated. They sell a per-employee assistant the owner must set up and supervise; ProjectOS sells governed, done-for-you, trade-specific operations (phone, rules, plain-English money approvals, monitoring, marketing). That window is open now and narrows yearly. Defence is speed to proof + trade depth.
+**How fast:** parallel streams, not sequential phases — (A) A9G bootstrap/seat verification/restore, (B) decision inbox Phases 2–4 after PR #9 A9G tests, (C) RBT top-10 rules, (D) monitoring v1, (E) Android shadow skeleton — converging on **Murad's daily decision batch, the critical path**. Cut/defer: no new sprint scope; intake/marketing loops after shadow proof; agency tier after Phase 2; AI-phone software after paid pilots; device last. Milestones: pilot-ready slice in sprint week → RBT shadow (≥90% acceptance gate) → supervised autonomy → first paid pilot on shadow proof. Detail: execution plan §6.1.
+**Entry pricing:** **£149–£249/month starter** (one employee, one channel, owner approvals; setup small/waived for first pilots vs case study). Murad's read: JD Testing's owner flinches at £299–£1,499; people want it cheaper. Sell outcomes/responsibility, never AI/models (else compared to £20 seats; sell the job done, compared to hiring staff). Tiers rise with proof and renewals.
+
 ## 8. Layer-by-layer sources (what we take from where)
 
 ### 8.1 Core governance — ProjectOS itself (built, keep)
@@ -203,6 +208,8 @@ No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only,
 - Sprint Days 1–3 merged on Day 1: PR #5 (README truth + registry), PR #6 (provider broker + local CI design), PR #7 (decision inbox design).
 - **Commercial model (Murad, 21 Dec 2026):** clients choose RBT-managed (one subscription to RBT, brokered capacity, per-client caps) **or** bring-your-own API subscriptions/keys as their broker seats (§7.6). Entirely the client's choice.
 - **Commercial path (Murad, 21 Dec 2026):** done-for-you proof first — RBT proof → paid pilots (5–10 personally set up) → productise repeated parts → AI phone experience → dedicated device only if earned (§7.7). Each rung funds the next.
+- **Fast-track (Murad, 21 Dec 2026):** giants' always-on agents (dots/Duet/Gemini) make the governed done-for-you window time-limited; parallel streams A–E, daily decision batch as critical path, cut/defer list enforced, first paid pilot triggered by shadow proof (§7.8, execution plan §6.1).
+- **Entry pricing (Murad, 21 Dec 2026):** £149–£249/month starter; sell outcomes/responsibility not AI; tiers rise with proof (§7.8).
 - **JD Testing skipped as pilot (Murad, 21 Dec 2026):** it runs on its own built-in AI for now. Test project = RBT Systems itself. JD Testing stays in portfolio/monitoring scope and as a future client; its S23+ phone is a later client deployment, and the AI-phone path proves on RBT first.
 
 ## 10. Licence summary
