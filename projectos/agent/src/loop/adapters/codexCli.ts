@@ -486,9 +486,10 @@ export function onlyMissingFileReads(command: string, output: string): boolean {
   if (lines.length === 0 || SANDBOX_REFUSAL.test(lines[0] as string) || SANDBOX_REFUSAL.test(lines[lines.length - 1] as string)) return false;
   // An error id counts only on PowerShell's own record line, `    + FullyQualifiedErrorId : <id>,<command>`.
   // Any other mention of the name (`NotFullyQualifiedErrorId : PathNotFound`, R5-01) refuses the excuse.
-  const ids = [...output.matchAll(/^[ \t]*\+[ \t]*FullyQualifiedErrorId[ \t]*:[ \t]*([^,\s]+)/gm)].map((m) => m[1]);
+  // The whole rest of the line is the id: `PathNotFound,<CommandName>` and nothing else (R6-01).
+  const ids = [...output.matchAll(/^[ \t]*\+[ \t]*FullyQualifiedErrorId[ \t]*:[ \t]*(.*?)[ \t]*$/gm)].map((m) => m[1] as string);
   if (ids.length !== (output.match(/FullyQualifiedErrorId/g) ?? []).length) return false;
-  if (ids.length === 0 || !ids.every((id) => id === 'PathNotFound')) return false;
+  if (ids.length === 0 || !ids.every((id) => /^PathNotFound,[A-Za-z0-9_.]+$/.test(id))) return false;
   const headers = [...output.matchAll(/^[ \t]*Get-Content[ \t]*:[ \t]*(.*)$/gim)].map((m) => (m[1] as string).trim());
   return headers.length === ids.length && headers.every((h) => /^Cannot find path\b/i.test(h));
 }

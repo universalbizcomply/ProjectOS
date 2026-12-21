@@ -945,6 +945,17 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
   });
 
+  it.each([
+    ["a second id after a space", "PathNotFound AccessDenied,Example"],
+    ["no command name", "PathNotFound"],
+    ["an empty command name", "PathNotFound,"],
+    ["text after the command name", "PathNotFound,X AccessDenied"],
+    ["a second comma", "PathNotFound,X,AccessDenied"],
+  ])("the whole record line must be PathNotFound,<CommandName>: %s is not excused", (_name, value) => {
+    const output = notFound(`${ROOT}/missing`).replace("PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand", value) + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
   it("a stray mention of the id name beside a real record refuses the excuse, rather than being ignored", () => {
     const output = notFound(`${ROOT}/missing`) + "# see NotFullyQualifiedErrorId : ItemNotFound\r\n" + CONTENT;
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);

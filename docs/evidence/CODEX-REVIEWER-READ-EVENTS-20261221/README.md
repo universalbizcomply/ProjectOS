@@ -27,7 +27,8 @@ Each shape is matched exactly. Everything else is judged as before.
    - (b) no strong denial phrase appears anywhere in the output (`STRONG_DENIAL`: "access is denied", "access to the path … is denied",
      "permission denied", UnauthorizedAccess, "operation not permitted", "read-only file system", "blocked by policy", EACCES, EPERM);
    - (c) the output has at least one PowerShell error record, and every `FullyQualifiedErrorId` is `PathNotFound`. An id counts only
-     on PowerShell's own record line, `+ FullyQualifiedErrorId : <id>,…`; any other mention of the name refuses the excuse (R5-01);
+     on PowerShell's own record line, and the whole rest of that line must be `PathNotFound,<CommandName>` (R5-01, R6-01). Any
+     other mention of the name refuses the excuse;
    - (d) every `Get-Content :` error header starts `Cannot find path`, and there are exactly as many headers as error ids.
      PowerShell wraps a long path across lines, so the header is matched by its start only;
    - (e) neither the first nor the last non-empty line of the output matches `SANDBOX_REFUSAL` at all. A message that Codex or a shell
@@ -62,7 +63,7 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   this machine (later review rounds of this PR excluded). There are 547 commands,
   17 failed, and 7 of those match `SANDBOX_REFUSAL`. The 3 real refusals all carry a strong phrase. The other 4 hold only weak words, and
   every one is a missing-file read of Cargo.toml text ("approved-plan fixtures", "DENIED crate-wide"); this branch excuses all 4.
-- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 70 new, and 224/224 pass in the file.
+- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 75 new, and 229/229 pass in the file.
   - Round 2 added 20 for the first Codex review: commands over more than one line, prohibited characters inside quoted paths, a
     plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the wrapped header
     PowerShell really prints. 19 of the 20 fail on round 1 (`00c8033b`); the 20th, the real wrapped header, is a positive case.
@@ -80,13 +81,35 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   - Round 6 added 5 for the fifth: three id names that are not on a record line (a prefix, a name inside a word, no `+` marker), a
     stray mention of the name beside a real record, and the quoted-comma limit below, pinned. 3 of the 5 fail on round 5
     (`e2de6189`). The stray mention was already refused there, by the every-id rule; the pinned limit is the behaviour round 5 had.
-  - Against main's `codexCli.ts` (`150db4cd`), 62 of the 70 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`;
+  - After the sixth review, 5 more for its finding: a second id after a space, no command name, an empty command name, text after the
+    command name, and a second comma. All 5 fail on round 6 (`b643a62f`). **This last fix has not been reviewed by Codex**: six
+    rounds were the cap, as for #27.
+  - Against main's `codexCli.ts` (`150db4cd`), 67 of the 75 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`;
     the four hidden-outside-path cases fail there too, which shows that hole was in main. The 8 that pass on both are guards on
     `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with no wrapper open, a completion with no
     start, wait calls with arguments, payloads or status, and the wholly-inside comma list.
 - **Validators that pin this adapter:** `val-projectos-kernel-followup1a` PASS (88 mutations killed),
   `val-projectos-worker-codex-implementer1a` PASS (223), `val-projectos-worker-lifecycle-bounded1a` PASS.
-- `typecheck:all` exit 0. The full validate, the agent and core suites, and the Codex review of this PR are in the PR body.
+- `typecheck:all` exit 0. The full validate and the agent and core suites are in the PR body.
+
+## Codex gatekeeper review
+
+Six rounds, each of the whole branch diff against main `150db4cd`, by the read-only `codex-reviewer` (Codex 0.179 on the owner's
+ChatGPT subscription seat). Records: [`raw/review-rounds.json`](raw/review-rounds.json); final brief: [`raw/review-brief-final.md`](raw/review-brief-final.md).
+Every round ran through this branch's own adapter, and every one came back with **no** beyond-reading entries (4 to 16 reads each),
+so the fix held on six live reviews.
+
+| Round | Head reviewed | Verdict | Findings, and what was done |
+|---|---|---|---|
+| 1 | `00c8033b` | REJECT | Multi-line commands and characters inside single quotes accepted; forged records could hide a plain-text refusal; tests missing; README wording and an unsupported read-count claim. All fixed. |
+| 2 | `e9e4f743` | REJECT | Weak-word refusal beside a forged record (HIGH): edges closed, the middle stated as a limit. Trim before the line-break check: fixed. |
+| 3 | `224a7c84` | REJECT | Unicode line separators; three independent tests; a stale count in the status file. All fixed. |
+| 4 | `09705960` | REJECT | A comma list could hide an outside path (HIGH; in main already): fixed. An id-less command could earn credit twice: fixed. |
+| 5 | `e2de6189` | REJECT | Unanchored error-id pattern (HIGH): fixed. Commas inside quoted paths split too: stated as a limit (fails closed). |
+| 6 | `b643a62f` | REJECT | The id value was cut at whitespace (HIGH), and a test was missing: fixed after the round, **not re-reviewed**. |
+
+Final recorded verdict: **REJECT**. The owner is asked to decide on the two stated limits below and on the unreviewed round 6 fix,
+or to ask for a seventh round.
 
 ## Limits, stated plainly
 
