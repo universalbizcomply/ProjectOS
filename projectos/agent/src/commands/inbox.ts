@@ -35,6 +35,7 @@ import { type Flags, str } from '../flags.js';
 import {
   decideStoredCard,
   executionCheck,
+  unreadablePayload,
   inexactNumberIn,
   expireDueCards,
   loadAllCards,
@@ -489,7 +490,7 @@ function checkCommand(ctx: CommandContext, flags: Flags, who: Who): CommandResul
       unreadable = 'what was about to be carried out is not readable';
     }
   }
-  const r = executionCheck(ctx.sys, ctx.root, who.tenant, id, payload === null ? { unreadable: unreadable ?? 'unreadable' } : payload, 'executor', ctx.sys.now());
+  const r = executionCheck(ctx.sys, ctx.root, who.tenant, id, payload === null ? unreadablePayload(unreadable ?? 'what was about to be carried out is not readable') : payload, 'executor', ctx.sys.now());
   if (!r.ok) return refused(r.error, 'do not carry it out; a new card must be issued and decided');
   return { code: 0, lines: [`CLEAR ${id}: this is exactly what was approved (fingerprint ${r.value.payloadHash}).`] };
 }

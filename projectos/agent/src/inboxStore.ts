@@ -542,7 +542,13 @@ function decideLocked(sys: System, root: string, tenantId: string, asked: Stored
  * is never carried out, and a new card must be issued.
  */
 /** What the executor holds: the exact payload, or the reason it could not be read exactly (a mismatch). */
-export type HeldPayload = ExactPayload | { readonly unreadable: string };
+/**
+ * THE MARKER IS A SYMBOL (Codex review round 13, F1): no JSON file can carry a symbol key, so a payload an
+ * executor supplies can never pass itself off as "could not be read", whatever keys it holds.
+ */
+export const UNREADABLE: unique symbol = Symbol('inbox-unreadable-payload');
+export type HeldPayload = ExactPayload | { readonly [UNREADABLE]: string };
+export const unreadablePayload = (reason: string): HeldPayload => ({ [UNREADABLE]: String(reason).slice(0, 300) });
 
 export function executionCheck(sys: System, root: string, tenantId: string, cardId: string, payload: HeldPayload, by: string, at: string): StoreResult<DecisionCard> {
   return locked(sys, root, tenantId, () => executionLocked(sys, root, tenantId, cardId, payload, by, at));
@@ -568,7 +574,7 @@ function executionLocked(sys: System, root: string, tenantId: string, cardId: st
   }
   const checked = typeof payload !== 'object' || payload === null || Array.isArray(payload)
     ? ({ ok: false, error: 'what was about to be carried out is not a payload; it is not carried out' } as const)
-    : 'unreadable' in payload ? ({ ok: false, error: `${payload.unreadable}; it is not carried out` } as const) : core.checkExecutable(current, payload);
+    : UNREADABLE in payload ? ({ ok: false, error: `${String(payload[UNREADABLE])}; it is not carried out` } as const) : core.checkExecutable(current, payload as ExactPayload);
   if (checked.ok) return ok(current);
   if (current.state === 'approved' && current.decision !== null) {
     const voided = core.voidCard(current);
@@ -597,8 +603,12 @@ function recordLocked(sys: System, root: string, tenantId: string, cardId: strin
   if (current.state === 'approved' && core.isExpired(current, at)) {
     const lapsed = core.lapseApproval(current, at);
     if (!lapsed.ok) return err(lapsed.error);
-    const detail = `${LAPSED}; an outcome was reported after the lapse (${succeeded ? 'done' : 'failed'}): ${receipt}`.slice(0, 500);
-    const written = appendVersion(sys, root, lapsed.value, history.value.versions.length, by, at, detail);
+    // The lapse and the late outcome are TWO versions (Codex review round 13, F2), the same shape as when the
+    // sweep lapsed it first, so a second, contradictory outcome is refused either way.
+    const lapse = appendVersion(sys, root, lapsed.value, history.value.versions.length, by, at, LAPSED);
+    if (!lapse.ok) return err(lapse.error);
+    const detail = `an outcome was reported after the approval lapsed (${succeeded ? 'done' : 'failed'}): ${receipt}`.slice(0, 500);
+    const written = appendVersion(sys, root, lapse.value, history.value.versions.length + 1, by, at, detail);
     if (!written.ok) return err(written.error);
     return err(`card ${cardId} expired at ${core.expiryShown(current)} before this was recorded; the approval lapsed and the reported outcome is kept in its record`);
   }

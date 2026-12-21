@@ -56,7 +56,7 @@ The full `npm run validate` was not run in this worktree; the parent session con
 runs, because of the machine's memory. **No new validator was registered.** The design places the inbox
 validator with the producers, in Phase 3, so the expected count stays **184**.
 
-## Independent review: `codex-reviewer` (providerDistinct), eleven rounds
+## Independent review: `codex-reviewer` (providerDistinct), thirteen or more rounds
 
 Each round reviewed the worktree's uncommitted diff against `origin/main` `0ce023c1`, using the brief, through
 the committed reviewer path (`resolveReviewer` → the Codex adapter). Sanitised transcripts are in `raw/`:
@@ -75,11 +75,12 @@ local paths are replaced by `<worktree>` and `<scratchpad>`, and thread ids are 
 | 9 | REJECT | F1 `JSON.parse` rounds `1.0000000000000001` to 1 before any check → the file text is read first, and any number written with a fraction or exponent is refused (`create` and `check`). F2 an assume-unchanged flag hides an edited committed record from `git diff` → each committed file's content is compared with its committed blob via `git hash-object`, which ignores index flags. This was checked against a real repository: the edit was hidden from `diff` and caught by the hash. |
 | 10 | REJECT | F1 a payload with an inexact number was refused before the execution check, leaving the approval standing → it goes through the check as a mismatch, so the card is voided and recorded. F2 the last-moment expiry check skipped not-approve and feedback → every decision is included. F3 stored files were parsed before the inexact-number check → every file the inbox reads is checked first. |
 | 11 | REJECT | F1 a payload file holding a bare JSON value (`"x"`, `5`, `true`) made the execution check throw → anything that is not an object is a mismatch, so the card is voided, never a crash. **This one-line fix came after the last round and was not re-reviewed.** It is pinned by a test over five bare values. |
+| 12 | REJECT | On the branch rebased onto main `150db4cd`, covering the round 11 fix (no round 11 issue was raised again). F1 a forged but consistent approval written straight to the files → **rebutted**: this is the stated raw-writer limit below. F2 an outcome reported after the expiry sweep had already lapsed the approval was lost → it is kept, once, as one more `expired` version straight after the lapse, with the receipt in its audit record. F3 `show` called a carried-out card past its expiry "Nothing was done" → the status line follows the card's state. |
+| 13 | _filled below_ | |
 
-**Stopping rule.** Each round found narrower edge cases than the one before. Round 11 was declared the last
-round. It found one crash, which got a one-line fix and a test. No other code changed after it. **The final
-recorded verdict is REJECT**: round 11's single finding, fixed but not re-reviewed. Murad decides whether one
-more review round is wanted before the merge.
+**Stopping rule.** Each round found narrower edge cases than the one before. After round 11, the coordinator
+asked for a review of the rebased code (round 12) and allowed at most three more rounds after it, with real
+defects fixed and rebuttals recorded.
 
 Every round's findings are pinned by named regression tests in `inboxCommand.test.ts` and `batchAudit.test.ts`.
 

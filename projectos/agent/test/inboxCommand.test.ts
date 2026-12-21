@@ -642,8 +642,8 @@ describe('Codex review round 3 findings, each pinned', () => {
     expect(r.code).toBe(2);
     expect(text(r)).toContain('the approval lapsed and the reported outcome is kept in its record');
     const audit = readAudit(w.sys, ROOT, 'rbt');
-    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired']);
-    expect(audit.ok && audit.value[2]?.detail).toContain('reported after the lapse (done): message 4417 sent');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired', 'expired']);
+    expect(audit.ok && audit.value[3]?.detail).toContain('reported after the approval lapsed (done): message 4417 sent');
   });
 
   it('F4: the decision is bound to the whole card shown; a card hash that differs decides nothing', () => {
@@ -1009,6 +1009,32 @@ describe('Codex review round 12 findings, each pinned', () => {
     const shown = text(run(w, ['show', '--id', id as string]));
     expect(shown).toContain('This was carried out.');
     expect(shown).not.toContain('Nothing was done');
+  });
+});
+
+describe('Codex review round 13 findings, each pinned', () => {
+  it('F1: a payload file with an "unreadable" key is an ordinary payload: a mismatch, voided, never a crash', () => {
+    for (const body of ['{"unreadable":{"toString":1}}', '{"unreadable":"x"}']) {
+      const w = world();
+      const [id] = idsIn(seed(w, [message(1)]));
+      expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+      w.files.set(`${ROOT}/p.json`, body);
+      expect(run(w, ['check', '--id', id as string, '--payload', 'p.json']).code, body).toBe(2);
+      const audit = readAudit(w.sys, ROOT, 'rbt');
+      expect(audit.ok && audit.value.map((x) => x.event), body).toEqual(['created', 'approved', 'void']);
+    }
+  });
+
+  it('F2: when the record itself lapses the approval, a second, contradictory outcome is refused', () => {
+    const w = world();
+    const [id] = idsIn(seed(w, [message(1)]));
+    expect(run(w, ['decide', '--id', id as string, '--action', 'approve']).code).toBe(0);
+    w.clock.ms = T0 + 25 * 3_600_000;
+    expect(text(run(w, ['record', '--id', id as string, '--outcome', 'done', '--receipt', 'sent']))).toContain('kept in its record');
+    expect(text(run(w, ['record', '--id', id as string, '--outcome', 'failed', '--receipt', 'not sent']))).toContain('already has an outcome recorded');
+    const audit = readAudit(w.sys, ROOT, 'rbt');
+    expect(audit.ok && audit.value.map((x) => x.event)).toEqual(['created', 'approved', 'expired', 'expired']);
+    expect(run(w, ['list']).code).toBe(0);
   });
 });
 
