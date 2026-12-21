@@ -274,7 +274,7 @@ function buildInputMap() {
   // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
   // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
   //
-  // FIFTEEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
+  // SEVENTEEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
   // COR-01 and SEC-01 on the first version of this change):
   // - nine ask git which files are TRACKED or IGNORED (`git ls-files`, `git check-ignore`) across the
   //   repository or their own directories. A cache key is file content, and an index-only change (a
@@ -296,8 +296,12 @@ function buildInputMap() {
   // - validate-speed-validation-cache, which probes paths that must NOT exist (a file appearing at one
   //   changes its answer without touching any declared input: independent review COR-01, revision 6);
   //   it takes milliseconds, so caching it would buy nothing.
-  // THE RULE, THEREFORE: a validator is declared only when every read was traced in its own process
-  // and it starts no process that reads the repository.
+  // - val-projectos-port-skills1a and val-projectos-memory-exit-proof1a, which assert elapsed-time
+  //   limits (performance.now and Date.now budgets): machine load can change their verdict without
+  //   changing any file, so a cached pass would hide a slow run (independent review COR-01,
+  //   revision 11).
+  // THE RULE, THEREFORE: a validator is declared only when every read was traced in its own process,
+  // it starts no process that reads the repository, and its verdict does not depend on the clock.
   // validate-all.cjs is uncached and stays the authority either way.
   map["val-host-store-custody-10i"] = ["projectos/host", "projectos/validators"];
   map["val-projectos-host-review-path1b"] = ["projectos/host", "projectos/validators"];
@@ -314,7 +318,6 @@ function buildInputMap() {
   map["val-projectos-port-memory1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-port-approvals1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-tenant-csp1a"] = ["docs", "projectos/control-center", "projectos/core", "projectos/speed", "projectos/validators"];
-  map["val-projectos-port-skills1a"] = ["THIRD_PARTY_NOTICES", "projectos"];
   map["val-projectos-port-context1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-tenant-principal1a"] = ["docs", "projectos/agent", "projectos/control-center", "projectos/security", "projectos/speed", "projectos/validators"];
   map["val-projectos-port-routines1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
@@ -324,7 +327,6 @@ function buildInputMap() {
   map["val-projectos-proposal-door-wiring1a"] = [".gitignore", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
-  map["val-projectos-memory-exit-proof1a"] = ["docs", "projectos/speed", "projectos/validators"];
 
   return map;
 }

@@ -150,6 +150,19 @@ const OWN_CACHE_DIR = path.resolve(__dirname, "..", "..", CACHE_DIR_NAME);
  */
 const OWN_GIT_DIR = path.resolve(__dirname, "..", "..", ".git");
 
+/**
+ * The packages' installed dependencies, excluded BY PATH (independent review SEC-01, revision 11).
+ * By name, a node_modules directory anywhere in a declared tree went unread, yet several validators
+ * walk source and evidence trees without skipping one. Only these four install directories, each
+ * keyed through its package's manifest and lockfile, are left out; a node_modules directory anywhere
+ * else is walked and hashed. A new package's dependencies are hashed until it is added here.
+ */
+const DEPENDENCY_DIRS = new Set(
+  ["projectos/agent", "projectos/bridge/daemon", "projectos/control-center", "projectos/core"].map((p) =>
+    path.resolve(__dirname, "..", "..", ...p.split("/"), "node_modules")
+  )
+);
+
 /** Thrown out of walkDir when a tree holds a link: such a tree gives no coverage (fail toward run). */
 const LINKED_TREE = Symbol("linked-tree");
 
@@ -167,16 +180,16 @@ function walkDir(dir, out) {
     // So a tree holding one is not cached at all: the validator runs.
     if (ent.isSymbolicLink()) throw LINKED_TREE;
     // EXCLUDED DIRECTORIES ARE STILL PRESENT IN THE DIGEST, only their contents are not read
-    // (independent review COR-01, revision 7): dependency trees, and the repository's git directory
-    // and the cache's own directory (both by path, not by name: reviews SEC-02, revision 3, and
-    // SEC-01, revision 9). A FILE with one of those names is an ordinary file and is hashed like any
+    // (independent review COR-01, revision 7): the packages' dependency directories, the
+    // repository's git directory and the cache's own directory, all by path, not by name (reviews
+    // SEC-02, revision 3, SEC-01, revision 9, and SEC-01, revision 11). A FILE with one of those names is an ordinary file and is hashed like any
     // other. A DIRECTORY NAMED target IS HASHED (reviews COR-01, revision 8, and SEC-01, revision 10):
     // validators scan any package's src, including one under a directory called target, and no marker
     // file proves a directory holds only build output. A Cargo build directory is a few hundred files,
     // so hashing it costs little; a rebuild then misses the cache, which fails toward run.
     if (
       ent.isDirectory() &&
-      (ent.name === "node_modules" || path.resolve(p) === OWN_GIT_DIR || path.resolve(p) === OWN_CACHE_DIR)
+      (DEPENDENCY_DIRS.has(path.resolve(p)) || path.resolve(p) === OWN_GIT_DIR || path.resolve(p) === OWN_CACHE_DIR)
     ) {
       out.push({ path: p, kind: "excluded-dir" });
       continue;
