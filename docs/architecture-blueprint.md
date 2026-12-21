@@ -12,11 +12,11 @@ ProjectOS is a set of **AI employees** that run a company with minimal human inv
 
 **Ultimate idea (Murad, 21 Dec 2026): the AI phone.** "Powered by Android but an AI phone. Actual phone where people can use it day to day and run their business from that phone rather than relying on a device elsewhere." The phone is the operations floor: AI employees, decision inbox, voice and channels live in the handset. This is ProjectOS Phone from Murad's V4 sketch (§3) as the endgame the other domains feed into.
 
-Path: (1) JD Testing Galaxy S23+ pilot proves business-from-phone (client only approves money); (2) ProjectOS Phone software/launcher on any Android handset — decision inbox, voice, employees; (3) dedicated device only after software proof (custom launcher/ROM on commodity hardware before any bespoke hardware). Honest note: selling a phone means hardware, carriers, support and returns; selling the AI-phone experience on phones people already own is the reachable version. A branded device is a later, funded decision.
+Path: (1) RBT Systems pilot proves business-from-phone first (Murad's decision 21 Dec 2026, below); (2) ProjectOS Phone software/launcher on any Android handset — decision inbox, voice, employees; (3) dedicated device only after software proof (custom launcher/ROM on commodity hardware before any bespoke hardware). The JD Testing Galaxy S23+ deployment becomes a later client deployment of the proven phone, not the prototype. Honest note: selling a phone means hardware, carriers, support and returns; selling the AI-phone experience on phones people already own is the reachable version. A branded device is a later, funded decision.
 
-Two pilots prove it:
-1. **JD Testing (client pilot)** — client communication, rescheduling and routine operations automatic under company rules, run from the S23+ (WhatsApp/texting, custom Android app controlling the phone, JD Testing APIs to the employees). Owner involved only in money and approvals.
-2. **RBT Systems (own-company pilot)** — acquiring projects, running projects, health checks, maintenance, marketing across PolyGo, JD Testing, FirmFlow, SportsLocal, OPSoft and future projects, run from the **A9G computer**.
+**The test project is RBT Systems itself** (Murad's decision, 21 Dec 2026): "Skip JD Testing for now because JD Testing has got its built-in AI there so for now I'm using that built-in AI to use that system. So the test project will be my own company RBT system." JD Testing is **not** the pilot; it runs on its own built-in AI, stays in portfolio/monitoring scope, and returns later as a client deployment (including its Galaxy S23+ phone) once proven on RBT.
+
+**RBT Systems pilot** — acquiring projects, running projects, health checks/monitoring, maintenance, marketing across PolyGo, OPSoft, FirmFlow, SportsLocal and future projects, run from the **A9G computer**, owner involved only in money and approvals. Proving it on his own company first is also the honest sales sequence: proof on RBT, then clients.
 
 ## 2. Project scope
 
@@ -24,7 +24,7 @@ Two pilots prove it:
 - **Governance core** (built): phases, validators, evidence packs, approvals, spend/usage caps, credential/secret broker, audit, kill switch.
 - **Company layer**: AI-employee org chart, per-employee budgets, decision inbox + daily batch, portfolio view across all projects.
 - **Worker fleet on subscription seats** via the provider broker with multi-model routing (§5). No metered API; no local models yet.
-- **Channels**: email, official WhatsApp Business Cloud API, S23+ Android device agent (dedicated number), voice later (ProjectOS Phone).
+- **Channels**: email, official WhatsApp Business Cloud API, Android device agent on a dedicated number (RBT first; JD Testing S23+ later), voice later (ProjectOS Phone).
 - **Operating loops** (§7): new-client intake, running-system incidents, constant monitoring, marketing for RBT, marketing agency add-on for signed-up businesses.
 - **Local CI on the A9G**; GitHub is code host + PR review only.
 - **Decision inbox** exactly to Murad's spec (§6), phone-first.
@@ -40,7 +40,7 @@ Two pilots prove it:
 - Cold outreach at scale without campaign approval — burns domains/numbers (§7.5).
 
 ### Scope per phase
-See execution plan: Phase 0 foundations → Phase 1 JD Testing shadow → Phase 2 supervised autonomy → Phase 3 RBT on the A9G (monitoring, intake, incident, marketing workstreams) → Phase 4 package/sell + marketing agency tier → AI-phone software, then device decision.
+See execution plan: Phase 0 foundations → Phase 1 RBT shadow mode → Phase 2 RBT supervised autonomy → Phase 3 RBT full operations (monitoring, intake, incident, marketing workstreams) → Phase 4 package/sell + marketing agency tier + JD Testing as client deployment → AI-phone software, then device decision.
 
 ## 3. Murad's V4.0 target architecture (sketch shared 21 Dec 2026)
 
@@ -51,12 +51,12 @@ Image: `~/workspace/user/files/54447909-078A-4149-ABF8-18D69FA74B96-photo-595B5C
 - **Four Product Domains:** Personal (life/productivity/devices), Develop (autonomous software delivery: plan, build, test, deploy), Business (operations, employees, customers), Phone (voice & mobile: calls, conversations, devices) — Phone is the endgame (§1).
 - **Access Layer:** Web Portal, Desktop App (Win/macOS/Linux), Mobile Apps (Android & iOS), Voice Interface (phone/VoIP/in-app), API & Integrations.
 - **Core Platform Services:** Intelligence & Orchestration (Intent Interpreter, Planning Engine, Task & Workflow Engine, Agent Coordinator, Provider Broker "select best AI model", Skills & Learning, Context Manager, Result Synthesiser) + Governance & Security (Identity & Access, Policy Engine, Approval Workflows human-in-the-loop, Secret Broker, Audit & Compliance, Cost Control, Isolation & Sandboxing, Emergency Stop).
-- **Execution Layer:** AI Worker Runtime, Isolated Computers, Tool & API Gateway, Code Execution (repos + CI/CD), Voice & Telephony, Device Bridge (mobile/desktop control — the S23+ today).
+- **Execution Layer:** AI Worker Runtime, Isolated Computers, Tool & API Gateway, Code Execution (repos + CI/CD), Voice & Telephony, Device Bridge (mobile/desktop control — RBT handset first, JD Testing S23+ as later client deployment).
 - **Data & Memory:** Structured DB (PostgreSQL), Vector & Search Index, Object Storage, Memory Store, Audit Ledger (immutable), Backup & Recovery.
 - **External:** Business Systems (CRM/accounting/booking/marketing/support), Development Platforms (GitHub etc.), Communication Services, Telephony Providers, Device Ecosystem, Other APIs.
 - **Cross-cutting:** Multi-Tenancy, Privacy & Compliance (GDPR), Monitoring & Observability, Billing & Subscriptions, Scalability, Reliability, Extensibility, Internationalisation, Security by Design.
 
-The sketch is the V4 target; the current sprint builds the Business + Develop pilot slice first. Everything decided 21 Dec was already in the sketch: Provider Broker, Approval Workflows, Secret Broker, Cost Control, Emergency Stop (kill switch), Device Bridge, ProjectOS Phone.
+The sketch is the V4 target; the current sprint builds the Business + Develop pilot slice first, proven on RBT Systems (JD Testing skipped as pilot, Murad 21 Dec 2026). Everything decided 21 Dec was already in the sketch: Provider Broker, Approval Workflows, Secret Broker, Cost Control, Emergency Stop (kill switch), Device Bridge, ProjectOS Phone.
 
 ## 4. How it runs on the A9G (Murad's question, 21 Dec 2026)
 
@@ -134,7 +134,7 @@ Applies to OPSoft, PolyGo, JD Testing, FirmFlow, SportsLocal and every future pr
 A marketing employee per product, under the same governance.
 - **Does well:** content (AI Engineering page is the live prototype — daily posts, reels, comment drafts for approval); case studies from real work (OPSoft till fix, PolyGo feature shipped → drafted story); lead research (takeaways for OPSoft, venues/promoters for PolyGo, clubs for SportsLocal — list built, enriched, scored); follow-ups so no enquiry goes cold; plain-number weekly reporting.
 - **Outreach guardrails:** cold outreach at scale burns Murad's name, domains and numbers (spam complaints, blacklisting, WhatsApp bans). Rule: system drafts personalised outreach; Murad approves **campaign + list as one card** (exact wording, exact recipients); sends in small batches; stops instantly on complaints/unsubscribes; every reply routes to a human-approved conversation. Warm outreach (past contacts, referrals, content engagers) runs freer under approved templates.
-- **Honest limit:** marketing amplifies proof, it doesn't manufacture reputation. The proof is JD Testing's phone running a real business and Kakoli/Boithok Khana trading on OPSoft daily (~400 orders/month). The system's job: turn proof into a steady drumbeat, handle every response within minutes. Spend always Murad's.
+- **Honest limit:** marketing amplifies proof, it doesn't manufacture reputation. The proof is RBT's own operations running through the system and Kakoli/Boithok Khana trading on OPSoft daily (~400 orders/month). The system's job: turn proof into a steady drumbeat, handle every response within minutes. Spend always Murad's.
 
 ### 7.5 Marketing agency add-on for signed-up businesses (Murad, 21 Dec — extra revenue)
 Businesses that sign up (OPSoft, PolyGo, JD Testing, AI phone) trust RBT with operations and also need customers; most small businesses market badly or overpay an agency. Offer marketing as a paid add-on: "We run your till, we can also run your marketing."
@@ -142,7 +142,7 @@ Businesses that sign up (OPSoft, PolyGo, JD Testing, AI phone) trust RBT with op
 - **Client's name, client's gate:** client approves campaigns through **their own decision inbox** (same plain cards, their phone); per-client spend caps; nothing sends in their name without their tap or their approved template. The inbox is the selling point: "Nothing ever goes out in your name that you haven't seen."
 - **Pricing shape:** base subscription + marketing tier on top; performance element only later, once proof exists.
 - **First case study:** Dhaka Fusion and Kakoli marketing run by the system, numbers shown to every prospect.
-- Sequencing honesty: this is a Phase 4 revenue tier, sold after pilot proof — not a sprint item. Building it before JD Testing/RBT proof exists would sell a promise.
+- Sequencing honesty: this is a Phase 4 revenue tier, sold after pilot proof — not a sprint item. Building it before RBT pilot proof exists would sell a promise.
 
 ## 8. Layer-by-layer sources (what we take from where)
 
@@ -153,7 +153,7 @@ Kernel (@projectos/core), agent CLI, validators, phase model, credential broker,
 Take: org-chart model, per-agent budgets, approval gates, heartbeat/scheduled work, goal hierarchy. Build ours: decision inbox (§6), daily batch, portfolio roll-up + monitoring screen (§7.3). Reference design, not the product — identity and governance depth are Murad's.
 
 ### 8.3 Channel layer — OpenClaw (MIT)
-Take: multi-channel gateway pattern (WhatsApp/Telegram/Slack/email behind one interface), session routing, skills/plugins shape. Build ours: official WhatsApp Business Cloud API primary; S23+ Android app as device agent/fallback on a **dedicated number, never the client's main number**; email adapter. Hard rule: unofficial WhatsApp automation = ban risk.
+Take: multi-channel gateway pattern (WhatsApp/Telegram/Slack/email behind one interface), session routing, skills/plugins shape. Build ours: official WhatsApp Business Cloud API primary; Android app as device agent/fallback on a **dedicated number, never a client's main number** (JD Testing S23+ is a later client deployment, not the pilot); email adapter. Hard rule: unofficial WhatsApp automation = ban risk.
 
 ### 8.4 Worker fleet — Orca (MIT) + Ruflo patterns (MIT, core only)
 Orca: coordinator + parallel workers on subscriptions, git worktree isolation, fleet status. Ruflo (formerly Claude Flow, ~84k★): swarm coordination, shared vector memory, MCP surface. Cautions: solo maintainer, extreme churn, unverified claims — test guardrails, don't trust them; commercial layer around MIT core — core only. Build ours: provider broker (§5) inside governance; every worker action a governed phase with evidence.
@@ -162,7 +162,7 @@ Orca: coordinator + parallel workers on subscriptions, git worktree isolation, f
 Self-improving agent harness: persistent memory, self-written skills, messaging gateway, multi-agent spawning, bring-any-model. Take: employee runtime pattern under ProjectOS governance. Caution: self-learned skills pass validators + approval before touching client work; use own credentials (licence OAuth-reuse clause).
 
 ### 8.6 Employee roles — Agency Agents (MIT) + OpenCompany templates
-Agency Agents (~170k+★, 232+ role definitions, 16 departments): role catalogue as starting templates, divisions constitution + consistency checks, **Reality Checker** as governed gatekeeper role (§4.3). Hire selectively — instruction files, not processes; token cost real. OpenCompany: role templates (verify licence before code). RBT role packs: JD Testing coordinator, PolyGo assistant, OPSoft support, FirmFlow builder, SportsLocal improver, marketing per product (§7.4–7.5), intake/discovery (§7.1), incident/monitoring (§7.2–7.3).
+Agency Agents (~170k+★, 232+ role definitions, 16 departments): role catalogue as starting templates, divisions constitution + consistency checks, **Reality Checker** as governed gatekeeper role (§4.3). Hire selectively — instruction files, not processes; token cost real. OpenCompany: role templates (verify licence before code). RBT role packs: PolyGo assistant, OPSoft support, FirmFlow builder, SportsLocal improver, marketing per product (§7.4–7.5), intake/discovery (§7.1), incident/monitoring (§7.2–7.3).
 
 ### 8.7 Engineering skills — ECC (MIT, formerly Everything Claude Code)
 ~319k★, 72 agents, ~328 skills, hooks, rules, AgentShield scanner. Take selectively: planner/architect/reviewer/build-fixer skills, hook patterns, config scanning as a validator. Official channels only (mirrors may carry malware); full install bloats context.
@@ -185,6 +185,11 @@ No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only,
 - Multi-model routing in the provider broker (§5).
 - Step-zero answers: FirmFlow = accounting software in build; SportsLocal = built sports-management app needing significant improvement (repo name CricLocal); OPSoft fully built on the A9G (`opsoft-ios-lab` is not canonical; tenant rebind is a gated action); Grok = Tom's via PolyGo API; all projects in GitHub, A9G Drive linked (terabytes).
 - Sprint Days 1–3 merged on Day 1: PR #5 (README truth + registry), PR #6 (provider broker + local CI design), PR #7 (decision inbox design).
+- **JD Testing skipped as pilot (Murad, 21 Dec 2026):** it runs on its own built-in AI for now. Test project = RBT Systems itself. JD Testing stays in portfolio/monitoring scope and as a future client; its S23+ phone is a later client deployment, and the AI-phone path proves on RBT first.
 
 ## 10. Licence summary
 MIT (Paperclip, OpenClaw, Orca, Ruflo core, Hermes, Agency Agents, ECC, Hindsight): use code/patterns, modify, sell closed, keep notices. AGPL (Odysseus): ideas only. OpenCompany: verify before touching code.
+
+## Decision 21 Dec 2026: pilot is RBT Systems, not JD Testing
+Murad: "Skip JD testing for now because JD testing has got its built-in AI there so for now I'm using that built-in AI to use that system. So the test project will be my own company RBT system."
+JD Testing runs on its built-in AI for now; ProjectOS proves itself running RBT Systems (PolyGo, OPSoft, FirmFlow, SportsLocal) on the A9G. JD Testing stays in portfolio/monitoring scope and as a later client; AI-phone path proves on RBT first.
