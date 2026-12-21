@@ -154,6 +154,17 @@ Evidence for pace: 8 PRs merged on Day 1. Design velocity is proven; the constra
 3. **RBT supervised (weeks 7–10):** auto-act per rule, Murad routine-ops −70%. 
 4. **First paid pilot:** immediately after shadow proof, at £149–£249/month starter (JD Testing first when ready, else OPSoft restaurant / PolyGo-style operator) — proof money first, price rises with renewals. Selling before shadow proof would burn the trust that is the product; waiting for perfection would waste the window. Shadow proof is the trigger, not a calendar date.
 
+### 6.2 UI workstream — desktop, Android, iOS (Murad, 21 Dec 2026)
+Murad wants a really good, user-friendly UI across desktop app, Android app and iOS app. **One codebase, three shells:** the Control Center is already Tauri + React; Tauri 2 builds desktop, Android and iOS from the same React UI — one design, one screen set, no platform drift, no separate Swift/Kotlin teams.
+
+**UI spec:** home = decision inbox in plain English ("3 decisions. 1 payment of £240. About 2 minutes." — What / Why / Cost, then **Approve / Not approve / Feedback** only); progress view (done / in flight / next / waiting on you, per project, green/amber/red); employees view (who is working, on what, what they did today, evidence one tap away); kill switch always visible; money always separate cards, never bundled; irreversible flagged in plain red words ("This cannot be undone"); phone-first design, big touch targets, offline approval queueing with server-side hash/expiry checks. Desktop is the operations floor; phone is the approval remote — and later the AI-phone experience itself.
+
+**Sequencing (prototype now, build in layers — never paint a dashboard with no engine):**
+1. **Clickable prototype now** — desktop, Android and iOS views; locks design language before code commits to a shape; Murad judges feel on his phone; doubles as sales demo.
+2. **Desktop Control Center inbox this week**, wired to real cards as soon as decision inbox Phase 2 (store + API) exists; desktop first because the Tauri app already exists and the A9G is where the system lives.
+3. **Android shell next** — same React UI in Tauri mobile on an RBT handset, after shadow proof shows cards are trustworthy; the AI-phone seed.
+4. **iOS last** — same codebase, but Apple signing/TestFlight/review friction; when Murad or a client needs it daily.
+
 ## 7. Risks and mitigations
 
 | Risk | Impact | Mitigation |
