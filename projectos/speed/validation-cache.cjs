@@ -231,8 +231,13 @@ function environmentFingerprint() {
     // own process, and some refuse to pass without type stripping, so the same Node version with it
     // switched off, or started with other flags, is a different environment.
     String(process.features.typescript),
-    process.execArgv.join(" "),
+    // Serialised with its boundaries kept (independent review SEC-01, revision 16): joined with spaces,
+    // one argument holding flag-like text keyed like several real flags.
+    JSON.stringify(process.execArgv),
     process.env.NODE_OPTIONS || "",
+    // The system temporary directory (independent review COR-01, revision 16): validators that use
+    // projectos/validators/lib/scratch.cjs make their scratch trees there, so moving it can fail them.
+    require("os").tmpdir(),
   ].join("\0"));
 }
 
