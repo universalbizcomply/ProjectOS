@@ -163,7 +163,7 @@ const DEPENDENCY_DIRS = new Set(
   )
 );
 
-/** Thrown out of walkDir when a tree holds a link: such a tree gives no coverage (fail toward run). */
+/** Thrown out of walkDir when a tree holds a link or a special entry: no coverage (fail toward run). */
 const LINKED_TREE = Symbol("linked-tree");
 
 function walkDir(dir, out) {
@@ -200,7 +200,9 @@ function walkDir(dir, out) {
       out.push({ path: p, kind: "dir" });
       walkDir(p, out);
     } else if (ent.isFile()) out.push(p);
-    else out.push({ path: p, kind: "other" });
+    // A SPECIAL ENTRY MEANS NO COVERAGE (independent review SEC-01, revision 14): a FIFO, socket or
+    // device has no fixed content to hash, yet a validator may read it, so its tree is not cached.
+    else throw LINKED_TREE;
   }
 }
 
