@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in PR #18 (issue #14 item 5).
+Last updated: 21 December 2026, by Claude Code (A9G), in the evidence-pack PR (issue #14 item 6).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -21,7 +21,9 @@ Protocol: `docs/coordination-protocol.md`
 - PR #22 **merged** (`595ef8d2`): Codex 0.179 exec `tool_call` wrapper neutral only around a reported command (Instruction 2,
   approved 1); validated 184/184 at `2a74d476`. Live: a Codex review through the adapter completes with
   no denials and a parsed verdict.
-- PR #18: `docs/a9g-bootstrap.md` setup steps (item 5), docs only.
+- PR #18 **merged** (`28d71533`): `docs/a9g-bootstrap.md` setup steps (item 5), docs only.
+- Evidence pack `docs/evidence/A9G-BOOTSTRAP-20261221/` (item 6), with committed validate logs: runs 1-4
+  and the 184/184 runs at the heads of PRs #16, #17 and #22.
 - `gh` signed in on the A9G as `universalbizcomply`.
 
 ## Blockers
@@ -31,8 +33,7 @@ Protocol: `docs/coordination-protocol.md`
 ## Next actions
 
 1. `skillLoad.test.ts` readonly-sort fix, PR #19 (approved by Murad 21 Dec). Owner: Claude Code (A9G).
-2. First-session evidence pack PR (item 6). Owner: Claude Code (A9G).
-3. Final `npm run validate` on main and report on issue #14. Owner: Claude Code (A9G).
+2. Final `npm run validate` on main and report on issue #14. Owner: Claude Code (A9G).
 
 ## Protected actions awaiting Murad
 

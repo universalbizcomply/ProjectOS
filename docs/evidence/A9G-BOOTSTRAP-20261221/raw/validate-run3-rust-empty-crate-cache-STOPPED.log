@@ -1,0 +1,443 @@
+
+> projectos@0.1.0 validate
+> node projectos/validators/validate-all.cjs
+
+[validate-no-secrets] PASS
+[validate-project-config] PASS
+[validate-phase-manifest] PASS
+[validate-evidence-pack] PASS
+[validate-forbidden-actions] PASS
+[validate-examples] PASS
+[validate-review-agents] PASS
+[validate-ecc-routing] PASS
+[validate-report-request] PASS
+[validate-report-index] PASS
+[validate-report-output] PASS
+[validate-phase-reporter] PASS
+[validate-staging-deploy-request] PASS
+[validate-staging-deploy-guard] PASS
+[validate-staging-deploy-output] PASS
+[validate-proof-request] PASS
+[validate-proof-plan] PASS
+[validate-proof-output] PASS
+[validate-proof-factory] PASS
+[validate-drift-request] PASS
+[validate-drift-snapshot] PASS
+[validate-drift-output] PASS
+[validate-drift-detector] PASS
+[validate-ci-governance-policy] PASS
+[validate-ci-workflow-template] PASS
+[validate-ci-output] PASS
+[validate-ci-governance] PASS
+[validate-dashboard-config] PASS
+[validate-dashboard-data] PASS
+[validate-dashboard-output] PASS
+[validate-dashboard-safety] PASS
+[validate-dashboard] PASS
+[validate-project-plan] PASS
+[validate-current-project-state] PASS
+[validate-active-execution-session] PASS
+[validate-plan-ready-gate] PASS
+[validate-plan-status] PASS
+[validate-plan-version] PASS
+[validate-plan-staleness] PASS
+[validate-plan-no-secrets] PASS
+[validate-plan-discovery-import] PASS
+[validate-projectos-recovery-plan-authority1a] PASS
+[validate-secret-broker] PASS
+[validate-secret-operation-broker] PASS
+[validate-session-launcher] PASS
+[validate-desktop-bridge] PASS
+[validate-e2e-runner] PASS
+[validate-approval-queue] PASS
+[validate-provider-context-guards] PASS
+[validate-desktop-e2e] PASS
+[validate-reliability-hardening] PASS
+[validate-forge-blueprint] PASS
+[validate-forge-scaffold] PASS
+[validate-forge-provisioner] PASS
+[validate-forge-generation] PASS
+[validate-forge-verify] PASS
+[validate-forge-snapshot] PASS
+[validate-forge-deploy] PASS
+[validate-forge-integrations] PASS
+[validate-forge-e2e] PASS
+[validate-shared-runtime-no-tauri] PASS
+[validate-runtime-no-raw-string-events] PASS
+[validate-windows-runtime-primitives-boundary] PASS
+[validate-host-identity-boundary] PASS
+[validate-host-authority-contract-boundary] PASS
+[validate-host-authority-windows-boundary] PASS
+[val-windows-service-identity-proof-3kideb] PASS
+[val-windows-service-control-capability-b1] PASS
+[val-windows-local-ipc-capability-b1] PASS
+[val-windows-service-proof-runner-capability-b1] PASS
+[val-windows-service-control-capability-b2] PASS
+[val-host-authority-pipe-security-contract1a] PASS
+[val-windows-local-ipc-capability-b3] PASS
+[val-cd-b4-binding-consumer-surface1a] FAIL: the all-three-crate facade flow cannot reach Match: error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-local-ipc v0.0.0 (E:\ProjectOS\projectos\host\windows-local-ipc)`
+    ... which satisfies path dependency `projectos-host-windows-local-ipc` of package `xpos_cross_crate v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-binding-consumer-surface1a-XCegJ8\xpos_cross_crate)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-windows-service-proof-runner-capability-b4] PASS
+[val-cd-b4-effect-witness-contract1a] PASS
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_module_private failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_type_private failed for the WRONG reason: expected E0603/E0432/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_real_source failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_classify failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_conflict failed for the WRONG reason: expected mutually exclusive, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: the positive consumer cannot mint a phase through the service path: ectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `pos_phase_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-operation-phase-binding1a-0XDZYZ\pos_phase_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_new failed for the WRONG reason: expected E0599/E0433, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_string failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_str failed for the WRONG reason: expected E0277, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_num failed for the WRONG reason: expected E0277, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_parse failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_default failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_mint failed for the WRONG reason: expected E0624/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_literal failed for the WRONG reason: expected E0451/E0560/E0422, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_binding_literal_needs_phase failed for the WRONG reason: expected E0063, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_context_phase_read failed for the WRONG reason: expected E0616, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_digest_new failed for the WRONG reason: expected E0599/E0433, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_digest_literal failed for the WRONG reason: expected E0451/E0560/E0422, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_binding_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_record_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_normalized_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_approve_mint failed for the WRONG reason: expected E0603/E0425/E0433, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_validated_from_record failed for the WRONG reason: expected E0624/E0599, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_candidate_as_authority failed for the WRONG reason: expected E0308, saw <no code>
+[val-cd-b4-protected-plan-reducer-permit1a] PASS
+[val-cd-b4-plan-durable-store1a] PASS
+[val-cd-b4-repository-baseline-adapter1a] PASS
+[val-cd-b4-repository-authority-integration1a] FAIL: POSITIVE consumer failed to compile:
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `repo_authz_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-repository-authority-integration1a-oxFdYQ\repo_authz_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-owner-presence-integration1a] FAIL: POSITIVE consumer failed to compile:
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `op_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-owner-presence-integration1a-3xBSdY\op_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-elevation-integration1a] FAIL: POSITIVE consumer failed to compile:
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `elev_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-elevation-integration1a-D0qKpA\elev_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-effect-grant-integration1a] FAIL: POSITIVE consumer failed to compile:
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `effect_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-effect-grant-integration1a-9oeuHc\effect_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-effect-grant-integration1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `effect_default_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-effect-grant-integration1a-9oeuHc\effect_default_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-runtime-instance-authority1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `runtime_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-runtime-instance-authority1a-EWrdpk\runtime_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-ipc-session-authority1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `ipc_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-ipc-session-authority1a-cq4Tjt\ipc_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-runtime-ipc-permit-integration1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `integ_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-runtime-ipc-permit-integration1a-EKfykz\integ_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-trusted-clock1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `prodclock_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-trusted-clock1a-oaNzoA\prodclock_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-runtime-provider1a] FAIL: DEFAULT-graph core control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `prodrt_control_core v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-runtime-provider1a-0IEBE1\prodrt_control_core)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-runtime-provider1a] FAIL: DEFAULT-graph obs control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `projectos-host-windows-runtime-observation v0.0.0 (E:\ProjectOS\projectos\host\windows-runtime-observation)`
+    ... which satisfies path dependency `projectos-host-windows-runtime-observation` of package `prodrt_control_obs v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-runtime-provider1a-0IEBE1\prodrt_control_obs)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-ipc-provider1a] FAIL: DEFAULT-graph core control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `prodipc_control_core v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-ipc-provider1a-2h92cE\prodipc_control_core)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-ipc-provider1a] FAIL: DEFAULT-graph wli control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-local-ipc v0.0.0 (E:\ProjectOS\projectos\host\windows-local-ipc)`
+    ... which satisfies path dependency `projectos-host-windows-local-ipc` of package `prodipc_control_wli v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-ipc-provider1a-2h92cE\prodipc_control_wli)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-ipc-provider1a] FAIL: FIXTURE-graph paired-output control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-local-ipc v0.0.0 (E:\ProjectOS\projectos\host\windows-local-ipc)`
+    ... which satisfies path dependency `projectos-host-windows-local-ipc` of package `prodipc_control_pair v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-ipc-provider1a-2h92cE\prodipc_control_pair)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-owner-presence-provider1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `prodop_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-owner-presence-provider1a-deI4Gi\prodop_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-production-owner-presence-provider1a] FAIL: LP5 BROKEN — verify_owner_presence unavailable even with test-fixtures:
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `prodop_fixture_positive v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-production-owner-presence-provider1a-deI4Gi\prodop_fixture_positive)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-windows-user-verification-adapter1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-owner-verification v0.0.0 (E:\ProjectOS\projectos\host\windows-owner-verification)`
+    ... which satisfies path dependency `projectos-host-windows-owner-verification` of package `adapter_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-windows-user-verification-adapter1a-nlhASh\adapter_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-control-centre-window-observation-bridge1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-owner-verification v0.0.0 (E:\ProjectOS\projectos\host\windows-owner-verification)`
+    ... which satisfies path dependency `projectos-host-windows-owner-verification` of package `wob_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-control-centre-window-observation-bridge1a-BVMJON\wob_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-provider-authority-seam1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `pas_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-provider-authority-seam1a-8Em37D\pas_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-provider-authority-seam1a] FAIL: serde control harness is broken: neg_serde_harness must compile:
+error: no matching package named `serde` found
+location searched: crates.io index
+required by package `neg_serde_harness v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-provider-authority-seam1a-8Em37D\neg_serde_harness)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `sewf_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-sealed-expected-window-facts1a-czPYCa\sewf_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: STORE control failed to compile (the store negatives would prove nothing):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `sewf_store_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-sealed-expected-window-facts1a-czPYCa\sewf_store_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: NEGATIVE neg_store_session_digest_generic failed for the wrong reason (expected /no method named `session_digest` found/):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `neg_store_session_digest_generic v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-sealed-expected-window-facts1a-czPYCa\neg_store_session_digest_generic)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: NEGATIVE neg_store_session_digest_concrete failed for the wrong reason (expected /no method named `session_digest` found/):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-core v0.0.0 (E:\ProjectOS\projectos\host\core)`
+    ... which satisfies path dependency `projectos-host-core` of package `neg_store_session_digest_concrete v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-sealed-expected-window-facts1a-czPYCa\neg_store_session_digest_concrete)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-owner-presence-capability-bridge1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-owner-verification v0.0.0 (E:\ProjectOS\projectos\host\windows-owner-verification)`
+    ... which satisfies path dependency `projectos-host-windows-owner-verification` of package `opb_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-owner-presence-capability-bridge1a-6H49nq\opb_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-host-authority-acquisition1a] PASS
+[val-cd-b4-canonical-installation-identity1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `serde` found
+location searched: crates.io index
+required by package `projectos-host-identity v0.0.0 (E:\ProjectOS\projectos\host\host-identity)`
+    ... which satisfies path dependency `projectos-host-identity` of package `cii_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-canonical-installation-identity1a-m9VeYo\cii_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-host-authority-observer1a] PASS
+[val-cd-b4-installer-canonical-identity-writer1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+error: no matching package named `serde_json` found
+location searched: crates.io index
+required by package `projectos-host-canonical-installation-identity-writer v0.0.0 (E:\ProjectOS\projectos\host\canonical-installation-identity-writer)`
+    ... which satisfies path dependency `projectos-host-canonical-installation-identity-writer` of package `icw_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installer-canonical-identity-writer1a-4N58nq\icw_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-installer-canonical-identity-writer1a] FAIL: RUNTIME-boundary control failed to compile (setup broken):
+error: no matching package named `serde` found
+location searched: crates.io index
+required by package `projectos-host-identity v0.0.0 (E:\ProjectOS\projectos\host\host-identity)`
+    ... which satisfies path dependency `projectos-host-identity` of package `icw_runtime_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installer-canonical-identity-writer1a-4N58nq\icw_runtime_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-installer-id-source-closeout1b] FAIL: CONTROL clo_leaf_control failed to compile (setup broken):
+error: no matching package named `windows` found
+location searched: crates.io index
+required by package `projectos-windows-runtime-primitives v0.0.0 (E:\ProjectOS\projectos\host\windows-runtime-primitives)`
+    ... which satisfies path dependency `projectos-windows-runtime-primitives` of package `clo_leaf_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installer-id-source-closeout1b-OvefOj\clo_leaf_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-installer-id-source-closeout1b] FAIL: CONTROL clo_installer_control failed to compile (setup broken):
+error: no matching package named `serde_json` found
+location searched: crates.io index
+required by package `projectos-host-canonical-installation-identity-writer v0.0.0 (E:\ProjectOS\projectos\host\canonical-installation-identity-writer)`
+    ... which satisfies path dependency `projectos-host-canonical-installation-identity-writer` of package `clo_installer_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installer-id-source-closeout1b-OvefOj\clo_installer_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-elevated-installer-composition1a] FAIL: CONTROL eic_default_control failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-elevated-installer-composition v0.0.0 (E:\ProjectOS\projectos\host\elevated-installer-composition)`
+    ... which satisfies path dependency `projectos-host-elevated-installer-composition` of package `eic_default_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-elevated-installer-composition1a-ddkOcl\eic_default_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-installer-readiness1a] FAIL: V8 the artefact could not be built from committed source
+[val-cd-b4-installer-readiness1a] FAIL: V8 ProjectOSHost.exe was not produced
+[val-cd-b4-installer-readiness1a] FAIL: CONTROL readiness_leaf_control failed to compile (setup broken):
+error: no matching package named `windows` found
+location searched: crates.io index
+required by package `projectos-windows-runtime-primitives v0.0.0 (E:\ProjectOS\projectos\host\windows-runtime-primitives)`
+    ... which satisfies path dependency `projectos-windows-runtime-primitives` of package `readiness_leaf_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installer-readiness1a-PKe2Tp\readiness_leaf_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-projectoshost-service-runtime1a] FAIL: V8 the release artefact could not be built from committed source
+[val-cd-b4-projectoshost-service-runtime1a] FAIL: V8 the release ProjectOSHost.exe was not produced
+[val-cd-b4-installed-host-status-contract1a] FAIL: CONTROL failed to compile (setup broken):
+error: no matching package named `sha2` found
+location searched: crates.io index
+required by package `projectos-host-windows-local-ipc v0.0.0 (E:\ProjectOS\projectos\host\windows-local-ipc)`
+    ... which satisfies path dependency `projectos-host-windows-local-ipc` of package `status_decoder_control v0.0.0 (C:\Users\Murad\AppData\Local\Temp\projectos-cd-b4-installed-host-status-contract1a-w4hJBZ\status_decoder_control)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`
+
+[val-cd-b4-record-file-acl-correction1a] PASS
+[val-cd-b4-release-currentness1a] PASS
+[val-projectoshost-build-provenance1a] PASS
+[val-projectoshost-ipc-operation-contract1a] PASS
+[val-projectoshost-ipc-peer-authentication1a] PASS
+[val-projectoshost-ipc-kernel-peer-capture1a] PASS
+[val-projectoshost-ipc-peer-contract-reconciliation1a] PASS
+[val-projectoshost-configured-owner-enrolment-record1a] PASS
+[val-projectos-packaged-runtime-contract1a] PASS
+[val-projectos-release-workspace-freshness1a] PASS
+[val-projectos-validator-scratch-lifecycle1a] PASS
+[val-projectos-credential-vault1a] PASS
+[val-projectos-session-router1a] PASS
+[val-projectos-credential-router-adversarial1a] PASS
+[val-projectos-v3-owner-presence-confirmation-ux1a] PASS
+[val-projectos-v3-active-phase-consistency1a] PASS
+[val-projectos-v3-webdriver-e2e-isolation1a] PASS
+[val-projectos-v3-validation-evidence1a] PASS
+[validate-zero-relay-continuity] PASS
+[val-projectos-v3-zero-relay-failure-matrix1a] PASS
+[validate-v3.1-crosswalk] PASS
+[validate-v3.2-ai-provider-independence] PASS
+[val-projectos-gatekeeper-contract1a] PASS
+[val-projectos-trust-boundary1a] PASS
+[val-projectos-provider-key-shapes1a] PASS
+[val-projectos-file-inbox-inert1a] PASS
+[val-projectos-live-worker-truth1a] PASS
+[val-projectos-gate-decision-evidence1a] PASS
+[val-projectos-portfolio-read-only1a] PASS
+[val-projectos-work-record-not-authority1a] PASS
+[val-projectos-worker-lifecycle-bounded1a] PASS
+[val-projectos-live-gate-owner-floor1a] PASS
+[val-projectos-technical-continuation1a] PASS
+[val-projectos-closure-transport1a] PASS
+[val-host-store-custody-10i] PASS
+[val-projectos-host-review-path1a] PASS
+[val-projectos-host-review-path1b] PASS
+[val-projectos-agent-workforce1a] PASS
+[val-projectos-boot-continue1a] PASS
+[val-watchdog-core1a] PASS
+[val-host-state-activation-wiring-10h] PASS
+[validate-v2-closure-evidence] PASS
+[validate-wsl2-provider] PASS
+[val-projectos-kernel-role-review1a] PASS
+[val-projectos-kernel-cost-cap1a] PASS
+[val-projectos-kernel-platform-stop1a] PASS
+[val-projectos-kernel-followup1a] PASS
+[validate-speed-validation-cache] PASS
+[val-projectos-tenant-contract1a] PASS
+[val-projectos-tenant-rls1a] PASS
+[val-projectos-port-credit1a] PASS
+[val-projectos-port-search1a] PASS
+[val-projectos-port-memory1a] PASS
+[val-projectos-port-approvals1a] PASS
+[val-projectos-tenant-csp1a] PASS
+[val-projectos-port-skills1a] PASS

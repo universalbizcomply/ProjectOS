@@ -1,0 +1,133 @@
+
+ RUN  v2.1.9 C:/Users/Murad/AppData/Local/Temp/claude/s/398313118853/scratchpad/pr9/projectos/core
+
+ ✓ test/closure-eligibility.test.ts (76 tests) 13ms
+ ✓ test/closure-decision.test.ts (39 tests) 11ms
+ ✓ test/memory-provenance.test.ts (88 tests) 19ms
+ ✓ test/memory-proposal.test.ts (110 tests) 38ms
+ ✓ test/approvals-taint.test.ts (65 tests) 18ms
+ ✓ test/task-envelope.test.ts (98 tests) 99ms
+ ✓ test/host-review-path-vectors.test.ts (31 tests) 22ms
+ ✓ test/tenant-contract-review.test.ts (157 tests) 201ms
+ ✓ test/approvals-tool-binding.test.ts (76 tests) 137ms
+ ✓ test/memory-retention.test.ts (66 tests) 27ms
+ ✓ test/modelBroker-roles.test.ts (84 tests) 38ms
+ ✓ test/skills-promotion.test.ts (47 tests) 95ms
+ ✓ test/context-resume.test.ts (63 tests) 65ms
+ ✓ test/modelBroker-call.test.ts (53 tests) 157ms
+ ✓ test/skills-round1.test.ts (73 tests) 264ms
+ ✓ test/computer-policy.test.ts (30 tests) 76ms
+ ✓ test/agents-review1b.test.ts (37 tests) 190ms
+ ✓ test/agents-delegation.test.ts (76 tests) 245ms
+ ✓ test/context-trust.test.ts (68 tests) 258ms
+ ✓ test/computer-review1.test.ts (35 tests) 177ms
+ ✓ test/skills-committed.test.ts (41 tests) 178ms
+ ✓ test/research-search.test.ts (28 tests) 70ms
+ ✓ test/context-compaction.test.ts (56 tests) 301ms
+ ✓ test/agents-review2.test.ts (23 tests) 514ms
+   ✓ N3: roots and children are pruned, and what was pruned cannot be admitted again > refuses to prune when the pruned ids are full, forgets none of them, and frees them once their envelopes have expired 307ms
+ ✓ test/research-content.test.ts (40 tests) 197ms
+ ✓ test/tenant.test.ts (66 tests) 40ms
+ ✓ test/gatekeeper-decision.test.ts (41 tests) 14ms
+ ✓ test/routines-occurrence.test.ts (46 tests) 319ms
+ ✓ test/authoring-estimator-safety.test.ts (57 tests) 13ms
+ ✓ test/agents-queue.test.ts (36 tests) 22ms
+ ✓ test/memory-threat-scan.test.ts (147 tests) 363ms
+ ✓ test/gatekeeper-transport.test.ts (41 tests) 11ms
+ ✓ test/computer-command.test.ts (20 tests) 35ms
+ ✓ test/research-loop.test.ts (21 tests) 73ms
+ ✓ test/gatekeeper-cost-ledger.test.ts (36 tests) 18ms
+ ✓ test/research-guard.test.ts (21 tests) 24ms
+ ✓ test/mcp-allowlist.test.ts (147 tests) 27ms
+ ✓ test/mcp-requests.test.ts (88 tests) 26ms
+ ✓ test/research-final.test.ts (19 tests) 361ms
+ ✓ test/search-freshness.test.ts (44 tests) 30ms
+ ✓ test/gatekeeper-degraded-mode.test.ts (43 tests) 10ms
+ ✓ test/research-fixround.test.ts (43 tests) 781ms
+ ✓ test/computer-grants.test.ts (18 tests) 59ms
+ ✓ test/gatekeeper-bridge.test.ts (64 tests) 16ms
+ ✓ test/memory-proposal-door.test.ts (51 tests) 25ms
+ ✓ test/memory-prompt.test.ts (39 tests) 101ms
+ ✓ test/mcp-toolcall.test.ts (23 tests) 110ms
+ ✓ test/closure-authority.test.ts (22 tests) 8ms
+ ✓ test/gatekeeper-mode.test.ts (47 tests) 15ms
+ ✓ test/approvals-evidence.test.ts (47 tests) 13ms
+ ✓ test/agents-routing.test.ts (28 tests) 46ms
+ ✓ test/agents-messages.test.ts (26 tests) 63ms
+ ✓ test/computer-review2.test.ts (18 tests) 95ms
+ ✓ test/memory-committed-bytes.test.ts (66 tests) 17ms
+ ✓ test/execution-security.test.ts (37 tests) 96ms
+ ✓ test/owner-gate-receipt.test.ts (38 tests) 20ms
+ ✓ test/action-registry.test.ts (85 tests) 79ms
+ ✓ test/gatekeeper-model-policy.test.ts (42 tests) 9ms
+ ✓ test/mcp-spend.test.ts (44 tests) 18ms
+ ✓ test/context-accounting.test.ts (34 tests) 39ms
+ ✓ test/modelBroker-routing.test.ts (21 tests) 13ms
+ ✓ test/context-manager-ledger.test.ts (29 tests) 41ms
+ ✓ test/skills-package.test.ts (56 tests) 329ms
+ ✓ test/execution-recovery.test.ts (17 tests) 18ms
+ ✓ test/gatekeeper-thread.test.ts (27 tests) 8ms
+ ✓ test/research-url.test.ts (20 tests) 26ms
+ ✓ test/inbox/card.test.ts (18 tests) 18ms
+ ✓ test/modelBroker-retry.test.ts (19 tests) 22ms
+ ✓ test/computer-sandbox.test.ts (13 tests) 34ms
+ ✓ test/memory-direct-write.test.ts (50 tests) 39ms
+ ✓ test/closure-transport.test.ts (43 tests) 16ms
+ ✓ test/context-manager-key.test.ts (17 tests) 33ms
+ ✓ test/search-citation.test.ts (98 tests) 39ms
+ ✓ test/agents-record.test.ts (21 tests) 63ms
+ ✓ test/skills-review.test.ts (25 tests) 146ms
+ ✓ test/routines-prompt-scan.test.ts (61 tests) 135ms
+ ✓ test/memory-deletion-ledger.test.ts (10 tests) 18ms
+ ✓ test/governance.test.ts (16 tests) 13ms
+ ✓ test/search-retrieval.test.ts (61 tests) 54ms
+ ✓ test/computer-paths.test.ts (10 tests) 8ms
+ ✓ test/routines-schedule.test.ts (38 tests) 155ms
+ ✓ test/state-machines.test.ts (14 tests) 14ms
+ ✓ test/context-manager-items.test.ts (25 tests) 112ms
+ ✓ test/agents-review1.test.ts (11 tests) 35ms
+ ✓ test/skills-frontmatter.test.ts (17 tests) 225ms
+ ✓ test/support.test.ts (13 tests) 7ms
+ ✓ test/context-hardening.test.ts (105 tests) 2829ms
+   ✓ what reaches the summariser > holds no secret from password: hunter2 376ms
+   ✓ what reaches the summariser > holds no secret from {"api_key":"abc123def"} 360ms
+   ✓ what reaches the summariser > holds no secret from postgres://bob:hunter2@db.test/app 410ms
+   ✓ what reaches the summariser > holds no secret from https://bob:hunter2@host.test/x 394ms
+ ✓ test/mcp-canonical.test.ts (22 tests) 28ms
+ ✓ test/routines-fatigue.test.ts (16 tests) 128ms
+ ✓ test/mcp-lifecycle.test.ts (11 tests) 8ms
+ ✓ test/skills-linter.test.ts (15 tests) 24ms
+ ✓ test/research-policy.test.ts (11 tests) 12ms
+ ✓ test/connector-contract.test.ts (306 tests) 533ms
+ ✓ test/context-window.test.ts (18 tests) 98ms
+ ✓ test/memory-admission.test.ts (37 tests) 35ms
+ ✓ test/skills-prompt.test.ts (12 tests) 137ms
+ ✓ test/skills-hidden-text.test.ts (37 tests) 12ms
+ ✓ test/modelBroker-endpoints.test.ts (8 tests) 14ms
+ ✓ test/host-identity-digests.test.ts (6 tests) 9ms
+ ✓ test/execution-controller.test.ts (9 tests) 22ms
+ ✓ test/host-wire-constants.test.ts (9 tests) 275ms
+ ✓ test/memory-store.test.ts (21 tests) 13ms
+ ✓ test/routines-record.test.ts (22 tests) 116ms
+ ✓ test/routines-unattended.test.ts (12 tests) 7ms
+ ✓ test/workers.test.ts (5 tests) 10ms
+ ✓ test/execution-stateMachine.test.ts (7 tests) 9ms
+ ✓ test/search-sensitive.test.ts (84 tests) 43ms
+ ✓ test/plugin-catalog.test.ts (3 tests) 4ms
+ ✓ test/context-estimate.test.ts (11 tests) 7ms
+ ✓ test/orchestration.test.ts (3 tests) 5ms
+ ✓ test/execution-syntheticProvider.test.ts (4 tests) 4ms
+ ✓ test/skills-source-audit.test.ts (10 tests) 230ms
+ ✓ test/computer-display.test.ts (4 tests) 11ms
+ ✓ test/modelBroker-pricing.test.ts (10 tests) 5ms
+ ✓ test/search-index-key.test.ts (20 tests) 5ms
+ ✓ test/context-boundary.test.ts (50 tests) 323ms
+ ✓ test/skills-guard.test.ts (266 tests) 4073ms
+   ✓ hostile input, one pattern at a time > no pattern is slow on its own sample, cut short and repeated 1181ms
+   ✓ hostile input > every repeat is bounded, so a scan at the cap ends 1785ms
+
+ Test Files  117 passed (117)
+      Tests  5109 passed (5109)
+   Start at  14:40:54
+   Duration  6.20s (transform 11.60s, setup 0ms, collect 49.33s, tests 17.06s, environment 27ms, prepare 14.88s)
+

@@ -1,0 +1,295 @@
+
+> projectos@0.1.0 validate
+> node projectos/validators/validate-all.cjs
+
+[validate-no-secrets] PASS
+[validate-project-config] PASS
+[validate-phase-manifest] PASS
+[validate-evidence-pack] PASS
+[validate-forbidden-actions] PASS
+[validate-examples] PASS
+[validate-review-agents] PASS
+[validate-ecc-routing] PASS
+[validate-report-request] PASS
+[validate-report-index] PASS
+[validate-report-output] PASS
+[validate-phase-reporter] PASS
+[validate-staging-deploy-request] PASS
+[validate-staging-deploy-guard] PASS
+[validate-staging-deploy-output] PASS
+[validate-proof-request] PASS
+[validate-proof-plan] PASS
+[validate-proof-output] PASS
+[validate-proof-factory] PASS
+[validate-drift-request] PASS
+[validate-drift-snapshot] PASS
+[validate-drift-output] PASS
+[validate-drift-detector] PASS
+[validate-ci-governance-policy] PASS
+[validate-ci-workflow-template] PASS
+[validate-ci-output] PASS
+[validate-ci-governance] PASS
+[validate-dashboard-config] PASS
+[validate-dashboard-data] PASS
+[validate-dashboard-output] PASS
+[validate-dashboard-safety] PASS
+[validate-dashboard] PASS
+[validate-project-plan] PASS
+[validate-current-project-state] PASS
+[validate-active-execution-session] PASS
+[validate-plan-ready-gate] PASS
+[validate-plan-status] PASS
+[validate-plan-version] PASS
+[validate-plan-staleness] PASS
+[validate-plan-no-secrets] PASS
+[validate-plan-discovery-import] PASS
+[validate-projectos-recovery-plan-authority1a] PASS
+[validate-secret-broker] PASS
+[validate-secret-operation-broker] PASS
+[validate-session-launcher] PASS
+[validate-desktop-bridge] PASS
+[validate-e2e-runner] PASS
+[validate-approval-queue] PASS
+[validate-provider-context-guards] PASS
+[validate-desktop-e2e] FAIL: check 5: no production bundle at projectos/control-center/dist/assets — build the Control Centre before validating
+[validate-reliability-hardening] PASS
+[validate-forge-blueprint] PASS
+[validate-forge-scaffold] PASS
+[validate-forge-provisioner] PASS
+[validate-forge-generation] PASS
+[validate-forge-verify] PASS
+[validate-forge-snapshot] PASS
+[validate-forge-deploy] PASS
+[validate-forge-integrations] PASS
+[validate-forge-e2e] PASS
+[validate-shared-runtime-no-tauri] PASS
+[validate-runtime-no-raw-string-events] PASS
+[validate-windows-runtime-primitives-boundary] PASS
+[validate-host-identity-boundary] PASS
+[validate-host-authority-contract-boundary] PASS
+[validate-host-authority-windows-boundary] PASS
+[val-windows-service-identity-proof-3kideb] PASS
+[val-windows-service-control-capability-b1] PASS
+[val-windows-local-ipc-capability-b1] PASS
+[val-windows-service-proof-runner-capability-b1] PASS
+[val-windows-service-control-capability-b2] PASS
+[val-host-authority-pipe-security-contract1a] PASS
+[val-windows-local-ipc-capability-b3] PASS
+[val-cd-b4-binding-consumer-surface1a] FAIL: an external fixture consumer cannot reach Match: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-binding-consumer-surface1a] FAIL: refusal mapping is wrong for an external consumer: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-binding-consumer-surface1a] FAIL: an expired attempt still finalised positively: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-binding-consumer-surface1a] FAIL: the all-three-crate facade flow cannot reach Match: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-windows-service-proof-runner-capability-b4] PASS
+[val-cd-b4-effect-witness-contract1a] FAIL: the external contract consumer cannot compose: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_owner_witness_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_elevation_witness_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_repo_witness_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_exe_witness_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_transition_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_attempt_grant_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_typed_grant_ctor was rejected for the WRONG reason: expected E0451, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_witness_clone was rejected for the WRONG reason: expected E0599, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_witness_copy was rejected for the WRONG reason: expected E0382, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_grant_clone was rejected for the WRONG reason: expected E0599, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_attempt_default was rejected for the WRONG reason: expected E0277/E0599, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_split_twice was rejected for the WRONG reason: expected E0382, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_transition_twice was rejected for the WRONG reason: expected E0382, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_grant_substitution was rejected for the WRONG reason: expected E0308, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_thread_transfer was rejected for the WRONG reason: expected E0277, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_default_graph_fixtures was rejected for the WRONG reason: expected E0425/E0433, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_default_graph_context was rejected for the WRONG reason: expected E0432/E0433, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_witness_field_read was rejected for the WRONG reason: expected E0616, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_grant_field_read was rejected for the WRONG reason: expected E0616, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_attempt_field_read was rejected for the WRONG reason: expected E0616, saw <no error code>
+[val-cd-b4-effect-witness-contract1a] FAIL: neg_binding_read was rejected for the WRONG reason: expected E0624/E0599, saw <no error code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_default_module failed for the WRONG reason: expected E0433/E0603, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_default_type failed for the WRONG reason: expected E0432/E0433/E0603, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_module_private failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_type_private failed for the WRONG reason: expected E0603/E0432/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_real_source failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_classify failed for the WRONG reason: expected E0603/E0433, saw <no code>
+[val-cd-b4-elevation-observation-engine1a] FAIL: neg_feature_conflict failed for the WRONG reason: expected mutually exclusive, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: the positive consumer cannot mint a phase through the service path: ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_new failed for the WRONG reason: expected E0599/E0433, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_string failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_str failed for the WRONG reason: expected E0277, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_from_num failed for the WRONG reason: expected E0277, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_parse failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_default failed for the WRONG reason: expected E0277/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_mint failed for the WRONG reason: expected E0624/E0599, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_phase_literal failed for the WRONG reason: expected E0451/E0560/E0422, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_binding_literal_needs_phase failed for the WRONG reason: expected E0063, saw <no code>
+[val-cd-b4-operation-phase-binding1a] FAIL: neg_context_phase_read failed for the WRONG reason: expected E0616, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_digest_new failed for the WRONG reason: expected E0599/E0433, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_digest_literal failed for the WRONG reason: expected E0451/E0560/E0422, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_binding_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_record_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_normalized_literal failed for the WRONG reason: expected E0063/E0422/E0451/due to private fields, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_approve_mint failed for the WRONG reason: expected E0603/E0425/E0433, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_validated_from_record failed for the WRONG reason: expected E0624/E0599, saw <no code>
+[val-cd-b4-protected-plan-store1a] FAIL: neg_candidate_as_authority failed for the WRONG reason: expected E0308, saw <no code>
+[val-cd-b4-protected-plan-reducer-permit1a] PASS
+[val-cd-b4-plan-durable-store1a] PASS
+[val-cd-b4-repository-baseline-adapter1a] PASS
+[val-cd-b4-repository-authority-integration1a] FAIL: POSITIVE consumer failed to compile:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-owner-presence-integration1a] FAIL: POSITIVE consumer failed to compile:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-elevation-integration1a] FAIL: POSITIVE consumer failed to compile:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-effect-grant-integration1a] FAIL: POSITIVE consumer failed to compile:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-effect-grant-integration1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-runtime-instance-authority1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-ipc-session-authority1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-runtime-ipc-permit-integration1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-trusted-clock1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-runtime-provider1a] FAIL: DEFAULT-graph core control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-runtime-provider1a] FAIL: DEFAULT-graph obs control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-ipc-provider1a] FAIL: fixture_handshake module is not test-fixtures gated
+[val-cd-b4-production-ipc-provider1a] FAIL: DEFAULT-graph core control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-ipc-provider1a] FAIL: DEFAULT-graph wli control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-ipc-provider1a] FAIL: FIXTURE-graph paired-output control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-owner-presence-provider1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-production-owner-presence-provider1a] FAIL: LP5 BROKEN — verify_owner_presence unavailable even with test-fixtures:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-windows-user-verification-adapter1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-control-centre-window-observation-bridge1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-provider-authority-seam1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-provider-authority-seam1a] FAIL: serde control harness is broken: neg_serde_harness must compile:
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: STORE control failed to compile (the store negatives would prove nothing):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: NEGATIVE neg_store_session_digest_generic failed for the wrong reason (expected /no method named `session_digest` found/):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-sealed-expected-window-facts1a] FAIL: NEGATIVE neg_store_session_digest_concrete failed for the wrong reason (expected /no method named `session_digest` found/):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-owner-presence-capability-bridge1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-host-authority-acquisition1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-canonical-installation-identity1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-host-authority-observer1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-installer-canonical-identity-writer1a] FAIL: DEFAULT-graph control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-installer-canonical-identity-writer1a] FAIL: RUNTIME-boundary control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-installer-id-source-closeout1b] FAIL: CONTROL clo_leaf_control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-installer-id-source-closeout1b] FAIL: CONTROL clo_installer_control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-elevated-installer-composition1a] FAIL: CONTROL eic_default_control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-installer-readiness1a] FAIL: V8 the artefact could not be built from committed source
+[val-cd-b4-installer-readiness1a] FAIL: V8 ProjectOSHost.exe was not produced
+[val-cd-b4-installer-readiness1a] FAIL: CONTROL readiness_leaf_control failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-projectoshost-service-runtime1a] FAIL: V3 the Running arm is missing
+[val-cd-b4-projectoshost-service-runtime1a] FAIL: V8 the release artefact could not be built from committed source
+[val-cd-b4-projectoshost-service-runtime1a] FAIL: V8 the release ProjectOSHost.exe was not produced
+[val-cd-b4-installed-host-status-contract1a] FAIL: CONTROL failed to compile (setup broken):
+ProjectOS could not bind a cargo executable, so this Rust fixture was not built. Looked at CARGO_HOME/bin, the rustup default under the user profile derived from LOCALAPPDATA, and absolute PATH entries outside the governed checkout. No fact about the code was established.
+[val-cd-b4-record-file-acl-correction1a] PASS
+[val-cd-b4-release-currentness1a] PASS
+[val-projectoshost-build-provenance1a] PASS
+[val-projectoshost-ipc-operation-contract1a] PASS
+[val-projectoshost-ipc-peer-authentication1a] PASS
+[val-projectoshost-ipc-kernel-peer-capture1a] PASS
+[val-projectoshost-ipc-peer-contract-reconciliation1a] PASS
+[val-projectoshost-configured-owner-enrolment-record1a] PASS
+  note: @tauri-apps/cli is not installed; template pin not checked
+[val-projectos-packaged-runtime-contract1a] FAIL: provenance: the committed upstream checksum file no longer matches its recorded digest
+[val-projectos-release-workspace-freshness1a] PASS
+[val-projectos-validator-scratch-lifecycle1a] PASS
+[val-projectos-credential-vault1a] PASS
+[val-projectos-session-router1a] PASS
+[val-projectos-credential-router-adversarial1a] PASS
+[val-projectos-v3-owner-presence-confirmation-ux1a] PASS
+[val-projectos-v3-active-phase-consistency1a] PASS
+[val-projectos-v3-webdriver-e2e-isolation1a] PASS
+[val-projectos-v3-validation-evidence1a] PASS
+[validate-zero-relay-continuity] PASS
+[val-projectos-v3-zero-relay-failure-matrix1a] PASS
+[validate-v3.1-crosswalk] PASS
+[validate-v3.2-ai-provider-independence] FAIL: V1 master plan v1.0 is NOT byte-unchanged (sha256 392420ed50756344fdf761873c8e45ba6ce61894365e6ecf50747fbc261053bb)
+[val-projectos-gatekeeper-contract1a] PASS
+[val-projectos-trust-boundary1a] PASS
+[val-projectos-provider-key-shapes1a] PASS
+[val-projectos-file-inbox-inert1a] PASS
+[val-projectos-live-worker-truth1a] PASS
+[val-projectos-gate-decision-evidence1a] PASS
+[val-projectos-portfolio-read-only1a] PASS
+[val-projectos-work-record-not-authority1a] PASS
+[val-projectos-worker-lifecycle-bounded1a] PASS
+[val-projectos-live-gate-owner-floor1a] PASS
+[val-projectos-technical-continuation1a] PASS
+[val-projectos-closure-transport1a] PASS
+[val-host-store-custody-10i] PASS
+[val-projectos-host-review-path1a] PASS
+[val-projectos-host-review-path1b] PASS
+[val-projectos-agent-workforce1a] PASS
+[val-projectos-boot-continue1a] PASS
+[val-watchdog-core1a] PASS
+[val-host-state-activation-wiring-10h] PASS
+[validate-v2-closure-evidence] PASS
+[validate-wsl2-provider] PASS
+[val-projectos-kernel-role-review1a] PASS
+[val-projectos-kernel-cost-cap1a] FAIL: CC-9: an unreadable ledger or cost is read as empty or zero
+[val-projectos-kernel-platform-stop1a] PASS
+[val-projectos-kernel-followup1a] PASS
+[validate-speed-validation-cache] PASS
+[val-projectos-tenant-contract1a] PASS
+[val-projectos-tenant-rls1a] FAIL: TR-H1: the harness failed (exit 1): the post-apply check needs no write: it passes again in a read-only session
+[val-projectos-port-credit1a] PASS
+[val-projectos-port-search1a] PASS
+[val-projectos-port-memory1a] PASS
+[val-projectos-port-approvals1a] CRASH: Cannot find module 'E:\ProjectOS\projectos\core\node_modules\typescript'
+Require stack:
+- E:\ProjectOS\projectos\validators\val-projectos-port-approvals1a.cjs
+- E:\ProjectOS\projectos\validators\validate-all.cjs
+[val-projectos-tenant-csp1a] PASS
+[val-projectos-port-skills1a] PASS
+[val-projectos-port-context1a] PASS
+[val-projectos-tenant-principal1a] PASS
+[val-projectos-tenant-credentials1a] PASS
+[val-projectos-port-routines1a] CRASH: Cannot find module 'E:\ProjectOS\projectos\core\node_modules\typescript'
+Require stack:
+- E:\ProjectOS\projectos\validators\val-projectos-port-routines1a.cjs
+- E:\ProjectOS\projectos\validators\validate-all.cjs
+[val-projectos-port-providers1a] PASS
+[val-projectos-port-mcp1a] PASS
+[val-projectos-port-agents1a] FAIL: val-projectos-port-agents1a: exited 1 with no FAIL line
+[val-projectos-port-research1a] PASS
+[val-projectos-port-computer1a] FAIL: val-projectos-port-computer1a: exited 1 with no FAIL line
+[val-projectos-worker-codex-implementer1a] PASS
+[val-projectos-stage4-exit-proof1a] PASS
+[val-projectos-memory-owner-commands1a] PASS
+[val-projectos-proposal-door-wiring1a] PASS
+[val-projectos-provider-roles1a] FAIL: PR-9: the command is not dispatched, listed in help, read-only under the platform stop, exported or registered
+[val-projectos-memory-stores1a] PASS
+[val-projectos-memory-provenance1a] PASS
+[val-projectos-context-manager1a] PASS
+[val-projectos-skills-adopt1a] PASS
+[val-projectos-resume1a] PASS
+[val-projectos-connector-contract1a] PASS
+[val-projectos-memory-exit-proof1a] PASS
+validate-all: 184 registered module(s), 144 PASS, 40 FAIL, 2 retired
+validate-all: 103 error(s)
