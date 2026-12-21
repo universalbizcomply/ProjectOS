@@ -274,7 +274,7 @@ function buildInputMap() {
   // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
   // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
   //
-  // SEVENTEEN STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
+  // THIRTY STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
   // COR-01 and SEC-01 on the first version of this change):
   // - nine ask git which files are TRACKED or IGNORED (`git ls-files`, `git check-ignore`) across the
   //   repository or their own directories. A cache key is file content, and an index-only change (a
@@ -300,20 +300,19 @@ function buildInputMap() {
   //   limits (performance.now and Date.now budgets): machine load can change their verdict without
   //   changing any file, so a cached pass would hide a slow run (independent review COR-01,
   //   revision 11).
+  // - thirteen that take under a second each (measured on the A9G; 1,777ms together), where a cache
+  //   hit saves nothing worth the risk of a declaration that under-covers: val-host-store-custody-10i,
+  //   val-projectos-host-review-path1b, val-projectos-boot-continue1a, val-watchdog-core1a (whose
+  //   sentinel registry names paths from a config file: independent review SEC-01, revision 12),
+  //   val-host-state-activation-wiring-10h, validate-v2-closure-evidence (which requires a former
+  //   report to be absent: review COR-01, revision 12), validate-wsl2-provider,
+  //   val-projectos-kernel-role-review1a, val-projectos-kernel-cost-cap1a,
+  //   val-projectos-kernel-platform-stop1a, val-projectos-kernel-followup1a,
+  //   val-projectos-memory-owner-commands1a and val-projectos-proposal-door-wiring1a.
   // THE RULE, THEREFORE: a validator is declared only when every read was traced in its own process,
-  // it starts no process that reads the repository, and its verdict does not depend on the clock.
+  // it starts no process that reads the repository, its verdict does not depend on the clock, every
+  // path it probes or follows lies inside its declaration, and caching it saves at least a second.
   // validate-all.cjs is uncached and stays the authority either way.
-  map["val-host-store-custody-10i"] = ["projectos/host", "projectos/validators"];
-  map["val-projectos-host-review-path1b"] = ["projectos/host", "projectos/validators"];
-  map["val-projectos-boot-continue1a"] = [".projectops", "docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/validators"];
-  map["val-watchdog-core1a"] = ["projectos/schemas", "projectos/scripts", "projectos/validators", "projectos/watchdog"];
-  map["val-host-state-activation-wiring-10h"] = ["projectos/host", "projectos/validators"];
-  map["validate-v2-closure-evidence"] = ["docs", "knowledge", "projectos/validators"];
-  map["validate-wsl2-provider"] = ["projectos/bridge", "projectos/validators"];
-  map["val-projectos-kernel-role-review1a"] = ["projectos/agent", "projectos/validators"];
-  map["val-projectos-kernel-cost-cap1a"] = ["projectos/agent", "projectos/core", "projectos/validators"];
-  map["val-projectos-kernel-platform-stop1a"] = ["projectos/agent", "projectos/control-center", "projectos/validators"];
-  map["val-projectos-kernel-followup1a"] = ["projectos/agent", "projectos/speed", "projectos/validators"];
   map["val-projectos-tenant-contract1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
   map["val-projectos-port-memory1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-port-approvals1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
@@ -323,8 +322,6 @@ function buildInputMap() {
   map["val-projectos-port-routines1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
   map["val-projectos-worker-codex-implementer1a"] = ["projectos/agent", "projectos/validators"];
   map["val-projectos-stage4-exit-proof1a"] = ["docs", "projectos/agent", "projectos/security", "projectos/speed", "projectos/validators"];
-  map["val-projectos-memory-owner-commands1a"] = ["projectos/agent", "projectos/validators"];
-  map["val-projectos-proposal-door-wiring1a"] = [".gitignore", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
 
