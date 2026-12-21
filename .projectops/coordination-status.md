@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in the evidence-pack PR (issue #14 item 6).
+Last updated: 21 December 2026, by Claude Code (A9G), in PR #19 (Instruction 2, approved 2).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -22,18 +22,19 @@ Protocol: `docs/coordination-protocol.md`
   approved 1); validated 184/184 at `2a74d476`. Live: a Codex review through the adapter completes with
   no denials and a parsed verdict.
 - PR #18 **merged** (`28d71533`): `docs/a9g-bootstrap.md` setup steps (item 5), docs only.
-- Evidence pack `docs/evidence/A9G-BOOTSTRAP-20261221/` (item 6), with committed validate logs: runs 1-4
+- PR #23 **merged** (`8751ec04`): evidence pack `docs/evidence/A9G-BOOTSTRAP-20261221/` (item 6), with committed validate logs: runs 1-4
   and the 184/184 runs at the heads of PRs #16, #17 and #22.
+- PR #19: `skillLoad.test.ts` sorts a copy of a readonly list, so `typecheck:all` (governed check #2) passes.
 - `gh` signed in on the A9G as `universalbizcomply`.
 
 ## Blockers
 
-- `projectos/agent` `typecheck:tests` (governed check #2) fails on main until PR #19 merges (approved).
+- None open on the A9G bootstrap. The decision card below is waiting on Murad.
 
 ## Next actions
 
-1. `skillLoad.test.ts` readonly-sort fix, PR #19 (approved by Murad 21 Dec). Owner: Claude Code (A9G).
-2. Final `npm run validate` on main and report on issue #14. Owner: Claude Code (A9G).
+1. Final `npm run validate` on main after PR #19, and the completion report on issue #14. Owner: Claude Code (A9G).
+2. Decision inbox Phase 2 (store + CLI), per the plan. Owner: Claude Code (A9G), after Ronnie's instruction.
 
 ## Protected actions awaiting Murad
 
