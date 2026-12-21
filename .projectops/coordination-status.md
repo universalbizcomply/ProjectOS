@@ -60,5 +60,5 @@ Protocol: `docs/coordination-protocol.md`
 - PRs #26 and #27: Murad approved keeping them (21 Dec), after the Codex reviews done afterwards (#26 APPROVE, #27 APPROVE). PR #29 merged.
 - Reviewer seat fix (Murad approved card 3): Codex reviews that only read are no longer flagged. Missing-file reads, empty
   exec wrappers covered by a surplus command, and bare `wait` calls are matched exactly. Replay of 24 real streams: 32
-  beyond-reading entries before, 5 after (all genuine). PR open, merge held for Murad's card.
+  beyond-reading entries before, 4 after (all genuine: reads outside the repository). PR open, merge held for Murad's card.
 - Antigravity adapter (Instruction 5): starts after Phase 2 merges.

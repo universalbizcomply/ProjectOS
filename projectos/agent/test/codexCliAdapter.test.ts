@@ -887,6 +887,33 @@ describe("Codex 0.179 reads that only read: a missing-file read, an empty wrappe
     expect(onlyMissingFileReads(`Get-Content ${ROOT}/a,${ROOT}/b;git status`, notFound(`${ROOT}/b`) + CONTENT)).toBe(false);
   });
 
+  it.each([
+    ["U+2028 inside a quoted path", `Get-Content "${ROOT}/a\u2028Remove-Item x"`],
+    ["U+2029 inside a single-quoted path", `Get-Content '${ROOT}/a\u2029Remove-Item x'`],
+    ["U+2028 at the end", `Get-Content "${ROOT}/a"\u2028`],
+    ["U+2029 at the start", `\u2029Get-Content "${ROOT}/a"`],
+    ["NEL between arguments", `Get-Content\u0085"${ROOT}/a"`],
+    ["a vertical tab", `Get-Content "${ROOT}/a"\vgit status`],
+    ["a form feed", `Get-Content "${ROOT}/a"\fgit status`],
+  ])("every kind of line break is refused, not only CR and LF: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it("a strong denial phrase in the MIDDLE of the output, with clean first and last lines and valid records, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`) + "Access is denied.\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("an error id other than PathNotFound, with a Cannot find path header and nothing else wrong, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`).replace("PathNotFound,", "ItemNotFound,") + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("a Get-Content header that is not Cannot find path, with a PathNotFound id and nothing else wrong, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`).replace("Cannot find path", "Could not open path") + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
   it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {
     const output = notFound(`${ROOT}/missing`) + "    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
     expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);

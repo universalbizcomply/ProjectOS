@@ -449,7 +449,8 @@ const FETCH_OR_DECODE = new RegExp(
  *      message Codex or a shell adds about a command it stopped is printed before or after what the
  *      command printed, never in the middle of it; file text sits between the error records.
  * The line-break rule is applied to the command exactly as reported, before any trimming, so a leading
- * or trailing line break is refused too.
+ * or trailing line break is refused too. A line break is any of CR, LF, NEL (U+0085), the line and
+ * paragraph separators (U+2028, U+2029), vertical tab and form feed.
  * File text can add error records but never remove one: a real refusal (an access-denied record, with
  * its own error id and header) still fails 2, 3 or 4 and is judged by `SANDBOX_REFUSAL` as before. Such a
  * command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
@@ -468,12 +469,14 @@ const GET_CONTENT_ONLY = new RegExp(
   String.raw`^Get-Content(?:[ \t]+${GET_CONTENT_ITEM}(?:[ \t]*,[ \t]*${GET_CONTENT_ITEM})*)+$`,
   'i',
 );
+/** Every character any shell or reader may treat as ending a line. */
+const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/;
 /** The strong half of `SANDBOX_REFUSAL`: phrases no missing-file read prints on its own. */
 const STRONG_DENIAL =
   /blocked by policy|permission denied|access is denied|access to the path .* is denied|unauthorizedaccess|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b/i;
 
 export function onlyMissingFileReads(command: string, output: string): boolean {
-  if (/[\r\n]/.test(command) || !GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
+  if (LINE_BREAK.test(command) || !GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
   if (STRONG_DENIAL.test(output)) return false;
   const lines = output.split(/\r?\n/).filter((line) => line.trim() !== '');
   if (lines.length === 0 || SANDBOX_REFUSAL.test(lines[0] as string) || SANDBOX_REFUSAL.test(lines[lines.length - 1] as string)) return false;

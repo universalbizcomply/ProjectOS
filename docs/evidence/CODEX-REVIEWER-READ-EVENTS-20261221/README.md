@@ -21,7 +21,8 @@ Each shape is matched exactly. Everything else is judged as before.
 
 1. **`onlyMissingFileReads`** excuses a failed command as neither a read nor a denial only if all five hold:
    - (a) it is ONE `Get-Content` invocation on ONE line: flags, simple values, and paths bare or quoted, alone or in a comma list,
-     separated by spaces or tabs. The reported command may hold no line break at all, checked before any trimming, and nothing may
+     separated by spaces or tabs. The reported command may hold no line break at all (CR, LF, NEL, U+2028, U+2029, vertical tab, form feed), checked
+     before any trimming, and nothing may
      hold `;`, `|`, `&`, `$`, backtick or parenthesis, inside quoted paths too;
    - (b) no strong denial phrase appears anywhere in the output (`STRONG_DENIAL`: "access is denied", "access to the path … is denied",
      "permission denied", UnauthorizedAccess, "operation not permitted", "read-only file system", "blocked by policy", EACCES, EPERM);
@@ -54,14 +55,19 @@ The pinned lines are unchanged: `SANDBOX_REFUSAL`, the `GIT_CONFIG_WARNING_LINE`
   this machine (later review rounds of this PR excluded). There are 547 commands,
   17 failed, and 7 of those match `SANDBOX_REFUSAL`. The 3 real refusals all carry a strong phrase. The other 4 hold only weak words, and
   every one is a missing-file read of Cargo.toml text ("approved-plan fixtures", "DENIED crate-wide"); this branch excuses all 4.
-- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 49 new, and 203/203 pass in the file.
+- **Unit tests** (`projectos/agent/test/codexCliAdapter.test.ts`): 59 new, and 213/213 pass in the file.
   - Round 2 added 20 for the first Codex review: commands over more than one line, prohibited characters inside quoted paths, a
     plain-text refusal beside forged not-found records, a header count that does not match the error ids, and the wrapped header
     PowerShell really prints. 19 of the 20 fail on round 1 (`00c8033b`); the 20th, the real wrapped header, is a positive case.
   - Round 3 added 10 for the second: a leading or trailing line break, a weak-word refusal before or after the output, a file that ends
     the output with a weak word, the real access-denied shape, the unquoted comma list, and the stated limit below, pinned. 8 of the 10
     fail on round 2 (`e9e4f743`); the 2 that pass on both are the pinned limit and the access-denied shape round 2 already refused.
-  - Against main's `codexCli.ts` (`150db4cd`), 42 of the 49 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`.
+  - Round 4 added 10 for the third: seven kinds of line break (U+2028 and U+2029 inside quoted paths and at either end, NEL, vertical
+    tab, form feed), and three independent guards: a strong phrase in the middle of otherwise clean output, an error id other than
+    `PathNotFound` under a `Cannot find path` header, and a header other than `Cannot find path` over a `PathNotFound` id. 4 of the
+    10 fail on round 3 (`224a7c84`), the U+2028/U+2029 cases. Round 3 already refused the other 6: NEL, vertical tab and form feed
+    outside quotes failed its separator rule, and the three guards were each caught by one rule alone.
+  - Against main's `codexCli.ts` (`150db4cd`), 52 of the 59 fail, most because main has no `onlyMissingFileReads` or `isWaitCall`.
     The 7 that pass on both are guards on `readCodexEvents`: a real access-denied record, a read outside the checkout, a command with
     no wrapper open, a completion with no start, and wait calls with arguments, payloads or status.
 - **Validators that pin this adapter:** `val-projectos-kernel-followup1a` PASS (88 mutations killed),
