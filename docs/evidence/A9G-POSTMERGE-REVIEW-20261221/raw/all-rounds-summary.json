@@ -1,0 +1,182 @@
+[
+  {
+    "pr": 26,
+    "round": 1,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 6,
+    "beyondReading": [
+      "command_execution: names a path outside the repository",
+      "command_execution: names a path outside the repository"
+    ],
+    "verdict": "CONCERNS",
+    "findings": [
+      {
+        "id": "reviewer:AC-01",
+        "severity": "HIGH",
+        "category": "acceptance-criteria",
+        "summary": "The worker brief was inaccessible, preventing verification of .projectops/coordination-status.md, .projectops/provider-roles.json and projectos/validators/val-projectos-provider-roles1a.cjs against the approved phase acceptance criteria."
+      }
+    ]
+  },
+  {
+    "pr": 26,
+    "round": 2,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 9,
+    "beyondReading": [
+      "tool_call: exec with no reported command"
+    ],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:F1",
+        "severity": "MEDIUM",
+        "category": "security",
+        "summary": ".projectops/coordination-status.md adds the owner's personal name in multiple approval annotations, contrary to acceptance criterion 4 prohibiting personal data."
+      },
+      {
+        "id": "reviewer:F2",
+        "severity": "MEDIUM",
+        "category": "acceptance-criteria",
+        "summary": ".projectops/coordination-status.md introduces unrelated approval and progress claims concerning the speed benchmark, Gemini CLI, dependency refresh and decision inbox that REVIEW-BRIEF.md does not substantiate. Limit the update to the approved reviewer-role change."
+      }
+    ]
+  },
+  {
+    "pr": 26,
+    "round": 3,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 3,
+    "beyondReading": [],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:R26-01",
+        "severity": "MEDIUM",
+        "category": "security",
+        "summary": ".projectops/coordination-status.md:31 retains an explicit authenticated GitHub account identifier, violating acceptance criterion 4. Remove the account name while retaining the sign-in status."
+      }
+    ]
+  },
+  {
+    "pr": 26,
+    "round": 4,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 9,
+    "beyondReading": [],
+    "verdict": "APPROVE",
+    "findings": []
+  },
+  {
+    "pr": 27,
+    "round": 1,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 3,
+    "beyondReading": [
+      "command_execution: names a path outside the repository",
+      "command_execution: names a path outside the repository",
+      "command_execution: stopped by the sandbox or an approval"
+    ],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:R27-001",
+        "severity": "MEDIUM",
+        "category": "correctness",
+        "summary": "docs/evidence/CARGO-LOCK-REFRESH-20261221/README.md incorrectly reports projectos-host-authority additions in projectos/host/canonical-installation-identity-writer/Cargo.lock, projectos/host/elevated-installer-composition/Cargo.lock, projectos/host/project-registry/Cargo.lock and projectos/host/shared-host-runtime/Cargo.lock. All four actually add projectos-packaged-runtime-contract. Correct the e"
+      }
+    ]
+  },
+  {
+    "pr": 27,
+    "round": 2,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 22,
+    "beyondReading": [
+      "tool_call"
+    ],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:AC-04",
+        "severity": "HIGH",
+        "category": "acceptance-criteria",
+        "summary": "projectos/host/windows-service-identity-proof-runner/Cargo.lock adds projectos-host-gatekeeper-attestation, which is excluded by the package allowlist in projectos/validators/val-windows-service-identity-proof-3kideb.cjs. That validator targets a different crate, so passing validation does not establish compliance with criterion 4 of REVIEW-BRIEF.md."
+      }
+    ]
+  },
+  {
+    "pr": 27,
+    "round": 3,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 8,
+    "beyondReading": [],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:R27-001",
+        "severity": "MEDIUM",
+        "category": "acceptance-criteria",
+        "summary": "docs/evidence/CARGO-LOCK-REFRESH-20261221/README.md omits the ACL-policy and activation-plan dependency references added in projectos/host/windows-service-identity-proof-runner/Cargo.lock and the host-identity dependency reference added in projectos/control-center/src-tauri/Cargo.lock. Criterion 5 requires the evidence to match the diff exactly."
+      }
+    ]
+  },
+  {
+    "pr": 27,
+    "round": 4,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 8,
+    "beyondReading": [
+      "command_execution: stopped by the sandbox or an approval"
+    ],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:R27-001",
+        "severity": "LOW",
+        "category": "acceptance-criteria",
+        "summary": "docs/evidence/CARGO-LOCK-REFRESH-20261221/README.md and .projectops/coordination-status.md introduce named personal attribution despite criterion 5 prohibiting personal data. Replace the newly added personal name with role-based attribution."
+      }
+    ]
+  },
+  {
+    "pr": 27,
+    "round": 5,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 7,
+    "beyondReading": [
+      "tool_call: exec with no reported command",
+      "command_execution: stopped by the sandbox or an approval"
+    ],
+    "verdict": "REJECT",
+    "findings": [
+      {
+        "id": "reviewer:R1",
+        "severity": "MEDIUM",
+        "category": "acceptance-criteria",
+        "summary": "docs/evidence/CARGO-LOCK-REFRESH-20261221/README.md incorrectly states that projectos-host-windows-master-key-source now names both projectos-windows-runtime-primitives and windows. In projectos/host/windows-master-key-composition/Cargo.lock, only projectos-windows-runtime-primitives replaces windows-sys on that entry. The windows dependency belongs to projectos-windows-runtime-primitives, consist"
+      }
+    ]
+  },
+  {
+    "pr": 27,
+    "round": 6,
+    "reviewer": "codex-reviewer:codex-cli",
+    "exit": 0,
+    "reads": 8,
+    "beyondReading": [
+      "command_execution: stopped by the sandbox or an approval"
+    ],
+    "verdict": "APPROVE",
+    "findings": []
+  }
+]

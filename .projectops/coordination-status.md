@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 21 December 2026, by Claude Code (A9G), in the Antigravity seat PR (Murad approval, 21 Dec).
+Last updated: 21 December 2026, by Claude Code (A9G), in the post-merge review PR for #26/#27 (held for Murad).
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -28,7 +28,7 @@ Protocol: `docs/coordination-protocol.md`
 - PR #24 **merged** (`8dd2b541`): Codex reviewer. `execution.reviewerWorkerId` is now `codex-reviewer` (kind `codex-cli`, standalone Codex 0.179.0, no args),
   so a different provider reviews the Claude builder. `claude-reviewer` stays authorised as the fallback.
   Murad approved the decision card: "approve adding the codex-reviewer worker".
-- `gh` signed in on the A9G as `universalbizcomply`.
+- `gh` signed in on the A9G (repository owner account).
 - Reviewer role record: `.projectops/provider-roles.json` names `codex-reviewer` as the reviewer (a different
   provider), matching `execution.reviewerWorkerId`; the PR-10 mutation anchor moved with it (Murad approval, 21 Dec).
 - Rust lockfiles: the 11 `Cargo.lock` files that lagged their manifests are refreshed (no `cargo update`); all 40
@@ -57,3 +57,9 @@ Protocol: `docs/coordination-protocol.md`
 ## Protected actions awaiting Murad
 
 - Decision inbox Phase 2: merge held for Murad's approval card on issue #14 (Instruction 3).
+- PRs #26 and #27 were merged before Instruction 4's Codex review and approval card. Codex reviews done afterwards: #26 APPROVE
+  (round 4), #27 APPROVE (round 6, after three evidence-note corrections). Keep or revert: Murad's decision card on issue #14.
+- This correction PR (evidence-note fixes + review evidence): merge held for Murad's card.
+- Reviewer seat: Codex events that only read are still counted as beyond reading (failed reads, empty exec wrappers,
+  `wait` tool calls). The adapter fix is a decision card.
+- Antigravity adapter (Instruction 5): starts after Phase 2 merges.
