@@ -47,10 +47,10 @@ its expiry lapses and the lapse is recorded.
 
 | Check | Result |
 |---|---|
-| Core vitest | **118 files, 5,129 passed**, 0 failed, 0 skipped (main `0ce023c1`: 117 files, 5,109). The core inbox tests are 38 across 2 files. |
-| Agent vitest | **143 files: 142 passed, 1 failed; 4,768 tests passed, 11 skipped.** `inboxCommand.test.ts` is 66/66 and `platformStop.test.ts` is 130/130. The one failed file is `tenantSidecar.test.ts`, and its 10 tests are 10 of the 11 skipped. It is **environmental**: its setup compiles `control-center`, whose dependencies are not installed in this worktree. It passes on main with those dependencies (main: 142 files, 4,704 passed, 1 skipped). |
-| `npm run typecheck:all` | **exit 0** (run after the last source edit) |
-| Targeted validators (30) | **30/30 PASS** on the final code: context-manager1a, memory-provenance1a, port-context1a, port-mcp1a, port-memory1a, port-providers1a, port-research1a, port-search1a, port-skills1a, provider-roles1a (141 mutations), resume1a, skills-adopt1a, tenant-contract1a, kernel-platform-stop1a (101), memory-owner-commands1a, tenant-principal1a, host-review-path1a, memory-exit-proof1a, memory-stores1a, port-computer1a, port-credit1a, proposal-door-wiring1a, technical-continuation1a, tenant-credentials1a, tenant-csp1a, worker-codex-implementer1a, worker-lifecycle-bounded1a, stage4-exit-proof1a, validate-no-secrets, validate-host-identity-boundary |
+| Core vitest | **118 files, 5,130 passed**, 0 failed, 0 skipped, at `b5a64703` on main `150db4cd`. The core inbox tests are 39 across 2 files. |
+| Agent vitest | **143 files: 142 passed, 1 failed; 4,776 tests passed, 11 skipped**, at `b5a64703`. `inboxCommand.test.ts` is 74/74 and `platformStop.test.ts` is 130/130. The one failed file is `tenantSidecar.test.ts`, and its 10 tests are 10 of the 11 skipped. It is **environmental**: its setup compiles `control-center`, whose dependencies are not installed in this worktree. |
+| `npm run typecheck:all` | **exit 0** at `b5a64703` |
+| Targeted validators (30) | **30/30 PASS** on the round 11 code, before the rebase; the full `npm run validate` on the rebased head is run by the coordinator: context-manager1a, memory-provenance1a, port-context1a, port-mcp1a, port-memory1a, port-providers1a, port-research1a, port-search1a, port-skills1a, provider-roles1a (141 mutations), resume1a, skills-adopt1a, tenant-contract1a, kernel-platform-stop1a (101), memory-owner-commands1a, tenant-principal1a, host-review-path1a, memory-exit-proof1a, memory-stores1a, port-computer1a, port-credit1a, proposal-door-wiring1a, technical-continuation1a, tenant-credentials1a, tenant-csp1a, worker-codex-implementer1a, worker-lifecycle-bounded1a, stage4-exit-proof1a, validate-no-secrets, validate-host-identity-boundary |
 
 The full `npm run validate` was not run in this worktree; the parent session controls when the full suite
 runs, because of the machine's memory. **No new validator was registered.** The design places the inbox
@@ -138,6 +138,6 @@ Phase 3 wires producers. Its validator should hold this import boundary as a reg
    phase closure. Murad decides the commit rhythm for live cards.
 5. **The tenant registry is required.** The inbox refuses a checkout that the installation's tenant registry
    does not name. A live demo on `E:\ProjectOS` needs that checkout registered first.
-6. **The Codex seat's `beyondReading` wrappers.** Rounds 1 and 4 to 9 reported one or more "tool_call: exec with
+6. **The Codex seat's `beyondReading` wrappers.** Rounds 1, 4 to 9, 12 and 13 reported one or more "tool_call: exec with
    no reported command" items. Under the PR #22 rule these count as beyond reading. The reviewer still returned a
    verdict each time. This is recorded, not changed.
