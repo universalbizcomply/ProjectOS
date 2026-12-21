@@ -1,0 +1,27 @@
+{
+  "label": "VS Code extension codex.exe 0.179.0-alpha.5.1, plain exec --skip-git-repo-check --sandbox read-only --json",
+  "events": [
+    {
+      "type": "thread.started",
+      "thread_id": "<removed>"
+    },
+    {
+      "type": "turn.started"
+    },
+    {
+      "type": "agent_message",
+      "phase": "final_answer",
+      "text": "SEAT_OK"
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 17654,
+        "cached_input_tokens": 11392,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 7,
+        "reasoning_output_tokens": 0
+      }
+    }
+  ]
+}

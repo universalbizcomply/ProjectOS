@@ -1,0 +1,26 @@
+{
+  "label": "VS Code extension claude.exe 2.1.353, exact reviewer argv, read note.txt from a scratch git repo",
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "violet-42",
+  "num_turns": 2,
+  "stop_reason": "end_turn",
+  "terminal_reason": "completed",
+  "duration_api_ms": 1895,
+  "models": [
+    "claude-sonnet-5-5"
+  ],
+  "usage": {
+    "input_tokens": 4,
+    "output_tokens": 100,
+    "cache_creation_input_tokens": 6063,
+    "cache_read_input_tokens": 25377
+  },
+  "permission_denials": [],
+  "total_cost_usd_reported": 0.0277977,
+  "cost_basis_reported": [
+    "list"
+  ],
+  "note": "total_cost_usd is a list-price estimate the CLI prints even on a subscription sign-in; it is not a charge. Count tokens and turns. session_id removed."
+}
