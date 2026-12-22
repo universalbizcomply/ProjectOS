@@ -780,3 +780,22 @@ The v1.46 draft had not yet been decided, so the amendment goes into the same pl
 - **No protection claim.** No text says or implies that uncommitted work is protected.
 - **Restore check.** One written bundle is restored into a new, empty scratch folder outside every checkout. The restored history must contain the source checkout's newest commit on no remote. The result is recorded in the receipt, and a failed restore records the card as failed.
 - **One deletion exception.** The phase's no-deletion rule now has one exception: the scratch folder the restore check created itself. Every other field of every phase is unchanged.
+
+## Plan v1.47 — amendment of PROJECTOS-RBT-BACKUP-CHECK1A after its first governed run (issue #14, 2026-12-22)
+
+**Why.** The first governed run of the phase (started 13:28 GMT on plan v1.46) passed all 6 checks on every attempt. It stopped at CORRECTION_EXHAUSTED on 4 of the worker's own findings, which it could not resolve inside the v1.46 grant:
+- **RBT-F1, MEDIUM.** The `rbt` command could not be a `case` of the cli.ts switch: `platformStop.test.ts` requires a classification row for every case, and that file was outside the write grant.
+- **RBT-F2, LOW.** A bundle of `--branches --not --remotes` has prerequisites, so the restore check cannot be a plain clone, which is how v1.46 words it.
+- **RBT-F3, LOW.** A race between the "file is absent" check and git writing the bundle.
+- **RBT-F4, LOW.** With filter drivers switched off, the changed-file count can be an upper bound, and the report did not say so.
+
+After its first pass, the worker held no write grant on the loop's ordinary retries, so it could not apply its own fixes for F3 and F4. That is logged as a loop follow-up and is not changed here.
+
+**MODIFIED.** In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes:
+- **Description.** The restore check is worded as built: an empty bare repository, then a temporary `--remotes` bundle inside the scratch folder when the checkout has a remote, then the copy is fetched. Each bundle name is reserved with an exclusive create before git writes it. The report states when filters were switched off, and that its changed-file count is then an upper bound. `rbt` is a case of the cli.ts switch and is classified in `platformStop.test.ts`.
+- **writePaths.** One path is added: `projectos/agent/test/platformStop.test.ts`.
+- **Acceptance criteria.** One is added, for the platform-stop classification. There are now 9.
+
+**PROTECTED, unchanged.** Every other field of this phase, every other phase entry, and everything v1.46 lists as protected. That includes the exclusions: there is still no network and no deletion beyond the restore check's own scratch folder.
+
+**Owner acts.** This amendment is carded before merge. After merge: `plan decide` on the v1.47 draft, then activation and a fresh run.
