@@ -100,7 +100,7 @@ export const HELP: readonly string[] = [
   '  tenant [show|receipt]        Whose work this is (read-only), and the console confirmation of the tenant registry (needs a terminal)',
   '  memory <index|delete|proposals|approve|reject>  Memory: build the index, and delete or decide proposals as the owner (needs a terminal)',
   '  roles                        Which authorised worker or route fills each role, from committed bytes (read-only)',
-  '  inbox [list|show|create|decide|expire|check|record]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
+  '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];

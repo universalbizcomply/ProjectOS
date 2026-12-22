@@ -290,6 +290,8 @@ const REFUSED_UNDER_STOP: readonly (readonly string[])[] = [
   ['inbox', 'expire'],
   ['inbox', 'check', '--id', 'card_x', '--payload', 'p.json'],
   ['inbox', 'record', '--id', 'card_x', '--outcome', 'done', '--receipt', 'r'],
+  ['inbox', 'observe', '--evidence', 'record.json'],
+  ['inbox', 'observe', '--seat', 'codex', '--output', 'out.txt'],
   ['an-unknown-command'],
 ];
 
