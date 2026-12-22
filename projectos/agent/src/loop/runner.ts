@@ -2276,7 +2276,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lines.push(
         `  ${notOffered.length} LOW finding(s) are not offered for acceptance on the unattended Host route, whose local candidate commit the independent review could not see`,
       );
-      decision = { ...decision, reason: withoutLow };
+      // THE GUIDANCE GOES WITH THE ELIGIBILITY (round 12, COR-01): the detail no longer says the LOW findings may be accepted.
+      decision = {
+        ...decision,
+        reason: {
+          ...withoutLow,
+          detail: withoutLow.detail.replace(
+            / Only LOW findings remain\. The gatekeeper may accept them as residual[\s\S]*$/,
+            ' Only LOW findings remain. On the unattended Host route they cannot be accepted as residual, because the independent review could not see the local candidate commit.',
+          ),
+        },
+      };
     }
     if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
       const lowStop = decision.reason;
