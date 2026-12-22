@@ -2266,6 +2266,18 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // A MEDIUM OR ABOVE, OR A FAILING CHECK, CAN NEVER REACH THIS BRANCH: `decideContinuation` attaches
     // `acceptableLow` only to a stop that has none of them, and `applicableVerdictsFor` offers the verdict
     // only when it is attached. Any other answer ends the run exactly as it did before.
+    // NOT ON THE UNATTENDED HOST ROUTE (structured review round 11, COR-01). Asking there commits the candidate locally
+    // (Unit L), which moves HEAD off the brief's base, and the independent review that must follow a LOW-only acceptance
+    // (AC5) refuses a moved HEAD rather than review only part of the work. So the acceptance is not offered there: the
+    // LOW findings are not attached, the stop stands, and the route's ordinary handling applies. The interactive route,
+    // which governed phases use, makes no local commit.
+    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && unattendedHostRoute()) {
+      const { acceptableLow: notOffered, ...withoutLow } = decision.reason;
+      lines.push(
+        `  ${notOffered.length} LOW finding(s) are not offered for acceptance on the unattended Host route, whose local candidate commit the independent review could not see`,
+      );
+      decision = { ...decision, reason: withoutLow };
+    }
     if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
       const lowStop = decision.reason;
       const answered = applyReviewerAnswer(
