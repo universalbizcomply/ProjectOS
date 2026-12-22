@@ -2242,6 +2242,33 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.lines.join(String.fromCharCode(10))).toContain('attempt 1 of this run was sent back for correction without writing its own effects attestation');
   });
 
+  /** Structured review round 20: the worker's records are read as it returns, and a check that writes one ends the run. */
+  it('an attestation written by a check does not stand in for the worker (round 20)', () => {
+    const effectsPath = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    let sys: ReturnType<typeof world>;
+    sys = world({
+      files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
+      workerAttests: () => false,
+      validatorExits: () => {
+        sys.writeText(effectsPath, JSON.stringify(attestation()));
+        return 0;
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(calls.length).toBe(1);
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(text).toContain("the worker's findings or effects record changed while the checks ran");
+    expect(text).not.toContain('gatekeeper accepted');
+  });
+
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
     const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
     const sys = { ...base, removeFile: () => false };

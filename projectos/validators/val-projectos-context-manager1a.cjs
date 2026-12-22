@@ -335,7 +335,7 @@ function textProblems(raw, base, tracked) {
 
   // CM-9: the evidence names every stored item shown.
   const writes = [...runner.matchAll(/store\.writeEvidence\(sys, root, ([^;]*)\);/g)].map((match) => match[1].trim());
-  if (writes.length !== 6) E("CM-9", `the runner writes evidence in ${writes.length} places, not the six it does`);
+  if (writes.length !== 7) E("CM-9", `the runner writes evidence in ${writes.length} places, not the seven it does`);
   for (const arg of writes) {
     if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }" && arg !== "{\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
   }

@@ -2153,6 +2153,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
 
     // THE VALIDATORS JUDGE FROM THE BASE COMMIT the brief was bound to — and, for a required validator the
     // phase was granted, from the phase's own copy as well, both required to pass (`phaseCopyChecks`).
+    // ONE SNAPSHOT OF EACH WORKER RECORD (structured review round 15, SEC-01), TAKEN AS THE WORKER RETURNS (round 20). Read once,
+    // hashed into the evidence from these bytes, and parsed from the same bytes, so a record replaced in between cannot make the
+    // loop judge (or a LOW-only acceptance evaluate) different facts from those the evidence binds and the closure card later
+    // shows. Taken BEFORE the checks, which run with the user's rights: what the worker wrote is what is judged, and a check
+    // that rewrites either record ends the run below rather than standing in for the worker.
+    const recordSnapshot = {
+      findingsText: sys.readText(store.findingsPath(root, sessionId)),
+      effectsText: sys.readText(store.effectsPath(root, sessionId)),
+    };
     // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
     // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
     const precheckCandidate = computeCandidateIdentity(sys, root);
@@ -2166,6 +2175,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (!storeAfterChecks.ok) {
       stop = { code: 'SCOPE_DECISION', detail: `${storeAfterChecks.detail} (found after the checks ran)` };
       store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
+      break;
+    }
+    // AND THE WORKER'S RECORDS ARE THE WORKER'S (structured review round 20): a check that changed the findings or the effects
+    // attestation would otherwise be judged as the worker's account, or stand in for one it never wrote.
+    if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {
+      stop = { code: 'SCOPE_DECISION', detail: "the worker's findings or effects record changed while the checks ran, so neither can be taken as the worker's own account" };
+      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, records: recordSnapshot, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
       break;
     }
     // THE PROPOSAL DOOR (PROJECTOS-PROPOSAL-DOOR-WIRING1A): the worker's `proposals` entries become pending proposals, here, after the stores were
@@ -2194,13 +2210,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
     // design, and are the only difference allowed.
     const checkedCandidate = computeCandidateIdentity(sys, root);
-    // ONE SNAPSHOT OF EACH WORKER RECORD (structured review round 15, SEC-01). Read once, hashed into the evidence from these
-    // bytes, and parsed from the same bytes, so a record replaced in between cannot make the loop judge (or a LOW-only
-    // acceptance evaluate) different facts from those the evidence binds and the closure card later shows.
-    const recordSnapshot = {
-      findingsText: sys.readText(store.findingsPath(root, sessionId)),
-      effectsText: sys.readText(store.effectsPath(root, sessionId)),
-    };
     const attestedInSnapshot = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
     lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;
     const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);

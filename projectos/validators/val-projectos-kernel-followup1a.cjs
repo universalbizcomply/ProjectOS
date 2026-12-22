@@ -97,6 +97,7 @@ const TESTS = {
     "an attempt sent back for a failing check without attesting is not covered by a later attestation (round 18)",
     "a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)",
     "an attestation that appears after an attempt was judged does not cover it (round 19)",
+    "an attestation written by a check does not stand in for the worker (round 20)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -297,6 +298,8 @@ const PIN = {
   attestSetAside: "if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {",
   attestPath: "const attemptEffectsPath = store.effectsPath(root, sessionId);",
   attestMissingSeen: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) unattestedAttempt = lastAttemptLabel;",
+  recordsSnapshotEffects: "      effectsText: sys.readText(store.effectsPath(root, sessionId)),\n    };",
+  recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {",
   attestFromSnapshot: "lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;",
   attestResetAtDispatch: "lastAttemptLabel = attempts + 1;\n    lastAttemptAttested = false;",
   attestMissingPassed: "      unattestedAttempt,\n",
@@ -433,6 +436,7 @@ const MUTATIONS = [
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
   { name: "stale-attestation-kept", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (false) {" },
   { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
+  { name: "check-written-records-accepted", rule: "CB-5", rel: RUNNER_REL, from: PIN.recordsUnchangedByChecks, to: "if (false) {" },
   { name: "attestation-judged-on-disk", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;" },
   { name: "attestation-not-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestFromSnapshot, to: "lastAttemptAttested = true;" },
   { name: "attestation-carried-across-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestResetAtDispatch, to: "lastAttemptLabel = attempts + 1;" },
@@ -608,8 +612,10 @@ function check(raw) {
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
-      ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p))) {
+  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+      ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
+      // The snapshot is taken before the checks run (round 20): before the candidate is named as they start.
+      !(runner.indexOf(PIN.recordsSnapshotEffects) >= 0 && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken))) {
     E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch, or an attempt sent back without attesting is covered by a later one)");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
