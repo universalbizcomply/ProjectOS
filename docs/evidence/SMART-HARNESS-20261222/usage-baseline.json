@@ -1,0 +1,1690 @@
+{
+  "schema": "projectos.usage-baseline/1",
+  "scope": "SMART-HARNESS-20261222: recorded model-seat runs only; tokens and turns, no money",
+  "counting": {
+    "inputIncludesCached": "Codex/OpenAI: input_tokens includes cached_input_tokens. Claude: input = input_tokens + cache_creation + cache_read (cache is separate from input_tokens). Antigravity: input assumed to include cache_read_tokens.",
+    "output": "output_tokens as recorded; reasoning is reported separately and assumed to be inside output for Codex",
+    "uncachedInput": "input - cached: the part of the input the model had to take in fresh",
+    "cacheHitRatio": "cached / input, per the input convention above; null when input is 0",
+    "turns": "num_turns if the record states it; otherwise turn.started count; otherwise one per usage object",
+    "toolCalls": "command_execution/tool_call events (sanitised records) or item.completed with those item types (raw streams)"
+  },
+  "totals": {
+    "calls": 59,
+    "input": 9690492,
+    "cached": 8421059,
+    "cacheWrite": 57722,
+    "output": 56306,
+    "reasoning": 1448,
+    "turns": 61,
+    "toolCalls": 1507,
+    "uncachedInput": 1269433,
+    "cacheHitRatio": 0.869
+  },
+  "bySeat": {
+    "antigravity": {
+      "calls": 1,
+      "input": 12554,
+      "cached": 0,
+      "cacheWrite": 0,
+      "output": 30,
+      "reasoning": 25,
+      "turns": 1,
+      "toolCalls": 0,
+      "uncachedInput": 12554,
+      "cacheHitRatio": 0
+    },
+    "claude": {
+      "calls": 4,
+      "input": 140205,
+      "cached": 82471,
+      "cacheWrite": 57722,
+      "output": 215,
+      "reasoning": 0,
+      "turns": 6,
+      "toolCalls": 0,
+      "uncachedInput": 57734,
+      "cacheHitRatio": 0.5882
+    },
+    "codex": {
+      "calls": 54,
+      "input": 9537733,
+      "cached": 8338588,
+      "cacheWrite": 0,
+      "output": 56061,
+      "reasoning": 1423,
+      "turns": 54,
+      "toolCalls": 1507,
+      "uncachedInput": 1199145,
+      "cacheHitRatio": 0.8743
+    }
+  },
+  "byPr": {
+    "A9G bootstrap (no PR)": {
+      "calls": 12,
+      "input": 420976,
+      "cached": 307872,
+      "cacheWrite": 57722,
+      "output": 1495,
+      "reasoning": 25,
+      "turns": 14,
+      "toolCalls": 24,
+      "uncachedInput": 113104,
+      "cacheHitRatio": 0.7313
+    },
+    "PR #26": {
+      "calls": 4,
+      "input": 570755,
+      "cached": 510150,
+      "cacheWrite": 0,
+      "output": 3108,
+      "reasoning": 14,
+      "turns": 4,
+      "toolCalls": 88,
+      "uncachedInput": 60605,
+      "cacheHitRatio": 0.8938
+    },
+    "PR #27": {
+      "calls": 6,
+      "input": 959636,
+      "cached": 863987,
+      "cacheWrite": 0,
+      "output": 6237,
+      "reasoning": 38,
+      "turns": 6,
+      "toolCalls": 189,
+      "uncachedInput": 95649,
+      "cacheHitRatio": 0.9003
+    },
+    "PR #30": {
+      "calls": 15,
+      "input": 3417680,
+      "cached": 2932010,
+      "cacheWrite": 0,
+      "output": 19484,
+      "reasoning": 359,
+      "turns": 15,
+      "toolCalls": 360,
+      "uncachedInput": 485670,
+      "cacheHitRatio": 0.8579
+    },
+    "PR #31": {
+      "calls": 6,
+      "input": 878718,
+      "cached": 738127,
+      "cacheWrite": 0,
+      "output": 6813,
+      "reasoning": 316,
+      "turns": 6,
+      "toolCalls": 156,
+      "uncachedInput": 140591,
+      "cacheHitRatio": 0.84
+    },
+    "speed branch (no merged PR)": {
+      "calls": 16,
+      "input": 3442727,
+      "cached": 3068913,
+      "cacheWrite": 0,
+      "output": 19169,
+      "reasoning": 696,
+      "turns": 16,
+      "toolCalls": 690,
+      "uncachedInput": 373814,
+      "cacheHitRatio": 0.8914
+    }
+  },
+  "byPhase": {
+    "A9G bootstrap seat tests": {
+      "calls": 12,
+      "input": 420976,
+      "cached": 307872,
+      "cacheWrite": 57722,
+      "output": 1495,
+      "reasoning": 25,
+      "turns": 14,
+      "toolCalls": 24,
+      "uncachedInput": 113104,
+      "cacheHitRatio": 0.7313
+    },
+    "CODEX-REVIEWER-READ-EVENTS": {
+      "calls": 6,
+      "input": 878718,
+      "cached": 738127,
+      "cacheWrite": 0,
+      "output": 6813,
+      "reasoning": 316,
+      "turns": 6,
+      "toolCalls": 156,
+      "uncachedInput": 140591,
+      "cacheHitRatio": 0.84
+    },
+    "PR #26 review": {
+      "calls": 4,
+      "input": 570755,
+      "cached": 510150,
+      "cacheWrite": 0,
+      "output": 3108,
+      "reasoning": 14,
+      "turns": 4,
+      "toolCalls": 88,
+      "uncachedInput": 60605,
+      "cacheHitRatio": 0.8938
+    },
+    "PR #27 review": {
+      "calls": 6,
+      "input": 959636,
+      "cached": 863987,
+      "cacheWrite": 0,
+      "output": 6237,
+      "reasoning": 38,
+      "turns": 6,
+      "toolCalls": 189,
+      "uncachedInput": 95649,
+      "cacheHitRatio": 0.9003
+    },
+    "decision inbox Phase 2": {
+      "calls": 15,
+      "input": 3417680,
+      "cached": 2932010,
+      "cacheWrite": 0,
+      "output": 19484,
+      "reasoning": 359,
+      "turns": 15,
+      "toolCalls": 360,
+      "uncachedInput": 485670,
+      "cacheHitRatio": 0.8579
+    },
+    "speed benchmark fix (branch, unmerged)": {
+      "calls": 16,
+      "input": 3442727,
+      "cached": 3068913,
+      "cacheWrite": 0,
+      "output": 19169,
+      "reasoning": 696,
+      "turns": 16,
+      "toolCalls": 690,
+      "uncachedInput": 373814,
+      "cacheHitRatio": 0.8914
+    }
+  },
+  "byCategory": {
+    "bootstrap-experiment": {
+      "calls": 12,
+      "input": 420976,
+      "cached": 307872,
+      "cacheWrite": 57722,
+      "output": 1495,
+      "reasoning": 25,
+      "turns": 14,
+      "toolCalls": 24,
+      "uncachedInput": 113104,
+      "cacheHitRatio": 0.7313
+    },
+    "governed": {
+      "calls": 47,
+      "input": 9269516,
+      "cached": 8113187,
+      "cacheWrite": 0,
+      "output": 54811,
+      "reasoning": 1423,
+      "turns": 47,
+      "toolCalls": 1483,
+      "uncachedInput": 1156329,
+      "cacheHitRatio": 0.8753
+    }
+  },
+  "governedReviewInput": {
+    "reviews": 47,
+    "medianInputPerReview": 188044,
+    "meanInputPerReview": 197224,
+    "maxInputPerReview": 494594
+  },
+  "records": [
+    {
+      "label": "PR #30 review 1",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 1,
+      "input": 248778,
+      "cached": 214934,
+      "cacheWrite": 0,
+      "output": 1387,
+      "reasoning": 7,
+      "turns": 1,
+      "toolCalls": 12,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round1.json"
+    },
+    {
+      "label": "PR #30 review 2",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 2,
+      "input": 151087,
+      "cached": 121435,
+      "cacheWrite": 0,
+      "output": 1062,
+      "reasoning": 6,
+      "turns": 1,
+      "toolCalls": 15,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round2.json"
+    },
+    {
+      "label": "PR #30 review 3",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 3,
+      "input": 193652,
+      "cached": 154117,
+      "cacheWrite": 0,
+      "output": 1286,
+      "reasoning": 7,
+      "turns": 1,
+      "toolCalls": 27,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round3.json"
+    },
+    {
+      "label": "PR #30 review 4",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 4,
+      "input": 197655,
+      "cached": 169379,
+      "cacheWrite": 0,
+      "output": 1308,
+      "reasoning": 32,
+      "turns": 1,
+      "toolCalls": 26,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round4.json"
+    },
+    {
+      "label": "PR #30 review 5",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 5,
+      "input": 134902,
+      "cached": 105781,
+      "cacheWrite": 0,
+      "output": 1272,
+      "reasoning": 6,
+      "turns": 1,
+      "toolCalls": 22,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round5.json"
+    },
+    {
+      "label": "PR #30 review 6",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 6,
+      "input": 255837,
+      "cached": 222591,
+      "cacheWrite": 0,
+      "output": 1452,
+      "reasoning": 16,
+      "turns": 1,
+      "toolCalls": 32,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round6.json"
+    },
+    {
+      "label": "PR #30 review 7",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 7,
+      "input": 184053,
+      "cached": 161285,
+      "cacheWrite": 0,
+      "output": 1075,
+      "reasoning": 27,
+      "turns": 1,
+      "toolCalls": 26,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round7.json"
+    },
+    {
+      "label": "PR #30 review 8",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 8,
+      "input": 208691,
+      "cached": 177872,
+      "cacheWrite": 0,
+      "output": 1399,
+      "reasoning": 37,
+      "turns": 1,
+      "toolCalls": 31,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round8.json"
+    },
+    {
+      "label": "PR #30 review 9",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 9,
+      "input": 188044,
+      "cached": 160565,
+      "cacheWrite": 0,
+      "output": 1154,
+      "reasoning": 16,
+      "turns": 1,
+      "toolCalls": 25,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round9.json"
+    },
+    {
+      "label": "PR #30 review 10",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 10,
+      "input": 494594,
+      "cached": 427766,
+      "cacheWrite": 0,
+      "output": 1670,
+      "reasoning": 32,
+      "turns": 1,
+      "toolCalls": 43,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round10.json"
+    },
+    {
+      "label": "PR #30 review 11",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 11,
+      "input": 218095,
+      "cached": 185787,
+      "cacheWrite": 0,
+      "output": 1039,
+      "reasoning": 41,
+      "turns": 1,
+      "toolCalls": 17,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round11.json"
+    },
+    {
+      "label": "PR #30 review 12",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 12,
+      "input": 403523,
+      "cached": 370649,
+      "cacheWrite": 0,
+      "output": 1775,
+      "reasoning": 34,
+      "turns": 1,
+      "toolCalls": 40,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round12.json"
+    },
+    {
+      "label": "PR #30 review 13",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 13,
+      "input": 130872,
+      "cached": 105866,
+      "cacheWrite": 0,
+      "output": 1154,
+      "reasoning": 19,
+      "turns": 1,
+      "toolCalls": 11,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round13.json"
+    },
+    {
+      "label": "PR #30 review 14",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 14,
+      "input": 155053,
+      "cached": 133191,
+      "cacheWrite": 0,
+      "output": 1022,
+      "reasoning": 9,
+      "turns": 1,
+      "toolCalls": 15,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round14.json"
+    },
+    {
+      "label": "PR #30 review 15",
+      "seat": "codex",
+      "pr": "PR #30",
+      "phase": "decision inbox Phase 2",
+      "category": "governed",
+      "round": 15,
+      "input": 252844,
+      "cached": 220792,
+      "cacheWrite": 0,
+      "output": 1429,
+      "reasoning": 70,
+      "turns": 1,
+      "toolCalls": 18,
+      "source": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round15.json"
+    },
+    {
+      "label": "PR #26 review 4",
+      "seat": "codex",
+      "pr": "PR #26",
+      "phase": "PR #26 review",
+      "category": "governed",
+      "round": 4,
+      "input": 216953,
+      "cached": 199483,
+      "cacheWrite": 0,
+      "output": 920,
+      "reasoning": 4,
+      "turns": 1,
+      "toolCalls": 18,
+      "source": "committed:docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr26-review-round4-APPROVE.json"
+    },
+    {
+      "label": "PR #27 review 6",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 6,
+      "input": 128711,
+      "cached": 113355,
+      "cacheWrite": 0,
+      "output": 880,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 14,
+      "source": "committed:docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr27-review-round6-APPROVE.json"
+    },
+    {
+      "label": "codex-reviewer-elevated-relative-path",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 63910,
+      "cached": 57085,
+      "cacheWrite": 0,
+      "output": 218,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 6,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-elevated-relative-path.json"
+    },
+    {
+      "label": "codex-reviewer-without-elevated-mode",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 63164,
+      "cached": 56961,
+      "cacheWrite": 0,
+      "output": 172,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 6,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-without-elevated-mode.json"
+    },
+    {
+      "label": "extension-codex-seat-plain",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 17654,
+      "cached": 11392,
+      "cacheWrite": 0,
+      "output": 7,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-codex-seat-plain.json"
+    },
+    {
+      "label": "live-adapter-review-exec-wrapper-neutral",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 32827,
+      "cached": 25948,
+      "cacheWrite": 0,
+      "output": 229,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 4,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-exec-wrapper-neutral.json"
+    },
+    {
+      "label": "live-adapter-review-fullpath-prompt",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 32887,
+      "cached": 25938,
+      "cacheWrite": 0,
+      "output": 250,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 2,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-fullpath-prompt.json"
+    },
+    {
+      "label": "live-configured-codex-reviewer",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 32813,
+      "cached": 25944,
+      "cacheWrite": 0,
+      "output": 252,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 4,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-configured-codex-reviewer.json"
+    },
+    {
+      "label": "standalone-codex-reviewer-argv-fullpath",
+      "seat": "codex",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 24962,
+      "cached": 22133,
+      "cacheWrite": 0,
+      "output": 122,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 2,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-codex-reviewer-argv-fullpath.json"
+    },
+    {
+      "label": "extension-claude-seat-plain",
+      "seat": "claude",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 51781,
+      "cached": 17750,
+      "cacheWrite": 34029,
+      "output": 9,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-seat-plain.json"
+    },
+    {
+      "label": "extension-claude-resume",
+      "seat": "claude",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 25482,
+      "cached": 11491,
+      "cacheWrite": 13989,
+      "output": 6,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-resume.json"
+    },
+    {
+      "label": "extension-claude-reviewer-argv",
+      "seat": "claude",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 31444,
+      "cached": 25377,
+      "cacheWrite": 6063,
+      "output": 100,
+      "reasoning": 0,
+      "turns": 2,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-reviewer-argv.json"
+    },
+    {
+      "label": "standalone-claude-reviewer-argv",
+      "seat": "claude",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 31498,
+      "cached": 27853,
+      "cacheWrite": 3641,
+      "output": 100,
+      "reasoning": 0,
+      "turns": 2,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-claude-reviewer-argv.json"
+    },
+    {
+      "label": "antigravity-seat-plain",
+      "seat": "antigravity",
+      "pr": "A9G bootstrap (no PR)",
+      "phase": "A9G bootstrap seat tests",
+      "category": "bootstrap-experiment",
+      "input": 12554,
+      "cached": 0,
+      "cacheWrite": 0,
+      "output": 30,
+      "reasoning": 25,
+      "turns": 1,
+      "toolCalls": 0,
+      "source": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/antigravity-seat-plain.json"
+    },
+    {
+      "label": "PR #26 review 1",
+      "seat": "codex",
+      "pr": "PR #26",
+      "phase": "PR #26 review",
+      "category": "governed",
+      "round": 1,
+      "input": 107384,
+      "cached": 88255,
+      "cacheWrite": 0,
+      "output": 707,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 24,
+      "source": "stream:review-pr26.jsonl"
+    },
+    {
+      "label": "PR #26 review 2",
+      "seat": "codex",
+      "pr": "PR #26",
+      "phase": "PR #26 review",
+      "category": "governed",
+      "round": 2,
+      "input": 184030,
+      "cached": 171157,
+      "cacheWrite": 0,
+      "output": 902,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 34,
+      "source": "stream:review-pr26-r2.jsonl"
+    },
+    {
+      "label": "PR #26 review 3",
+      "seat": "codex",
+      "pr": "PR #26",
+      "phase": "PR #26 review",
+      "category": "governed",
+      "round": 3,
+      "input": 62388,
+      "cached": 51255,
+      "cacheWrite": 0,
+      "output": 579,
+      "reasoning": 10,
+      "turns": 1,
+      "toolCalls": 12,
+      "source": "stream:review-pr26-r3.jsonl"
+    },
+    {
+      "label": "PR #27 review 1",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 1,
+      "input": 98597,
+      "cached": 83053,
+      "cacheWrite": 0,
+      "output": 736,
+      "reasoning": 5,
+      "turns": 1,
+      "toolCalls": 20,
+      "source": "stream:review-pr27.jsonl"
+    },
+    {
+      "label": "PR #27 review 2",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 2,
+      "input": 243326,
+      "cached": 227920,
+      "cacheWrite": 0,
+      "output": 1412,
+      "reasoning": 10,
+      "turns": 1,
+      "toolCalls": 63,
+      "source": "stream:review-pr27-r2.jsonl"
+    },
+    {
+      "label": "PR #27 review 3",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 3,
+      "input": 242888,
+      "cached": 222440,
+      "cacheWrite": 0,
+      "output": 1140,
+      "reasoning": 14,
+      "turns": 1,
+      "toolCalls": 38,
+      "source": "stream:review-pr27-r3.jsonl"
+    },
+    {
+      "label": "PR #27 review 4",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 4,
+      "input": 124859,
+      "cached": 110429,
+      "cacheWrite": 0,
+      "output": 1154,
+      "reasoning": 9,
+      "turns": 1,
+      "toolCalls": 28,
+      "source": "stream:review-pr27-r4.jsonl"
+    },
+    {
+      "label": "PR #27 review 5",
+      "seat": "codex",
+      "pr": "PR #27",
+      "phase": "PR #27 review",
+      "category": "governed",
+      "round": 5,
+      "input": 121255,
+      "cached": 106790,
+      "cacheWrite": 0,
+      "output": 915,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 26,
+      "source": "stream:review-pr27-r5.jsonl"
+    },
+    {
+      "label": "PR #31 review 1",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 1,
+      "input": 88428,
+      "cached": 73481,
+      "cacheWrite": 0,
+      "output": 1239,
+      "reasoning": 35,
+      "turns": 1,
+      "toolCalls": 22,
+      "source": "stream:review-cx-r1.jsonl"
+    },
+    {
+      "label": "PR #31 review 2",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 2,
+      "input": 148740,
+      "cached": 126448,
+      "cacheWrite": 0,
+      "output": 1038,
+      "reasoning": 47,
+      "turns": 1,
+      "toolCalls": 20,
+      "source": "stream:review-cx-r2.jsonl"
+    },
+    {
+      "label": "PR #31 review 3",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 3,
+      "input": 161350,
+      "cached": 134513,
+      "cacheWrite": 0,
+      "output": 1117,
+      "reasoning": 72,
+      "turns": 1,
+      "toolCalls": 24,
+      "source": "stream:review-cx-r3.jsonl"
+    },
+    {
+      "label": "PR #31 review 4",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 4,
+      "input": 195866,
+      "cached": 168478,
+      "cacheWrite": 0,
+      "output": 1189,
+      "reasoning": 38,
+      "turns": 1,
+      "toolCalls": 32,
+      "source": "stream:review-cx-r4.jsonl"
+    },
+    {
+      "label": "PR #31 review 5",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 5,
+      "input": 153819,
+      "cached": 129068,
+      "cacheWrite": 0,
+      "output": 1201,
+      "reasoning": 56,
+      "turns": 1,
+      "toolCalls": 42,
+      "source": "stream:review-cx-r5.jsonl"
+    },
+    {
+      "label": "PR #31 review 6",
+      "seat": "codex",
+      "pr": "PR #31",
+      "phase": "CODEX-REVIEWER-READ-EVENTS",
+      "category": "governed",
+      "round": 6,
+      "input": 130515,
+      "cached": 106139,
+      "cacheWrite": 0,
+      "output": 1029,
+      "reasoning": 68,
+      "turns": 1,
+      "toolCalls": 16,
+      "source": "stream:review-cx-r6.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 1",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 1,
+      "input": 228415,
+      "cached": 202330,
+      "cacheWrite": 0,
+      "output": 1128,
+      "reasoning": 20,
+      "turns": 1,
+      "toolCalls": 40,
+      "source": "stream:speed-review-1.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 2",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 2,
+      "input": 125865,
+      "cached": 111481,
+      "cacheWrite": 0,
+      "output": 1116,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 32,
+      "source": "stream:speed-review-2.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 3",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 3,
+      "input": 172694,
+      "cached": 151656,
+      "cacheWrite": 0,
+      "output": 1178,
+      "reasoning": 9,
+      "turns": 1,
+      "toolCalls": 34,
+      "source": "stream:speed-review-3.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 4",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 4,
+      "input": 159228,
+      "cached": 141725,
+      "cacheWrite": 0,
+      "output": 972,
+      "reasoning": 0,
+      "turns": 1,
+      "toolCalls": 30,
+      "source": "stream:speed-review-4.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 5",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 5,
+      "input": 263241,
+      "cached": 235188,
+      "cacheWrite": 0,
+      "output": 1330,
+      "reasoning": 11,
+      "turns": 1,
+      "toolCalls": 90,
+      "source": "stream:speed-review-5.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 6",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 6,
+      "input": 175592,
+      "cached": 145062,
+      "cacheWrite": 0,
+      "output": 912,
+      "reasoning": 40,
+      "turns": 1,
+      "toolCalls": 32,
+      "source": "stream:speed-review-6.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 7",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 7,
+      "input": 185038,
+      "cached": 167081,
+      "cacheWrite": 0,
+      "output": 1262,
+      "reasoning": 10,
+      "turns": 1,
+      "toolCalls": 36,
+      "source": "stream:speed-review-7.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 8",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 8,
+      "input": 259462,
+      "cached": 225210,
+      "cacheWrite": 0,
+      "output": 1156,
+      "reasoning": 78,
+      "turns": 1,
+      "toolCalls": 36,
+      "source": "stream:speed-review-8.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 9",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 9,
+      "input": 218901,
+      "cached": 195734,
+      "cacheWrite": 0,
+      "output": 948,
+      "reasoning": 24,
+      "turns": 1,
+      "toolCalls": 34,
+      "source": "stream:speed-review-9.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 10",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 10,
+      "input": 181250,
+      "cached": 149573,
+      "cacheWrite": 0,
+      "output": 1073,
+      "reasoning": 48,
+      "turns": 1,
+      "toolCalls": 26,
+      "source": "stream:speed-review-10.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 11",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 11,
+      "input": 296831,
+      "cached": 271538,
+      "cacheWrite": 0,
+      "output": 1641,
+      "reasoning": 111,
+      "turns": 1,
+      "toolCalls": 40,
+      "source": "stream:speed-review-11.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 12",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 12,
+      "input": 244484,
+      "cached": 225406,
+      "cacheWrite": 0,
+      "output": 1386,
+      "reasoning": 15,
+      "turns": 1,
+      "toolCalls": 40,
+      "source": "stream:speed-review-12.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 13",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 13,
+      "input": 236815,
+      "cached": 213224,
+      "cacheWrite": 0,
+      "output": 1222,
+      "reasoning": 58,
+      "turns": 1,
+      "toolCalls": 56,
+      "source": "stream:speed-review-13.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 14",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 14,
+      "input": 204430,
+      "cached": 184477,
+      "cacheWrite": 0,
+      "output": 1191,
+      "reasoning": 81,
+      "turns": 1,
+      "toolCalls": 52,
+      "source": "stream:speed-review-14.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 15",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 15,
+      "input": 202010,
+      "cached": 183136,
+      "cacheWrite": 0,
+      "output": 1374,
+      "reasoning": 99,
+      "turns": 1,
+      "toolCalls": 54,
+      "source": "stream:speed-review-15.jsonl"
+    },
+    {
+      "label": "speed branch (no merged PR) review 16",
+      "seat": "codex",
+      "pr": "speed branch (no merged PR)",
+      "phase": "speed benchmark fix (branch, unmerged)",
+      "category": "governed",
+      "round": 16,
+      "input": 288471,
+      "cached": 266092,
+      "cacheWrite": 0,
+      "output": 1280,
+      "reasoning": 92,
+      "turns": 1,
+      "toolCalls": 58,
+      "source": "stream:speed-review-16.jsonl"
+    }
+  ],
+  "inputsCounted": [
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round1.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round2.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round3.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round4.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round5.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round6.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round7.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round8.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round9.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round10.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round11.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round12.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round13.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round14.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round15.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr26-review-round4-APPROVE.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr27-review-round6-APPROVE.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-elevated-relative-path.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-without-elevated-mode.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-codex-seat-plain.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-exec-wrapper-neutral.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-fullpath-prompt.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-configured-codex-reviewer.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-codex-reviewer-argv-fullpath.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-seat-plain.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-resume.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-reviewer-argv.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-claude-reviewer-argv.json",
+      "calls": 1
+    },
+    {
+      "source": "docs/evidence/A9G-BOOTSTRAP-20261221/raw/antigravity-seat-plain.json",
+      "calls": 1
+    },
+    {
+      "source": "stream:review-pr26.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr26-r2.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr26-r3.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr26-r4.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27-r2.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27-r3.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27-r4.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27-r5.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-pr27-r6.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r1.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r2.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r3.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r4.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r5.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:review-cx-r6.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-1.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-2.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-3.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-4.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-5.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-6.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-7.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-8.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-9.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-10.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-11.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-12.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-13.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-14.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-15.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:speed-review-16.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-1.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-2.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-3.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-4.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-5.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-6.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-7.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-8.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-9.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-10.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-11.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-12.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-13.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-14.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:inbox-review-15.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:codex-review.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:codex-review-noelev.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:live-codex-review.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:live-codex-review-e.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:live-codex-review-g.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:standalone-codex-review.jsonl",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:claude-review.json",
+      "calls": 1,
+      "badLines": 0
+    },
+    {
+      "source": "stream:standalone-claude-review.json",
+      "calls": 1,
+      "badLines": 0
+    }
+  ],
+  "duplicatesSkipped": [
+    {
+      "source": "stream:review-pr26-r4.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr26-review-round4-APPROVE.json"
+    },
+    {
+      "source": "stream:review-pr27-r6.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-POSTMERGE-REVIEW-20261221/raw/pr27-review-round6-APPROVE.json"
+    },
+    {
+      "source": "stream:inbox-review-1.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round1.json"
+    },
+    {
+      "source": "stream:inbox-review-2.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round2.json"
+    },
+    {
+      "source": "stream:inbox-review-3.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round3.json"
+    },
+    {
+      "source": "stream:inbox-review-4.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round4.json"
+    },
+    {
+      "source": "stream:inbox-review-5.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round5.json"
+    },
+    {
+      "source": "stream:inbox-review-6.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round6.json"
+    },
+    {
+      "source": "stream:inbox-review-7.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round7.json"
+    },
+    {
+      "source": "stream:inbox-review-8.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round8.json"
+    },
+    {
+      "source": "stream:inbox-review-9.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round9.json"
+    },
+    {
+      "source": "stream:inbox-review-10.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round10.json"
+    },
+    {
+      "source": "stream:inbox-review-11.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round11.json"
+    },
+    {
+      "source": "stream:inbox-review-12.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round12.json"
+    },
+    {
+      "source": "stream:inbox-review-13.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round13.json"
+    },
+    {
+      "source": "stream:inbox-review-14.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round14.json"
+    },
+    {
+      "source": "stream:inbox-review-15.jsonl",
+      "duplicateOf": "committed:docs/evidence/INBOX-PHASE2-20261221/raw/codex-review-round15.json"
+    },
+    {
+      "source": "stream:codex-review.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-elevated-relative-path.json"
+    },
+    {
+      "source": "stream:codex-review-noelev.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/codex-reviewer-without-elevated-mode.json"
+    },
+    {
+      "source": "stream:live-codex-review.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-fullpath-prompt.json"
+    },
+    {
+      "source": "stream:live-codex-review-e.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-adapter-review-exec-wrapper-neutral.json"
+    },
+    {
+      "source": "stream:live-codex-review-g.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/live-configured-codex-reviewer.json"
+    },
+    {
+      "source": "stream:standalone-codex-review.jsonl",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-codex-reviewer-argv-fullpath.json"
+    },
+    {
+      "source": "stream:claude-review.json",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/extension-claude-reviewer-argv.json"
+    },
+    {
+      "source": "stream:standalone-claude-review.json",
+      "duplicateOf": "committed:docs/evidence/A9G-BOOTSTRAP-20261221/raw/standalone-claude-reviewer-argv.json"
+    }
+  ],
+  "recordsWithoutUsage": [],
+  "missing": [
+    {
+      "source": "author-side Claude Code session",
+      "reason": "tokens of the session that wrote each PR are not recorded in any committed record"
+    },
+    {
+      "source": "implementer seats",
+      "reason": "no recorded implementer run with usage was found among the inputs"
+    },
+    {
+      "source": "wall-clock per round",
+      "reason": "no timestamps in Codex streams or committed records"
+    },
+    {
+      "source": "Claude total_cost_usd",
+      "reason": "present in Claude records but excluded: this baseline counts tokens and turns only"
+    }
+  ]
+}
