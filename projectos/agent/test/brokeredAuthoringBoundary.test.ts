@@ -220,6 +220,15 @@ describe('the trusted side of plan authoring', () => {
     expect(call(installation({ permission: null }))).toContain('commits no plan-authoring permission');
   });
 
+  it('refuses a permission that was committed and then WITHDRAWN (Card 4 option A), before any credential', () => {
+    const world = installation();
+    execFileSync('git', ['-C', world.root, 'rm', '-q', '.projectops/authority/plan-authoring-permission.json']);
+    execFileSync('git', ['-C', world.root, 'commit', '-q', '-m', 'withdraw plan-authoring permission'], { encoding: 'utf8' });
+    const out = call(world);
+    expect(out).toContain('commits no plan-authoring permission');
+    expect(out).not.toContain(ALL_GATES_PASSED);
+  });
+
   it('refuses a permission that exists in the working tree but is not committed', () => {
     const world = installation({ permission: null, uncommittedPermission: validPermission() });
     expect(call(world)).toContain('commits no plan-authoring permission');
