@@ -32,7 +32,10 @@ const scratch = require("../validators/lib/scratch.cjs");
 // The same module list as validate-all.cjs. Kept in sync by the validator
 // validate-speed-validation-cache.cjs.
 const MODULES = [
-  "validate-no-secrets", "validate-project-config", "validate-phase-manifest",
+  "validate-no-secrets",
+  // PROJECTOS-VALIDATOR-TIERING-B1A — the validate:change selection rules (see change-validation.cjs).
+  "val-projectos-validate-change1a",
+  "validate-project-config", "validate-phase-manifest",
   "validate-evidence-pack", "validate-forbidden-actions", "validate-examples",
   "validate-review-agents", "validate-ecc-routing",
   "validate-report-request", "validate-report-index", "validate-report-output", "validate-phase-reporter",
@@ -214,8 +217,6 @@ const MODULES = [
   "val-projectos-memory-provenance1a",
   // PROJECTOS-CONTEXT-MANAGER1A - retrieval is keyed on the admitted run envelope and recorded in a loop-written ledger; stored text reaches the worker only as a fenced, scanned, capped file named by the brief and gone before the checks; approved decisions are always loaded; compaction is deterministic and stops on overLimit; the evidence names what the worker was shown; run.ts changes by exactly one option.
   "val-projectos-context-manager1a",
-  // PROJECTOS-VALIDATOR-TIERING-B1A — mirrors validate-all.cjs (kept in sync by validate-speed-validation-cache).
-  "val-projectos-validate-change1a",
   // PROJECTOS-SKILLS-ADOPT1A — the kernel sets a skill's origin; promotion needs the skill validator, an independent review that a verifier vouched for and a hash pin; the loader adds only committed, pinned, unchanged skills to the context file, as fenced data after every decision; nothing in a skill is run; the bounded-repeat evasions are closed.
   "val-projectos-skills-adopt1a",
   // PROJECTOS-RESUME1A - a new worker continues a half-done phase from retrieved state: the work record read for four closed fields; earlier findings and evidence labelled worker-authored and ranked below every decision; the dirty paths and hashes the loop observed, a path outside the phase write paths refusing the run; evidence marked stale after HEAD moves; the work record stays non-authority.
