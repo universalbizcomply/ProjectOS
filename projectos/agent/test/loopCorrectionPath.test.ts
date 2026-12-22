@@ -693,3 +693,18 @@ describe('Structured review round 9: only a confirmed absence reads as absent', 
     expect(confirmedAbsent(null)).toBe(false);
   });
 });
+
+describe('Structured review round 14: closure parses the findings it verified', () => {
+  it('SEC-01 (round 14): findings are parsed from the text given, so closure parses the bytes it verified', async () => {
+    const { parseFindingsText } = await import('../src/loop/session.js');
+    expect(parseFindingsText(null, 'f.json')).toEqual({ ok: true, value: { reviews: [], findings: [] } });
+    const text = JSON.stringify({ reviews: ['correctness'], findings: [{ id: 'L1', severity: 'LOW', summary: 'tidy', resolved: false }] });
+    const r = parseFindingsText(text, 'f.json');
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.findings.map((f) => f.id)).toEqual(['L1']);
+    expect(parseFindingsText('not json', 'f.json').ok).toBe(false);
+    const closure = readFileSync(resolve(__dirname, '../src/commands/closure.ts'), 'utf8');
+    expect(closure).toContain('const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));');
+    expect(closure).not.toContain('readFindings(sys, root, sessionId)');
+  });
+});

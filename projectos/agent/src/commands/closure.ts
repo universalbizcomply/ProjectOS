@@ -58,7 +58,7 @@ import {
   type OwnRecordsKind,
   type OwnRecordsOutcome,
 } from '../loop/technicalContinuation.js';
-import { findingsPath, parseReviewerRecord, readFindings, reviewerPath, type FindingsRecord } from '../loop/session.js';
+import { findingsPath, parseFindingsText, parseReviewerRecord, reviewerPath, type FindingsRecord } from '../loop/session.js';
 import { creditedReviews, independentReviews, type ReviewerRecord } from '../loop/reviewRoles.js';
 import { createHash } from 'node:crypto';
 import { blockingFindings } from '../loop/outcome.js';
@@ -629,7 +629,9 @@ function boundRun(
       '  recorded no digest for it; findings changed after a run was judged are not closure evidence.',
     ]);
   }
-  const findings = readFindings(sys, root, sessionId);
+  // THE VERIFIED BYTES, NOT A SECOND READ (structured review round 14, SEC-01): a file replaced or deleted between the digest
+  // check and a re-read could change or hide the LOW findings the closure card lists one by one (AC6).
+  const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));
   if (!findings.ok) return refuse([`REFUSED (FINDINGS_UNREADABLE): ${findings.problem}`]);
   // D11-C1: THE REVIEWER RECORD COUNTS ONLY WHILE IT HASHES TO WHAT THE RUNNER RECORDED after writing it.
   // A run that obtained no review recorded no digest, and then any reviewer file present is ignored.
