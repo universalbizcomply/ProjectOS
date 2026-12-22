@@ -7,7 +7,9 @@
  * already authorised: the committed `execution.workers` and the committed gatekeeper route and rate cards.
  *
  * SELECTION AND RECORDING ONLY. It writes nothing, starts nothing, spends nothing and reads no credential.
- * Nothing consults the registry to choose a worker, and a well-formed registry is not an approval of anything.
+ * Nothing in this report chooses a worker. The one command that does is `projectos research`, which routes one research
+ * job through the researcher role when the owner runs it (PROJECTOS-ANTIGRAVITY-ADAPTER1A); the loop never reads this
+ * registry. A well-formed registry is not an approval of anything.
  * Registry text is data: it is printed inert and capped.
  */
 import { MAX_ROLE_REGISTRY_BYTES, ROLE_IDS, selectForRole, type KnownRoleSources, type RoleEntry, type RoleRefusal, type RoleRegistry } from '@projectos/core';
@@ -152,7 +154,7 @@ export function roles(ctx: CommandContext, _flags: Flags, positionals: readonly 
     `Provider roles (read from commit ${loaded.commit.slice(0, 12)})`,
     ...ROLE_IDS.flatMap((role) => roleLines(loaded.registry, role)),
     ...known.lines,
-    'Selection and recording only: nothing consults this registry to choose a worker, and nothing in it is an approval.',
+    'Selection and recording only: this report chooses nothing; `projectos research` selects the researcher worker when the owner runs it, and nothing in this registry is an approval.',
   ];
   if (!differs) return ok(report);
   return fail(2, [...report, `FLAGGED (WORKING_COPY_DIFFERS): the working copy of ${ROLE_REGISTRY_REL} is not the committed copy shown above; only the committed copy counts. Commit the change, or restore the file.`]);
