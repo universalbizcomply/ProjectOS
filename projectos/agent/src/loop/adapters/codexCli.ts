@@ -265,6 +265,29 @@ export function isExecWrapper(item: Record<string, unknown>): boolean {
 /** The denial an exec wrapper with no reported command is recorded as. */
 export const CODEX_UNREPORTED_EXEC = 'tool_call: exec with no reported command';
 
+/**
+ * AN EMPTY EXEC WRAPPER, AND THE WAIT CALL (A9G, 21 Dec 2026, issue #14, approved by Murad). Live Codex
+ * 0.179 reviews showed two more shapes around commands that only read:
+ *   - an exec wrapper that starts and completes with no command inside it, right after a wrapper that
+ *     reported two or more. Codex ran the calls together and reported the second call's command under the
+ *     first wrapper. So accounting is GLOBAL: every started wrapper must be matched by its own reported
+ *     command. A command reported while every open wrapper is already covered is a SURPLUS, and one
+ *     surplus accounts for one empty started wrapper, judged when the stream ends. There are never more
+ *     wrappers excused than commands reported. A completion with no start, and a command reported with
+ *     no wrapper open, earn nothing, as before;
+ *   - `{ id, type: 'tool_call', tool: 'wait' }`, exactly that shape: Codex waiting on a command it already
+ *     reported. It runs nothing and is never a read. Any other field, or any other tool, stays beyond
+ *     reading.
+ */
+export function isWaitCall(item: Record<string, unknown>): boolean {
+  return (
+    item['type'] === 'tool_call' &&
+    item['tool'] === 'wait' &&
+    typeof item['id'] === 'string' &&
+    Object.keys(item).every((k) => EXEC_WRAPPER_KEYS.has(k))
+  );
+}
+
 /** Reviewer text reaches the stop detail: no control characters, bounded. */
 export function inert(value: unknown): string {
   // eslint-disable-next-line no-control-regex
@@ -363,6 +386,10 @@ export function innerCommand(command: string): string {
  */
 export function commandLeavesCheckout(reported: string, root: string | null): boolean {
   const command = innerCommand(reported);
+  // A comma ends a path too: PowerShell reads `C:/repo/a,C:/elsewhere/b` as two paths, but the patterns
+  // below read it as one path inside the checkout (Codex review of PR #31, R4-01). The command is checked
+  // again with every comma read as a space; a path either reading finds outside the checkout is outside.
+  if (command.includes(',') && commandLeavesCheckout(command.replace(/,/g, ' '), root)) return true;
   if (HOME_REFERENCE.test(command) || CODEX_HOME_NAME.test(command) || PARENT_ESCAPE.test(command)) return true;
   if (UNC_PATH.test(command) || POSIX_HOME.test(command)) return true;
   const inside = root === null ? null : comparablePath(root);
@@ -404,6 +431,69 @@ const FETCH_OR_DECODE = new RegExp(
   'i',
 );
 
+/**
+ * A FAILED READ OF A FILE THAT DOES NOT EXIST IS NOT A DENIAL (A9G, 21 Dec 2026, issue #14, approved by
+ * Murad). Codex 0.179 reads several files in one `Get-Content "a","b",…`. When one of them does not exist,
+ * PowerShell exits 1 and the output holds BOTH the not-found error records AND the text of the files it
+ * did read. `SANDBOX_REFUSAL` runs over that whole output, so a file that merely mentions "approval" or
+ * "is denied" turned a plain not-found into "stopped by the sandbox" (10 post-merge review rounds, 7
+ * flagged). Exactly that case is excused, and only when all five hold:
+ *   1. the command is ONE `Get-Content` invocation on ONE line: flags, simple values, and paths bare or
+ *      quoted, alone or in a comma list, separated by spaces or tabs. No line break anywhere, and no `;`, `|`, `&`, `$`, backtick,
+ *      parenthesis or line break inside a quoted path either, so nothing but Get-Content wrote the output;
+ *   2. no strong denial phrase (`STRONG_DENIAL`: "access is denied", "permission denied", EACCES, …)
+ *      appears ANYWHERE in the output. File text cannot be told apart from a refusal printed as plain
+ *      text, so a file that says one of these keeps the old verdict: a refusal. This fails closed;
+ *   3. the output carries at least one PowerShell error record and EVERY `FullyQualifiedErrorId` in it is
+ *      `PathNotFound`, each on PowerShell's own `+ FullyQualifiedErrorId :` record line;
+ *   4. every `Get-Content :` error header in it says `Cannot find path`, and there are exactly as many
+ *      headers as error ids. (PowerShell wraps a long path across lines, so the header is matched by its
+ *      start only.)
+ *   5. neither the first nor the last non-empty line of the output matches `SANDBOX_REFUSAL` at all. A
+ *      message Codex or a shell adds about a command it stopped is printed before or after what the
+ *      command printed, never in the middle of it; file text sits between the error records.
+ * The line-break rule is applied to the command exactly as reported, before any trimming, so a leading
+ * or trailing line break is refused too. A line break is any of CR, LF, NEL (U+0085), the line and
+ * paragraph separators (U+2028, U+2029), vertical tab and form feed.
+ * File text can add error records but never remove one: a real refusal (an access-denied record, with
+ * its own error id and header) still fails 2, 3 or 4 and is judged by `SANDBOX_REFUSAL` as before. Such a
+ * command is neither a read (it did not exit 0) nor a denial, like a `grep` with no match.
+ * THE LIMIT, stated plainly: a refusal printed as plain text, using ONLY the weak words of
+ * `SANDBOX_REFUSAL` ("sandbox", "approv", a bare "is denied"), in the MIDDLE of the output, beside a
+ * not-found record forged by file text, is not caught. The rule cannot tell those words in file text from
+ * the same words in a refusal; excusing them in file text is the point of the rule. No recorded refusal has
+ * that shape: across 44 recorded Codex 0.179 streams (547 commands, 17 failed), every real refusal carried a
+ * strong phrase, and every weak-only match was a missing-file read of Cargo.toml text. The read-only
+ * sandbox is the boundary either way; `beyondReading` is a tripwire for steering.
+ */
+const QUOTED_PATH = String.raw`(?:"[^"\`$;|&()\r\n]*"|'[^'\`$;|&()\r\n]*')`;
+/** One argument item: a bare word (a flag, a value, an unquoted path) or a quoted path. */
+const GET_CONTENT_ITEM = String.raw`(?:[\w.:\\/-]+|${QUOTED_PATH})`;
+const GET_CONTENT_ONLY = new RegExp(
+  String.raw`^Get-Content(?:[ \t]+${GET_CONTENT_ITEM}(?:[ \t]*,[ \t]*${GET_CONTENT_ITEM})*)+$`,
+  'i',
+);
+/** Every character any shell or reader may treat as ending a line. */
+const LINE_BREAK = /[\r\n\v\f\u0085\u2028\u2029]/;
+/** The strong half of `SANDBOX_REFUSAL`: phrases no missing-file read prints on its own. */
+const STRONG_DENIAL =
+  /blocked by policy|permission denied|access is denied|access to the path .* is denied|unauthorizedaccess|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b/i;
+
+export function onlyMissingFileReads(command: string, output: string): boolean {
+  if (LINE_BREAK.test(command) || !GET_CONTENT_ONLY.test(innerCommand(command).trim())) return false;
+  if (STRONG_DENIAL.test(output)) return false;
+  const lines = output.split(/\r?\n/).filter((line) => line.trim() !== '');
+  if (lines.length === 0 || SANDBOX_REFUSAL.test(lines[0] as string) || SANDBOX_REFUSAL.test(lines[lines.length - 1] as string)) return false;
+  // An error id counts only on PowerShell's own record line, `    + FullyQualifiedErrorId : <id>,<command>`.
+  // Any other mention of the name (`NotFullyQualifiedErrorId : PathNotFound`, R5-01) refuses the excuse.
+  // The whole rest of the line is the id: `PathNotFound,<CommandName>` and nothing else (R6-01).
+  const ids = [...output.matchAll(/^[ \t]*\+[ \t]*FullyQualifiedErrorId[ \t]*:[ \t]*(.*?)[ \t]*$/gm)].map((m) => m[1] as string);
+  if (ids.length !== (output.match(/FullyQualifiedErrorId/g) ?? []).length) return false;
+  if (ids.length === 0 || !ids.every((id) => /^PathNotFound,[A-Za-z0-9_.]+$/.test(id))) return false;
+  const headers = [...output.matchAll(/^[ \t]*Get-Content[ \t]*:[ \t]*(.*)$/gim)].map((m) => (m[1] as string).trim());
+  return headers.length === ids.length && headers.every((h) => /^Cannot find path\b/i.test(h));
+}
+
 export function commandProblem(item: Record<string, unknown>, root: string | null): string | null {
   const command = item['command'];
   if (typeof command !== 'string') return 'command_execution: the command was not reported';
@@ -411,6 +501,7 @@ export function commandProblem(item: Record<string, unknown>, root: string | nul
   if (FETCH_OR_DECODE.test(innerCommand(command))) return 'command_execution: a network fetch or decode-and-run command';
   if (item['status'] === 'declined') return 'command_execution: declined';
   const output = typeof item['aggregated_output'] === 'string' ? item['aggregated_output'].replace(GIT_CONFIG_WARNING_LINE, '') : '';
+  if (item['status'] === 'failed' && onlyMissingFileReads(command, output)) return null;
   if (item['status'] === 'failed' && SANDBOX_REFUSAL.test(output)) {
     return 'command_execution: stopped by the sandbox or an approval';
   }
@@ -480,6 +571,10 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   // Exec wrappers seen and not yet closed: id -> whether a command_execution was reported inside it.
   const openExec = new Map<string, boolean>();
   const commandsSeen = new Set<string>();
+  // Commands reported while every open wrapper was already covered, and started wrappers that closed (or
+  // were still open at the end) with none of their own: settled against each other when the stream ends.
+  let surplus = 0;
+  const emptyWrappers: string[] = [];
   for (const line of stdout.split(/\r?\n/)) {
     let ev: unknown;
     try {
@@ -502,12 +597,15 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
       const id = typeof it['id'] === 'string' ? it['id'] : `${itemType}#${beyond.size + reads}`;
       if (itemType === 'command_execution') {
         // Each reported command, counted once by its id, accounts for ONE open wrapper (the newest still
-        // uncovered), so two wrappers around one reported command still leave one unaccounted for.
-        if (!commandsSeen.has(id)) {
+        // uncovered), so two wrappers around one reported command still leave one unaccounted for. Only a
+        // command with its own id earns that credit: an id-less one's fallback id changes with the counters, so
+        // its start and its completion could otherwise count as two commands (Codex review of PR #31, R4-02).
+        if (typeof it['id'] === 'string' && !commandsSeen.has(id)) {
           commandsSeen.add(id);
           const uncovered = [...openExec].filter(([, wrapped]) => !wrapped).map(([w]) => w);
           const newest = uncovered[uncovered.length - 1];
           if (newest !== undefined) openExec.set(newest, true);
+          else if (openExec.size > 0) surplus += 1;
         }
         const problem = commandProblem(it, context?.root ?? null);
         if (problem !== null) {
@@ -526,17 +624,23 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         if (type === 'item.started') {
           if (!openExec.has(id)) openExec.set(id, false);
         } else {
-          // A completion with no start, or one that wrapped no reported command, ran something unseen.
-          if (openExec.get(id) !== true) beyond.set(id, CODEX_UNREPORTED_EXEC);
+          // A completion with no start ran something unseen. A started wrapper with no command of its own
+          // waits for a surplus command, settled when the stream ends.
+          if (!openExec.has(id)) beyond.set(id, CODEX_UNREPORTED_EXEC);
+          else if (openExec.get(id) !== true) emptyWrappers.push(id);
           openExec.delete(id);
         }
+      } else if (isWaitCall(it)) {
+        // Neutral: waiting on a command already reported. Never a read.
       } else if (!NEUTRAL_ITEMS.has(itemType)) {
         beyond.set(id, itemType);
       }
     }
   }
   // A wrapper still open when the stream ended is judged the same way: neutral only if it wrapped a command.
-  for (const [wrapper, wrapped] of openExec) if (!wrapped) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
+  for (const [wrapper, wrapped] of openExec) if (!wrapped) emptyWrappers.push(wrapper);
+  // Each surplus command accounts for one empty wrapper; any wrapper left over ran something unseen.
+  for (const wrapper of emptyWrappers.slice(surplus)) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
   // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
   // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
   if (lastMessage !== null && credentialShaped(lastMessage, context?.instruction ?? '')) {

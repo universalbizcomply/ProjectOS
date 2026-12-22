@@ -1,0 +1,203 @@
+{
+  "note": "Codex 0.179 (codex-reviewer, read-only, ChatGPT subscription seat) reviews of PR #31, each of the branch diff against main 150db4cd, uncommitted in a clean worktree. Paths and identifiers removed.",
+  "rounds": [
+    {
+      "round": 1,
+      "candidateHead": "00c8033b",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "ca99880262179cb2dde05ebd0ffa3a5f7c80976c7fcda7049600cbfb2f1eeb14",
+      "reads": 8,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:F1",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts accepts newline-separated commands and prohibited characters inside quoted arguments under GET_CONTENT_ONLY, violating criterion 1."
+        },
+        {
+          "id": "reviewer:F2",
+          "severity": "HIGH",
+          "category": "correctness",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts accepts independent textual error markers without establishing a PowerShell error record, allowing fabricated file content to suppress a plain-text sandbox refusal."
+        },
+        {
+          "id": "reviewer:F3",
+          "severity": "MEDIUM",
+          "category": "acceptance-criteria",
+          "summary": "projectos/agent/test/codexCliAdapter.test.ts lacks regression cases for multiline commands, quoted prohibited characters and fabricated error markers alongside a plain-text refusal."
+        },
+        {
+          "id": "reviewer:F4",
+          "severity": "MEDIUM",
+          "category": "acceptance-criteria",
+          "summary": "docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/README.md incorrectly describes standalone commands as denials contrary to projectos/agent/src/loop/adapters/codexCli.ts. docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/raw/replay-table.mjs records only new read counts in docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/raw/replay-before-after.json, leaving the unchanged-read-count claim unsubs"
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "candidateHead": "e9e4f743",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "7b3921a95d4c6540ec7e9d9ee872ccdcf04ea598e3cf282bc749187c736dfbca",
+      "reads": 5,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:R2-01",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts excuses a forged PathNotFound record alongside a plain-text refusal such as 'Sandbox: approval required', bypassing SANDBOX_REFUSAL. projectos/agent/test/codexCliAdapter.test.ts lacks this regression case, and docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/README.md overstates the protection."
+        },
+        {
+          "id": "reviewer:R2-02",
+          "severity": "MEDIUM",
+          "category": "correctness",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts trims commands before checking for line breaks, accepting leading or trailing newlines contrary to criterion 1. projectos/agent/test/codexCliAdapter.test.ts does not cover these cases."
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "candidateHead": "224a7c84",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "4faef37cce1d117138a857bad64a5149ef94d5496a15503306fd81d649e29b01",
+      "reads": 7,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:R3-01",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts checks only CR and LF before trimming, allowing Unicode line separators U+2028 and U+2029 in quoted paths or at command boundaries despite the no-line-break requirement."
+        },
+        {
+          "id": "reviewer:R3-02",
+          "severity": "MEDIUM",
+          "category": "acceptance-criteria",
+          "summary": "projectos/agent/test/codexCliAdapter.test.ts lacks independent regression cases for strong denial phrases in the middle of output, non-PathNotFound IDs with matching headers, and invalid headers without another rejection trigger."
+        },
+        {
+          "id": "reviewer:R3-03",
+          "severity": "LOW",
+          "category": "correctness",
+          "summary": ".projectops/coordination-status.md reports five remaining denials, contradicting the four established by docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/README.md and docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/raw/replay-before-after.json."
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "candidateHead": "09705960",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "b2e3f6373cf951a5ec3cebd995adfe3bcf8e7398fd52c45c8810dd2b795f661c",
+      "reads": 10,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:R4-01",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts consumes comma-separated absolute paths as one PATH_TAIL, allowing an in-repository first path to conceal an outside-repository second path in the newly excused Get-Content form. projectos/agent/test/codexCliAdapter.test.ts lacks a mixed-root comma-list regression test."
+        },
+        {
+          "id": "reviewer:R4-02",
+          "severity": "MEDIUM",
+          "category": "correctness",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts derives missing command IDs from mutable counters, so an interleaved read can cause one ID-less command start and completion to earn two wrapper credits. projectos/agent/test/codexCliAdapter.test.ts lacks this interleaving case."
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "candidateHead": "e2de6189",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "4025f67b90032bb0a8ae55a41fdc931b583303ded18fab32f9cade5c0c17ce3c",
+      "reads": 16,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:R5-01",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts accepts NotFullyQualifiedErrorId : PathNotFound as a PowerShell error ID, allowing the exception without an actual error record. projectos/agent/test/codexCliAdapter.test.ts lacks this malformed-record guard."
+        },
+        {
+          "id": "reviewer:R5-02",
+          "severity": "MEDIUM",
+          "category": "correctness",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts splits literal commas inside quoted paths, falsely rejecting an in-checkout path such as C:/repo/a,/home/x. projectos/agent/test/codexCliAdapter.test.ts lacks coverage for quoted literal commas."
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "candidateHead": "b643a62f",
+      "reviewer": "codex-reviewer:codex-cli",
+      "exit": 0,
+      "base": "150db4cd15dee48f35fdb5cd6fd3f322625e1a8b",
+      "candidateDigest": "2cbabb2cdbcc495f52ead927139910f7286820cc46814dd2760945aefc218e15",
+      "reads": 4,
+      "beyondReading": [],
+      "verdict": "REJECT",
+      "reviews": [
+        "correctness",
+        "security",
+        "acceptance-criteria"
+      ],
+      "findings": [
+        {
+          "id": "reviewer:R6-01",
+          "severity": "HIGH",
+          "category": "security",
+          "summary": "projectos/agent/src/loop/adapters/codexCli.ts accepts malformed error IDs because its regex stops at whitespace without checking the remaining value. A record containing PathNotFound AccessDenied,Example is treated as PathNotFound and can incorrectly excuse a failed command."
+        },
+        {
+          "id": "reviewer:R6-02",
+          "severity": "MEDIUM",
+          "category": "acceptance-criteria",
+          "summary": "projectos/agent/test/codexCliAdapter.test.ts lacks a regression case for malformed error-ID values accepted by projectos/agent/src/loop/adapters/codexCli.ts, leaving the every-ID requirement in docs/evidence/CODEX-REVIEWER-READ-EVENTS-20261221/README.md incompletely enforced."
+        }
+      ]
+    }
+  ]
+}

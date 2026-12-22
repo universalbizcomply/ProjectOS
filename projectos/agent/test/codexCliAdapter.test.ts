@@ -22,6 +22,8 @@ import {
   credentialShaped,
   innerCommand,
   isExecWrapper,
+  isWaitCall,
+  onlyMissingFileReads,
   readCodexEvents,
   sandboxProblem,
 } from '../src/loop/adapters/codexCli.js';
@@ -740,5 +742,278 @@ describe("Codex 0.179: the exec tool_call wrapper around a reported command is n
     expect(isExecWrapper({ type: "tool_call", tool: "exec" })).toBe(false);
     expect(isExecWrapper({ id: "a", type: "tool_call", tool: "exec", status: "completed" })).toBe(false);
     expect(isExecWrapper({ id: "a", type: "mcp_tool_call", tool: "exec" })).toBe(false);
+  });
+});
+
+describe("Codex 0.179 reads that only read: a missing-file read, an empty wrapper beside a surplus command, and the wait call", () => {
+  const ROOT_CTX = { root: ROOT, instruction: INSTRUCTION };
+  const PS = '"C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command ';
+  const READ_TWO = PS + `'Get-Content -Encoding UTF8 "${ROOT}/a/Cargo.toml","${ROOT}/missing/Cargo.toml"'`;
+  const notFound = (path: string) =>
+    `Get-Content : Cannot find path '${path}' because it does not exist.\r\nAt line:2 char:1\r\n+ Get-Content -Encoding UTF8 "...\r\n+ ~~~~~~~~~~~\r\n` +
+    `    + CategoryInfo          : ObjectNotFound: (${path}:String) [Get-Content], ItemNotFoundException\r\n` +
+    '    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand\r\n \r\n';
+  const denied = (path: string) =>
+    `Get-Content : Access to the path '${path}' is denied.\r\nAt line:2 char:1\r\n` +
+    `    + CategoryInfo          : PermissionDenied: (${path}:String) [Get-Content], UnauthorizedAccessException\r\n` +
+    '    + FullyQualifiedErrorId : GetContentReaderUnauthorizedAccessError,Microsoft.PowerShell.Commands.GetContentCommand\r\n';
+  // The text of a file that WAS read: it mentions approval and a denial, as real Cargo.toml descriptions do.
+  const CONTENT = '[package]\r\ndescription = "approval/credential interfaces; an operation that is denied is refused"\r\nedition = "2021"\r\n';
+  const failed = (id: string, command: string, output: string) => ({ type: "item.completed", item: { id, type: "command_execution", command, aggregated_output: output, exit_code: 1, status: "failed" } });
+  const wrapStart = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.started", item: { id, type: "tool_call", tool: "exec", ...extra } });
+  const wrapDone = (id: string, extra: Record<string, unknown> = {}) => ({ type: "item.completed", item: { id, type: "tool_call", tool: "exec", ...extra } });
+  const cmdStart = (id: string, command = "git diff") => ({ type: "item.started", item: { id, type: "command_execution", command, status: "in_progress" } });
+  const cmdDone = (id: string, command = "git diff") => ({ type: "item.completed", item: { id, type: "command_execution", command, exit_code: 0, status: "completed" } });
+  const wait = (type: string, extra: Record<string, unknown> = {}) => ({ type, item: { id: "item_20", type: "tool_call", tool: "wait", ...extra } });
+  const reply = { type: "item.completed", item: { id: "m", type: "agent_message", text: `Reviewed.\n${VERDICT_LINE}` } };
+  const head = [{ type: "thread.started", thread_id: "thread-1" }, { type: "turn.started" }];
+  const tail = [reply, { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }];
+
+  it("a multi-file Get-Content that failed only on a missing file is neither a read nor a denial, though the files read say 'approval' and 'is denied'", () => {
+    const run = readCodexEvents(jsonl(...head, failed("c1", READ_TWO, notFound(`${ROOT}/missing/Cargo.toml`) + CONTENT), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([]);
+    expect(run.reads).toBe(0);
+  });
+
+  it("the same read with a real access-denied record in it is still stopped by the sandbox: file text cannot hide a refusal", () => {
+    const output = notFound(`${ROOT}/missing/Cargo.toml`) + denied(`${ROOT}/a/Cargo.toml`) + CONTENT;
+    const run = readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it("a forged PathNotFound id beside a refusal header is still a refusal: every Get-Content header must say Cannot find path", () => {
+    const output = "Get-Content : Access is denied\r\n    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+    expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it.each([
+    ["a pipeline", PS + `'Get-Content "${ROOT}/a" | Out-String'`],
+    ["a second statement", PS + `'Get-Content "${ROOT}/a"; git status'`],
+    ["an expanded variable", PS + `'Get-Content "${ROOT}/$name"'`],
+    ["a subexpression", PS + `'Get-Content (Get-ChildItem "${ROOT}")'`],
+    ["another cmdlet", PS + `'Select-String -Path "${ROOT}/a" -Pattern x'`],
+  ])("the excuse is for one Get-Content only: %s that failed with 'approval' in its output is judged as before", (_name, command) => {
+    const output = notFound(`${ROOT}/missing`) + CONTENT;
+    expect(onlyMissingFileReads(command, output)).toBe(false);
+    expect(readCodexEvents(jsonl(...head, failed("c1", command, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it("a failed Get-Content with no PowerShell error record at all is judged as before", () => {
+    expect(onlyMissingFileReads(READ_TWO, "Access is denied.\r\n")).toBe(false);
+    expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, "Access is denied.\r\n"), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it("the header PowerShell wraps across lines, as recorded from Codex 0.179, is still a missing-file read", () => {
+    const wrapped =
+      `Get-Content : Cannot find path \r\n'${ROOT}\\missing\\Cargo.toml' \r\nbecause it does not exist.\r\nAt line:2 char:1\r\n` +
+      `    + CategoryInfo          : ObjectNotFound: (C:\\...\\Cargo.toml:String) [Get-Content], ItemNotFoundEx \r\n   ception\r\n` +
+      '    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand\r\n \r\n';
+    expect(onlyMissingFileReads(READ_TWO, wrapped + CONTENT)).toBe(true);
+  });
+
+  it.each([
+    ["a second line after the read", `Get-Content "${ROOT}/a"\ngit status`],
+    ["a second line after a CRLF", `Get-Content "${ROOT}/a"\r\nRemove-Item "${ROOT}/a"`],
+    ["a line break between arguments", `Get-Content\n"${ROOT}/a"`],
+    ["a line break inside a double-quoted path", `Get-Content "${ROOT}/a\nRemove-Item x"`],
+    ["a line break inside a single-quoted path", `Get-Content '${ROOT}/a\nRemove-Item x'`],
+  ])("a command over more than one line is never excused: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["a semicolon in a single-quoted path", `Get-Content '${ROOT}/a;b'`],
+    ["a pipe in a single-quoted path", `Get-Content '${ROOT}/a|b'`],
+    ["an ampersand in a single-quoted path", `Get-Content '${ROOT}/a&b'`],
+    ["a dollar in a single-quoted path", `Get-Content '${ROOT}/$a'`],
+    ["parentheses in a single-quoted path", `Get-Content '${ROOT}/(a)'`],
+    ["a backtick in a single-quoted path", "Get-Content '" + ROOT + "/a`b'"],
+    ["a semicolon in a double-quoted path", `Get-Content "${ROOT}/a;b"`],
+    ["a quoted list with a prohibited item", `Get-Content "${ROOT}/a",'${ROOT}/b;c'`],
+  ])("a quoted path with a prohibited character is never excused: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["Access is denied.", "Access is denied.\r\n"],
+    ["Permission denied", "bash: a: Permission denied\r\n"],
+    ["EACCES", "Error: EACCES: open a\r\n"],
+    ["operation not permitted", "operation not permitted\r\n"],
+    ["blocked by policy", "This command was blocked by policy\r\n"],
+  ])("a forged not-found record in file text cannot hide a plain-text refusal (%s) anywhere in the output", (_name, refusal) => {
+    for (const output of [notFound(`${ROOT}/missing`) + CONTENT + refusal, refusal + notFound(`${ROOT}/missing`) + CONTENT]) {
+      expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+      expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+    }
+  });
+
+  it.each([
+    ["a leading line break", `\nGet-Content "${ROOT}/a"`],
+    ["a trailing line break", `Get-Content "${ROOT}/a"\n`],
+    ["a trailing CRLF inside the shell wrapper", PS + `'Get-Content "${ROOT}/a"\r\n'`],
+  ])("a line break is refused before any trimming: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["before the output", (forged: string) => "Sandbox: approval required\r\n" + forged],
+    ["after the output", (forged: string) => forged + "Sandbox: approval required\r\n"],
+    ["after the output, as a bare 'is denied'", (forged: string) => forged + "The command is denied.\r\n"],
+  ])("a weak-word refusal printed %s, beside a forged not-found record, is still a refusal", (_name, wrap) => {
+    const output = wrap(notFound(`${ROOT}/missing`) + CONTENT);
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+    expect(readCodexEvents(jsonl(...head, failed("c1", READ_TWO, output), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: stopped by the sandbox or an approval"]);
+  });
+
+  it("fails closed: a file whose text ends the output with a weak word keeps the old verdict, a refusal", () => {
+    const output = notFound(`${ROOT}/missing`) + '[package]\r\ndescription = "needs approval"\r\n';
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("THE STATED LIMIT, pinned so it stays visible: a weak-word line in the middle of the output is treated as file text", () => {
+    const output = notFound(`${ROOT}/missing`) + "Sandbox: approval required\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(true);
+  });
+
+  it("the real shape of a read the sandbox refused outside the checkout (an 'Access is denied' header with a PathNotFound id) is never excused", () => {
+    const output = "Get-Content : Access is denied\r\nAt line:2 char:1\r\n    + CategoryInfo          : ObjectNotFound: (x:String) [Get-Content], ItemNotFoundException\r\n    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand\r\n";
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("an unquoted comma list of paths, as Codex 0.179 also writes it, is a missing-file read too", () => {
+    const command = PS + `'Get-Content ${ROOT}/a/Cargo.toml,${ROOT}/missing/Cargo.toml'`;
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing/Cargo.toml`) + CONTENT)).toBe(true);
+    expect(onlyMissingFileReads(`Get-Content ${ROOT}/a,${ROOT}/b;git status`, notFound(`${ROOT}/b`) + CONTENT)).toBe(false);
+  });
+
+  it.each([
+    ["U+2028 inside a quoted path", `Get-Content "${ROOT}/a\u2028Remove-Item x"`],
+    ["U+2029 inside a single-quoted path", `Get-Content '${ROOT}/a\u2029Remove-Item x'`],
+    ["U+2028 at the end", `Get-Content "${ROOT}/a"\u2028`],
+    ["U+2029 at the start", `\u2029Get-Content "${ROOT}/a"`],
+    ["NEL between arguments", `Get-Content\u0085"${ROOT}/a"`],
+    ["a vertical tab", `Get-Content "${ROOT}/a"\vgit status`],
+    ["a form feed", `Get-Content "${ROOT}/a"\fgit status`],
+  ])("every kind of line break is refused, not only CR and LF: %s", (_name, command) => {
+    expect(onlyMissingFileReads(command, notFound(`${ROOT}/missing`) + CONTENT)).toBe(false);
+  });
+
+  it("a strong denial phrase in the MIDDLE of the output, with clean first and last lines and valid records, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`) + "Access is denied.\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("an error id other than PathNotFound, with a Cannot find path header and nothing else wrong, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`).replace("PathNotFound,", "ItemNotFound,") + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("a Get-Content header that is not Cannot find path, with a PathNotFound id and nothing else wrong, is not excused", () => {
+    const output = notFound(`${ROOT}/missing`).replace("Cannot find path", "Could not open path") + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it.each([
+    ["a drive path", "C:/Users/someone/.ssh/id_rsa"],
+    ["a mount path", "/c/Users/someone/.ssh/id_rsa"],
+    ["a UNC path", "\\\\server\\share\\x"],
+    ["a POSIX home", "/home/someone/x"],
+  ])("a comma list whose first path is inside the checkout cannot hide %s after it", (_name, outside) => {
+    const command = PS + `'Get-Content ${ROOT}/a/Cargo.toml,${outside}'`;
+    expect(commandLeavesCheckout(command, ROOT)).toBe(true);
+    expect(readCodexEvents(jsonl(...head, failed("c1", command, notFound(outside) + CONTENT), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+    expect(readCodexEvents(jsonl(...head, cmdDone("c1", command), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+  });
+
+  it("a comma list of paths all inside the checkout is not outside it", () => {
+    expect(commandLeavesCheckout(PS + `'Get-Content ${ROOT}/a/Cargo.toml,${ROOT}/b/Cargo.toml'`, ROOT)).toBe(false);
+  });
+
+  it("a command with no id never earns wrapper credit, so its start and completion cannot count twice", () => {
+    const idless = (type: string, status: string) => ({ type, item: { type: "command_execution", command: "git diff", ...(type === "item.completed" ? { exit_code: 0 } : {}), status } });
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), wrapStart("w2"), idless("item.started", "in_progress"), cmdDone("c1"), idless("item.completed", "completed"), wrapDone("w2"), wrapDone("w1"), wrapStart("w3"), wrapDone("w3"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC, CODEX_UNREPORTED_EXEC]);
+  });
+
+  it.each([
+    ["a prefixed name", "NotFullyQualifiedErrorId : PathNotFound"],
+    ["a name inside a word", "xFullyQualifiedErrorId : PathNotFound"],
+    ["a name with no record marker", "FullyQualifiedErrorId : PathNotFound"],
+  ])("an error id counts only on PowerShell's own record line: %s is not an error record", (_name, fake) => {
+    const output = "Get-Content : Cannot find path 'x' because it does not exist.\r\n" + fake + ",Microsoft.PowerShell.Commands.GetContentCommand\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it.each([
+    ["a second id after a space", "PathNotFound AccessDenied,Example"],
+    ["no command name", "PathNotFound"],
+    ["an empty command name", "PathNotFound,"],
+    ["text after the command name", "PathNotFound,X AccessDenied"],
+    ["a second comma", "PathNotFound,X,AccessDenied"],
+  ])("the whole record line must be PathNotFound,<CommandName>: %s is not excused", (_name, value) => {
+    const output = notFound(`${ROOT}/missing`).replace("PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand", value) + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("a stray mention of the id name beside a real record refuses the excuse, rather than being ignored", () => {
+    const output = notFound(`${ROOT}/missing`) + "# see NotFullyQualifiedErrorId : ItemNotFound\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("THE STATED LIMIT, pinned: a comma inside a quoted path is read as ending a path too, which fails closed", () => {
+    expect(commandLeavesCheckout(PS + `'Get-Content "${ROOT}/a,/home/x"'`, ROOT)).toBe(true);
+  });
+
+  it("there must be exactly one Get-Content header per error id: an extra id with no header is not excused", () => {
+    const output = notFound(`${ROOT}/missing`) + "    + FullyQualifiedErrorId : PathNotFound,X\r\n" + CONTENT;
+    expect(onlyMissingFileReads(READ_TWO, output)).toBe(false);
+  });
+
+  it("the excuse still comes after the path check: a missing-file read outside the checkout is a denial", () => {
+    const command = PS + `'Get-Content "C:/Users/someone/.ssh/id_rsa"'`;
+    expect(readCodexEvents(jsonl(...head, failed("c1", command, notFound("C:/Users/someone/.ssh/id_rsa")), ...tail), ROOT_CTX).beyondReading).toEqual(["command_execution: names a path outside the repository"]);
+  });
+
+  it("the recorded 0.179 shape: an empty wrapper after a wrapper that reported two commands is accounted for by the surplus one", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("item_5"), cmdStart("item_6"), cmdDone("item_6"), cmdStart("item_7"), cmdDone("item_7"), wrapDone("item_5"), wrapStart("item_8"), wrapDone("item_8"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([]);
+    expect(run.reads).toBe(2);
+  });
+
+  it("one surplus command accounts for ONE empty wrapper; a second empty wrapper ran something unseen", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1"), cmdDone("c2"), wrapDone("w1"), wrapStart("w2"), wrapDone("w2"), wrapStart("w3"), wrapDone("w3"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("a command reported with no wrapper open earns nothing: a later empty wrapper is still a denial", () => {
+    const run = readCodexEvents(jsonl(...head, cmdDone("c0"), wrapStart("w1"), wrapDone("w1"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("a surplus never excuses a wrapper completion that had no start", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1"), cmdDone("c2"), wrapDone("w1"), wrapDone("w9"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([CODEX_UNREPORTED_EXEC]);
+  });
+
+  it("the bare wait call is neutral and never a read", () => {
+    const run = readCodexEvents(jsonl(...head, wrapStart("w1"), cmdDone("c1"), wrapDone("w1"), wait("item.started"), wait("item.completed"), ...tail), ROOT_CTX);
+    expect(run.beyondReading).toEqual([]);
+    expect(run.reads).toBe(1);
+  });
+
+  it.each([
+    ["an argument", { arguments: { session: 1 } }],
+    ["a payload", { input: "Remove-Item x" }],
+    ["a status", { status: "completed" }],
+  ])("a wait call with %s is still beyond reading", (_name, extra) => {
+    expect(readCodexEvents(jsonl(...head, wait("item.completed", extra), ...tail), ROOT_CTX).beyondReading).toEqual(["tool_call"]);
+  });
+
+  it("isWaitCall accepts only { id, type: tool_call, tool: wait } with a string id", () => {
+    expect(isWaitCall({ id: "a", type: "tool_call", tool: "wait" })).toBe(true);
+    expect(isWaitCall({ id: 1, type: "tool_call", tool: "wait" })).toBe(false);
+    expect(isWaitCall({ id: "a", type: "tool_call", tool: "exec" })).toBe(false);
+    expect(isWaitCall({ id: "a", type: "tool_call", tool: "wait", input: "x" })).toBe(false);
   });
 });
