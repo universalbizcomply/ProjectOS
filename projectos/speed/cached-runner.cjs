@@ -221,7 +221,9 @@ const MODULES = [
   // PROJECTOS-CONNECTOR-CONTRACT1A — the connector rules with no connector: registry, release gate, receipt, error vocabulary.
   "val-projectos-connector-contract1a",
   // PROJECTOS-MEMORY-EXIT-PROOF1A - the Stage 3 exit proof over the recorded live run: a cut-off phase resumed by one fresh continue, the retrieval ledger, worker text never ranked as a decision, spend under the cap; a manifest pins every evidence file.
-  "val-projectos-memory-exit-proof1a"
+  "val-projectos-memory-exit-proof1a",
+  // PROJECTOS-VALIDATOR-TIERING-B1A - mirrors validate-all.cjs (kept in sync by validate-speed-validation-cache).
+  "val-projectos-validate-change1a"
 ];
 
 const REGISTERED_MODULE_COUNT = MODULES.length;
