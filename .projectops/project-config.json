@@ -242,6 +242,14 @@
         "args": [],
         "timeoutMs": 1200000,
         "notes": "D11: the independent REVIEWER from 2026-12-21, a different provider from claude-local (providerDistinct=true). Standalone Codex 0.179.0 on the owner's ChatGPT subscription seat, no API key. The adapter's review() always runs exec --sandbox read-only with the elevated Windows sandbox, --ignore-user-config, --ignore-rules and --ephemeral, and names every file by its full path (PR #17); an exec wrapper with no reported command is a denial (PR #22). claude-reviewer stays authorised as the fallback. Approved by the owner on 2026-12-21: \"approve adding the codex-reviewer worker\"."
+      },
+      {
+        "workerId": "antigravity-seat",
+        "kind": "antigravity-cli",
+        "command": "C:/Users/Murad/AppData/Local/agy/bin/agy.exe",
+        "args": [],
+        "timeoutMs": 600000,
+        "notes": "The Gemini seat (PROJECTOS-ANTIGRAVITY-ADAPTER1A, issue #14 instruction 5): Google's Antigravity CLI 1.6.1, signed in on the owner's Google AI Pro subscription, no API key. It is a RESEARCH worker only: start and rejoin refuse, and it has no review step. Each job runs agy -p with --output-format json and --mode plan (probed: a file write was refused), in a scratch directory the research command names. The CLI's default model is used; no model is pinned. Token counts and turns are recorded; no price is. Approved by the owner in issue #14, instruction 5; the merge is held for the owner's approval."
       }
     ]
   },

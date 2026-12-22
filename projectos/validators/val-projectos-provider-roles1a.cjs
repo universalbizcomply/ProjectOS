@@ -144,8 +144,8 @@ const TESTS = {
 
 const PIN = {
   // The closed lists, as the code holds them.
-  roleIds: "export const ROLE_IDS = ['implementer', 'reviewer', 'gatekeeper'] as const;",
-  capabilities: "export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question'] as const;",
+  roleIds: "export const ROLE_IDS = ['implementer', 'reviewer', 'gatekeeper', 'researcher'] as const;",
+  capabilities: "export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question', 'research'] as const;",
   costClasses: "export const COST_CLASSES = ['unmetered', 'metered'] as const;",
   // PR-1
   workerKnown: "const worker = typeof id === 'string' ? known.workers.find((w) => w.workerId === id) : undefined;",
@@ -246,7 +246,7 @@ const PIN = {
   ownerImplement: "implement: 'implementer',",
   ownerReview: "review: 'reviewer',",
   ownerGatekeeper: "'gatekeeper-review': 'gatekeeper',",
-  requiredCapability: "const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'implement', reviewer: 'review', gatekeeper: 'gatekeeper-review' });",
+  requiredCapability: "const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'implement', reviewer: 'review', gatekeeper: 'gatekeeper-review', researcher: 'research' });",
   foreignFilter: "const foreign = list.filter((item) => CAPABILITY_OWNER[item as RoleCapability] !== role);",
   missingRequired: "const missing = list.includes(REQUIRED_CAPABILITY[role]) ? [] : [REQUIRED_CAPABILITY[role]];",
   bindingClean: "if (foreign.length === 0 && missing.length === 0) return [];",
@@ -262,9 +262,9 @@ const PIN = {
   nonReadRefusal: "return [refusal('REVIEWER_NOT_READ_ONLY',",
   grantsRead: "const knownWorkers = workers.workers.map((w) => ({ workerId: w.workerId, grants: argvGrants(w.args), ...kindCapabilities(w.kind) }));",
   kindOwn: "const adapter = Object.prototype.hasOwnProperty.call(adapters, kind) ? adapters[kind] : undefined;",
-  kindTable: "return { canImplement: IMPLEMENTER_KINDS.includes(kind), canReview: adapter.review !== undefined };",
+  kindTable: "return { canImplement: IMPLEMENTER_KINDS.includes(kind), canReview: adapter.review !== undefined, canResearch: adapter.research !== undefined };",
   implementerKinds: "const IMPLEMENTER_KINDS: readonly string[] = [CLAUDE_CODE_CLI, CODEX_IMPLEMENTER];",
-  kindNoAdapter: "if (adapter === undefined) return { canImplement: false, canReview: false };",
+  kindNoAdapter: "if (adapter === undefined) return { canImplement: false, canReview: false, canResearch: false };",
   grantsImport: "import { argvGrants, authorisedWorkers, committedExecutionProblems, type AdapterRegistry } from '../loop/workers.js';",
   // PR-5 (the read bound)
   oversizeText: "const OVERSIZE_TEXT = ' '.repeat(MAX_ROLE_REGISTRY_BYTES + 1);",
@@ -305,14 +305,18 @@ const REGISTRY_NAMES = /\b(?:selectForRole|loadCommittedRoleRegistry|parseRoleRe
 /** The reader the report may import, from the one file it lives in, and nothing else. */
 const ROLES_IMPORT_SPEC = "../modelBroker/committedConfig.js";
 const ROLES_IMPORT_NAMES = ["loadCommittedRoleRegistry"];
+/** The research command (PROJECTOS-ANTIGRAVITY-ADAPTER1A) may import the router, from the one file, and nothing else from the broker. */
+const RESEARCH_CLI_REL = "projectos/agent/src/commands/research.ts";
+const RESEARCH_IMPORT_SPEC = "../modelBroker/committedConfig.js";
+const RESEARCH_IMPORT_NAMES = ["loadCommittedRoleRegistry"];
 const CREDENTIAL_NAME = /key|secret|token|cred|passw|endpoint|url|uri|auth|header/i;
 const MAX_RECORD_BYTES = 16384;
 /** Which role a capability belongs to, and the one each role must carry: the record is judged by the same binding as the code. */
-const OWNER = { implement: "implementer", review: "reviewer", "gatekeeper-review": "gatekeeper", "plan-authoring": "gatekeeper", "closure-question": "gatekeeper" };
-const REQUIRED = { implementer: "implement", reviewer: "review", gatekeeper: "gatekeeper-review" };
+const OWNER = { implement: "implementer", review: "reviewer", "gatekeeper-review": "gatekeeper", "plan-authoring": "gatekeeper", "closure-question": "gatekeeper", research: "researcher" };
+const REQUIRED = { implementer: "implement", reviewer: "review", gatekeeper: "gatekeeper-review", researcher: "research" };
 const CLOSED = {
-  roles: ["implementer", "reviewer", "gatekeeper"],
-  capabilities: ["implement", "review", "gatekeeper-review", "plan-authoring", "closure-question"],
+  roles: ["implementer", "reviewer", "gatekeeper", "researcher"],
+  capabilities: ["implement", "review", "gatekeeper-review", "plan-authoring", "closure-question", "research"],
   costs: ["unmetered", "metered"],
 };
 
@@ -402,6 +406,14 @@ function brokerImportProblems(raw, scanned) {
       if (specs.length !== 1 || specs[0] !== "./modelBroker/index.js") out.push(`${rel} imports ${specs.join(", ") || "nothing"} from the broker, not only its barrel`);
       continue;
     }
+    if (rel === RESEARCH_CLI_REL) {
+      const names = importedNames(text, RESEARCH_IMPORT_SPEC).sort();
+      if (specs.length !== 1 || specs[0] !== RESEARCH_IMPORT_SPEC) out.push(`${rel} imports ${specs.join(", ") || "nothing"} from the broker, not only ${RESEARCH_IMPORT_SPEC}`);
+      if (JSON.stringify(names) !== JSON.stringify(RESEARCH_IMPORT_NAMES)) out.push(`${rel} takes ${names.join(", ") || "nothing"} from the router file, not exactly ${RESEARCH_IMPORT_NAMES.join(", ")}`);
+      if (BROKER_NAMES.test(text)) out.push(`${rel} names ${BROKER_NAMES.exec(text)[0]}, which makes the broker callable`);
+      if (DYNAMIC_LOAD.test(text)) out.push(`${rel} loads a module at run time (import() or require()), which no static check can follow`);
+      continue;
+    }
     if (rel === ROLES_REL) {
       const names = importedNames(text, ROLES_IMPORT_SPEC).sort();
       if (specs.length !== 1 || specs[0] !== ROLES_IMPORT_SPEC) out.push(`${rel} imports ${specs.join(", ") || "nothing"} from the broker, not only ${ROLES_IMPORT_SPEC}`);
@@ -417,9 +429,9 @@ function brokerImportProblems(raw, scanned) {
   return out;
 }
 
-/** PR-12: nothing but the registry, its reader and the report says the registry's names. */
+/** PR-12: nothing but the registry, its reader and the report says the registry's names, and the research command, which routes one job by the committed researcher role when the owner runs it (PROJECTOS-ANTIGRAVITY-ADAPTER1A). The loop does not. */
 function consultedBy(raw, scanned) {
-  return scanned.filter((rel) => !insideBroker(rel) && rel !== ROLES_REL && raw[rel] !== null && raw[rel] !== undefined && REGISTRY_NAMES.test(code(raw[rel])));
+  return scanned.filter((rel) => !insideBroker(rel) && rel !== ROLES_REL && rel !== RESEARCH_CLI_REL && raw[rel] !== null && raw[rel] !== undefined && REGISTRY_NAMES.test(code(raw[rel])));
 }
 
 /** PR-10: the committed record, judged against the committed config with its own small judge. */
@@ -583,7 +595,7 @@ const MUTATIONS = [
   { name: "metered-without-a-model-accepted", rule: "PR-2", ...rep(REGISTRY_REL, PIN.meteredNeedsModel, "if (false) return [...problems, refusal('BAD_COST',") },
   { name: "rate-card-shape-copied", rule: "PR-2", ...rep(REGISTRY_REL, PIN.rateCardImport, "import { type RateCard } from '../gatekeeperCostLedger.js';\nconst rateCardProblems = (card: RateCard): readonly string[] => (card.model === '' ? ['x'] : []);") },
   // PR-3
-  { name: "capability-list-grows", rule: "PR-3", ...rep(REGISTRY_REL, PIN.capabilities, "export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question', 'deploy'] as const;") },
+  { name: "capability-list-grows", rule: "PR-3", ...rep(REGISTRY_REL, PIN.capabilities, "export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question', 'research', 'deploy'] as const;") },
   { name: "unknown-capability-accepted", rule: "PR-3", ...rep(REGISTRY_REL, PIN.capabilityOutside, "if (false) out.push(refusal('UNKNOWN_CAPABILITY',") },
   { name: "repeated-capability-accepted", rule: "PR-3", ...rep(REGISTRY_REL, PIN.capabilityDuplicate, "if (false) out.push(refusal('BAD_CAPABILITIES',") },
   { name: "empty-capability-list-accepted", rule: "PR-3", ...rep(REGISTRY_REL, PIN.capabilityEmpty, "if (list === null || list.length > ROLE_CAPABILITIES.length) {") },
@@ -632,6 +644,7 @@ const MUTATIONS = [
   { name: "an-agent-file-imports-the-broker", rule: "PR-8", ...rep(RUNNER_REL, "export function runLoop(", "import { detectLocalModels } from '../modelBroker/index.js';\nexport function runLoop(") },
   { name: "roles-ts-imports-callModel", rule: "PR-8", ...rep(ROLES_REL, "import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';", "import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';\nimport { callModel } from '../modelBroker/callModel.js';") },
   { name: "roles-ts-takes-the-broker-config-loader", rule: "PR-8", ...rep(ROLES_REL, "import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';", "import { loadCommittedBrokerConfig, loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';") },
+  { name: "research-cli-imports-callModel", rule: "PR-8", ...rep(RESEARCH_CLI_REL, "import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';", "import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';\nimport { callModel } from '../modelBroker/callModel.js';") },
   { name: "roles-ts-imports-the-whole-barrel", rule: "PR-8", ...rep(ROLES_REL, "from '../modelBroker/committedConfig.js';", "from '../modelBroker/index.js';") },
   { name: "another-command-imports-the-broker", rule: "PR-8", ...rep(STATUS_REL, "import { configPath, reportsDir } from '../context.js';", "import { configPath, reportsDir } from '../context.js';\nimport { detectLocalModels } from '../modelBroker/index.js';") },
   { name: "core-names-the-broker-outside-its-barrel", rule: "PR-8", ...rep(CORE_INDEX_REL, "export * from './modelBroker/index.js';", "export * from './modelBroker/index.js';\nexport { callModel as call } from './modelBroker/callModel.js';") },
@@ -704,7 +717,7 @@ const MUTATIONS = [
   { name: "implement-belongs-to-the-gatekeeper", rule: "PR-13", ...rep(REGISTRY_REL, PIN.ownerImplement, "implement: 'gatekeeper',") },
   { name: "review-belongs-to-the-implementer", rule: "PR-13", ...rep(REGISTRY_REL, PIN.ownerReview, "review: 'implementer',") },
   { name: "gatekeeper-review-belongs-to-the-reviewer", rule: "PR-13", ...rep(REGISTRY_REL, PIN.ownerGatekeeper, "'gatekeeper-review': 'reviewer',") },
-  { name: "implementer-needs-review", rule: "PR-13", ...rep(REGISTRY_REL, PIN.requiredCapability, "const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'review', reviewer: 'review', gatekeeper: 'gatekeeper-review' });") },
+  { name: "implementer-needs-review", rule: "PR-13", ...rep(REGISTRY_REL, PIN.requiredCapability, "const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'review', reviewer: 'review', gatekeeper: 'gatekeeper-review', researcher: 'research' });") },
   { name: "foreign-capabilities-not-asked", rule: "PR-13", ...rep(REGISTRY_REL, PIN.foreignFilter, "const foreign = list.filter(() => false);") },
   { name: "required-capability-not-asked", rule: "PR-13", ...rep(REGISTRY_REL, PIN.missingRequired, "const missing: RoleCapability[] = [];") },
   { name: "mismatch-always-clean", rule: "PR-13", ...rep(REGISTRY_REL, PIN.bindingClean, "if (true) return [];") },
@@ -716,9 +729,10 @@ const MUTATIONS = [
   { name: "worker-flags-not-judged", rule: "PR-13", ...rep(REGISTRY_REL, PIN.sourceFlags, "true") },
   { name: "every-kind-can-implement", rule: "PR-13", ...rep(ROLES_REL, "canImplement: IMPLEMENTER_KINDS.includes(kind),", "canImplement: true,") },
   { name: "review-not-read-from-the-adapter", rule: "PR-13", ...rep(ROLES_REL, "canReview: adapter.review !== undefined", "canReview: true") },
+  { name: "research-not-read-from-the-adapter", rule: "PR-13", ...rep(ROLES_REL, "canResearch: adapter.research !== undefined", "canResearch: true") },
   { name: "inherited-kind-finds-an-adapter", rule: "PR-13", ...rep(ROLES_REL, PIN.kindOwn, "const adapter = adapters[kind];") },
   { name: "codex-cli-may-implement", rule: "PR-13", ...rep(ROLES_REL, PIN.implementerKinds, "const IMPLEMENTER_KINDS: readonly string[] = [CLAUDE_CODE_CLI, CODEX_IMPLEMENTER, 'codex-cli'];") },
-  { name: "unknown-kind-can-do-something", rule: "PR-13", ...rep(ROLES_REL, PIN.kindNoAdapter, "if (adapter === undefined) return { canImplement: true, canReview: true };") },
+  { name: "unknown-kind-can-do-something", rule: "PR-13", ...rep(ROLES_REL, PIN.kindNoAdapter, "if (adapter === undefined) return { canImplement: true, canReview: true, canResearch: false };") },
   { name: "reviewer-may-hold-a-shell", rule: "PR-13", ...rep(REGISTRY_REL, PIN.readOnlyGrant, "const READ_ONLY_GRANT = /^(Read|Grep|Glob|LS|Bash)(\\(.*\\))?$/;") },
   { name: "ambiguous-grant-allowed", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadGrants, "const bad = worker.grants.filter((grant) => !READ_ONLY_GRANT.test(grant));") },
   { name: "non-read-grant-not-refused", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadClean, "if (true) return [];") },

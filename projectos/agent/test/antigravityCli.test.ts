@@ -1,0 +1,367 @@
+/**
+ * The Antigravity CLI research adapter and the routed research job. PROJECTOS-ANTIGRAVITY-ADAPTER1A.
+ *
+ * Fakes only: every spawn is recorded by a fake System and answered with a scripted result. Antigravity is never
+ * run, no account is touched and no network is used. What is proven: the exact argv (plan mode, JSON output, a
+ * bound), the closed list of configured arguments, that start and rejoin refuse, that the parsed answer carries
+ * tokens and turns and never a conversation id, and that a job is routed through the committed researcher role
+ * to the worker it names, and refused at each step that cannot hold.
+ */
+import { describe, it, expect } from 'vitest';
+import type { ExecOptions, ExecResult, System } from '../src/system.js';
+import type { AuthorisedWorker } from '../src/loop/workers.js';
+import {
+  ANTIGRAVITY_CLI,
+  MAX_RESEARCH_PROMPT_CHARS,
+  antigravityArgProblems,
+  antigravityCliAdapter,
+  parseAntigravityRun,
+  researchArgv,
+  researchPromptProblems,
+} from '../src/loop/adapters/antigravityCli.js';
+import { BUILT_IN_ADAPTERS } from '../src/loop/adapters/claudeCodeCli.js';
+import { kindCapabilities } from '../src/commands/roles.js';
+import { routeResearchJob, type ResearchRoutePorts } from '../src/commands/research.js';
+
+const ROOT = '/governed';
+const AGY = 'C:/Users/Murad/AppData/Local/agy/bin/agy.exe';
+const CWD = 'C:/scratch/research-job';
+const SHA = 'a'.repeat(40);
+
+const WORKER: AuthorisedWorker = { workerId: 'antigravity-seat', kind: ANTIGRAVITY_CLI, command: AGY, args: [], timeoutMs: 600_000 };
+
+/** A run answer in the shape the CLI writes (the conversation id is present, as it is live). */
+const ANSWER = {
+  conversation_id: 'conv-should-never-be-copied',
+  status: 'SUCCESS',
+  response: 'RESEARCH OK\n',
+  duration_seconds: 3.2,
+  num_turns: 1,
+  usage: { input_tokens: 12554, output_tokens: 30, thinking_tokens: 25, cache_read_tokens: 0, total_tokens: 12584 },
+};
+
+function fakeSystem(reply: Partial<ExecResult> = {}) {
+  const calls: { cmd: string; args: readonly string[]; options: ExecOptions | undefined }[] = [];
+  const result: ExecResult = { code: 0, stdout: JSON.stringify(ANSWER), stderr: '', ...reply } as ExecResult;
+  const sys: System = {
+    cwd: () => ROOT,
+    now: () => '2026-12-22T00:00:00Z',
+    readText: () => null,
+    writeText: () => undefined,
+    exists: () => false,
+    listDir: () => [],
+    renameFile: () => true,
+    createExclusive: () => true,
+    removeFile: () => true,
+    exec: (cmd, args, options) => {
+      calls.push({ cmd, args, options });
+      return result;
+    },
+  };
+  return { sys, calls };
+}
+
+describe('the research adapter is a research kind and nothing else', () => {
+  it('is built in under its kind name', () => {
+    expect(BUILT_IN_ADAPTERS[ANTIGRAVITY_CLI]).toBe(antigravityCliAdapter);
+  });
+
+  it('refuses to be started as an implementer, before anything is spawned', () => {
+    const { sys, calls } = fakeSystem();
+    const out = antigravityCliAdapter.start(sys, WORKER, {} as never, 'brief.json');
+    expect(out.kind).toBe('refused');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses to be rejoined, before anything is spawned', () => {
+    const { sys, calls } = fakeSystem();
+    const out = antigravityCliAdapter.rejoin(sys, WORKER, {} as never, {} as never);
+    expect(out.kind).toBe('refused');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('has no review step, so it cannot be the reviewer', () => {
+    expect(antigravityCliAdapter.review).toBeUndefined();
+  });
+
+  it('is a research kind: canResearch only', () => {
+    expect(kindCapabilities(ANTIGRAVITY_CLI)).toEqual({ canImplement: false, canReview: false, canResearch: true });
+  });
+});
+
+describe('the configured arguments are a closed list', () => {
+  it('permits an empty list, and --model and --effort with permitted values', () => {
+    expect(antigravityArgProblems([])).toEqual([]);
+    expect(antigravityArgProblems(['--model', 'gemini-4-hydrogen-medium', '--effort', 'low'])).toEqual([]);
+    expect(antigravityArgProblems(['--model=gemini-4-hydrogen-medium'])).toEqual([]);
+  });
+
+  it.each([
+    [['--dangerously-skip-permissions'], 'auto-approves'],
+    [['--disable-slash-commands'], 'turns plan mode off'],
+    [['--mode', 'auto'], 'set by this adapter'],
+    [['--settings', 'x.json'], 'loads settings'],
+    [['--add-dir', 'C:/elsewhere'], 'widens the workspace'],
+    [['--continue'], 'resumes'],
+    [['--resume', 'abc'], 'resumes'],
+    [['--remote-agent'], 'remote agent'],
+    [['--output-format', 'text'], 'set by this adapter'],
+    [['--sandbox'], 'not part of the research run'],
+    [['-p', 'something'], 'set by this adapter'],
+  ])('refuses %j', (args, reason) => {
+    const problems = antigravityArgProblems(args);
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.join(' ')).toContain(reason);
+  });
+
+  it('refuses a credential-shaped argument and a value that is not permitted', () => {
+    expect(antigravityArgProblems(['--model', 'my-token'])[0]).toContain('credential-shaped');
+    expect(antigravityArgProblems(['--effort', 'extreme'])[0]).toContain('not permitted');
+    expect(antigravityArgProblems(['--model=a b'])[0]).toContain('not permitted');
+    expect(antigravityArgProblems(['--model'])[0]).toContain('no value');
+    expect(antigravityArgProblems(['--frobnicate'])[0]).toContain('not an argument a research worker may be configured with');
+  });
+});
+
+describe('the prompt is one bounded argument', () => {
+  it.each([
+    ['', 'empty'],
+    ['   ', 'empty'],
+    ['-rf', 'starts with "-"'],
+    ['a\u0000b', 'NUL'],
+    ['x'.repeat(MAX_RESEARCH_PROMPT_CHARS + 1), 'the most one run may carry'],
+  ])('refuses the prompt %j', (prompt, reason) => {
+    expect(researchPromptProblems(prompt).join(' ')).toContain(reason);
+  });
+
+  it('accepts a prompt at the bound', () => {
+    expect(researchPromptProblems('x'.repeat(MAX_RESEARCH_PROMPT_CHARS))).toEqual([]);
+  });
+});
+
+describe('the argv one research run uses', () => {
+  it('is print mode, JSON, a bounded print timeout, and plan mode; no slash-command flag', () => {
+    const built = researchArgv(WORKER, { jobId: 'j1', prompt: 'Summarise X.', cwd: CWD });
+    expect(built).toEqual({
+      ok: true,
+      argv: ['-p', 'Summarise X.', '--output-format', 'json', '--print-timeout', '570s', '--mode', 'plan'],
+    });
+    if (built.ok) expect(built.argv).not.toContain('--disable-slash-commands');
+  });
+
+  it('puts the configured model before the fixed arguments', () => {
+    const built = researchArgv({ ...WORKER, args: ['--model', 'gemini-4-hydrogen-medium'] }, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(built.ok && built.argv.slice(0, 2)).toEqual(['--model', 'gemini-4-hydrogen-medium']);
+  });
+
+  it('refuses a job whose prompt is refused, with the reason', () => {
+    const built = researchArgv(WORKER, { jobId: 'j1', prompt: '-x', cwd: CWD });
+    expect(built.ok).toBe(false);
+  });
+});
+
+describe('the answer is read into the fields a record needs, and nothing else', () => {
+  it('reads the status, the response, the turns and the five token counts', () => {
+    const parsed = parseAntigravityRun(JSON.stringify(ANSWER));
+    expect(parsed).toEqual({
+      ok: true,
+      run: {
+        status: 'SUCCESS',
+        response: 'RESEARCH OK\n',
+        turns: 1,
+        tokens: { input: 12554, output: 30, thinking: 25, cacheRead: 0, total: 12584 },
+      },
+    });
+  });
+
+  it.each([
+    ['not JSON', 'not json', 'not write one JSON answer'],
+    ['an array', '[]', 'not a JSON object'],
+    ['no status', JSON.stringify({ ...ANSWER, status: undefined }), 'no status'],
+    ['no response', JSON.stringify({ ...ANSWER, response: 7 }), 'no response text'],
+    ['a fractional turn count', JSON.stringify({ ...ANSWER, num_turns: 1.5 }), 'num_turns is not a whole count'],
+    ['no usage', JSON.stringify({ ...ANSWER, usage: undefined }), 'no usage record'],
+    ['a negative count', JSON.stringify({ ...ANSWER, usage: { ...ANSWER.usage, output_tokens: -1 } }), 'usage.output_tokens is not a whole count'],
+    ['a string count', JSON.stringify({ ...ANSWER, usage: { ...ANSWER.usage, input_tokens: '12' } }), 'usage.input_tokens is not a whole count'],
+  ])('refuses %s', (_name, text, reason) => {
+    const parsed = parseAntigravityRun(text);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.problem).toContain(reason);
+  });
+});
+
+describe('one research run, through the fake System', () => {
+  it('spawns the worker command with the research argv, in the named directory, bounded and scrubbed', () => {
+    const { sys, calls } = fakeSystem();
+    const out = antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(out).toEqual({
+      kind: 'completed',
+      status: 'SUCCESS',
+      response: 'RESEARCH OK\n',
+      turns: 1,
+      tokens: { input: 12554, output: 30, thinking: 25, cacheRead: 0, total: 12584 },
+    });
+    expect(calls).toHaveLength(1);
+    const call = calls[0] as (typeof calls)[number];
+    expect(call.cmd).toBe(AGY);
+    expect(call.args).toEqual(['-p', 'Q?', '--output-format', 'json', '--print-timeout', '570s', '--mode', 'plan']);
+    expect(call.options).toMatchObject({ scrubCredentials: true, ensureSystemPath: true, cwd: CWD, timeoutMs: 600_000 });
+    expect(call.options?.maxOutputBytes).toBe(16 * 1024 * 1024);
+  });
+
+  it('never returns the conversation id', () => {
+    const { sys } = fakeSystem();
+    const out = antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(JSON.stringify(out)).not.toContain('conv-should-never-be-copied');
+  });
+
+  it('maps a run past its bound to timedOut, not to a completed or failed run', () => {
+    const { sys } = fakeSystem({ code: -1, failure: 'timeout', stdout: '', stderr: '' } as Partial<ExecResult>);
+    expect(antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD })).toEqual({ kind: 'timedOut', afterMs: 600_000 });
+  });
+
+  it('maps an executable that could not start to refused, and says nothing ran', () => {
+    const { sys } = fakeSystem({ code: -1, failure: 'not-started', stdout: '', stderr: 'ENOENT' } as Partial<ExecResult>);
+    const out = antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(out?.kind).toBe('refused');
+    if (out?.kind === 'refused') expect(out.detail).toContain('nothing ran');
+  });
+
+  it('maps an output overflow to refused: the run ran, but its answer is not complete', () => {
+    const { sys } = fakeSystem({ code: -1, failure: 'output-overflow', stdout: '', stderr: '' } as Partial<ExecResult>);
+    const out = antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(out?.kind).toBe('refused');
+    if (out?.kind === 'refused') expect(out.detail).toContain('not complete');
+  });
+
+  it('maps a non-zero exit to failed, with the exit code', () => {
+    const { sys } = fakeSystem({ code: 3, stdout: '', stderr: '' });
+    expect(antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD })).toEqual({
+      kind: 'failed',
+      detail: 'the research worker exited with code 3',
+      exitCode: 3,
+    });
+  });
+
+  it('maps a run that reports a status other than SUCCESS to failed', () => {
+    const { sys } = fakeSystem({ stdout: JSON.stringify({ ...ANSWER, status: 'FAILED' }) });
+    const out = antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: CWD });
+    expect(out?.kind).toBe('failed');
+  });
+
+  it('spawns nothing for a worker with no bound, or a job with no directory', () => {
+    const { sys, calls } = fakeSystem();
+    expect(antigravityCliAdapter.research?.(sys, { ...WORKER, timeoutMs: 0 }, { jobId: 'j1', prompt: 'Q?', cwd: CWD })?.kind).toBe('refused');
+    expect(antigravityCliAdapter.research?.(sys, WORKER, { jobId: 'j1', prompt: 'Q?', cwd: '' })?.kind).toBe('refused');
+    expect(calls).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------------------------------------ *
+ * Routing: the committed researcher role names the worker, and the worker's adapter runs the job.
+ * ------------------------------------------------------------------------------------------------ */
+
+const REGISTRY = JSON.stringify({
+  schema: 1,
+  roles: {
+    implementer: { workerId: 'claude-local', capabilities: ['implement'], cost: { class: 'unmetered' }, notes: 'The local implementer.' },
+    researcher: { workerId: 'antigravity-seat', capabilities: ['research'], cost: { class: 'unmetered' }, notes: 'The research seat.' },
+  },
+});
+
+const KNOWN_OK = {
+  ok: true as const,
+  known: {
+    workers: [
+      { workerId: 'claude-local', grants: [], canImplement: true, canReview: true, canResearch: false },
+      { workerId: 'antigravity-seat', grants: [], canImplement: false, canReview: false, canResearch: true },
+    ],
+    gatekeeperTransportId: null,
+    rateCards: {},
+  },
+  lines: [],
+};
+
+const WORKERS_OK = { ok: true as const, workers: [{ workerId: 'claude-local', kind: 'claude-code-cli', command: '/x/claude', args: [], timeoutMs: 600_000 }, WORKER] };
+
+function ports(over: Partial<ResearchRoutePorts> = {}): ResearchRoutePorts {
+  return {
+    sources: () => KNOWN_OK,
+    committed: (path: string) => (path === '.projectops/provider-roles.json' ? { text: REGISTRY, commit: SHA } : null),
+    workers: () => WORKERS_OK,
+    ...over,
+  };
+}
+
+const JOB = { jobId: 'job-1', prompt: 'Summarise the topic in three sentences.', cwd: CWD };
+
+describe('a research job is routed through the committed researcher role', () => {
+  it('runs the researcher worker and records its tokens and turns, with no conversation id', () => {
+    const { sys, calls } = fakeSystem();
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports());
+    expect(routed.ok).toBe(true);
+    if (!routed.ok) return;
+    expect(routed.record).toMatchObject({
+      schema: 1,
+      jobId: 'job-1',
+      role: 'researcher',
+      workerId: 'antigravity-seat',
+      kind: ANTIGRAVITY_CLI,
+      promptChars: JOB.prompt.length,
+      outcome: { kind: 'completed', turns: 1, tokens: { total: 12584 } },
+    });
+    expect(routed.record.promptSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(routed.record)).not.toContain('conv-should-never-be-copied');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.cmd).toBe(AGY);
+  });
+
+  it('refuses an empty prompt before any role is read or any worker spawned', () => {
+    const { sys, calls } = fakeSystem();
+    const routed = routeResearchJob({ sys, root: ROOT }, { ...JOB, prompt: '' }, ports());
+    expect(routed.ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses when the committed registry names no researcher', () => {
+    const { sys, calls } = fakeSystem();
+    const noResearcher = JSON.stringify({ schema: 1, roles: { implementer: { workerId: 'claude-local', capabilities: ['implement'], cost: { class: 'unmetered' }, notes: 'The local implementer.' } } });
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports({ committed: () => ({ text: noResearcher, commit: SHA }) }));
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('NO_RESEARCHER');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a registry that is not committed', () => {
+    const { sys, calls } = fakeSystem();
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports({ committed: () => null }));
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('NOT_COMMITTED');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses when the researcher worker kind has no research step', () => {
+    const { sys, calls } = fakeSystem();
+    const noResearch = { ...KNOWN_OK, known: { ...KNOWN_OK.known, workers: KNOWN_OK.known.workers.map((w) => (w.workerId === 'antigravity-seat' ? { ...w, canResearch: false } : w)) } };
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports({ sources: () => noResearch }));
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('WORKER_CANNOT_RESEARCH');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses when the researcher is not an authorised worker', () => {
+    const { sys, calls } = fakeSystem();
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports({ workers: () => ({ ok: true, workers: [] }) }));
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('NOT_AUTHORISED');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses when the worker kind has no adapter entry that can research', () => {
+    const { sys, calls } = fakeSystem();
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports({ adapters: {} }));
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('KIND_CANNOT_RESEARCH');
+    expect(calls).toHaveLength(0);
+  });
+});

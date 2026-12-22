@@ -51,7 +51,7 @@ const COMMIT_ID = /^[0-9a-f]{40,64}$/;
  * HEAD is resolved ONCE per reader, and every file is then read at that commit id, so the bytes judged and the commit
  * printed cannot come from two different HEADs even if a commit lands between the two git calls.
  */
-function committedRead(sys: System, root: string): (path: string) => { text: string; commit: string } | null {
+export function committedRead(sys: System, root: string): (path: string) => { text: string; commit: string } | null {
   const options = { isolatedGit: {}, maxOutputBytes: GIT_READ_BYTES };
   const base = ['--no-replace-objects', '-C', root];
   let resolved: string | null | undefined;
@@ -78,10 +78,13 @@ function committedRead(sys: System, root: string): (path: string) => { text: str
  * `codex-cli` is a reviewer only, and its `start` refuses. A kind with no adapter can do neither. Own properties only, so a
  * kind named like an inherited member finds nothing.
  */
-export function kindCapabilities(kind: string, adapters: AdapterRegistry = BUILT_IN_ADAPTERS): { readonly canImplement: boolean; readonly canReview: boolean } {
+export function kindCapabilities(
+  kind: string,
+  adapters: AdapterRegistry = BUILT_IN_ADAPTERS,
+): { readonly canImplement: boolean; readonly canReview: boolean; readonly canResearch: boolean } {
   const adapter = Object.prototype.hasOwnProperty.call(adapters, kind) ? adapters[kind] : undefined;
-  if (adapter === undefined) return { canImplement: false, canReview: false };
-  return { canImplement: IMPLEMENTER_KINDS.includes(kind), canReview: adapter.review !== undefined };
+  if (adapter === undefined) return { canImplement: false, canReview: false, canResearch: false };
+  return { canImplement: IMPLEMENTER_KINDS.includes(kind), canReview: adapter.review !== undefined, canResearch: adapter.research !== undefined };
 }
 
 const sameBytes = (a: string, b: string): boolean => a.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n') === b.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');

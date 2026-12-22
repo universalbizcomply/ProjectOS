@@ -18,11 +18,11 @@
 
 import { rateCardProblems, type RateCard } from '../gatekeeperCostLedger.js';
 
-export const ROLE_IDS = ['implementer', 'reviewer', 'gatekeeper'] as const;
+export const ROLE_IDS = ['implementer', 'reviewer', 'gatekeeper', 'researcher'] as const;
 export type RoleId = (typeof ROLE_IDS)[number];
 
 /** What the roles actually do, and nothing else. A new capability is a deliberate change here and in the validator. */
-export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question'] as const;
+export const ROLE_CAPABILITIES = ['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question', 'research'] as const;
 export type RoleCapability = (typeof ROLE_CAPABILITIES)[number];
 
 export const COST_CLASSES = ['unmetered', 'metered'] as const;
@@ -59,6 +59,7 @@ export type RoleRefusalCode =
   | 'REVIEWER_NOT_READ_ONLY'
   | 'WORKER_CANNOT_REVIEW'
   | 'WORKER_CANNOT_IMPLEMENT'
+  | 'WORKER_CANNOT_RESEARCH'
   | 'DUPLICATE_KEY';
 
 export interface RoleRefusal {
@@ -100,6 +101,8 @@ export interface KnownRoleWorker {
   readonly grants: readonly string[];
   readonly canImplement: boolean;
   readonly canReview: boolean;
+  /** The kind has a research step: it answers a research job with a text reply and nothing else. */
+  readonly canResearch: boolean;
 }
 
 /** What is already authorised, as plain values the caller read from the committed records. */
@@ -137,8 +140,9 @@ const CAPABILITY_OWNER: Readonly<Record<RoleCapability, RoleId>> = Object.freeze
   'gatekeeper-review': 'gatekeeper',
   'plan-authoring': 'gatekeeper',
   'closure-question': 'gatekeeper',
+  research: 'researcher',
 });
-const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'implement', reviewer: 'review', gatekeeper: 'gatekeeper-review' });
+const REQUIRED_CAPABILITY: Readonly<Record<RoleId, RoleCapability>> = Object.freeze({ implementer: 'implement', reviewer: 'review', gatekeeper: 'gatekeeper-review', researcher: 'research' });
 const MAX_DEPTH = 6;
 const MAX_ENTRIES = 64;
 
@@ -270,6 +274,9 @@ function routeProblems(role: RoleId, row: Readonly<Record<string, unknown>>, kno
   const id = row['workerId'];
   const worker = typeof id === 'string' ? known.workers.find((w) => w.workerId === id) : undefined;
   if (worker === undefined) return [refusal('UNKNOWN_WORKER', `${at}.workerId`, `${at}.workerId is not a worker the project authorises`, 'Name a workerId in the committed execution.workers of .projectops/project-config.json.')];
+  if (role === 'researcher') {
+    return worker.canResearch ? [] : [refusal('WORKER_CANNOT_RESEARCH', `${at}.workerId`, `the worker ${safeName(worker.workerId)} is of a kind with no research step, so it cannot be the researcher`, 'Name a worker whose kind can research (a kind with no research step refuses a research job), or leave the researcher out.')];
+  }
   if (role === 'reviewer') return worker.canReview ? reviewerProblems(worker, at) : [refusal('WORKER_CANNOT_REVIEW', `${at}.workerId`, `the worker ${safeName(worker.workerId)} is of a kind with no review step, so it cannot be the reviewer`, 'Name a worker whose kind can review (the loop refuses any other as the reviewer), or leave the reviewer out.')];
   return worker.canImplement ? [] : [refusal('WORKER_CANNOT_IMPLEMENT', `${at}.workerId`, `the worker ${safeName(worker.workerId)} is of a kind that is never started as an implementer`, 'Name a worker whose kind can implement (a reviewer-only kind refuses to start).')];
 }
@@ -318,7 +325,7 @@ function sourceProblems(known: KnownRoleSources): RoleRefusal[] {
       typeof known === 'object' &&
       known !== null &&
       Array.isArray(known.workers) &&
-      known.workers.every((w) => typeof w === 'object' && w !== null && typeof w.workerId === 'string' && Array.isArray(w.grants) && w.grants.every((g: unknown) => typeof g === 'string') && typeof w.canImplement === 'boolean' && typeof w.canReview === 'boolean') &&
+      known.workers.every((w) => typeof w === 'object' && w !== null && typeof w.workerId === 'string' && Array.isArray(w.grants) && w.grants.every((g: unknown) => typeof g === 'string') && typeof w.canImplement === 'boolean' && typeof w.canReview === 'boolean' && typeof w.canResearch === 'boolean') &&
       (known.gatekeeperTransportId === null || typeof known.gatekeeperTransportId === 'string') &&
       typeof known.rateCards === 'object' &&
       known.rateCards !== null;
