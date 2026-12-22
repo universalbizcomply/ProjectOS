@@ -4,6 +4,8 @@
 
 Rule: ProjectOS core and identity are Murad's own. Borrow patterns/code only where the licence allows selling closed-source; keep copyright notices. AGPL/GPL = ideas only, never code.
 
+**Adoption map (22 Dec 2026):** every system, competitor and own piece discussed, with status, licence, phase and gap, is in [docs/adoption-map.md](adoption-map.md).
+
 ---
 
 ## 1. Vision and endgame
@@ -176,6 +178,8 @@ Murad: ProjectOS needs its own research center for projects like Quantum AI, Age
 
 ## 8. Layer-by-layer sources (what we take from where)
 
+**Correction (22 Dec 2026):** Hermes Agent and OpenClaw are **ported as code**, not "pattern only": ADR-S1 and ADR-S2 (both amended to ADOPT on 29 Oct 2026), with 82 provenance header blocks in 78 files, listed in `docs/legal/PORTED_FILES.tsv`. See [docs/adoption-map.md](adoption-map.md).
+
 ### 8.1 Core governance — ProjectOS itself (built, keep)
 Kernel (@projectos/core), agent CLI, validators, phase model, credential broker, usage caps, Tauri Control Center, Rust host service, watchdog. The moat. Nothing external replaces it.
 
@@ -183,16 +187,16 @@ Kernel (@projectos/core), agent CLI, validators, phase model, credential broker,
 Take: org-chart model, per-agent budgets, approval gates, heartbeat/scheduled work, goal hierarchy. Build ours: decision inbox (§6), daily batch, portfolio roll-up + monitoring screen (§7.3). Reference design, not the product — identity and governance depth are Murad's.
 
 ### 8.3 Channel layer — OpenClaw (MIT)
-Take: multi-channel gateway pattern (WhatsApp/Telegram/Slack/email behind one interface), session routing, skills/plugins shape. Build ours: official WhatsApp Business Cloud API primary; Android app as device agent/fallback on a **dedicated number, never a client's main number** (JD Testing S23+ is a later client deployment, not the pilot); email adapter. Hard rule: unofficial WhatsApp automation = ban risk.
+Ported as code under ADR-S2 (see the section 8 correction above). Take: multi-channel gateway pattern (WhatsApp/Telegram/Slack/email behind one interface), session routing, skills/plugins shape. Build ours: official WhatsApp Business Cloud API primary; Android app as device agent/fallback on a **dedicated number, never a client's main number** (JD Testing S23+ is a later client deployment, not the pilot); email adapter. Hard rule: unofficial WhatsApp automation = ban risk.
 
 ### 8.4 Worker fleet — Orca (MIT) + Ruflo patterns (MIT, core only)
 Orca: coordinator + parallel workers on subscriptions, git worktree isolation, fleet status. Ruflo (formerly Claude Flow, ~84k★): swarm coordination, shared vector memory, MCP surface. Cautions: solo maintainer, extreme churn, unverified claims — test guardrails, don't trust them; commercial layer around MIT core — core only. Build ours: provider broker (§5) inside governance; every worker action a governed phase with evidence.
 
 ### 8.5 Employee runtime — Hermes Agent, Nous Research (MIT, verified 21 Dec)
-Self-improving agent harness: persistent memory, self-written skills, messaging gateway, multi-agent spawning, bring-any-model. Take: employee runtime pattern under ProjectOS governance. Caution: self-learned skills pass validators + approval before touching client work; use own credentials (licence OAuth-reuse clause).
+Self-improving agent harness: persistent memory, self-written skills, messaging gateway, multi-agent spawning, bring-any-model. Ported as code under ADR-S1 (see the section 8 correction above), under ProjectOS governance. Licence: MIT on the port pin `d3e5868` (LICENSE checked 22 Dec 2026). Upstream main added a "Third-Party Credentials and Fork Notice" on 8 Dec 2026 (commit `62e3b827e`): forks need their own Google Cloud OAuth client and must not reuse Nous Research's client ID. Not in the port pin. Caution: self-learned skills pass validators + approval before touching client work; use own credentials.
 
 ### 8.6 Employee roles — Agency Agents (MIT) + OpenCompany templates
-Agency Agents (~170k+★, 232+ role definitions, 16 departments): role catalogue as starting templates, divisions constitution + consistency checks, **Reality Checker** as governed gatekeeper role (§4.3). Hire selectively — instruction files, not processes; token cost real. OpenCompany: role templates (verify licence before code). RBT role packs: PolyGo assistant, OPSoft support, FirmFlow builder, SportsLocal improver, marketing per product (§7.4–7.5), intake/discovery (§7.1), incident/monitoring (§7.2–7.3).
+Agency Agents (~170k+★, 232+ role definitions, 16 departments): role catalogue as starting templates, divisions constitution + consistency checks, **Reality Checker** as governed gatekeeper role (§4.3). Hire selectively — instruction files, not processes; token cost real. OpenCompany: `zeenie-ai/OpenCompany` is MIT and usable (role templates); `tinyhumansai/opencompany` is GPL-3.0, ideas only, never code. RBT role packs: PolyGo assistant, OPSoft support, FirmFlow builder, SportsLocal improver, marketing per product (§7.4–7.5), intake/discovery (§7.1), incident/monitoring (§7.2–7.3).
 
 ### 8.7 Engineering skills — ECC (MIT, formerly Everything Claude Code)
 ~319k★, 72 agents, ~328 skills, hooks, rules, AgentShield scanner. Take selectively: planner/architect/reviewer/build-fixer skills, hook patterns, config scanning as a validator. Official channels only (mirrors may carry malware); full install bloats context.
@@ -224,7 +228,7 @@ No Ollama yet (Murad, 21 Dec); broker slot reserved. Odysseus (AGPL) ideas only,
 - **JD Testing skipped as pilot (Murad, 21 Dec 2026):** it runs on its own built-in AI for now. Test project = RBT Systems itself. JD Testing stays in portfolio/monitoring scope and as a future client; its S23+ phone is a later client deployment, and the AI-phone path proves on RBT first.
 
 ## 10. Licence summary
-MIT (Paperclip, OpenClaw, Orca, Ruflo core, Hermes, Agency Agents, ECC, Hindsight): use code/patterns, modify, sell closed, keep notices. AGPL (Odysseus): ideas only. OpenCompany: verify before touching code.
+MIT (Paperclip, OpenClaw, Orca, Ruflo core, Hermes, Agency Agents, ECC, Hindsight): use code/patterns, modify, sell closed, keep notices. AGPL (Odysseus): ideas only. OpenCompany: `zeenie-ai/OpenCompany` MIT, usable; `tinyhumansai/opencompany` GPL-3.0, ideas only, never code. Agent Reach: `Panniantong/Agent-Reach`, MIT per GitHub API, identity to be confirmed by Murad. Atlas: Apache-2.0 per the repo's LICENSE, decode only, nothing adopted. Hermes: MIT, plus the upstream fork notice in section 8.5. Full map: [docs/adoption-map.md](adoption-map.md).
 
 ## Decision 21 Dec 2026: pilot is RBT Systems, not JD Testing
 Murad: "Skip JD testing for now because JD testing has got its built-in AI there so for now I'm using that built-in AI to use that system. So the test project will be my own company RBT system."
