@@ -848,6 +848,7 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
 - **A correction path is exactly one file (round 3, COR-01).** `correctionFileProblem` in `workers.ts` judges the path with `writePathGrants` and then requires the result to be that one file. An existing directory, which would become a `dir/**` grant, is refused `[worker rule]` before any worker starts.
 - **The gatekeeper is shown what it must request (round 3, COR-02).** A root file is granted anchored (`./README.md`), but `workerWritableMaximum`, `workerMayNeverWrite` and the example show it as `README.md`, the only form the boundary accepts.
 - **One amendment names one set of files (round 4, COR-02).** Two entries where one is a segment prefix of the other (`src/new` and `src/new/file.ts`) are refused `[conflicting]`, and so is the whole amendment. `correctionFileProblem` also refuses a path beneath an existing file (`src/ok.ts/x.ts`), which the directory walk would otherwise read as new.
+- **Windows spellings (round 5).** A segment ending in a dot (`src/private.`) is the same name as without it on Windows, so it is refused in an exclusion (plan approval, the plan schema, `correctionMaximumOf`, where it fails closed to an empty maximum) and in a request. The conflict check ignores case, and two entries differing only in case are `[conflicting]`.
 - Per-entry order: exclusion overlap `[excluded]`; not within the maximum `[excluded]` (inside a withheld entry) or `[outside maximum]`; worker rule `[worker rule]`; then the grant.
 
 **Known gaps (stated, not hidden).**

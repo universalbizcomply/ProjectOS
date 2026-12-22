@@ -588,3 +588,29 @@ describe('Structured review round 4: one amendment names one set of files', () =
     expect(authoriseCorrection(req(['src/new', 'src/newer.ts', 'src/new.ts']), ctx).ok).toBe(true);
   });
 });
+
+describe('Structured review round 5: Windows spellings', () => {
+  const ctx = {
+    maximumPaths: ['src/**'], withheldPaths: [] as string[], excludedPaths: [] as string[],
+    projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), consumedDecisionIds: [] as string[], attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: unknown[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-S5' });
+  it('SEC-01: an exclusion or a request with a segment ending in a dot is not canonical, and the maximum fails closed', () => {
+    for (const bad of ['src/private.', 'src./private', 'src/private./**', 'src..']) {
+      expect(isCanonicalExclusionPath(bad), bad).toBe(false);
+      expect(correctionMaximumOf(['src/**'], [bad]).state, bad).toBe('malformed');
+      expect(correctionMaximumOf(['src/**'], [bad]).maximum, bad).toEqual([]);
+    }
+    expect(isCanonicalExclusionPath('src/.env')).toBe(true);
+    const r = authoriseCorrection(req(['src/private.']), ctx);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reasons.join(' ')).toContain('[invalid syntax]');
+  });
+  it('COR-01: conflicts are found ignoring case, and two spellings of one name conflict', () => {
+    for (const pair of [['src/New', 'src/new/file.ts'], ['src/new/file.ts', 'src/NEW'], ['src/a.ts', 'src/A.ts']]) {
+      const r = authoriseCorrection(req(pair), ctx);
+      expect(r.ok, pair.join(' ')).toBe(false);
+      if (!r.ok) expect(r.reasons.join(' ')).toContain('[conflicting]');
+    }
+  });
+});

@@ -251,8 +251,10 @@ const PIN = {
   ruleRefuses: "if (ruleProblem !== null) {",
   ruleSameGrant: "const judged = writePathGrants(root, [spelled], inspectDirectory, governed);",
   ruleOneFile: "if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {",
-  ruleOneSet: "const beneath = named.find((b, j) => j !== i && b.startsWith(`${a}/`));",
+  ruleOneSet: "const beneath = named.find((b, j) => j !== i && b.toLowerCase().startsWith(`${a.toLowerCase()}/`));",
   ruleBeneathFile: "if (!st.isDirectory()) return `'${path}' lies beneath",
+  ruleNoDotEnd: "if (base.split('/').some((seg) => seg.endsWith('.'))) return false;",
+  ruleSameName: "const sameName = named.find((b, j) => j > i && b !== a && b.toLowerCase() === a.toLowerCase());",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -356,6 +358,8 @@ const MUTATIONS = [
   { name: "correction-rules-without-governed", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleSameGrant, to: "const judged = writePathGrants(root, [spelled], inspectDirectory, []);" },
   { name: "conflicting-paths-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleOneSet, to: "const beneath = undefined;" },
   { name: "path-beneath-file-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleBeneathFile, to: "if (false) return `'${path}' lies beneath" },
+  { name: "exclusion-dot-alias-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleNoDotEnd, to: "" },
+  { name: "case-twins-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleSameName, to: "const sameName = undefined;" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -512,7 +516,7 @@ function check(raw) {
   if (![PIN.askNamesPaths, PIN.askRefusesNone, PIN.askExample, PIN.askEmptySaid].every((p) => runner.includes(p)) || /Edit\(path\)/.test(runner)) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
   }
-  if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet].every((p) => src[BOUNDARY_REL].includes(p)) ||
+  if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName].every((p) => src[BOUNDARY_REL].includes(p)) ||
       ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
   }

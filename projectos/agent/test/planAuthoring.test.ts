@@ -875,7 +875,7 @@ describe('an authored proposal materialises into a schema-valid plan', () => {
     if (absent.ok) expect('correctionExcludedPaths' in (absent.plan['phases'] as Record<string, unknown>[])[0]!).toBe(false);
 
     // Structured review SEC-01: a backslash or non-canonical entry is refused at approval, never stored to be silently ineffective.
-    for (const bad of ['src/app.ts', ['src/app.ts', ''], ['src/app.ts', 7], { a: 'b' }, ['src\\app.ts'], ['src/./app.ts'], ['./src/app.ts'], ['src/generated/'], ['src/*.ts']]) {
+    for (const bad of ['src/app.ts', ['src/app.ts', ''], ['src/app.ts', 7], { a: 'b' }, ['src\\app.ts'], ['src/./app.ts'], ['./src/app.ts'], ['src/generated/'], ['src/*.ts'], ['src/private.'], ['src./app.ts']]) {
       const refused = withExclusions(bad);
       expect(refused.ok, JSON.stringify(bad)).toBe(false);
       if (!refused.ok) expect(refused.problems.join('; '), JSON.stringify(bad)).toContain('correctionExcludedPaths that is not a list of canonical repository paths');

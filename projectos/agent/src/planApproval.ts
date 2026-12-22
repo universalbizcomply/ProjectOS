@@ -711,7 +711,7 @@ export function materialisePlan(input: MaterialiseInputs): MaterialiseResult {
     if (correctionExcluded !== undefined && (!Array.isArray(correctionExcluded) || correctionExcluded.some((x) => !isCanonicalExclusionPath(x)))) {
       problems.push(
         `phase ${id} declares correctionExcludedPaths that is not a list of canonical repository paths ` +
-          '(forward slashes, plain path characters, optional trailing /**, no . or .. segments, no leading or trailing slash)',
+          '(forward slashes, plain path characters, optional trailing /**, no . or .. segments, no segment ending in a dot, no leading or trailing slash)',
       );
     }
     // SCOPE IS PROJECTED. It was omitted, so every activated plan dropped the approved scope and the

@@ -81,6 +81,9 @@ export function isCanonicalExclusionPath(entry: unknown): boolean {
   const base = entry.endsWith('/**') ? entry.slice(0, -3) : entry;
   if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(base)) return false;
   if (base.split('/').some((seg) => seg === '.' || seg === '..')) return false;
+  // A SEGMENT ENDING IN A DOT is the same name as without it on Windows (`src/private.` is `src/private`), so an
+  // exclusion spelled that way could miss the file it means (structured review round 5, SEC-01).
+  if (base.split('/').some((seg) => seg.endsWith('.'))) return false;
   return posix.normalize(base) === base;
 }
 
@@ -211,6 +214,7 @@ export function canonicalProblem(v: unknown): string | null {
   if (segments.includes('..')) return 'contains a ".." segment';
   if (segments.includes('.')) return 'contains a "." segment, such as a leading "./"; write the path without it';
   if (segments.includes('')) return 'contains an empty segment ("//")';
+  if (segments.some((seg) => seg.endsWith('.'))) return 'has a segment ending in ".", which Windows treats as the same name without it';
   if (posix.normalize(v) !== v) return 'is not in canonical form';
   return null;
 }
@@ -358,9 +362,14 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
   // prefix of the other (`src/new` and `src/new/file.ts`) cannot both be files, so the whole amendment is refused.
   const named = list.filter((raw): raw is string => canonicalProblem(raw) === null);
   for (const [i, a] of named.entries()) {
-    const beneath = named.find((b, j) => j !== i && b.startsWith(`${a}/`));
+    // Compared ignoring case: on a case-insensitive checkout `src/New` and `src/new/file.ts` collide too (round 5, COR-01).
+    const beneath = named.find((b, j) => j !== i && b.toLowerCase().startsWith(`${a.toLowerCase()}/`));
     if (beneath !== undefined) {
       reasons.push(`correctionPaths names '${a}' and '${beneath}', which cannot both be files: [conflicting]`);
+    }
+    const sameName = named.find((b, j) => j > i && b !== a && b.toLowerCase() === a.toLowerCase());
+    if (sameName !== undefined) {
+      reasons.push(`correctionPaths names '${a}' and '${sameName}', which differ only in case: [conflicting]`);
     }
   }
 
