@@ -287,17 +287,18 @@ export function pathsNamedIn(instruction: string): readonly string[] {
  */
 export function implementationPathsNamedIn(scope: string): readonly string[] {
   const out = new Set<string>();
-  // Brackets and braces are NOT separators: they are wildcard syntax, and splitting on them left
-  // `src/worker[0-9].ts` as a plain `src/worker`. A bracket that only wraps a token is removed first;
-  // one left inside it marks the token as a glob.
-  for (const raw of scope.split(/[\s,;|<>()"'`=]+/)) {
+  // Brackets, braces, parentheses and `|` are NOT separators: they are wildcard syntax (`[0-9]`,
+  // `{a,b}`, `@(src|lib)`), and splitting on them left a plain fragment such as `src/worker` or `lib/x.ts`
+  // with the rest of the pattern lost (Codex rounds 3 and 5). A bracket that only wraps a token is
+  // removed first; one left inside it marks the token as a glob.
+  for (const raw of scope.split(/[\s,;<>"'`=]+/)) {
     // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
-    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{]+/, '').replace(/[\]}]+$/, '');
+    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{(]+/, '').replace(/[\]})]+$/, '');
     t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
     // `./src` and `/src` are written as paths: kept even as one segment (Codex round 5, SEC-01).
     const explicitlyRelative = /^(\.\/|\/)/.test(t);
     t = t.replace(/^\.\//, '').replace(/^\/+/, '');
-    const cut = t.search(/[*?[\]{}]/);
+    const cut = t.search(/[*?[\]{}()|]/);
     // A GLOB EXCLUDES ITS WHOLE PARENT DIRECTORY (Codex round 3, SEC-01). Cutting at the wildcard
     // left `src/worker*.ts` as `src/worker`, which does not overlap `src/workerA.ts`. The literal part
     // is now cut back to the last `/` before the wildcard: `src/worker*.ts` excludes `src`, and a glob

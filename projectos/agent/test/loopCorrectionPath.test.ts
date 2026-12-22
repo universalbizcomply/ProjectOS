@@ -528,3 +528,14 @@ describe('Codex round 5: explicitly relative single segments are excluded; extra
     expect(ok.ok).toBe(true);
   });
 });
+
+describe('Before round 6: scope alternations and extended globs are globs, not separators', () => {
+  it('excludes everything an alternation could name', () => {
+    expect(implementationPathsNamedIn('Edit @(src|lib)/x.ts')).toEqual(['**']);
+    expect(implementationPathsNamedIn('Edit pkg/@(src|lib)/x.ts')).toEqual(['pkg']);
+    expect(implementationPathsNamedIn('Edit pkg/*(a|b).ts')).toEqual(['pkg']);
+    // A bracket that only wraps a path is still not a glob.
+    expect(implementationPathsNamedIn('(see src/x.ts)')).toEqual(['src/x.ts']);
+    expect(implementationPathsNamedIn('see (src/loop/).')).toEqual(['src/loop']);
+  });
+});
