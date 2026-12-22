@@ -6,7 +6,7 @@
  * command logic depends on this interface (never on node builtins directly), the commands
  * stay pure and deterministic.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -168,6 +168,11 @@ export interface System {
   readText(path: string): string | null;
   /** Write a UTF-8 file, creating parent directories as needed. */
   writeText(path: string, content: string): void;
+  /**
+   * Append UTF-8 text to a file, creating it and its parent directories as needed. `true` if it was written.
+   * Optional: a System without it cannot keep usage records, and says so as a warning. Never throws.
+   */
+  appendText?(path: string, content: string): boolean;
   exists(path: string): boolean;
   /** List entry names in a directory, or [] if it does not exist. */
   listDir(path: string): readonly string[];
@@ -495,6 +500,15 @@ export const nodeSystem: System = {
   writeText(path, content) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content, 'utf8');
+  },
+  appendText(path, content) {
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      appendFileSync(path, content, 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
   },
   exists(path) {
     return existsSync(path);
