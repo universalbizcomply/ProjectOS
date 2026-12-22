@@ -116,6 +116,10 @@ Test project = RBT itself (Murad, 21 Dec 2026). JD Testing skipped for now — i
 - [ ] ProjectOS Phone software/launcher (inbox, voice, employees on any Android) as the AI-phone product step; dedicated-device decision only with software proof + funding.
 **Reality check:** selling is 6–12 months away if the pilot proves out. Anyone promising faster is selling the pitch.
 
+### Planned design phases (22 Dec 2026, after the demo run; full map in docs/adoption-map.md)
+- [ ] **CONNECT-DESIGN — connector catalogue (Murad, 22 Dec 2026, issue #14 comment 7952865417).** Design doc, registry schema, phased build order (first wave to confirm: Gmail, Calendar, Drive, GitHub, Stripe), per-wave acceptance tests. Card Murad before build and before merge.
+- [ ] **FORUM-DESIGN — discussion forum (Murad, 22 Dec 2026, issue #14 comment 7953108632).** Threads and replies for Murad and AI employees; proposals promote to decision-inbox cards; never authorises protected actions. Design doc and phased plan. Card Murad before build and before merge.
+
 ## 6. Seven-day sprint — 21 to 28 December 2026 (status updated 21 Dec)
 
 **Honest scope:** one week finishes a pilot-ready vertical slice, not the vision. Murad pulls work forward; Days 1–3 designs merged on Day 1. What fits the week: foundations, inbox build start, RBT top rules, Android skeleton, shadow loop, monitoring v1 for one project. (JD Testing skipped as pilot per Murad 21 Dec — RBT is the test project.) What does **not** fit: supervised autonomy, full monitoring across five projects, intake/marketing loops live, marketing agency tier, AI-phone software. Those are Phases 1–4; pretending otherwise breaks by Thursday.
