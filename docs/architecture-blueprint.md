@@ -98,6 +98,27 @@ Murad, 21 Dec: Perplexity combines frontier AIs (ChatGPT/OpenAI, Claude, Gemini)
 - Routing rules are **governed config**: changes go through approval; every routing decision is recorded in evidence (which model did the work, and why).
 - Extends the existing `modelBroker` skeleton in the repo (verified 21 Dec) — do not build a second broker. Design: `docs/provider-broker-design.md` (PR #6, merged).
 
+### 5.1 Team working: the AIs plan together, then work at the same time (Murad, 22 Dec 2026)
+
+Murad, 22 Dec, in the implementer session: *"say I've given a project to you, and then, combinedly, you, Claude, ChatGPT, Google Gemini, need to discuss between yourself and see who's best doing it, which part, and work simultaneously on the project, kind of like perplexity. I think, and at the same time have governance in place."*
+
+**What this adds to §5.** §5 routes each task to one seat and fans hard jobs out for a merged answer. This goes further: the seats share a whole project.
+1. **Planning round.** Claude, ChatGPT/Codex and Gemini each read the project and propose how to split it, and which seat suits each part and why. A synthesiser merges the proposals into one work plan and lists every disagreement, so none is resolved silently.
+2. **Governed approval of the split.** The work plan is a plan draft like any other. Murad approves it, or the gatekeeper does where his rules allow. A split nobody approved runs nothing.
+3. **Parts run at the same time.** Each part is its own governed phase, with its own folder, write grant, checks and independent review. The reviewer is always a different provider from the one that did the work. Parts that touch the same files are not run together.
+4. **Integration.** One step brings the parts together and runs the full checks on the combined result. Closure stays Murad's.
+5. **Everything is recorded:** who proposed what, why each seat got its part, and how long and how much seat usage each part took.
+
+**Where it stands (22 Dec 2026).**
+- Today a project runs one worker per phase, one phase after another.
+- Parallel work so far happens only when the implementer starts agents by hand.
+- §5's fan-out and synthesis are designed but not built.
+- There is no planning round.
+
+**Why it matters for speed.** Parallel parts are the biggest speed lever the product has (see the loop-speed phase recorded on issue #14).
+
+**Order.** This is a design phase after the demo and the loop-speed phase. It is carded before the build and before the merge, and it is subscription seats only.
+
 ## 6. Decision inbox (Murad's spec, 21 Dec 2026)
 
 Simple language, easy to read, user-friendly. Only actions: **Approve / Not approve / Give feedback** (voice or text).
