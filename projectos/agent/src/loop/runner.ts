@@ -2266,15 +2266,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // A MEDIUM OR ABOVE, OR A FAILING CHECK, CAN NEVER REACH THIS BRANCH: `decideContinuation` attaches
     // `acceptableLow` only to a stop that has none of them, and `applicableVerdictsFor` offers the verdict
     // only when it is attached. Any other answer ends the run exactly as it did before.
-    // NOT ON THE UNATTENDED HOST ROUTE (structured review round 11, COR-01). Asking there commits the candidate locally
-    // (Unit L), which moves HEAD off the brief's base, and the independent review that must follow a LOW-only acceptance
-    // (AC5) refuses a moved HEAD rather than review only part of the work. So the acceptance is not offered there: the
-    // LOW findings are not attached, the stop stands, and the route's ordinary handling applies. The interactive route,
-    // which governed phases use, makes no local commit.
-    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && unattendedHostRoute()) {
+    // ON THE INTERACTIVE ROUTE ONLY (owner Card 25, 22 Dec 2026: "A: off on paid route"; structured review rounds 11 and 13).
+    // On the unattended Host route, asking commits the candidate locally (Unit L), which moves HEAD off the brief's base, and
+    // the independent review that must follow a LOW-only acceptance (AC5) refuses a moved HEAD rather than review only part
+    // of the work. The owner kept the option off on every automatic, paid route. So outside interactive mode the LOW
+    // findings are not attached, the stop stands, and the route's ordinary handling applies.
+    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {
       const { acceptableLow: notOffered, ...withoutLow } = decision.reason;
       lines.push(
-        `  ${notOffered.length} LOW finding(s) are not offered for acceptance on the unattended Host route, whose local candidate commit the independent review could not see`,
+        `  ${notOffered.length} LOW finding(s) are not offered for acceptance: the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)`,
       );
       // THE GUIDANCE GOES WITH THE ELIGIBILITY (round 12, COR-01): the detail no longer says the LOW findings may be accepted.
       decision = {
@@ -2283,7 +2283,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           ...withoutLow,
           detail: withoutLow.detail.replace(
             / Only LOW findings remain\. The gatekeeper may accept them as residual[\s\S]*$/,
-            ' Only LOW findings remain. On the unattended Host route they cannot be accepted as residual, because the independent review could not see the local candidate commit.',
+            ' Only LOW findings remain. On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
           ),
         },
       };

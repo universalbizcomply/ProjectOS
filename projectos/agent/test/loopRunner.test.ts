@@ -2023,6 +2023,44 @@ describe('runLoop with an unattended gatekeeper', () => {
    * Card 20b. A correction exhausted on LOW findings alone, with every check passing, may be accepted as residual
    * by the gatekeeper. The acceptance is the proceed; the independent review still runs after it (D11).
    */
+  /**
+   * The owner's relay, as a port: the published question is answered from its own decision template, exactly as the
+   * ChatGPT gatekeeper is told to answer it. Used where a verdict is offered on the interactive route only (Card 25).
+   */
+  const interactiveGatekeeper = (decision: string, reason: string, sent: string[] = []) => {
+    const published: Array<{ readonly requestId: string; readonly evidenceText: string; readonly decisionTemplate: Readonly<Record<string, unknown>> }> = [];
+    return {
+      mode: 'interactive' as const,
+      consumedDecisionIds: [] as string[],
+      interactive: {
+        locations: (id: string) => ({ request: `q/${id}.request.json`, decision: `q/${id}.decision.json` }),
+        publishRequest: (h: { readonly requestId: string; readonly evidenceText: string; readonly decisionTemplate: Readonly<Record<string, unknown>> }) => {
+          published.push(h);
+          sent.push(`${JSON.stringify(h.decisionTemplate)} ${h.evidenceText}`);
+          return 'written' as const;
+        },
+        awaitDecision: () => {
+          const h = published[published.length - 1];
+          if (h === undefined) return { kind: 'absent' as const };
+          return {
+            kind: 'present' as const,
+            record: {
+              ...h.decisionTemplate,
+              decision,
+              reason,
+              nextClaudeInstruction: 'continue',
+              allowedActions: [],
+              forbiddenActions: ['production-deploy'],
+              ownerApprovalRequired: false,
+              decidedAt: NOW,
+            },
+          };
+        },
+        consumeDecision: () => 'consumed' as const,
+      },
+    };
+  };
+
   it('a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs', () => {
     const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
     const { registry } = fakeAdapter();
@@ -2030,7 +2068,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }, sent),
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue', sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -2044,6 +2082,26 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(accepted).toBeGreaterThanOrEqual(0);
     expect(reviewed).toBeGreaterThan(accepted);
     expect(text).not.toContain('outside what this phase authorises');
+  });
+
+  /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */
+  it('a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('2 LOW finding(s) are not offered for acceptance');
+    expect(text).not.toContain('gatekeeper accepted 2 LOW');
+    expect(text).not.toContain('independent review by');
+    expect(sent.join(' ')).not.toContain('The gatekeeper may accept them as residual');
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
   });
 
   it('a MEDIUM residual is never accepted: an approval of the exhausted stop is refused and the run ends on the owner', () => {
@@ -2086,7 +2144,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;

@@ -89,6 +89,8 @@ const TESTS = {
     "a correction beneath an approved directory is still refused when the worker path rules refuse the file",
     "a separately approved file stays correctable when its withheld parent directory is also approved",
     "a root file is shown and requested by its canonical path, and following the example is authorised",
+    "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
+    "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
@@ -273,7 +275,7 @@ const PIN = {
   // CB-4 (structured review round 10): the independent review sees all the work; a LOW acceptance is for the candidate shown
   reviewHeadIsBase: "if (head.code !== 0 || head.stdout.trim() !== baseHead) {",
   lowSameCandidate: "if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {",
-  lowNotOnHostRoute: "if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && unattendedHostRoute()) {",
+  lowNotOnHostRoute: "if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {",
   lowGuidanceDropped: "/ Only LOW findings remain\\. The gatekeeper may accept them as residual[\\s\\S]*$/,",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
