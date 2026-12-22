@@ -54,9 +54,16 @@ const RESEARCH_MODE: readonly string[] = ['--mode', 'plan'];
 
 /** Configured arguments that take a value, and what the value may be. */
 const EFFORTS: readonly string[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+const GEMINI_MODELS: readonly string[] = [
+  'gemini-4-neon-high', 'gemini-4-neon-xhigh', 'gemini-4-neon-medium', 'gemini-4-neon-low',
+  'gemini-4-carbon-medium', 'gemini-4-carbon-high', 'gemini-4-carbon-low',
+  'gemini-helium-high', 'gemini-helium-xhigh', 'gemini-helium-medium', 'gemini-helium-low',
+  'gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low',
+  'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator',
+];
 const VALUED: Readonly<Record<string, (value: string) => boolean>> = {
-  // The Gemini model identifiers the seat lists (`agy models`): gemini-<family>[-<tier>]. Anything else, an opaque token included, is refused.
-  '--model': (v) => /^gemini-[a-z0-9]+(?:-[a-z0-9]+){0,3}$/.test(v) && v.length <= 40,
+  // A closed list: the Gemini identifiers `agy models` lists on the seat. Anything else, an opaque or unlisted token included, is refused.
+  '--model': (v) => GEMINI_MODELS.includes(v),
   '--effort': (v) => EFFORTS.includes(v),
 };
 

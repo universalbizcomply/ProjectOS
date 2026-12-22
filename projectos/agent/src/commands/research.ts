@@ -29,7 +29,7 @@
  */
 import { createHash } from 'node:crypto';
 import { selectForRole } from '@projectos/core';
-import { ROLE_REGISTRY_REL, committedRead, kindCapabilities, knownSourcesOf, type RoleSources } from './roles.js';
+import { ROLE_REGISTRY_REL, committedRead, kindCapabilities, knownSourcesOf, type RoleSources, headCommitOf } from './roles.js';
 import type { CommandContext, CommandResult } from '../context.js';
 import { fail, ok } from '../context.js';
 import type { Flags } from '../flags.js';
@@ -52,11 +52,13 @@ export const RESEARCH_ROLE = 'researcher';
 export type Snapshot =
   | { readonly ok: true; readonly workers: readonly AuthorisedWorker[]; readonly sources: RoleSources }
   | { readonly ok: false; readonly lines: readonly string[] };
-export type SnapshotPort = (ctx: CommandContext) => Snapshot;
+export type SnapshotPort = (ctx: CommandContext, commit: string) => Snapshot;
 
 export interface ResearchRoutePorts {
   readonly snapshot?: SnapshotPort;
   readonly committed?: ReturnType<typeof committedRead>;
+  /** HEAD's commit id; the default reads it from git. Injected by tests. */
+  readonly head?: (sys: CommandContext['sys'], root: string) => string | null;
   readonly adapters?: AdapterRegistry;
 }
 
@@ -75,16 +77,16 @@ export interface ResearchRecord {
 export type ResearchRouteResult = { readonly ok: true; readonly record: ResearchRecord } | { readonly ok: false; readonly lines: readonly string[] };
 
 /** The snapshot from a governed-context read: the committed execution block must match, then the workers come from this same read. */
-export function snapshotOf(ctx: CommandContext, gc: GovernedContextResult): Snapshot {
+export function snapshotOf(ctx: CommandContext, gc: GovernedContextResult, commit: string): Snapshot {
   if (!gc.ok) return { ok: false, lines: refusalLines(gc) };
-  const drift = committedExecutionProblems(ctx.sys, ctx.root, gc.context);
+  const drift = committedExecutionProblems(ctx.sys, ctx.root, gc.context, commit);
   if (drift.length > 0) return { ok: false, lines: ['REFUSED (EXECUTION_NOT_COMMITTED):', ...drift.map((p) => `  - ${inert(p)}`)] };
   const loaded = authorisedWorkers(gc.context);
   if (!loaded.ok) return { ok: false, lines: ['REFUSED (NO_AUTHORISED_WORKERS):', ...loaded.problems.slice(0, 5).map((p) => `  - ${inert(p)}`)] };
   return { ok: true, workers: loaded.workers, sources: knownSourcesOf(ctx, loaded.workers) };
 }
 
-const productionSnapshot: SnapshotPort = (ctx) => snapshotOf(ctx, loadGovernedContext(ctx.sys, ctx.root));
+const productionSnapshot: SnapshotPort = (ctx, commit) => snapshotOf(ctx, loadGovernedContext(ctx.sys, ctx.root), commit);
 
 /**
  * Why the scratch directory may not hold a job, or null. It must be an absolute path (drive or POSIX form, not UNC, not
@@ -102,6 +104,10 @@ export function scratchDirProblems(ctx: CommandContext, cwd: string): string | n
   if (dir === repo || dir.startsWith(`${repo}/`)) return '--cwd lies inside the governed repository; it must be a scratch directory outside it';
   if (!ctx.sys.exists(cwd)) return '--cwd does not exist; create an empty scratch directory first';
   if (ctx.sys.listDir(cwd).length > 0) return '--cwd is not empty; the research worker runs only in an empty scratch directory';
+  // Git resolves links and '..' physically, so this catches a junction or symlink into the repository as well.
+  if (ctx.sys.exec('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { isolatedGit: {} }).code === 0) {
+    return '--cwd lies inside a git work tree once links and ".." are resolved; it must be a scratch directory outside every repository';
+  }
   return null;
 }
 
@@ -111,9 +117,11 @@ export function routeResearchJob(ctx: CommandContext, job: { readonly jobId: str
   if (prompt.length > 0) return { ok: false, lines: [`REFUSED (RESEARCH_PROMPT): ${prompt[0]}`] };
   const scratch = scratchDirProblems(ctx, job.cwd);
   if (scratch !== null) return { ok: false, lines: [`REFUSED (CWD): ${scratch}`] };
-  const snap = (ports.snapshot ?? productionSnapshot)(ctx);
+  const commit = (ports.head ?? headCommitOf)(ctx.sys, ctx.root);
+  if (commit === null) return { ok: false, lines: ['REFUSED (NO_HEAD): the repository has no HEAD commit to pin the run to'] };
+  const snap = (ports.snapshot ?? productionSnapshot)(ctx, commit);
   if (!snap.ok) return { ok: false, lines: snap.lines };
-  const loaded = loadCommittedRoleRegistry({ read: ports.committed ?? committedRead(ctx.sys, ctx.root), path: ROLE_REGISTRY_REL, known: snap.sources.ok ? snap.sources.known : emptyKnown() });
+  const loaded = loadCommittedRoleRegistry({ read: ports.committed ?? committedRead(ctx.sys, ctx.root, commit), path: ROLE_REGISTRY_REL, known: snap.sources.ok ? snap.sources.known : emptyKnown() });
   if (!snap.sources.ok) return { ok: false, lines: snap.sources.lines };
   if (!loaded.ok) {
     return { ok: false, lines: ['REFUSED (ROLE_REGISTRY):', ...loaded.refusals.slice(0, 5).map((r) => `  - ${r.code} at ${r.field}: ${r.reason}`)] };

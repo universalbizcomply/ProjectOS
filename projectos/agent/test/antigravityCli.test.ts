@@ -20,7 +20,7 @@ import {
   researchPromptProblems,
 } from '../src/loop/adapters/antigravityCli.js';
 import { BUILT_IN_ADAPTERS } from '../src/loop/adapters/claudeCodeCli.js';
-import { kindCapabilities } from '../src/commands/roles.js';
+import { committedRead, kindCapabilities } from '../src/commands/roles.js';
 import { routeResearchJob, snapshotOf, type ResearchRoutePorts, type SnapshotPort } from '../src/commands/research.js';
 import type { GovernedContextResult } from '../src/governedContext.js';
 
@@ -282,9 +282,22 @@ const KNOWN_SOURCES = {
 const WORKERS_OK: readonly AuthorisedWorker[] = [{ workerId: 'claude-local', kind: 'claude-code-cli', command: '/x/claude', args: [], timeoutMs: 600_000 }, WORKER];
 
 /** A system where the job directory exists and is empty, with a spy on every committed read. */
-function scratchSystem(reply: Partial<ExecResult> = {}) {
+function scratchSystem(reply: Partial<ExecResult> = {}, opts: { insideWorkTree?: boolean } = {}) {
   const made = fakeSystem(reply);
-  return { calls: made.calls, sys: { ...made.sys, exists: () => true, listDir: () => [] } as System };
+  const sys = {
+    ...made.sys,
+    exists: () => true,
+    listDir: () => [],
+    exec: (cmd: string, args: readonly string[], options?: ExecOptions): ExecResult => {
+      // git's own answers are not spawns of the worker, so they are not recorded as calls.
+      if (cmd === 'git' && args.includes('--show-toplevel')) {
+        return { code: opts.insideWorkTree === true ? 0 : 128, stdout: opts.insideWorkTree === true ? '/governed\n' : '', stderr: '' } as ExecResult;
+      }
+      if (cmd === 'git' && args.includes('rev-parse') && args.includes('HEAD')) return { code: 0, stdout: `${SHA}\n`, stderr: '' } as ExecResult;
+      return made.sys.exec(cmd, args, options);
+    },
+  } as System;
+  return { calls: made.calls, sys };
 }
 
 /** A snapshot port answering one fixed snapshot, so routing is tested without a governed checkout. */
@@ -433,7 +446,7 @@ describe('the production snapshot: committed execution block, one read (review F
 
   it('refuses a working-tree execution block that differs from the committed one, before any spawn', () => {
     const { sys, calls } = scratchSystem({ stdout: JSON.stringify({ execution: { workers: [] } }) });
-    const snap = snapshotOf({ sys, root: ROOT }, gcWith(EXECUTION));
+    const snap = snapshotOf({ sys, root: ROOT }, gcWith(EXECUTION), SHA);
     expect(snap.ok).toBe(false);
     if (!snap.ok) expect(snap.lines.join(' ')).toContain('EXECUTION_NOT_COMMITTED');
     expect(calls.filter((c) => c.cmd === AGY)).toHaveLength(0);
@@ -441,14 +454,14 @@ describe('the production snapshot: committed execution block, one read (review F
 
   it('takes the workers from the same read when the committed block matches', () => {
     const { sys } = scratchSystem({ stdout: JSON.stringify({ execution: EXECUTION }) });
-    const snap = snapshotOf({ sys, root: ROOT }, gcWith(EXECUTION));
+    const snap = snapshotOf({ sys, root: ROOT }, gcWith(EXECUTION), SHA);
     expect(snap.ok).toBe(true);
     if (snap.ok) expect(snap.workers.map((w) => w.workerId)).toEqual(['antigravity-seat']);
   });
 
   it('refuses a governed context that did not load', () => {
     const { sys } = scratchSystem();
-    const snap = snapshotOf({ sys, root: ROOT }, { ok: false, code: 'NO_CONFIG', detail: 'No config' } as GovernedContextResult);
+    const snap = snapshotOf({ sys, root: ROOT }, { ok: false, code: 'NO_CONFIG', detail: 'No config' } as GovernedContextResult, SHA);
     expect(snap.ok).toBe(false);
   });
 });
@@ -457,5 +470,80 @@ describe('the model value is an identifier, never an opaque token (review F3)', 
   it('refuses an opaque token given as --model', () => {
     expect(antigravityArgProblems(['--model', 'opaque-7f3k2'])[0]).toContain('not permitted');
     expect(antigravityArgProblems(['--model', 'gpt-5'])[0]).toContain('not permitted');
+  });
+});
+
+describe('the scratch directory is outside every git work tree, after links and ".." resolve (review F1)', () => {
+  it('refuses a directory git places inside a work tree, with the reason, before any spawn', () => {
+    const { sys, calls } = scratchSystem({}, { insideWorkTree: true });
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports());
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('inside a git work tree');
+    expect(calls).toHaveLength(0);
+    expect(committedReads).toBe(0);
+  });
+
+  it('accepts a directory git reports outside every repository', () => {
+    const { sys } = scratchSystem({ code: 0, stdout: JSON.stringify({ response: 'ok', status: 'SUCCESS', num_turns: 1, usage: { input_tokens: 1, output_tokens: 1, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 2 } }) });
+    const routed = routeResearchJob({ sys, root: ROOT }, JOB, ports());
+    expect(routed.ok).toBe(true);
+  });
+});
+
+describe('one HEAD commit pins the whole run (review F3)', () => {
+  it('passes the single HEAD it resolved to the snapshot', () => {
+    const seen: string[] = [];
+    const { sys } = scratchSystem();
+    const snapshot: SnapshotPort = (ctx, commit) => {
+      seen.push(commit);
+      return snapshotWith()(ctx, commit);
+    };
+    routeResearchJob({ sys, root: ROOT }, JOB, ports({ snapshot }));
+    expect(seen).toEqual([SHA]);
+  });
+
+  it('refuses a repository with no HEAD commit, before any role is read', () => {
+    const { sys, calls } = scratchSystem();
+    const noHead = { ...sys, exec: (cmd: string, args: readonly string[], options?: ExecOptions) => (args.includes('HEAD') && args.includes('rev-parse') ? ({ code: 128, stdout: '', stderr: '' } as ExecResult) : sys.exec(cmd, args, options)) } as System;
+    const routed = routeResearchJob({ sys: noHead, root: ROOT }, JOB, ports());
+    expect(routed.ok).toBe(false);
+    if (!routed.ok) expect(routed.lines.join(' ')).toContain('NO_HEAD');
+    expect(committedReads).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reads the registry at the pinned commit and never resolves HEAD again', () => {
+    const { sys, calls } = scratchSystem({ stdout: 'registry text' });
+    const read = committedRead(sys, ROOT, SHA)('.projectops/provider-roles.json');
+    expect(read).toEqual({ text: 'registry text', commit: SHA });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toContain(`${SHA}:./.projectops/provider-roles.json`);
+    expect(calls.some((c) => c.args.includes('rev-parse'))).toBe(false);
+  });
+
+  it('checks the committed execution block at the pinned commit', () => {
+    const EXECUTION = { workers: [{ workerId: 'antigravity-seat', kind: ANTIGRAVITY_CLI, command: AGY, args: [], timeoutMs: 600_000 }] };
+    const { sys, calls } = scratchSystem({ stdout: JSON.stringify({ execution: EXECUTION }) });
+    const gc = { ok: true, context: { config: { execution: EXECUTION } } } as unknown as GovernedContextResult;
+    snapshotOf({ sys, root: ROOT }, gc, SHA);
+    expect(calls.some((c) => c.args.includes(`${SHA}:./.projectops/project-config.json`))).toBe(true);
+  });
+
+  it('reads the registry exactly once on a routed run', () => {
+    const { sys } = scratchSystem();
+    routeResearchJob({ sys, root: ROOT }, JOB, ports());
+    expect(committedReads).toBe(1);
+  });
+});
+
+describe('the --model value is a closed list of identifiers, never an opaque token (review F2, F4)', () => {
+  it.each(['gemini-opaque-7f3k2x', 'gemini-9-unlisted', 'gemini-4-hydrogen-ultra', 'gemini-4-hydrogen-medium-extra'])('refuses %s, which looks like an identifier but is not on the list', (value) => {
+    const problems = antigravityArgProblems(['--model', value]);
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems[0]).toContain('not permitted');
+  });
+
+  it('accepts a listed identifier', () => {
+    expect(antigravityArgProblems(['--model', 'gemini-pro-orchestrator'])).toEqual([]);
   });
 });

@@ -53,11 +53,12 @@ const COMMIT_ID = /^[0-9a-f]{40,64}$/;
  * HEAD is resolved ONCE per reader, and every file is then read at that commit id, so the bytes judged and the commit
  * printed cannot come from two different HEADs even if a commit lands between the two git calls.
  */
-export function committedRead(sys: System, root: string): (path: string) => { text: string; commit: string } | null {
+export function committedRead(sys: System, root: string, pinned?: string): (path: string) => { text: string; commit: string } | null {
   const options = { isolatedGit: {}, maxOutputBytes: GIT_READ_BYTES };
   const base = ['--no-replace-objects', '-C', root];
   let resolved: string | null | undefined;
   const commitId = (): string | null => {
+    if (pinned !== undefined) return pinned;
     if (resolved === undefined) {
       const head = sys.exec('git', [...base, 'rev-parse', 'HEAD'], options);
       const id = head.stdout.trim();
@@ -72,6 +73,13 @@ export function committedRead(sys: System, root: string): (path: string) => { te
     if (shown.failure === 'output-overflow') return { text: OVERSIZE_TEXT, commit };
     return shown.code === 0 ? { text: shown.stdout, commit } : null;
   };
+}
+
+/** HEAD's commit id, or null. A routed run resolves it once and pins every read to that id. */
+export function headCommitOf(sys: System, root: string): string | null {
+  const head = sys.exec('git', ['--no-replace-objects', '-C', root, 'rev-parse', 'HEAD'], { isolatedGit: {}, maxOutputBytes: GIT_READ_BYTES });
+  const id = head.stdout.trim();
+  return head.code === 0 && COMMIT_ID.test(id) ? id : null;
 }
 
 /**
