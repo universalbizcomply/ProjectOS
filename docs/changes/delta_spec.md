@@ -799,3 +799,7 @@ After its first pass, the worker held no write grant on the loop's ordinary retr
 **PROTECTED, unchanged.** Every other field of this phase, every other phase entry, and everything v1.46 lists as protected. That includes the exclusions: there is still no network and no deletion beyond the restore check's own scratch folder.
 
 **Owner acts.** This amendment is carded before merge. After merge: `plan decide` on the v1.47 draft, then activation and a fresh run.
+
+### Plan v1.47 wording fix before decision (issue #14, 2026-12-22)
+
+v1.47 had not yet been decided, so this wording fix goes into the same plan version. The first exclusion of PROJECTOS-RBT-BACKUP-CHECK1A said "no fetch, pull, push, clone or remote change in any checkout". The plan importer reads `remote <word>` as a claim about the repository's remote. So it took this phrase to mean a remote named "change", and the v1.47 draft came out PLAN CONFLICT against the remote recorded in the activated v1.46 plan. The exclusion now reads "no fetch, pull, push or clone, and no change to any remote, in any checkout". The meaning is the same, and no other field changes.
