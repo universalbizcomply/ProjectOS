@@ -217,7 +217,7 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
     const body = unified.replace(/^\.\//, '');
     const canonical = body !== '' && posix.normalize(body) === body && !body.endsWith('/');
     if (clean === '' || !canonical || unified.includes('..') || unified.startsWith('/') || !/^[A-Za-z0-9._\-/]+$/.test(unified)) {
-      reasons.push(`requested path ${JSON.stringify(requested)} is not a repository-relative path`);
+      reasons.push(`requested path ${JSON.stringify(requested)} is not a plain repository-relative path (no wildcards, brackets, braces, question marks or markdown)`);
       continue;
     }
     if (!context.maximumPaths.some((max) => within(clean, max))) {
@@ -245,145 +245,68 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
   };
 }
 
+/** Wildcard or group syntax anywhere: `* ? [ ] { }`, or an extended-glob group (`+(`, `@(`, `!(`). */
+const GLOB_SYNTAX = /[*?[\]{}]|[+@!]\(/;
+
 /**
  * The paths an amendment instruction refers to, as ProjectOS reads them.
  *
- * DELIBERATELY LITERAL. It extracts repository-relative path-shaped tokens and nothing else; it does
- * not interpret the sentence around them. Whatever it finds is then checked against the maximum, so
- * a wrong extraction can only ever produce a refusal, never an authorisation.
+ * NO GLOB SYNTAX ANYWHERE (Codex rounds 2 to 9, COR-01). Nine review rounds each found a spelling that
+ * let a token-level parser trim a pattern down to the plain path inside it. So the rule is now about the
+ * whole instruction, not its tokens: if a wildcard, bracket, brace, question mark or extended-glob group
+ * appears ANYWHERE in it, every whitespace-separated chunk that contains one is returned as a requested
+ * path, and `authoriseCorrection`'s allow-list refuses it, so the whole amendment is refused. The
+ * gatekeeper is told to write plain text (`howToAskForACorrection`). Markdown emphasis is refused too:
+ * the cost is a refusal the owner sees, never a grant nobody approved.
  *
- * IT ONLY RECOGNISES THESE EXTENSIONS: .ts .tsx .js .cjs .mjs .json .md. A correction aimed at any
- * other kind of file - a .yml, a .sql, a .css - is not extracted, so it is not requested, so it is
- * refused for naming nothing. That is the safe direction and it is also a real limitation, stated
- * here because it was invisible to callers: raised as CORR-EXTENSION-WHITELIST-INVISIBLE by the live
- * reviewer. Widening it is a governed decision, not a convenience.
+ * Otherwise every token that ends in one of the extensions `.ts .tsx .js .cjs .mjs .json .md` is
+ * returned whole. Tokens split on whitespace, ASCII and typographic quotes, backticks, `,`, `;`, `<`,
+ * `>` and `=`; a `.`, `:` or `!` is trimmed only right after a letter, digit or `)`, then a `:line`
+ * suffix and wrapping parentheses. A dot after a dot or slash is a path segment and stays.
+ *
+ * A correction aimed at another kind of file (a `.yml`, `.sql`, `.css`) names nothing and is refused
+ * for naming nothing (CORR-EXTENSION-WHITELIST-INVISIBLE). Widening that is a governed decision.
  */
 export function pathsNamedIn(instruction: string): readonly string[] {
-  // EXTRACT GENEROUSLY, AUTHORISE STRICTLY (Codex rounds 2 to 5, COR-01). This function does not
-  // decide what a glob is; every attempt to recognise one here was a way to trim a pattern down to the
-  // plain path inside it (`*notes.md`, `notes.md*`, `notes.md?`, `*(notes.md)`). It returns every
-  // token that MENTIONS an allowed extension, whole, and `authoriseCorrection` refuses any token that
-  // is not a plain path by its character allow-list. A wrong token can only lead to a refusal.
-  //
-  // Tokens split on whitespace, quotes, backticks, `,`, `;`, `<`, `>` and `=` only. Not on `|` or
-  // brackets, which are glob syntax. Only sentence punctuation is trimmed: trailing `.`, `:`, `!`, a
-  // `:line` suffix, and a bracket that opens the token or closes it. A bracket preceded by anything
-  // stays, so `*(notes.md)` reaches the allow-list as `*(notes.md`.
   const out = new Set<string>();
-  for (const raw of globAwareTokens(instruction)) {
-    // Sentence punctuation is trimmed only where it cannot be part of a path: a `.`, `:` or `!` right
-    // after a letter, digit or closing bracket. A dot after a dot or a slash (`notes.md/..`,
-    // `notes.md/.`) is a path segment and stays, so the request is refused (Codex round 6, COR-01).
-    const trimEnd = (v: string): string => {
-      let cur = v;
-      for (;;) {
-        // After `*` or `_` too: the wildcard stays in the token, so trimming cannot make it plain.
-        const next = cur.replace(/([A-Za-z0-9)\]}*_])[.:!]$/, '$1').replace(/\)$/, '');
-        if (next === cur) return cur;
-        cur = next;
-      }
-    };
+  if (GLOB_SYNTAX.test(instruction)) {
+    for (const chunk of instruction.split(/\s+/)) if (GLOB_SYNTAX.test(chunk)) out.add(chunk);
+  }
+  const trimEnd = (v: string): string => {
+    let cur = v;
+    for (;;) {
+      const next = cur.replace(/([A-Za-z0-9)])[.:!]$/, '$1').replace(/\)$/, '');
+      if (next === cur) return cur;
+      cur = next;
+    }
+  };
+  for (const raw of instruction.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
     let t = trimEnd(raw);
     t = trimEnd(t.replace(/:\d+(?::\d+)?$/, '')).replace(/^\(+/, '').replace(/^\.\//, '');
-    if (t === '') continue;
-    const mentionsExtension = /\.(ts|tsx|js|cjs|mjs|json|md)(?![A-Za-z0-9])/.test(t);
-    // ANY PATH-LIKE GLOB is returned too, extension or not (Codex round 8, COR-01): `src/**` beside
-    // `docs/notes.md` must refuse the whole amendment, not leave the permitted file to be dispatched alone.
-    // Path-like: a bracket or brace group, an extended-glob group, or `*`/`?` together with a `/` or `.`.
-    // Markdown emphasis on plain words (`**Fix the bug**`) has none of these and is ignored.
-    const pathLikeGlob = /[[\]{}]/.test(t) || /[*?+@!]\(/.test(t) || (/[*?]/.test(t) && /[/.]/.test(t));
-    if (mentionsExtension || pathLikeGlob) out.add(t);
+    if (t !== '' && /\.(ts|tsx|js|cjs|mjs|json|md)$/.test(t)) out.add(t);
   }
   return [...out];
 }
 
 /**
- * Split an instruction into tokens WITHOUT EVER SPLITTING A GLOB (Codex round 7, COR-01). Separators are
- * whitespace, ASCII and typographic quotes, backticks, `,`, `;`, `<`, `>` and `=`, but only outside a
- * glob group: nothing inside `{...}`, `[...]` or an extended-glob group (`*(`, `?(`, `+(`, `@(`, `!(`)
- * is split, so `{foo,notes.md,bar}` stays one token and is refused. A group closes only on its own
- * bracket; an unclosed group runs to the end of the text, which can only make a longer, refused token.
- */
-function globAwareTokens(text: string): string[] {
-  const closers: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
-  const tokens: string[] = [];
-  const stack: string[] = [];
-  let cur = '';
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
-    const opensGroup = ch === '{' || ch === '[' || (ch === '(' && i > 0 && /[*?+@!]/.test(text[i - 1]!));
-    if (opensGroup) {
-      stack.push(closers[ch]!);
-      cur += ch;
-      continue;
-    }
-    if (stack.length > 0) {
-      if (ch === stack[stack.length - 1]) stack.pop();
-      cur += ch;
-      continue;
-    }
-    if (/[\s,;<>"'`=\u2018\u2019\u201C\u201D]/.test(ch)) {
-      if (cur !== '') tokens.push(cur);
-      cur = '';
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur !== '') tokens.push(cur);
-  return tokens;
-}
-
-/**
- * The implementation paths a phase scope names, for the EXCLUSION list. FAIL-CLOSED, unlike
- * `pathsNamedIn`: any path-shaped token counts, so a scope naming `src/internal.css`, a `.yml`, a
- * `.sql`, a bare `src/loop/` directory or a glob is never missed. A token is path-shaped when it contains
- * a `/` or ends in a file extension. Quotes, backticks, brackets and trailing punctuation are stripped,
- * `./` and a trailing `/**` or `/` are normalised away, a `:line` suffix is removed, and a glob keeps only
- * the directory before its first wildcard. Over-inclusion is harmless here: it can only exclude more.
+ * The implementation paths a phase scope names, for the EXCLUSION list. FAIL-CLOSED, and read
+ * CHARACTER BY CHARACTER, never token by token (Codex rounds 1 to 9, SEC-01):
  *
- * `pathsNamedIn` stays strict on purpose: it reads what an amendment ASKS to change, and widening that is
- * a governed decision (see its comment).
+ * - Any wildcard or group syntax anywhere in the scope (`* ? [ ] { } |`, or an extended-glob group)
+ *   excludes EVERYTHING (`**`). None of the plan's 58 phase scopes contains one, so this costs nothing
+ *   today, and it leaves no glob spelling to parse.
+ * - Every maximal run of plain path characters (`[A-Za-z0-9._-/]`, backslashes read as `/`) that is
+ *   path-shaped is a name: it contains a `/`, ends in an extension, or is written `./x`, `/x` or `x/`.
+ *   Quotes of any kind, location suffixes (`#L10`, `:10-20`), non-ASCII letters and every other
+ *   character simply end a run, so nothing around a path can hide it.
+ *
+ * Over-inclusion is harmless: it can only exclude more. `excludedByScope` adds a second, parse-free test.
  */
 export function implementationPathsNamedIn(scope: string): readonly string[] {
   const out = new Set<string>();
-  // Brackets, braces, parentheses and `|` are NOT separators: they are wildcard syntax (`[0-9]`,
-  // `{a,b}`, `@(src|lib)`), and splitting on them left a plain fragment such as `src/worker` or `lib/x.ts`
-  // with the rest of the pattern lost (Codex rounds 3 and 5). A bracket that only wraps a token is
-  // removed first; one left inside it marks the token as a glob.
-  for (const raw of scope.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
-    // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
-    // Only PARENTHESES that wrap a token are stripped as prose. A square bracket or brace is always glob
-    // syntax here: stripping `[ab]` to `ab` dropped a pattern that covers `a` (Codex round 8, SEC-01).
-    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^\(+/, '').replace(/\)+$/, '');
-    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
-    // `./src` and `/src` are written as paths: kept even as one segment (Codex round 5, SEC-01).
-    const explicitlyRelative = /^(\.\/|\/)/.test(t);
-    t = t.replace(/^\.\//, '').replace(/^\/+/, '');
-    const cut = t.search(/[*?[\]{}()|]/);
-    // A GLOB EXCLUDES ITS WHOLE PARENT DIRECTORY (Codex round 3, SEC-01). Cutting at the wildcard
-    // left `src/worker*.ts` as `src/worker`, which does not overlap `src/workerA.ts`. The literal part
-    // is now cut back to the last `/` before the wildcard: `src/worker*.ts` excludes `src`, and a glob
-    // with no directory in front of it (`src*`, `*.ts`) excludes everything.
-    if (cut >= 0) t = t.slice(0, t.lastIndexOf('/', cut) + 1);
-    // Written as a directory (`src/`) or a glob: kept even when it is a single segment, which the
-    // path-shape test below would otherwise drop (Codex round 2, SEC-01).
-    const directoryShaped = cut >= 0 || explicitlyRelative || /\/$/.test(t);
-    t = t.replace(/\/+$/, '');
-    // A glob with no literal directory in front of it (`**/*.ts`) could name any file: keep it as a token
-    // that overlaps everything, which `overlaps` treats as the whole repository.
-    if (t === '' && cut >= 0) {
-      out.add('**');
-      continue;
-    }
-    if (t === '') continue;
-    if (!directoryShaped && !t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
-    out.add(t);
-  }
-  // EVERY RUN OF PLAIN PATH CHARACTERS in the scope is a name as well (Codex rounds 6 and 7, SEC-01).
-  // This needs no separators at all: a quote of any kind, a location suffix (`#L10`, `:10-20`), a
-  // non-ASCII letter or any other character simply ends a run, so no spelling around a path can hide it.
-  // Runs that are not path-shaped (no `/`, no extension, not written `./x` or `x/`) are ignored.
-  for (const m of scope.split(String.fromCharCode(92)).join('/').matchAll(/[A-Za-z0-9._\-/]+/g)) {
+  const text = scope.split(String.fromCharCode(92)).join('/');
+  if (/[*?[\]{}|]|[+@!]\(/.test(text)) out.add('**');
+  for (const m of text.matchAll(/[A-Za-z0-9._\-/]+/g)) {
     const run = m[0];
     const relative = /^(\.\/|\/)/.test(run);
     let p = run.replace(/^\.\//, '').replace(/^\/+/, '');

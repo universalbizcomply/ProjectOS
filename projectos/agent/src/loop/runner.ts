@@ -1452,6 +1452,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
               ? 'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'
               : 'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +
                 ` (for example ${exampleCorrectablePath(correctionMaximum[0])}), with forward slashes, and name no other file. Only the files named there are granted; ` +
+                'nextInstruction must be plain text, because a wildcard, bracket, brace, question mark or markdown emphasis anywhere in it refuses the amendment; ' +
                 'an amendment that names none is refused before any worker starts.',
           correctionsApplied: correctionsApplied.length,
           correctionBudgetRemaining: MAX_CORRECTION_ATTEMPTS - correctionsApplied.length,

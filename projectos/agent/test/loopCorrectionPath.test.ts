@@ -329,7 +329,7 @@ describe('SEC-01: the exclusion extractor is fail-closed; amendment parsing stay
     expect(implementationPathsNamedIn('Update config/app.yml and db/schema.sql')).toEqual(['config/app.yml', 'db/schema.sql']);
     expect(implementationPathsNamedIn('Work in `src/loop/`')).toEqual(['src/loop']);
     expect(implementationPathsNamedIn('Work in src/loop')).toEqual(['src/loop']);
-    expect(implementationPathsNamedIn('touch src/loop/**')).toEqual(['src/loop']);
+    expect(implementationPathsNamedIn('touch src/loop/**')).toContain('**');
     expect(implementationPathsNamedIn('see src/x.ts:12')).toEqual(['src/x.ts']);
     expect(implementationPathsNamedIn('plain words only')).toEqual([]);
   });
@@ -363,7 +363,7 @@ describe('Codex round 2: single-segment directories are excluded; a glob amendme
   const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R2' });
   it('SEC-01: a root-level directory named as `src/` or `src/**` is excluded, and covers an approved src/**', () => {
     expect(implementationPathsNamedIn('Work in `src/`')).toEqual(['src']);
-    expect(implementationPathsNamedIn('touch src/**')).toEqual(['src']);
+    expect(implementationPathsNamedIn('touch src/**')).toContain('**');
     expect(implementationPathsNamedIn('touch src*')).toContain('**');
     expect(overlaps('src/**', implementationPathsNamedIn('Work in src/')[0]!)).toBe(true);
     // A plain word with no directory marker is still not a path.
@@ -371,7 +371,7 @@ describe('Codex round 2: single-segment directories are excluded; a glob amendme
   });
 
   it('COR-01: a glob in an amendment is extracted whole and refused, never authorised as the plain path inside it', () => {
-    expect(pathsNamedIn('Fix `*notes.md` now')).toEqual(['*notes.md']);
+    expect(pathsNamedIn('Fix `*notes.md` now')).toContain('*notes.md');
     expect(pathsNamedIn('Fix src/**/a.ts')).toEqual(['src/**/a.ts']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix `*notes.md` now')), ctx).ok).toBe(false);
     expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md now')), ctx).ok).toBe(true);
@@ -390,8 +390,8 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
   const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R3' });
 
   it('SEC-01: a glob in the scope excludes its whole parent directory, so no sibling escapes it', () => {
-    expect(implementationPathsNamedIn('Edit src/worker*.ts')).toContain('src');
-    expect(implementationPathsNamedIn('Edit src/worker[0-9].ts')).toContain('src');
+    expect(implementationPathsNamedIn('Edit src/worker*.ts')).toContain('**');
+    expect(implementationPathsNamedIn('Edit src/worker[0-9].ts')).toContain('**');
     expect(overlaps('src/workerA.ts', implementationPathsNamedIn('Edit src/worker*.ts')[0]!)).toBe(true);
     expect(implementationPathsNamedIn('Edit *.ts')).toContain('**');
     // A bracket that only wraps a path is not a glob.
@@ -413,10 +413,11 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
     expect(pathsNamedIn('Fix notes.md*')).toEqual(['notes.md*']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md*')), ctx).ok).toBe(false);
     expect(authoriseCorrection(req(pathsNamedIn('Fix *notes.md')), ctx).ok).toBe(false);
-    expect(pathsNamedIn('Fix docs/a.md.bak')).toEqual(['docs/a.md.bak']);
+    // Round 9: only a token ENDING in an allowed extension is a request, so this names nothing.
+    expect(pathsNamedIn('Fix docs/a.md.bak')).toEqual([]);
     // Inside the approved docs/**, so it is authorised, but only as itself, never as docs/a.md.
-    const bak = authoriseCorrection(req(pathsNamedIn('Fix docs/a.md.bak')), ctx);
-    expect(bak.ok && bak.correction.grants).toEqual(['Edit(docs/a.md.bak)', 'Write(docs/a.md.bak)']);
+    // Refused for naming nothing, and never read as docs/a.md.
+    expect(authoriseCorrection(req(pathsNamedIn('Fix docs/a.md.bak')), ctx).ok).toBe(false);
     expect(authoriseCorrection(req(pathsNamedIn('Fix src/config.ts.bak')), ctx).ok).toBe(false);
     expect(pathsNamedIn('Fix docs/a.md, then docs/b.md.')).toEqual(['docs/a.md', 'docs/b.md']);
     expect(pathsNamedIn('see docs/a.md:12')).toEqual(['docs/a.md']);
@@ -458,7 +459,7 @@ describe('Codex round 4: root files stay anchored, dot segments cannot hide a pa
   it('COR-01: a trailing ? is kept as a wildcard and the request is refused', () => {
     expect(pathsNamedIn('Fix notes.md?')).toEqual(['notes.md?']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md?')), ctx).ok).toBe(false);
-    expect(implementationPathsNamedIn('Edit src/x.ts?')).toContain('src');
+    expect(implementationPathsNamedIn('Edit src/x.ts?')).toContain('**');
     expect(pathsNamedIn('Fix notes.md!')).toEqual(['notes.md']);
   });
 });
@@ -634,8 +635,40 @@ describe('Codex round 8: scope brackets are always globs; any path-like glob ref
     }
   });
 
-  it('markdown emphasis on plain words is not a glob', () => {
-    expect(pathsNamedIn('**Fix the bug** in notes.md. *Really*.')).toEqual(['notes.md']);
-    expect(authoriseCorrection(req(pathsNamedIn('**Fix the bug** in notes.md.')), ctx).ok).toBe(true);
+  it('round 9: markdown emphasis is refused too (fail-closed); plain prose is authorised', () => {
+    expect(authoriseCorrection(req(pathsNamedIn('**Fix the bug** in notes.md.')), ctx).ok).toBe(false);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix the bug in notes.md.')), ctx).ok).toBe(true);
+  });
+});
+
+describe('Codex round 9: whole-text rules, nothing left to spell around', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', 'src/**'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R9' });
+  const excluded = (entry: string, scope: string) => excludedByScope(entry, scope, implementationPathsNamedIn(scope));
+
+  it('SEC-01: any wildcard or group syntax anywhere in a scope excludes everything, whatever surrounds it', () => {
+    for (const scope of ['Edit \u300Csrc/worker*.ts\u300D', 'Edit \u201Csrc/x?.ts\u201D', 'Edit src\\worker[0-9].ts', 'a|b', 'Edit @(src)/x.ts', 'Edit {a}']) {
+      expect(excluded('src/workerA.ts', scope), scope).toBe(true);
+      expect(excluded('src/**', scope), scope).toBe(true);
+    }
+  });
+
+  it('COR-01: any wildcard or group syntax anywhere in an amendment refuses it, beside any permitted file', () => {
+    for (const asked of ['Fix notes.md and src\\**', 'Fix notes.md and ./*', 'Fix notes.md and *', 'Fix notes.md, why?', 'Fix notes.md and [x]', 'Fix notes.md and {x}', 'Fix notes.md and +(x)', 'Fix notes.md and \u300Csrc/**\u300D']) {
+      expect(authoriseCorrection(req(pathsNamedIn(asked)), ctx).ok, asked).toBe(false);
+    }
+  });
+
+  it('plain prose still works: paths in quotes, parentheses, with line numbers, at sentence end', () => {
+    const named = pathsNamedIn('Fix \u201Cnotes.md\u201D (line 3), docs/a.md:12 and src/b.ts.');
+    expect(named).toEqual(['notes.md', 'docs/a.md', 'src/b.ts']);
+    expect(authoriseCorrection(req(named), ctx).ok).toBe(true);
   });
 });
