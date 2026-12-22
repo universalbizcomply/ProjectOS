@@ -195,14 +195,6 @@
           "run",
           "typecheck:all"
         ]
-      },
-      {
-        "id": "speed-benchmark",
-        "kind": "test",
-        "command": "C:/Program Files/nodejs/node.exe",
-        "args": [
-          "projectos/speed/benchmark.cjs"
-        ]
       }
     ],
     "defaultWorkerId": "claude-local",
