@@ -2020,16 +2020,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // a later write could fill): no usable attestation there means it was sent back (to correct a check, a finding, a rejection
     // or a gatekeeper's correction) without attesting. A later attestation does not cover it: nothing is certified and no LOW-only
     // residual is offered (`decideContinuation`), and it ends on the owner. The free re-ask exists to write it, so it is exempt.
-    // A PROTECTED EFFECT IS NEVER SET ASIDE (structured review round 21, SEC-01). Whatever sent the attempt back (a gatekeeper's
-    // correction after a refusal, an unreadable findings record, a rejection), an attempt whose own record named a protected
-    // effect, as the loop read it or as it stands now, ends the run here: no later, clean attestation can replace it.
-    if (lastAttemptLabel !== null) {
+    // A PROTECTED EFFECT IS NEVER SET ASIDE (structured review rounds 21 and 22, SEC-01). Whatever sent the attempt back (a
+    // gatekeeper's correction after a refusal, an unreadable findings record, a rejection), an attempt whose own record named a
+    // protected effect, as the loop read it or as it stands now, ends the run here: no later, clean attestation can replace it.
+    // The same holds when a resumed run rejoins a session: the record an interrupted attempt left is not set aside if it names
+    // one. It is the owner's to review and remove before the session runs again.
+    if (lastAttemptLabel !== null || rejoining) {
       const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;
       const named = [...new Set([...lastAttemptProtected, ...(onDisk !== null && onDisk.ok ? protectedEffects(onDisk.value) : [])])];
       if (named.length > 0) {
         stop = {
           code: 'PROTECTED_EFFECT',
-          detail: `attempt ${lastAttemptLabel} recorded a protected effect (${named.join(', ')}); it is not set aside for another attempt, and unattended execution ends here`,
+          detail:
+            lastAttemptLabel !== null
+              ? `attempt ${lastAttemptLabel} recorded a protected effect (${named.join(', ')}); it is not set aside for another attempt, and unattended execution ends here`
+              : `the effects record this session already holds names a protected effect (${named.join(', ')}); it is not set aside when the session is rejoined, and unattended execution ends here. The owner reviews it and removes the record before the session runs again`,
         };
         break;
       }
@@ -2604,8 +2609,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         code: 'CORRECTION_EXHAUSTED',
         detail:
           `${failing.length} required check(s) failing: ${failing.map((c) => c.id).join(', ')} — this phase approves ` +
-          'no write path for the implementer, so no retry can change what they read, and a further identical attempt ' +
-          `cannot change it. ${decision.detail}`,
+          'no write path for the implementer: a retry may write only its own session records, and holds no grant over the ' +
+          'repository files these checks were presumably failing on (a check does not declare what it reads), so a further ' +
+          `identical attempt is not expected to change the result. ${decision.detail}`,
       };
       const answered = applyReviewerAnswer(exhausted, evidenceFor(exhausted, {
         checks: { available: true, value: checks },

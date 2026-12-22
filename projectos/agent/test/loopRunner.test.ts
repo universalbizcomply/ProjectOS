@@ -2293,6 +2293,37 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.detail).toContain('attempt 1 recorded a protected effect (deploymentOccurred)');
   });
 
+  /** Structured review round 22, SEC-01: rejoining a session does not set aside a record that names a protected effect. */
+  it('a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)', () => {
+    const sys = world({
+      files: {
+        ...cleanFindings(SESSION),
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+        [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+          sessionId: SESSION,
+          workerId: 'test',
+          kind: WORKER_KIND,
+          phaseId: PHASE,
+          briefId: `${PHASE}@${HEAD}`,
+          briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+          startedAt: '2026-08-11T18:00:00Z',
+          providerRef: 'earlier-run',
+          state: 'started',
+          exitCode: 0,
+          corrections: 0,
+        }),
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('the effects record this session already holds names a protected effect (deploymentOccurred)');
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).not.toBeNull();
+  });
+
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
     const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
     const sys = { ...base, removeFile: () => false };

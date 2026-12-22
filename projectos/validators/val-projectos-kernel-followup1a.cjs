@@ -99,6 +99,7 @@ const TESTS = {
     "an attestation that appears after an attempt was judged does not cover it (round 19)",
     "an attestation written by a check does not stand in for the worker (round 20)",
     "a protected effect named by an attempt sent back for an amendment ends the run before the next dispatch (round 21)",
+    "a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -302,6 +303,7 @@ const PIN = {
   recordsSnapshotEffects: "      effectsText: sys.readText(store.effectsPath(root, sessionId)),\n    };",
   recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {",
   protectedNeverSetAside: "if (named.length > 0) {",
+  protectedOnRejoin: "if (lastAttemptLabel !== null || rejoining) {",
   protectedFromSnapshot: "lastAttemptProtected = attestedInSnapshot.ok ? protectedEffects(attestedInSnapshot.value) : [];",
   protectedFromRefusal: "lastAttemptProtected = refusedEffects.ok ? protectedEffects(refusedEffects.value) : [];",
   lowOfferedOnSame: "if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {",
@@ -443,6 +445,7 @@ const MUTATIONS = [
   { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
   { name: "check-written-records-accepted", rule: "CB-5", rel: RUNNER_REL, from: PIN.recordsUnchangedByChecks, to: "if (false) {" },
   { name: "protected-effect-set-aside", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedNeverSetAside, to: "if (false) {" },
+  { name: "protected-effect-dropped-on-rejoin", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedOnRejoin, to: "if (lastAttemptLabel !== null) {" },
   { name: "protected-effect-not-read-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromSnapshot, to: "lastAttemptProtected = [];" },
   { name: "protected-effect-not-read-on-refusal", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromRefusal, to: "lastAttemptProtected = [];" },
   { name: "low-offered-before-integrity", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowOfferedOnSame, to: "if (false) {" },
@@ -621,7 +624,7 @@ function check(raw) {
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.protectedNeverSetAside, PIN.protectedFromSnapshot, PIN.protectedFromRefusal, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.protectedNeverSetAside, PIN.protectedOnRejoin, PIN.protectedFromSnapshot, PIN.protectedFromRefusal, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The snapshot is taken before the checks run (round 20): before the candidate is named as they start.
       !(runner.indexOf(PIN.recordsSnapshotEffects) >= 0 && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken))) {
