@@ -28,6 +28,7 @@ import { memory } from './commands/memory.js';
 import { roles } from './commands/roles.js';
 import { research } from './commands/research.js';
 import { inbox } from './commands/inbox.js';
+import { usage } from './commands/usage.js';
 import { platformStopDirOf, platformStopRefusal } from './loop/platformStop.js';
 import { CORE_VERSION } from '@projectos/core';
 
@@ -102,6 +103,7 @@ export const HELP: readonly string[] = [
   '  memory <index|delete|proposals|approve|reject>  Memory: build the index, and delete or decide proposals as the owner (needs a terminal)',
   '  roles                        Which authorised worker or route fills each role, from committed bytes (read-only)',
   '  research --job <id> --prompt-file <path> --cwd <dir> --out <path>  Route one research job to the researcher worker (spends quota)',
+  '  usage summary [--phase <ID>] [--since <DATE>] [--format md|json]  Tokens, turns and cost per phase and role, against the Card 8 targets (read-only)',
   '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  version                      Print versions',
   '  help                         Show this help',
@@ -182,6 +184,8 @@ export function run(ctx: CommandContext, argv: readonly string[]): CommandResult
       return research(ctx, flags);
     case 'inbox':
       return inbox(ctx, flags, positionals);
+    case 'usage':
+      return usage(ctx, flags, positionals);
     case 'phase':
       return phase(ctx, flags, positionals);
     case 'approve':

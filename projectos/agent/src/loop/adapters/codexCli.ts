@@ -41,6 +41,7 @@
  */
 import type { ExecResult, System } from '../../system.js';
 import type { WorkerBrief } from '../brief.js';
+import { briefCallMeta, recordedExec } from '../../usage/record.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../workers.js';
 
 export const CODEX_CLI = 'codex-cli';
@@ -725,12 +726,12 @@ export const codexCliAdapter: WorkerAdapter = {
     const built = codexReviewArgv(worker, brief.repository.root, instruction);
     if (!built.ok) return { kind: 'refused', detail: built.problem };
     return reviewOutcomeFrom(
-      sys.exec(worker.command, built.argv, {
+      recordedExec(sys, briefCallMeta(brief, worker, 'reviewer', 'codex-stream'), () => sys.exec(worker.command, built.argv, {
         // No credential-shaped variable is inherited, and the review runs in the candidate checkout.
         scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,
         // BOUNDED, from the committed config, like every worker spawn.
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
-      }),
+      })),
       worker.timeoutMs,
       { root: brief.repository.root, instruction },
     );

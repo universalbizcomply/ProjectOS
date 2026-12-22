@@ -20,6 +20,7 @@
 import type { ExecResult, System } from '../../system.js';
 import type { WorkerBrief } from '../brief.js';
 import { PROTECTED_EFFECT_FIELDS } from '../outcome.js';
+import { briefCallMeta, recordedExec } from '../../usage/record.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome, WorkerSession } from '../workers.js';
 import { CODEX_CLI, codexCliAdapter } from './codexCli.js';
 import { CODEX_IMPLEMENTER, codexImplementerAdapterWith } from './codexImplementer.js';
@@ -278,7 +279,7 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
       return { kind: 'refused', detail: 'the brief is not bound to a commit, so no worker may be started from it' };
     }
     return outcomeFrom(
-      sys.exec(worker.command, [...worker.args, ...OUTPUT_ARGS, '-p', pointerInstruction(briefPath, contextPointerPathOf(brief.records.contextPath, brief.repository.root) ?? undefined)], {
+      recordedExec(sys, briefCallMeta(brief, worker, 'implementer', 'claude-json'), () => sys.exec(worker.command, [...worker.args, ...OUTPUT_ARGS, '-p', pointerInstruction(briefPath, contextPointerPathOf(brief.records.contextPath, brief.repository.root) ?? undefined)], {
         // The worker inherits no credential-shaped variable: the project forbids `use-anthropic-api`,
         // and an inherited key would make that forbidding decorative.
         scrubCredentials: true, ensureSystemPath: true,
@@ -288,7 +289,7 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
         cwd: brief.repository.root,
         // BOUNDED, from the committed config. Without this the runtime waits for this call forever.
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
-      }),
+      })),
       worker.timeoutMs,
     );
   },
@@ -299,10 +300,10 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
     return outcomeFrom(
-      sys.exec(worker.command, [...worker.args, ...REVIEWER_DENIED, ...OUTPUT_ARGS, '-p', instruction], {
+      recordedExec(sys, briefCallMeta(brief, worker, 'reviewer', 'claude-json'), () => sys.exec(worker.command, [...worker.args, ...REVIEWER_DENIED, ...OUTPUT_ARGS, '-p', instruction], {
         scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
-      }),
+      })),
       worker.timeoutMs,
     );
   },
@@ -321,14 +322,16 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
     // ONLY the handle comes from the session record. Where to work and what to read come from the
     // CURRENT brief the loop just verified and wrote — a worker that edited its own session record
     // must not be able to move its successor or point it at another file.
+    // The handle is taken once, here, where the guard above has narrowed it: the call below is a closure.
+    const handle = session.providerRef;
     return outcomeFrom(
-      sys.exec(
+      recordedExec(sys, briefCallMeta(brief, worker, 'implementer', 'claude-json'), () => sys.exec(
         worker.command,
         [
           ...worker.args,
           ...OUTPUT_ARGS,
           '--resume',
-          session.providerRef,
+          handle,
           '-p',
           correctionInstruction(brief.records.briefPath, contextPointerPathOf(brief.records.contextPath, brief.repository.root) ?? undefined),
         ],
@@ -336,7 +339,7 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
           scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,
           timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
         },
-      ),
+      )),
       worker.timeoutMs,
     );
   },
