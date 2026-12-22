@@ -38,6 +38,7 @@ const GOOD = {
 };
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const refusedCodes = (r: RoleParse): string[] => (r.ok ? [] : r.refusals.map((x) => x.code));
+const refusedReasons = (r: RoleParse): string[] => (r.ok ? [] : r.refusals.map((x) => x.reason));
 const withRole = (role: string, patch: Record<string, unknown>) => {
   const doc = clone(GOOD) as { roles: Record<string, Record<string, unknown>> };
   doc.roles[role] = { ...doc.roles[role], ...patch };
@@ -526,11 +527,17 @@ describe('the researcher role names a worker that can research (PROJECTOS-ANTIGR
   it('refuses a researcher that does not carry the research capability', () => {
     const r = parseRoleRegistry(JSON.stringify(withRole('researcher', { capabilities: ['implement'] })), KNOWN);
     expect(refusedCodes(r)).toContain('CAPABILITY_MISMATCH');
+    // Missing, not foreign: the reason says the researcher lacks research (review F3).
+    expect(refusedReasons(r).some((reason) => reason.includes('lacks research'))).toBe(true);
+    expect(refusedReasons(r).some((reason) => reason.includes('belongs to another role'))).toBe(false);
   });
 
   it('refuses the research capability on any other role', () => {
     const r = parseRoleRegistry(JSON.stringify(withRole('reviewer', { capabilities: ['review', 'research'] })), KNOWN);
     expect(refusedCodes(r)).toContain('CAPABILITY_MISMATCH');
+    // Foreign, not missing: the reviewer still has review, so only the ownership reason applies (review F3).
+    expect(refusedReasons(r).some((reason) => reason.includes('belongs to another role'))).toBe(true);
+    expect(refusedReasons(r).some((reason) => reason.includes('lacks'))).toBe(false);
   });
 
   it('refuses a researcher naming a worker the project does not authorise', () => {

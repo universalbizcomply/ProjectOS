@@ -804,7 +804,7 @@ export function committedExecutionProblems(sys: System, root: string, context: G
   // while `<rev>:<path>` resolves against the top of the working tree. In a checkout nested inside a
   // larger repository the two addressed different files, so the proof was about one record and the
   // bytes came from another. Reproduced on this repository's own nested fixture.
-  const show = sys.exec('git', ['-C', root, 'show', `${commit}:./${CONFIG_RELPATH}`]);
+  const show = sys.exec('git', ['--no-replace-objects', '-C', root, 'show', `${commit}:./${CONFIG_RELPATH}`], { isolatedGit: {} });
   if (show.code !== 0) {
     return [`the committed ${CONFIG_RELPATH} could not be read, so the loop cannot tell which executables the owner actually approved`];
   }

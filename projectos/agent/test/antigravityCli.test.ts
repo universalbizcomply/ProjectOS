@@ -158,6 +158,7 @@ describe('the argv one research run uses', () => {
   it('refuses a job whose prompt is refused, with the reason', () => {
     const built = researchArgv(WORKER, { jobId: 'j1', prompt: '-x', cwd: CWD });
     expect(built.ok).toBe(false);
+    expect(built.ok ? '' : built.problem).toContain('starts with "-" and would be read as a flag');
   });
 });
 
@@ -526,7 +527,11 @@ describe('one HEAD commit pins the whole run (review F3)', () => {
     const { sys, calls } = scratchSystem({ stdout: JSON.stringify({ execution: EXECUTION }) });
     const gc = { ok: true, context: { config: { execution: EXECUTION } } } as unknown as GovernedContextResult;
     snapshotOf({ sys, root: ROOT }, gc, SHA);
-    expect(calls.some((c) => c.args.includes(`${SHA}:./.projectops/project-config.json`))).toBe(true);
+    const show = calls.find((c) => c.args.includes(`${SHA}:./.projectops/project-config.json`));
+    expect(show).toBeDefined();
+    // Replacement objects and the caller's git environment are not trusted for the execution block either (review F1, F2).
+    expect(show?.args).toContain('--no-replace-objects');
+    expect(show?.options?.isolatedGit).toBeDefined();
   });
 
   it('reads the registry exactly once on a routed run', () => {
