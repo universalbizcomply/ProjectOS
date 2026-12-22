@@ -123,7 +123,7 @@ describe('`projectos roles` is a read-only report from committed bytes', () => {
     expect(text).toContain('metered');
     expect(text).toContain('gpt-5.6-terra');
     expect(text).toMatch(/gatekeeper.*awaiting/);
-    expect(text).toMatch(/nothing consults/i);
+    expect(text).toMatch(/chooses nothing/i);
     expect(writes).toEqual([]);
   });
 

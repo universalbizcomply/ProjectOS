@@ -29,28 +29,34 @@
  */
 import { createHash } from 'node:crypto';
 import { selectForRole } from '@projectos/core';
-import { ROLE_REGISTRY_REL, committedRead, kindCapabilities, productionRoleSources, type RoleSourcesPort } from './roles.js';
+import { ROLE_REGISTRY_REL, committedRead, kindCapabilities, knownSourcesOf, type RoleSources } from './roles.js';
 import type { CommandContext, CommandResult } from '../context.js';
 import { fail, ok } from '../context.js';
 import type { Flags } from '../flags.js';
 import { str } from '../flags.js';
-import { loadGovernedContext, refusalLines } from '../governedContext.js';
+import { committedExecutionProblems, authorisedWorkers, type AdapterRegistry, type AuthorisedWorker, type ResearchJob, type ResearchOutcome } from '../loop/workers.js';
+import { loadGovernedContext, refusalLines, type GovernedContextResult } from '../governedContext.js';
 import { BUILT_IN_ADAPTERS } from '../loop/adapters/claudeCodeCli.js';
 import { researchPromptProblems } from '../loop/adapters/antigravityCli.js';
-import { authorisedWorkers, type AdapterRegistry, type AuthorisedWorker, type ResearchJob, type ResearchOutcome } from '../loop/workers.js';
 import { loadCommittedRoleRegistry } from '../modelBroker/committedConfig.js';
 
 const USAGE = 'Use: research --job <id> --prompt-file <path> --cwd <absolute empty scratch directory> --out <path>';
 const JOB_ID = /^[A-Za-z0-9._-]{1,64}$/;
 export const RESEARCH_ROLE = 'researcher';
 
-/** The workers the project authorises, or the reasons it cannot say. */
-export type WorkersPort = (ctx: CommandContext) => { readonly ok: true; readonly workers: readonly AuthorisedWorker[] } | { readonly ok: false; readonly lines: readonly string[] };
+/**
+ * ONE READ OF WHAT THE PROJECT AUTHORISES (PROJECTOS-ANTIGRAVITY-ADAPTER1A review round 1, F1). The workers the job may
+ * run on and the sources the registry is judged against come from the same governed-context read, after the committed
+ * execution block has been checked against it. The dispatch uses `workers` from this snapshot and nothing else.
+ */
+export type Snapshot =
+  | { readonly ok: true; readonly workers: readonly AuthorisedWorker[]; readonly sources: RoleSources }
+  | { readonly ok: false; readonly lines: readonly string[] };
+export type SnapshotPort = (ctx: CommandContext) => Snapshot;
 
 export interface ResearchRoutePorts {
-  readonly sources?: RoleSourcesPort;
+  readonly snapshot?: SnapshotPort;
   readonly committed?: ReturnType<typeof committedRead>;
-  readonly workers?: WorkersPort;
   readonly adapters?: AdapterRegistry;
 }
 
@@ -68,20 +74,47 @@ export interface ResearchRecord {
 
 export type ResearchRouteResult = { readonly ok: true; readonly record: ResearchRecord } | { readonly ok: false; readonly lines: readonly string[] };
 
-const productionWorkers: WorkersPort = (ctx) => {
-  const gc = loadGovernedContext(ctx.sys, ctx.root);
+/** The snapshot from a governed-context read: the committed execution block must match, then the workers come from this same read. */
+export function snapshotOf(ctx: CommandContext, gc: GovernedContextResult): Snapshot {
   if (!gc.ok) return { ok: false, lines: refusalLines(gc) };
+  const drift = committedExecutionProblems(ctx.sys, ctx.root, gc.context);
+  if (drift.length > 0) return { ok: false, lines: ['REFUSED (EXECUTION_NOT_COMMITTED):', ...drift.map((p) => `  - ${inert(p)}`)] };
   const loaded = authorisedWorkers(gc.context);
-  return loaded.ok ? { ok: true, workers: loaded.workers } : { ok: false, lines: loaded.problems.map((p) => `  - ${p}`) };
-};
+  if (!loaded.ok) return { ok: false, lines: ['REFUSED (NO_AUTHORISED_WORKERS):', ...loaded.problems.slice(0, 5).map((p) => `  - ${inert(p)}`)] };
+  return { ok: true, workers: loaded.workers, sources: knownSourcesOf(ctx, loaded.workers) };
+}
+
+const productionSnapshot: SnapshotPort = (ctx) => snapshotOf(ctx, loadGovernedContext(ctx.sys, ctx.root));
+
+/**
+ * Why the scratch directory may not hold a job, or null. It must be an absolute path (drive or POSIX form, not UNC, not
+ * drive-relative), it must not lie inside the repository, it must not climb with "..", and it must exist and be EMPTY
+ * (the worker may write nothing the owner has not put there). Checked before any role is read or any worker spawned.
+ */
+export function scratchDirProblems(ctx: CommandContext, cwd: string): string | null {
+  const windows = /^[A-Za-z]:[\\/]/.test(cwd) && !/^[A-Za-z]:[\\/]{2}/.test(cwd);
+  const posix = cwd.startsWith('/') && !cwd.startsWith('//');
+  if (!windows && !posix) return '--cwd must be an absolute drive or POSIX path (not UNC, not drive-relative)';
+  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  if (cwd.split(/[\\/]/).includes('..')) return '--cwd may not contain ".."';
+  const dir = norm(cwd);
+  const repo = norm(ctx.root);
+  if (dir === repo || dir.startsWith(`${repo}/`)) return '--cwd lies inside the governed repository; it must be a scratch directory outside it';
+  if (!ctx.sys.exists(cwd)) return '--cwd does not exist; create an empty scratch directory first';
+  if (ctx.sys.listDir(cwd).length > 0) return '--cwd is not empty; the research worker runs only in an empty scratch directory';
+  return null;
+}
 
 /** Route one research job through the committed researcher role and run it. Never throws. */
 export function routeResearchJob(ctx: CommandContext, job: { readonly jobId: string; readonly prompt: string; readonly cwd: string }, ports: ResearchRoutePorts = {}): ResearchRouteResult {
   const prompt = researchPromptProblems(job.prompt);
   if (prompt.length > 0) return { ok: false, lines: [`REFUSED (RESEARCH_PROMPT): ${prompt[0]}`] };
-  const sources = (ports.sources ?? productionRoleSources)(ctx);
-  if (!sources.ok) return { ok: false, lines: sources.lines };
-  const loaded = loadCommittedRoleRegistry({ read: ports.committed ?? committedRead(ctx.sys, ctx.root), path: ROLE_REGISTRY_REL, known: sources.known });
+  const scratch = scratchDirProblems(ctx, job.cwd);
+  if (scratch !== null) return { ok: false, lines: [`REFUSED (CWD): ${scratch}`] };
+  const snap = (ports.snapshot ?? productionSnapshot)(ctx);
+  if (!snap.ok) return { ok: false, lines: snap.lines };
+  const loaded = loadCommittedRoleRegistry({ read: ports.committed ?? committedRead(ctx.sys, ctx.root), path: ROLE_REGISTRY_REL, known: snap.sources.ok ? snap.sources.known : emptyKnown() });
+  if (!snap.sources.ok) return { ok: false, lines: snap.sources.lines };
   if (!loaded.ok) {
     return { ok: false, lines: ['REFUSED (ROLE_REGISTRY):', ...loaded.refusals.slice(0, 5).map((r) => `  - ${r.code} at ${r.field}: ${r.reason}`)] };
   }
@@ -89,9 +122,7 @@ export function routeResearchJob(ctx: CommandContext, job: { readonly jobId: str
   if (picked === null || picked.entry.workerId === undefined) {
     return { ok: false, lines: ['REFUSED (NO_RESEARCHER): the committed role registry names no researcher worker'] };
   }
-  const workers = (ports.workers ?? productionWorkers)(ctx);
-  if (!workers.ok) return { ok: false, lines: workers.lines };
-  const worker = workers.workers.find((w) => w.workerId === picked.entry.workerId);
+  const worker = snap.workers.find((w) => w.workerId === picked.entry.workerId);
   if (worker === undefined) return { ok: false, lines: [`REFUSED (NOT_AUTHORISED): '${picked.entry.workerId}' is not an authorised worker`] };
   const adapters = ports.adapters ?? BUILT_IN_ADAPTERS;
   const kind = kindCapabilities(worker.kind, adapters);
@@ -114,6 +145,10 @@ export function routeResearchJob(ctx: CommandContext, job: { readonly jobId: str
       outcome,
     },
   };
+}
+
+function emptyKnown() {
+  return { workers: [], gatekeeperTransportId: null, rateCards: {} };
 }
 
 /** Plain, printable text, so a worker's words cannot shape the terminal. */

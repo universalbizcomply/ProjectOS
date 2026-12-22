@@ -241,7 +241,7 @@ const PIN = {
   selectNames: "if (typeof role !== 'string' || !(ROLE_IDS as readonly string[]).includes(role)) return null;",
   selectResult: "return entry === undefined ? null : Object.freeze({ role: entry.role, entry, standing: entry.role === 'gatekeeper' ? ('awaiting' as const) : ('assigned' as const) });",
   awaitingText: "awaiting: a decision is not held in this registry",
-  noApprovalText: "nothing in it is an approval",
+  noApprovalText: "nothing in this registry is an approval",
   // PR-13
   ownerImplement: "implement: 'implementer',",
   ownerReview: "review: 'reviewer',",
@@ -260,12 +260,12 @@ const PIN = {
   nonReadGrants: "const bad = worker.grants.filter((grant) => ambiguous(grant) || !READ_ONLY_GRANT.test(grant));",
   nonReadClean: "if (bad.length === 0) return [];",
   nonReadRefusal: "return [refusal('REVIEWER_NOT_READ_ONLY',",
-  grantsRead: "const knownWorkers = workers.workers.map((w) => ({ workerId: w.workerId, grants: argvGrants(w.args), ...kindCapabilities(w.kind) }));",
+  grantsRead: "const knownWorkers = workerList.map((w) => ({ workerId: w.workerId, grants: argvGrants(w.args), ...kindCapabilities(w.kind) }));",
   kindOwn: "const adapter = Object.prototype.hasOwnProperty.call(adapters, kind) ? adapters[kind] : undefined;",
   kindTable: "return { canImplement: IMPLEMENTER_KINDS.includes(kind), canReview: adapter.review !== undefined, canResearch: adapter.research !== undefined };",
   implementerKinds: "const IMPLEMENTER_KINDS: readonly string[] = [CLAUDE_CODE_CLI, CODEX_IMPLEMENTER];",
   kindNoAdapter: "if (adapter === undefined) return { canImplement: false, canReview: false, canResearch: false };",
-  grantsImport: "import { argvGrants, authorisedWorkers, committedExecutionProblems, type AdapterRegistry } from '../loop/workers.js';",
+  grantsImport: "import { argvGrants, authorisedWorkers, committedExecutionProblems, type AdapterRegistry, type AuthorisedWorker } from '../loop/workers.js';",
   // PR-5 (the read bound)
   oversizeText: "const OVERSIZE_TEXT = ' '.repeat(MAX_ROLE_REGISTRY_BYTES + 1);",
   oversizeFound: "if (shown.failure === 'output-overflow') return { text: OVERSIZE_TEXT, commit };",
@@ -736,7 +736,7 @@ const MUTATIONS = [
   { name: "reviewer-may-hold-a-shell", rule: "PR-13", ...rep(REGISTRY_REL, PIN.readOnlyGrant, "const READ_ONLY_GRANT = /^(Read|Grep|Glob|LS|Bash)(\\(.*\\))?$/;") },
   { name: "ambiguous-grant-allowed", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadGrants, "const bad = worker.grants.filter((grant) => !READ_ONLY_GRANT.test(grant));") },
   { name: "non-read-grant-not-refused", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadClean, "if (true) return [];") },
-  { name: "report-hands-over-no-grants", rule: "PR-13", ...rep(ROLES_REL, PIN.grantsRead, "const knownWorkers = workers.workers.map((w) => ({ workerId: w.workerId, grants: [] as string[] }));") },
+  { name: "report-hands-over-no-grants", rule: "PR-13", ...rep(ROLES_REL, PIN.grantsRead, "const knownWorkers = workerList.map((w) => ({ workerId: w.workerId, grants: [] as string[] }));") },
 ];
 
 /** Every named mutation must be killed by its own rule alone. Applied to CRLF-folded text, as `check` reads it. */

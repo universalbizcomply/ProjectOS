@@ -21,7 +21,7 @@ import { loadGovernedContext, refusalLines } from '../governedContext.js';
 import { GATEKEEPER_CONFIG_REL, loadGatekeeperConfig } from '../loop/gatekeeperConfig.js';
 import { BUILT_IN_ADAPTERS, CLAUDE_CODE_CLI } from '../loop/adapters/claudeCodeCli.js';
 import { CODEX_IMPLEMENTER } from '../loop/adapters/codexImplementer.js';
-import { argvGrants, authorisedWorkers, committedExecutionProblems, type AdapterRegistry } from '../loop/workers.js';
+import { argvGrants, authorisedWorkers, committedExecutionProblems, type AdapterRegistry, type AuthorisedWorker } from '../loop/workers.js';
 import type { System } from '../system.js';
 
 export const ROLE_REGISTRY_REL = '.projectops/provider-roles.json';
@@ -114,7 +114,15 @@ export const productionRoleSources: RoleSourcesPort = (ctx) => {
   if (drift.length > 0) return { ok: false, lines: ['REFUSED (EXECUTION_NOT_COMMITTED):', ...drift.map((p) => `  - ${inert(p)}`)] };
   const workers = authorisedWorkers(gc.context);
   if (!workers.ok) return { ok: false, lines: ['REFUSED (NO_AUTHORISED_WORKERS):', ...workers.problems.slice(0, MAX_REASONS).map((p) => `  - ${inert(p)}`)] };
-  const knownWorkers = workers.workers.map((w) => ({ workerId: w.workerId, grants: argvGrants(w.args), ...kindCapabilities(w.kind) }));
+  return knownSourcesOf(ctx, workers.workers);
+};
+
+/**
+ * The known sources for a worker list ALREADY READ from the governed context (PROJECTOS-ANTIGRAVITY-ADAPTER1A): the
+ * research route passes the same list it verified and dispatches from, so the registry is judged against one read.
+ */
+export function knownSourcesOf(ctx: CommandContext, workerList: readonly AuthorisedWorker[]): RoleSources {
+  const knownWorkers = workerList.map((w) => ({ workerId: w.workerId, grants: argvGrants(w.args), ...kindCapabilities(w.kind) }));
   const gatekeeper = loadGatekeeperConfig(ctx.sys, ctx.root, 'not-needed');
   const transportId = committedTransportId(ctx.sys, ctx.root);
   if (gatekeeper.ok && transportId !== null && transportId === gatekeeper.config.transport.transportId) {

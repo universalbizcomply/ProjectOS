@@ -55,7 +55,8 @@ const RESEARCH_MODE: readonly string[] = ['--mode', 'plan'];
 /** Configured arguments that take a value, and what the value may be. */
 const EFFORTS: readonly string[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const VALUED: Readonly<Record<string, (value: string) => boolean>> = {
-  '--model': (v) => /^[A-Za-z0-9._-]{1,64}$/.test(v),
+  // The Gemini model identifiers the seat lists (`agy models`): gemini-<family>[-<tier>]. Anything else, an opaque token included, is refused.
+  '--model': (v) => /^gemini-[a-z0-9]+(?:-[a-z0-9]+){0,3}$/.test(v) && v.length <= 40,
   '--effort': (v) => EFFORTS.includes(v),
 };
 
