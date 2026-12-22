@@ -154,6 +154,14 @@ export interface GatekeeperDecisionRecord {
   readonly ownerApprovalRequired?: unknown;
   readonly reason?: unknown;
   readonly nextClaudeInstruction?: unknown;
+  /**
+   * The files an AMENDMENT_REQUIRED asks the worker to change, as exact repository-relative paths in
+   * forward slashes (Card 23). Optional at this level, and when PRESENT it must be an array of strings:
+   * no coercion, no filtering, so a malformed list fails the whole decision. The runtime authorises each
+   * entry against the phase's correction maximum (`authoriseCorrection`). Prose never supplies it: a
+   * decision without it asks for nothing that can be granted.
+   */
+  readonly correctionPaths?: unknown;
   readonly risks?: unknown;
   readonly carryForward?: unknown;
   readonly decidedBy?: unknown;
@@ -264,6 +272,17 @@ export function checkGatekeeperDecision(
   }
 
   if (text(record.decidedAt) === null) e.push('decision records no decidedAt');
+
+  // THE CORRECTION LIST, WHEN PRESENT, IS DATA AND NOT PROSE. Whether each path may be granted is decided
+  // by `authoriseCorrection` against the phase's maximum, where a refused entry refuses the whole amendment.
+  // Here the only question is shape: an array of strings, taken exactly as written. A non-array, or an
+  // array holding anything else, is refused rather than filtered into a narrower list nobody decided.
+  if (record.correctionPaths !== undefined) {
+    const cp = record.correctionPaths;
+    if (!Array.isArray(cp) || !cp.every((x) => typeof x === 'string')) {
+      e.push('decision correctionPaths is not an array of strings; the whole decision is refused rather than filtered');
+    }
+  }
   if (text(record.reason) === null) {
     e.push('decision records no reason — an unexplained verdict is not reviewable');
   }

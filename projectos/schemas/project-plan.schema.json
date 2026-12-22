@@ -72,6 +72,7 @@
           "description": { "type": "string", "minLength": 1 },
           "scope": { "type": "string" },
           "writePaths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The repository paths the phase's implementer may write, one path per entry; the worker's write grant is exactly this list. Absent grants nothing beyond the worker-owned records." },
+          "correctionExcludedPaths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The owner's approved exclusions from gatekeeper-directed correction, for this phase only, in addition to ProjectOS's protected machinery. Absent means no list is approved: the phase runs, but no amendment may be authorised for it. Present (even empty) means the correction maximum is the approved writePaths minus every entry overlapping a protected or listed path." },
           "dependsOn": { "type": "array", "items": { "type": "string" } },
           "acceptanceCriteria": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
           "riskLevel": { "type": "string", "enum": ["low", "medium", "high", "critical"] },

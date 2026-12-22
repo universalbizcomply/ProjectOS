@@ -1,44 +1,84 @@
 /**
- * What a bounded correction worker may touch — derived by ProjectOS, narrowed by the reviewer.
+ * What a bounded correction worker may touch — derived by ProjectOS, requested as data, checked entry by entry.
  *
  * THE PROBLEM THIS SOLVES, OBSERVED FOR REAL. On 2026-08-18 the live loop ran three correction
  * attempts against an unresolved HIGH. Each time the reviewer asked for a source fix; each time the
  * worker answered "BLOCKED: write permission denied", because its tool grants permit writing only
- * its own findings and effects records. The loop corrected nothing — it re-ran and re-reported. A
- * correction cycle that cannot correct is not a correction cycle.
+ * its own findings and effects records. A correction cycle that cannot correct is not a correction cycle.
  *
- * THE DIRECTION OF AUTHORITY IS THE WHOLE DESIGN:
+ * WHY THE AUTHORITY IS STRUCTURED, NOT PROSE (owner Card 23). Eleven review rounds found a spelling that a
+ * prose extractor missed, each time widening a correction or hiding an exclusion. Authority is therefore
+ * taken only from data the runtime can check exactly:
  *
- *     approved phase scope  ->  ProjectOS derives the MAXIMUM writable boundary
- *                           ->  the reviewer's amendment requests a SUBSET
- *                           ->  ProjectOS validates the subset
- *                           ->  the worker receives exactly that subset
+ *   approved phase writePaths                     the grant the owner approved (`writePathGrants`)
+ *     minus every entry overlapping              ProjectOS machinery (CORRECTION_PROTECTED_PATHS)
+ *     minus every entry overlapping              the phase's own correctionExcludedPaths, if the owner approved a list
+ *   = the CORRECTION MAXIMUM
  *
- * The reviewer may NARROW. The reviewer may not EXPAND, and neither may the implementer. A path
- * named in model prose is not authorised by having been named — it is authorised only if ProjectOS
- * already permitted it. That is why the maximum comes from governed configuration and the request is
- * checked against it, rather than the request being taken as the boundary.
+ *   gatekeeper decision.correctionPaths           an array of exact file paths, judged ONE ENTRY AT A TIME
+ *     any entry that is malformed, excluded or outside the maximum refuses the WHOLE amendment
+ *
+ * Free text confers no authority and determines no exclusion. Nothing in an instruction, a scope or a
+ * phase description is read to decide what may be written.
  *
  * COMMIT AND PUSH ARE ABSENT, NOT DISCOURAGED. The grants this produces are `Edit(...)`/`Write(...)`
  * over specific paths. No `Bash(...)` grant is ever emitted, and `toolGrantProblems` in `workers.ts`
- * refuses a write-capable grant outside the permitted set — so the correction worker has no shell at
- * all and cannot run git, however it is instructed.
+ * refuses a write-capable grant outside the permitted set.
  *
- * Created in PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A.
+ * Created in PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A. Rebuilt on the structured design in owner Card 23.
  */
 import { posix } from 'node:path';
 import type { LedgerEntry } from '@projectos/core';
 
+/**
+ * ProjectOS's own machinery: nothing a correction worker may ever write, whatever a phase approves.
+ *
+ * Each entry is machinery the correction loop's authority depends on, so a worker able to edit it could
+ * widen its own authority or forge the record that judges it:
+ *   - `projectos/agent/src/loop/**`        the loop itself: routing, gatekeeper turns, grants, runner, this file
+ *   - `projectos/agent/src/commands/**`    closure and run commands, which act on the loop's verdicts
+ *   - `projectos/agent/src/planApproval.ts`, `planDecision.ts`, `approvalStore.ts`   plan approval and its store
+ *   - `projectos/core/**`                  the decision contract and every checker it relies on
+ *   - `projectos/validators/**`            the checks that judge the repository, including these pins
+ *   - `projectos/security/**`              the transport broker and the trust boundary
+ *   - `projectos/schemas/**`               the schemas that define what a plan and a record may say
+ *   - `.projectops/**`                     the plan memory, configuration, trust roots and run records
+ *   - `.github/**`                         the CI workflows that run every check on a change
+ *   - `docs/projectos-finish-phases.json`  the activated plan: a plan source, changed only by the owner
+ *
+ * This is the one list. The existing governed lists (`writePathGrants`'s `governed`, `FILE_ONLY_ROOTS`,
+ * `PROJECTOS_OWNED_RECORD_SUFFIXES`) guard the same things for the implementer's grant. None of them is the
+ * correction boundary's list, and a correction-only reading of them would be a second, drifting copy.
+ */
+export const CORRECTION_PROTECTED_PATHS: readonly string[] = [
+  'projectos/agent/src/loop/**',
+  'projectos/agent/src/commands/**',
+  'projectos/agent/src/planApproval.ts',
+  'projectos/agent/src/planDecision.ts',
+  'projectos/agent/src/approvalStore.ts',
+  'projectos/core/**',
+  'projectos/validators/**',
+  'projectos/security/**',
+  'projectos/schemas/**',
+  '.projectops/**',
+  '.github/**',
+  'docs/projectos-finish-phases.json',
+];
+
 /** A correction the runtime has authorised, ready to become worker tool grants. */
 export interface AuthorisedCorrection {
+  /** The exact spellings granted, root files anchored (`./name`) as `writePathGrants` anchors them. */
   readonly paths: readonly string[];
   readonly grants: readonly string[];
   readonly attemptsRemaining: number;
 }
 
 export interface CorrectionRequest {
-  /** Paths the amendment asks to change, as ProjectOS parsed them. Never free prose. */
-  readonly requestedPaths: readonly string[];
+  /**
+   * The decision's `correctionPaths`, exactly as the decision carries it. `undefined` means the decision has
+   * no such list. Every entry is judged on its own, as given: never trimmed, never converted.
+   */
+  readonly requestedPaths: readonly unknown[] | undefined;
   readonly projectId: string;
   readonly phaseId: string;
   readonly subjectCommit: string;
@@ -47,8 +87,12 @@ export interface CorrectionRequest {
 }
 
 export interface CorrectionContext {
-  /** The maximum ProjectOS permits for this phase. The ceiling, from governed configuration. */
+  /** The correction maximum for this phase, from `correctionMaximumOf`. */
   readonly maximumPaths: readonly string[];
+  /** Approved entries withheld from correction, reported when a request names one. */
+  readonly withheldPaths: readonly string[];
+  /** Every path the correction may never touch: CORRECTION_PROTECTED_PATHS and the phase's own list. */
+  readonly excludedPaths: readonly string[];
   readonly projectId: string;
   readonly phaseId: string;
   readonly subjectCommit: string;
@@ -63,47 +107,36 @@ export type CorrectionVerdict =
   | { readonly ok: false; readonly reasons: readonly string[] };
 
 /**
- * One spelling per path, CASE KEPT: separators unified, then `.` segments, repeated slashes and a
- * leading `./` removed by `posix.normalize`, so `src/./config.ts` and `src//config.ts` are
- * `src/config.ts` on both sides of every comparison (Codex round 4, SEC-02). A request containing
- * `..` is refused before it is normalised, so normalising never resolves one away.
+ * Case-exact, separators as written. The one normalisation authority uses: `posix.normalize`, the
+ * leading `./` and trailing slashes, applied to governed entries (the maximum) and to requests that have
+ * already passed `canonicalProblem`. A request is never normalised into an approved path.
  */
 function normExact(p: string): string {
-  const unified = p.trim().split(String.fromCharCode(92)).join('/');
-  if (unified === '') return '';
-  const n = posix.normalize(unified).replace(/^\.\//, '').replace(/\/+$/, '');
+  if (p === '') return '';
+  const n = posix.normalize(p).replace(/^\.\//, '').replace(/\/+$/, '');
   return n === '.' ? '' : n;
 }
 
-/**
- * The spelling a correction grant is issued under. A file at the repository root is ANCHORED
- * (`./name`), exactly as `writePathGrants` does in `workers.ts`, so the rule cannot match the same
- * name deeper down (Codex round 4, SEC-01).
- */
-function grantSpelling(p: string): string {
-  const n = normExact(p);
-  return n.includes('/') ? n : `./${n}`;
-}
-
-/**
- * Case-folded as well. FOR THE EXCLUSION LIST ONLY (`overlaps`), where matching more is the safe
- * direction. Authority (`within`) never folds case: approval for `src/config.ts` must not reach a
- * distinct `src/Config.ts` on a case-sensitive filesystem (Codex round 3, SEC-02).
- */
+/** Case-folded, FOR THE EXCLUSION TEST ONLY, where matching more is the safe direction. */
 function norm(p: string): string {
   return normExact(p).toLowerCase();
 }
 
 /**
- * Is `candidate` inside `boundary`? Authority, so STRICT.
+ * The spelling a correction grant is issued under. A file at the repository root is ANCHORED (`./name`),
+ * exactly as `writePathGrants` does in `workers.ts`, so the rule cannot match the same name deeper down.
+ */
+function grantSpelling(canonical: string): string {
+  return canonical.includes('/') ? canonical : `./${canonical}`;
+}
+
+/**
+ * Is `candidate` inside `boundary`? Authority, so STRICT and CASE-EXACT.
  *
- * ONLY A DIRECTORY ENTRY REACHES BENEATH ITSELF. A directory entry is `dir/**`, the form
- * `writePathGrants` emits for an approved directory: it contains every path strictly under the
- * directory, and not the directory itself. Any other entry is a FILE and matches exactly that path
- * (COR-01). Before this was split out, a file entry `src/config.ts` also matched
- * `src/config.ts/extra.ts`, because a prefix test was applied to files too.
- *
- * Segment-wise on both forms: `projectos/agent-secrets` is never inside `projectos/agent/**`.
+ * ONLY A DIRECTORY ENTRY REACHES BENEATH ITSELF. A directory entry is `dir/**`, the form `writePathGrants`
+ * emits for an approved directory: it contains every path strictly under the directory, and not the
+ * directory itself. Any other entry is a FILE and matches exactly that path (COR-01). Segment-wise, so
+ * `projectos/agent-secrets` is never inside `projectos/agent/**`.
  */
 export function within(candidate: string, boundary: string): boolean {
   const c = normExact(candidate);
@@ -118,118 +151,171 @@ function everything(base: string): boolean {
 }
 
 /**
- * Could these two entries name a common path? FAIL-CLOSED, for the exclusion list only.
+ * Could these two entries name a common path? REPOSITORY-ROOTED and SEGMENT-AWARE, case-folded, and
+ * FAIL-CLOSED: used for the exclusion only, where matching more withholds more.
  *
- * Each side is reduced to its base path (a trailing `/**` removed). They overlap when one base is the
- * other or lies beneath it, in EITHER direction: an approved `src/**` contains a named `src/a.css`, and
- * a named `src/` directory contains an approved `src/a.ts`. An empty base names everything, so it
- * overlaps everything. Over-matching only shrinks what a correction may touch, which is the safe
- * direction for a list of excluded paths. This is NOT an authority test; `within` is.
+ * Each side is reduced to its base (a trailing `/**` removed). They overlap when one base is the other or
+ * lies beneath it, in EITHER direction: an approved `src/**` contains a protected `src/loop/x.ts`, and a
+ * protected `src/loop/**` contains an approved `src/loop`. An empty base names everything. This is NOT an
+ * authority test; `within` is.
  */
 export function overlaps(a: string, b: string): boolean {
-  const x = norm(a).replace(/^\/+/, '').replace(/\/\*\*$/, '');
-  const y = norm(b).replace(/^\/+/, '').replace(/\/\*\*$/, '');
+  const x = norm(a).replace(/\/\*\*$/, '');
+  const y = norm(b).replace(/\/\*\*$/, '');
   if (everything(x) || everything(y)) return true;
-  if (x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)) return true;
-  // A PATH IN A SCOPE MAY BE RELATIVE TO A PACKAGE, not to the repository: `src/loop/runner.ts` in a
-  // phase about `projectos/agent`. Fail-closed, the two overlap when either one's segments, read from
-  // any depth of the other, agree for as long as both last: the second may continue beneath the first,
-  // or lie wholly inside it. Segment-aligned, so `agent` never matches `agent-secrets`.
-  return alignedAnywhere(x.split('/'), y.split('/')) || alignedAnywhere(y.split('/'), x.split('/'));
-}
-
-/** Does `b`, started at some segment of `a`, agree with `a` for as long as both have segments? */
-function alignedAnywhere(a: readonly string[], b: readonly string[]): boolean {
-  for (let i = 1; i < a.length; i += 1) {
-    const n = Math.min(a.length - i, b.length);
-    let same = true;
-    for (let k = 0; k < n; k += 1) {
-      if (a[i + k] !== b[k]) {
-        same = false;
-        break;
-      }
-    }
-    if (same) return true;
-  }
-  return false;
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
 /**
- * Authorise a correction, or refuse it.
+ * Why one entry of a correction request is not a canonical repository-relative path, or `null` when it is.
  *
- * EVERY REFUSAL HAPPENS BEFORE THE WORKER STARTS. Once a worker is running with a grant, the grant is
- * the boundary; the only place to be strict is here.
+ * CANONICAL ONLY, AS WRITTEN. Forward slashes; no leading `./`, `/` or `~`; no trailing `/`; no `.` or `..`
+ * segment, no empty segment; and `posix.normalize` leaves it unchanged. The allow-list then excludes every
+ * character that could change what a permission rule matches (backslash, space, wildcard, quote, bracket,
+ * parenthesis, `#`, `:`). Nothing is trimmed, converted or repaired.
+ */
+export function canonicalProblem(v: unknown): string | null {
+  if (typeof v !== 'string') return `is not a string (it is ${typeof v})`;
+  if (v === '') return 'is empty';
+  if (!/^[A-Za-z0-9._\-/]+$/.test(v)) {
+    return 'contains a character outside A-Z, a-z, 0-9, ".", "_", "-" and "/" (no backslash, space, wildcard, quote or other punctuation)';
+  }
+  if (v.startsWith('/')) return 'is absolute; a path must be repository-relative';
+  if (v.endsWith('/')) return 'ends with "/", so it names a directory; a correction names exact files';
+  const segments = v.split('/');
+  if (segments.includes('..')) return 'contains a ".." segment';
+  if (segments.includes('.')) return 'contains a "." segment, such as a leading "./"; write the path without it';
+  if (segments.includes('')) return 'contains an empty segment ("//")';
+  if (posix.normalize(v) !== v) return 'is not in canonical form';
+  return null;
+}
+
+/**
+ * The correction maximum for a phase, and what it withholds. PURE, and the only place the maximum is built.
+ *
+ * - `legacy`: the phase declares NO `correctionExcludedPaths`. It runs normally, but nothing is correctable by
+ *   an amendment: the owner has not approved an exclusion list for it, so the maximum is EMPTY.
+ * - `declared`: the phase declares a list (even `[]`). The maximum is the approved entries minus every entry
+ *   overlapping the protected list or the phase's list. The removed entries are returned as `withheld`.
+ * - `malformed`: the declared list is not a list of non-empty strings. Read as declared nothing, so the
+ *   maximum is empty. The run is not refused for it.
+ */
+export interface CorrectionMaximum {
+  readonly state: 'legacy' | 'declared' | 'malformed';
+  readonly maximum: readonly string[];
+  readonly withheld: readonly string[];
+  readonly excluded: readonly string[];
+}
+
+export function correctionMaximumOf(approved: readonly string[], phaseExcluded: unknown): CorrectionMaximum {
+  if (phaseExcluded === undefined) {
+    return { state: 'legacy', maximum: [], withheld: [...approved], excluded: [...CORRECTION_PROTECTED_PATHS] };
+  }
+  if (!Array.isArray(phaseExcluded) || !phaseExcluded.every((x) => typeof x === 'string' && x !== '')) {
+    return { state: 'malformed', maximum: [], withheld: [...approved], excluded: [...CORRECTION_PROTECTED_PATHS] };
+  }
+  const excluded = [...CORRECTION_PROTECTED_PATHS, ...(phaseExcluded as string[])];
+  const withheld = approved.filter((a) => excluded.some((e) => overlaps(a, e)));
+  return {
+    state: 'declared',
+    maximum: approved.filter((a) => !withheld.includes(a)),
+    withheld,
+    excluded,
+  };
+}
+
+/** Correction attempts left, given the bound and what has been spent. */
+export function attemptsRemaining(maxAttempts: number, spent: number): number {
+  return Math.max(0, maxAttempts - spent);
+}
+
+/**
+ * Authorise a correction, or refuse it. EVERY ENTRY IS JUDGED, AND ONE BAD ENTRY REFUSES THE WHOLE LIST.
+ *
+ * Each refusal names its kind and, for an entry, its index and the value JSON-quoted, so the owner sees the
+ * exact spelling that was refused. Kinds: missing, invalid syntax, excluded, outside maximum, binding,
+ * replay, budget.
+ *
+ * EVERY REFUSAL HAPPENS BEFORE THE WORKER STARTS. Once a worker is running with a grant, the grant is the
+ * boundary; the only place to be strict is here.
  */
 export function authoriseCorrection(request: CorrectionRequest, context: CorrectionContext): CorrectionVerdict {
   const reasons: string[] = [];
 
+  // BINDING. The correction is about this project, phase, subject and decision, and no other.
   if (request.projectId !== context.projectId) {
-    reasons.push(`the correction is for project '${request.projectId}', not '${context.projectId}'`);
+    reasons.push(`[binding] the correction is for project '${request.projectId}', not '${context.projectId}'`);
   }
   if (request.phaseId !== context.phaseId) {
-    reasons.push(`the correction is for phase '${request.phaseId}', not '${context.phaseId}'`);
+    reasons.push(`[binding] the correction is for phase '${request.phaseId}', not '${context.phaseId}'`);
   }
-  // AN UNBOUND CORRECTION IS NOT A BOUND ONE. Both sides derive from `verification.observed.head ??
-  // ''`, so a run whose HEAD could not be read produced '' on both sides and compared EQUAL - the
-  // subject binding passed by being absent. Raised as SEC-EMPTY-SUBJECT-COMMIT by the live reviewer
-  // against this file's own caller. Same for the decision id: '' deduplicates against '' in
-  // `consumedDecisionIds`, so an unnamed decision could drive a second correction.
+  // AN UNBOUND CORRECTION IS NOT A BOUND ONE. '' on both sides would compare EQUAL, so the subject binding
+  // would pass by being absent (SEC-EMPTY-SUBJECT-COMMIT). The same for the decision id.
   if (request.subjectCommit.trim() === '' || context.subjectCommit.trim() === '') {
-    reasons.push('the correction names no subject commit, so it is bound to nothing and cannot be authorised');
+    reasons.push('[binding] the correction names no subject commit, so it is bound to nothing and cannot be authorised');
   }
   if (request.decisionId.trim() === '') {
-    reasons.push('the correction names no decision, so nothing authorised it');
+    reasons.push('[binding] the correction names no decision, so nothing authorised it');
   }
   if (request.subjectCommit !== context.subjectCommit) {
     reasons.push(
-      `the correction was authorised against ${request.subjectCommit.slice(0, 7)}, but this run's subject ` +
+      `[binding] the correction was authorised against ${request.subjectCommit.slice(0, 7)}, but this run's subject ` +
         `is ${context.subjectCommit.slice(0, 7)}; a correction for other bytes is stale`,
     );
   }
+  // REPLAY. A decision drives at most one correction.
   if (context.consumedDecisionIds.includes(request.decisionId)) {
-    reasons.push(`decision ${request.decisionId} has already driven a correction and cannot drive another`);
+    reasons.push(`[replay] decision ${request.decisionId} has already driven a correction and cannot drive another`);
   }
-
-  // THE BUDGET IS THE OBJECTIVE'S, NOT THE CORRECTION'S. Nothing here can add to it: not the
-  // reviewer, not the worker, not a restart.
+  // BUDGET. The objective's ONE allowance. Nothing here can add to it.
   if (context.attemptsRemaining <= 0) {
-    reasons.push('the correction allowance for this objective is exhausted; the loop stops rather than retrying');
+    reasons.push('[budget] the correction allowance for this objective is exhausted; the loop stops rather than retrying');
   }
 
-  if (request.requestedPaths.length === 0) {
-    reasons.push('the amendment named no path to correct, so there is nothing to authorise');
+  // MISSING. No list, or an empty one, authorises nothing.
+  const list = request.requestedPaths;
+  if (list === undefined) {
+    reasons.push('[missing] the decision has no correctionPaths list, so it names no file and nothing is authorised');
+    return { ok: false, reasons };
+  }
+  if (!Array.isArray(list)) {
+    reasons.push(`[invalid syntax] correctionPaths is not a list (it is ${typeof list}), so nothing is authorised`);
+    return { ok: false, reasons };
+  }
+  if (list.length === 0) {
+    reasons.push('[missing] correctionPaths is empty, so the decision names no file and nothing is authorised');
+    return { ok: false, reasons };
   }
 
-  // THE SUBSET RULE. A path the reviewer asked for is authorised only if ProjectOS already permitted
-  // it. Naming it is not authorising it.
+  // THE ENTRY RULE. Each raw entry is judged on its own, in order, and reported by index.
   const approved: string[] = [];
-  for (const requested of request.requestedPaths) {
-    const clean = requested.trim();
-    // A GLOB IS NOT A PATH. `pathsNamedIn` cannot produce one, but this function takes its input as
-    // given, and a `dir/**` requested here would become a grant over the whole directory.
-    // AN ALLOW-LIST, NOT A DENY-LIST (Codex round 4, design pass). The grant is written into a
-    // permission rule, `Edit(<path>)`, where `(`, `)`, `!`, `#`, `~`, whitespace, wildcards and
-    // look-alike characters can each change what the rule matches. Only plain path characters pass.
-    const unified = clean.split(String.fromCharCode(92)).join('/');
-    // CANONICAL ONLY (Codex round 6, COR-01). A request that would need normalising to become a path
-    // (`src/./config.ts`, `notes.md/.`, `docs//a.md`, a trailing `/`) is refused, never normalised into an
-    // approved one. One leading `./` is allowed: it only anchors a root file.
-    const body = unified.replace(/^\.\//, '');
-    const canonical = body !== '' && posix.normalize(body) === body && !body.endsWith('/');
-    if (clean === '' || !canonical || unified.includes('..') || unified.startsWith('/') || !/^[A-Za-z0-9._\-/]+$/.test(unified)) {
-      reasons.push(`requested path ${JSON.stringify(requested)} is not a plain repository-relative path (no wildcards, brackets, braces, question marks or markdown)`);
+  for (const [i, raw] of list.entries()) {
+    const at = `correctionPaths[${i}] ${JSON.stringify(raw) ?? String(raw)}`;
+    const syntax = canonicalProblem(raw);
+    if (syntax !== null) {
+      reasons.push(`${at} is [invalid syntax]: ${syntax}`);
       continue;
     }
-    if (!context.maximumPaths.some((max) => within(clean, max))) {
+    const path = raw as string;
+    const excludedBy = context.excludedPaths.find((e) => overlaps(path, e));
+    const withheldBy = context.withheldPaths.find((w) => within(path, w));
+    if (excludedBy !== undefined || withheldBy !== undefined) {
+      const why =
+        excludedBy !== undefined
+          ? `it overlaps '${excludedBy}', which ProjectOS protects or this phase excludes from correction`
+          : `it lies inside '${withheldBy}', which is approved but withheld from correction`;
+      reasons.push(`${at} is [excluded]: ${why}`);
+      continue;
+    }
+    if (!context.maximumPaths.some((max) => within(path, max))) {
       reasons.push(
-        `requested path '${clean}' is outside the boundary this phase permits ` +
-          `(${context.maximumPaths.join(', ') || 'none'}); the reviewer may narrow the boundary and may never widen it`,
+        `${at} is [outside maximum]: it is not inside this phase's correction maximum ` +
+          `(${context.maximumPaths.join(', ') || 'none'}); the decision may narrow the maximum and never widen it`,
       );
       continue;
     }
-    // Granted under the normalised spelling that was checked, never the raw request text, and
-    // anchored when it is a root file.
-    approved.push(grantSpelling(clean));
+    // Granted under the spelling that was checked, anchored when it is a root file.
+    if (!approved.includes(grantSpelling(path))) approved.push(grantSpelling(path));
   }
 
   if (reasons.length > 0) return { ok: false, reasons };
@@ -249,23 +335,11 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
 const GLOB_SYNTAX = /[*?[\]{}]|[+@!]\(/;
 
 /**
- * The paths an amendment instruction refers to, as ProjectOS reads them.
+ * The paths a free-text instruction appears to name. INFORMATIONAL ONLY.
  *
- * NO GLOB SYNTAX ANYWHERE (Codex rounds 2 to 9, COR-01). Nine review rounds each found a spelling that
- * let a token-level parser trim a pattern down to the plain path inside it. So the rule is now about the
- * whole instruction, not its tokens: if a wildcard, bracket, brace, question mark or extended-glob group
- * appears ANYWHERE in it, every whitespace-separated chunk that contains one is returned as a requested
- * path, and `authoriseCorrection`'s allow-list refuses it, so the whole amendment is refused. The
- * gatekeeper is told to write plain text (`howToAskForACorrection`). Markdown emphasis is refused too:
- * the cost is a refusal the owner sees, never a grant nobody approved.
- *
- * Otherwise every token that ends in one of the extensions `.ts .tsx .js .cjs .mjs .json .md` is
- * returned whole. Tokens split on whitespace, ASCII and typographic quotes, backticks, `,`, `;`, `<`,
- * `>` and `=`; a `.`, `:` or `!` is trimmed only right after a letter, digit or `)`, then a `:line`
- * suffix and wrapping parentheses. A dot after a dot or slash is a path segment and stays.
- *
- * A correction aimed at another kind of file (a `.yml`, `.sql`, `.css`) names nothing and is refused
- * for naming nothing (CORR-EXTENSION-WHITELIST-INVISIBLE). Widening that is a governed decision.
+ * Nothing that grants or excludes depends on this. Authority comes from the decision's `correctionPaths`
+ * (`authoriseCorrection`) and exclusion from the approved lists (`correctionMaximumOf`). It survives only
+ * where a path list is shown as evidence, the workforce's `scopePaths`, and it is not used to authorise.
  */
 export function pathsNamedIn(instruction: string): readonly string[] {
   const out = new Set<string>();
@@ -281,8 +355,6 @@ export function pathsNamedIn(instruction: string): readonly string[] {
     }
   };
   for (const raw of instruction.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
-    // A TRAVERSAL OR ABSOLUTE PATH anywhere refuses the whole amendment, extension or not (Codex round 10,
-    // COR-01): `../private/config`, `/etc/x`, `~/x`, `C:/x`, `\\\\server\\x`. Returned whole, refused by the allow-list.
     const unified = raw.split(String.fromCharCode(92)).join('/');
     if (/(^|\/)\.\.(\/|$)/.test(unified) || /^\/\S/.test(unified) || /^~/.test(unified) || /^[A-Za-z]:/.test(unified)) out.add(raw);
     let t = trimEnd(raw);
@@ -292,58 +364,5 @@ export function pathsNamedIn(instruction: string): readonly string[] {
   return [...out];
 }
 
-/**
- * The implementation paths a phase scope names, for the EXCLUSION list. FAIL-CLOSED, and read
- * CHARACTER BY CHARACTER, never token by token (Codex rounds 1 to 9, SEC-01):
- *
- * - Any wildcard or group syntax anywhere in the scope (`* ? [ ] { } |`, or an extended-glob group)
- *   excludes EVERYTHING (`**`). None of the plan's 58 phase scopes contains one, so this costs nothing
- *   today, and it leaves no glob spelling to parse.
- * - Every maximal run of plain path characters (`[A-Za-z0-9._-/]`, backslashes read as `/`) that is
- *   path-shaped is a name: it contains a `/`, ends in an extension, or is written `./x`, `/x` or `x/`.
- *   Quotes of any kind, location suffixes (`#L10`, `:10-20`), non-ASCII letters and every other
- *   character simply end a run, so nothing around a path can hide it.
- *
- * Over-inclusion is harmless: it can only exclude more. `excludedByScope` adds a second, parse-free test.
- */
-export function implementationPathsNamedIn(scope: string): readonly string[] {
-  const out = new Set<string>();
-  const text = scope.split(String.fromCharCode(92)).join('/');
-  if (/[*?[\]{}|]|[+@!]\(/.test(text)) out.add('**');
-  for (const m of text.matchAll(/[A-Za-z0-9._\-/]+/g)) {
-    const run = m[0];
-    const relative = /^(\.\/|\/)/.test(run);
-    // Sentence-ending dots are removed BEFORE the directory mark is read, so `Implement src/.` still
-    // names the directory `src` (Codex round 10, SEC-01).
-    let p = run.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\.+$/, '');
-    const directoryMarked = /\/$/.test(p);
-    p = p.replace(/\/+$/, '');
-    if (p === '') continue;
-    if (!relative && !directoryMarked && !p.includes('/') && !/\.[A-Za-z0-9]+$/.test(p)) continue;
-    out.add(p);
-  }
-  return [...out];
-}
-
-/**
- * Is this approved entry withheld from correction by the phase scope? FAIL-CLOSED. True when the entry
- * overlaps any path the scope names (`implementationPathsNamedIn`, `overlaps`), OR, for a FILE entry,
- * when its file name appears anywhere in the scope text as plain text, case-folded (Codex round 6).
- * The second test needs no parsing at all, so no spelling of a path in the scope can hide that file.
- * Over-matching only shrinks what a correction may touch.
- */
-export function excludedByScope(entry: string, scopeText: string, scopeNames: readonly string[]): boolean {
-  if (scopeNames.some((n) => overlaps(entry, n))) return true;
-  const e = norm(entry);
-  if (/\/\*\*$/.test(e)) return false;
-  const base = e.slice(e.lastIndexOf('/') + 1);
-  return base !== '' && scopeText.toLowerCase().includes(base);
-}
-
-/** Correction attempts left, given the bound and what has been spent. */
-export function attemptsRemaining(maxAttempts: number, spent: number): number {
-  return Math.max(0, maxAttempts - spent);
-}
-
-/** Unused import guard: keeps the ledger type referenced for future spend binding. */
+/** The authority-free suffix of the `CorrectionLedgerEntry` import, kept referenced for future spend binding. */
 export type CorrectionLedgerEntry = LedgerEntry;

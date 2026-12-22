@@ -54,6 +54,12 @@ interface WorldOpts {
   readonly writePaths?: readonly string[];
   /** The scope text of the phase under test; when given, it replaces the real plan's scope for that phase. */
   readonly scope?: string;
+  /**
+   * The phase's approved `correctionExcludedPaths` (Card 23). Defaults to a DECLARED empty list whenever the test
+   * approves `writePaths`, so the phase is not legacy. `legacy: true` omits the field: no list is approved.
+   */
+  readonly correctionExcludedPaths?: readonly string[];
+  readonly legacy?: boolean;
 }
 
 /**
@@ -72,7 +78,7 @@ function world(opts: WorldOpts = {}) {
   const files: Record<string, string> = {
     [`${ROOT}/.projectops/project-config.json`]: JSON.stringify(config),
     [`${ROOT}/state/plan.json`]: JSON.stringify(
-      opts.writePaths === undefined && opts.scope === undefined
+      opts.writePaths === undefined && opts.scope === undefined && opts.correctionExcludedPaths === undefined && opts.legacy !== true
         ? realPlan()
         : {
             ...realPlan(),
@@ -82,6 +88,9 @@ function world(opts: WorldOpts = {}) {
                     ...p,
                     ...(opts.writePaths === undefined ? {} : { writePaths: opts.writePaths }),
                     ...(opts.scope === undefined ? {} : { scope: opts.scope }),
+                    ...(opts.legacy === true
+                      ? {}
+                      : { correctionExcludedPaths: opts.correctionExcludedPaths ?? [] }),
                   }
                 : p,
             ),
@@ -940,7 +949,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     outputMicroUsdPerMillion: 10_000_000,
   };
 
-  const decisionBody = (decision: string, instruction: string | null) =>
+  const decisionBody = (decision: string, instruction: string | null, correctionPaths: readonly string[] = []) =>
     JSON.stringify({
       id: 'resp_aaaaaaaaaaaaaaaa',
       created_at: '2026-08-11T19:00:05Z',
@@ -953,6 +962,7 @@ describe('runLoop with an unattended gatekeeper', () => {
                 decision,
                 reason: 'reviewed',
                 nextClaudeInstruction: instruction,
+                correctionPaths,
                 allowedActions: ['implement'],
                 forbiddenActions: ['commit', 'push'],
                 ownerApprovalRequired: false,
@@ -1579,7 +1589,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -1605,7 +1615,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -1633,9 +1643,12 @@ describe('runLoop with an unattended gatekeeper', () => {
     });
     const request = sent[0] ?? '';
     expect(request).toContain('howToAskForACorrection');
-    expect(request).toContain('name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum');
-    expect(request).toContain(`for example ${FIXTURE}), with forward slashes, and name no other file`);
-    expect(request).toContain('an amendment that names none is refused before any worker starts');
+    expect(request).toContain(
+      'For AMENDMENT_REQUIRED, supply correctionPaths as a non-empty JSON array of exact repository-relative file paths within workerWritableMaximum,',
+    );
+    expect(request).toContain(`in forward slashes (for example ${FIXTURE}).`);
+    expect(request).toContain('Directory patterns describe the maximum and cannot be requested.');
+    expect(request).toContain('Any invalid path refuses the entire amendment.');
     expect(request).not.toContain('Edit(path)');
   });
 
@@ -1669,8 +1682,8 @@ describe('runLoop with an unattended gatekeeper', () => {
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
     });
     const request = sent[0] ?? '';
-    expect(request).toContain('No file is correctable by an amendment in this phase: workerWritableMaximum is empty');
-    expect(request).not.toContain('name every file to correct');
+    expect(request).toContain('No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it');
+    expect(request).not.toContain('supply correctionPaths as a non-empty JSON array');
   });
 
   /**
@@ -1706,7 +1719,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: recording,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
     });
     expect(r.ok).toBe(true);
     expect(argsSeen.length).toBeGreaterThanOrEqual(4);
@@ -1729,7 +1742,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -1745,7 +1758,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -1763,21 +1776,23 @@ describe('runLoop with an unattended gatekeeper', () => {
   };
 
   /**
-   * Scope overlap never refuses the run. A phase whose scope names files its approved writePaths also cover
-   * (the FINISH-API-GATEKEEPER1A shape) starts; the overlapping entries are excluded from correction and
-   * listed under workerMayNeverWrite; the other approved files stay correctable.
+   * Card 23, C. A phase whose approved writePaths include a file the owner lists in its `correctionExcludedPaths`
+   * still STARTS. That file is withheld from correction and listed under workerMayNeverWrite; the other approved
+   * file stays correctable. The run is never refused for the exclusion.
    */
-  it('a phase whose scope names files its writePaths also cover STARTS, excludes them from correction, and authorises the rest', () => {
+  it('a phase that lists an approved file as correction-excluded STARTS, withholds it, and authorises the rest', () => {
     const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
-    const scope = `Implement the change in ${FIXTURE}.`;
-    const approved = [FIXTURE, OTHER];
     const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
-    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: approved, scope }), ROOT, {
-      adapters: registry,
-      expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
-    });
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.lines.join('\n')).not.toContain('REFUSED');
@@ -1785,47 +1800,83 @@ describe('runLoop with an unattended gatekeeper', () => {
     // The evidence the gatekeeper reads: the excluded entry is named as never writable, the rest is correctable.
     const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
     expect(mechanism.workerWritableMaximum).toEqual([OTHER]);
-    expect(mechanism.workerMayNeverWrite).toContain(FIXTURE);
-    // The gatekeeper's amendment named the excluded file: it is refused, never authorised.
+    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE]);
+    // The amendment named the withheld file: it is refused, never authorised.
     const text = r.lines.join('\n');
-    expect(text).toContain('outside what this phase authorises');
+    expect(text).toContain('[excluded]');
     expect(text).not.toContain(`authorised to write: ${FIXTURE}`);
   });
 
-  it('an amendment naming an excluded file is refused, and one naming a non-excluded approved file is authorised', () => {
+  it('an amendment naming a withheld file is refused, and one naming a correctable approved file is authorised', () => {
     const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
-    const scope = `Implement the change in ${FIXTURE}.`;
-    const refusedRun = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope }), ROOT, {
-      adapters: fakeAdapter().registry,
-      expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
-    });
+    const refusedRun = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: fakeAdapter().registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
+      },
+    );
     expect(refusedRun.ok).toBe(true);
     if (!refusedRun.ok) return;
     const refusedText = refusedRun.lines.join('\n');
     expect(refusedText).toContain('outside what this phase authorises');
     expect(refusedText).not.toContain(`authorised to write: ${FIXTURE}`);
 
-    const authorisedRun = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope }), ROOT, {
-      adapters: fakeAdapter().registry,
-      expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${OTHER}.`) }),
-    });
+    const authorisedRun = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: fakeAdapter().registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${OTHER}.`, [OTHER]) }),
+      },
+    );
     expect(authorisedRun.ok).toBe(true);
     if (!authorisedRun.ok) return;
     expect(authorisedRun.lines.join('\n')).toContain(`authorised to write: ${OTHER}`);
   });
 
-  it('a phase whose only writePath is a directory containing a scope-named file starts with an empty maximum and says so exactly', () => {
+  /**
+   * THE SCOPE TEXT CHANGES NOTHING (Card 23, C). The same approved plan, with four different scope texts that
+   * each name the fixture in a different way, gives the same maximum and the same withheld list.
+   */
+  it.each([
+    ['no path at all', 'Implement the change as described.'],
+    ['a named file', `Implement the change in ${FIXTURE}.`],
+    ['a .css file inside the directory', 'Implement the styles in projectos/agent/test/fixtures/internal.css.'],
+    ['a bare directory with a trailing slash', 'Work inside `projectos/agent/test/fixtures/` only.'],
+  ])('arbitrary scope prose (%s) gives identical correction exclusions for an unchanged approved plan', (_label, scope) => {
     const DIR = 'projectos/agent/test/fixtures';
-    const scope = `Implement the change in ${FIXTURE}.`;
-    const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope }), ROOT, {
-      adapters: registry,
+      adapters: fakeAdapter().registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
     });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    // Declared and empty: nothing is excluded, so the directory is the maximum, whatever the scope says.
+    expect(mechanism.workerWritableMaximum).toEqual([`${DIR}/**`]);
+    expect(mechanism.workerMayNeverWrite).toEqual([]);
+  });
+
+  it('a phase whose only writePath is a directory holding a withheld file has an EMPTY maximum, and says so exactly', () => {
+    const DIR = 'projectos/agent/test/fixtures';
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.lines.join('\n')).not.toContain('REFUSED');
@@ -1833,19 +1884,40 @@ describe('runLoop with an unattended gatekeeper', () => {
     const request = sent[0] ?? '';
     const mechanism = correctionEvidenceOf(request).correctionMechanism;
     expect(mechanism.workerWritableMaximum).toEqual([]);
-    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE, `${DIR}/**`]);
+    expect(mechanism.workerMayNeverWrite).toEqual([`${DIR}/**`]);
     expect(mechanism.howToAskForACorrection).toBe(
-      'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.',
+      'No file is correctable by an amendment in this phase: every approved writePath is withheld (see workerMayNeverWrite), so an amendment is refused before any worker starts.',
     );
-    expect(request).toContain('No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.');
-    // Nothing is correctable, so an amendment naming the file is refused, never authorised.
     expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
   });
 
-  it('a phase whose scope names no paths keeps its full approved list as the correction maximum', () => {
+  it('a phase with NO correctionExcludedPaths (legacy) runs with an EMPTY maximum, and an amendment cannot authorise anything', () => {
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE], legacy: true }), ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // The run is not refused: the phase starts, with its approved grant.
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.correctionExclusionState).toBe('legacy');
+    expect(mechanism.workerWritableMaximum).toEqual([]);
+    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE]);
+    expect(mechanism.howToAskForACorrection).toBe(
+      'No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it, so an amendment is refused before any worker starts.',
+    );
+    expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  it('a declared phase with no exclusions keeps its full approved list as the correction maximum', () => {
     const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
     const sent: string[] = [];
-    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope: 'Implement the change as described.' }), ROOT, {
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
       adapters: fakeAdapter().registry,
       expectedDecider: 'ChatGPT',
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
@@ -1853,34 +1925,23 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.correctionExclusionState).toBe('declared');
     expect(mechanism.workerWritableMaximum).toEqual([FIXTURE, OTHER]);
     expect(mechanism.workerMayNeverWrite).toEqual([]);
   });
 
-  /**
-   * SEC-01. The exclusion reads the scope with the fail-closed extractor: a scope that names a file the
-   * strict amendment reader would never extract (.css, .yml) or a directory (bare, or with a trailing
-   * slash) still withholds an overlapping approved directory from correction.
-   */
-  it.each([
-    ['a .css file', (d: string) => `Implement the styles in ${d}/internal.css.`],
-    ['a .yml file', (d: string) => `Update ${d}/config.yml before closing.`],
-    ['a bare directory', (d: string) => `Work inside ${d} only.`],
-    ['a directory with a trailing slash', (d: string) => `Work inside \`${d}/\`.`],
-  ])('a scope naming %s excludes an overlapping approved directory from correction', (_label, scopeOf) => {
-    const DIR = 'projectos/agent/test/fixtures';
-    const sent: string[] = [];
-    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope: scopeOf(DIR) }), ROOT, {
+  it('a malformed correctionPaths entry refuses the WHOLE amendment at the runner, and names its index and value', () => {
+    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
       adapters: fakeAdapter().registry,
       expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE, `${FIXTURE}#L10`]) }),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.lines.join('\n')).not.toContain('REFUSED');
-    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
-    expect(mechanism.workerWritableMaximum).toEqual([]);
-    expect(mechanism.workerMayNeverWrite).toContain(`${DIR}/**`);
+    const text = r.lines.join('\n');
+    expect(text).toContain(`correctionPaths[1] ${JSON.stringify(`${FIXTURE}#L10`)} is [invalid syntax]`);
+    expect(text).not.toContain('authorised to write:');
   });
 
   /** Unresolved findings of one severity, every check passing by default, and effects attested. */
@@ -1979,7 +2040,7 @@ describe('runLoop with an unattended gatekeeper', () => {
       adapters: registry,
       expectedDecider: 'ChatGPT',
       // No maximum: this phase has authorised no writable boundary at all.
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;

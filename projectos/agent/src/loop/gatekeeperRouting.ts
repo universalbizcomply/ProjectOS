@@ -199,7 +199,16 @@ export function gatekeeperRoutableCodes(): readonly LoopStopCode[] {
 }
 
 export type NextLoopAction =
-  | { readonly kind: 'retry'; readonly instruction: string }
+  | {
+      readonly kind: 'retry';
+      readonly instruction: string;
+      /**
+       * The decision's `correctionPaths`, carried exactly as the checked decision stated it. ABSENT when the
+       * decision had no such list, which `authoriseCorrection` refuses as missing. It is judged entry by entry
+       * there, never here.
+       */
+      readonly correctionPaths?: readonly unknown[];
+    }
   | { readonly kind: 'proceed'; readonly detail: string }
   | { readonly kind: 'owner'; readonly reasons: readonly string[] };
 
@@ -215,6 +224,8 @@ export type NextLoopAction =
 export interface CheckedDecision {
   readonly decision: GatekeeperVerdict | string | undefined;
   readonly nextClaudeInstruction?: string | null;
+  /** The decision's `correctionPaths` as stated, or absent. Judged by `authoriseCorrection`, never trusted here. */
+  readonly correctionPaths?: readonly unknown[] | undefined;
   /** Exactly what `checkGatekeeperDecision` returned. Empty means it was accepted. */
   readonly problems: readonly string[];
 }
@@ -297,7 +308,11 @@ export function applyVerdictToStop(stop: LoopStop, checked: CheckedDecision): Ne
         .filter((ch) => ch >= ' ' || ch === '\n')
         .join('')
         .slice(0, 2000);
-      return { kind: 'retry', instruction };
+      return {
+        kind: 'retry',
+        instruction,
+        ...(Array.isArray(checked.correctionPaths) ? { correctionPaths: [...checked.correctionPaths] } : {}),
+      };
     }
     case 'APPROVED_TO_PROCEED':
       return { kind: 'proceed', detail: `the gatekeeper reviewed ${stop.code} and approved continuation` };

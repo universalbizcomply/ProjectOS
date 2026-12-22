@@ -149,8 +149,11 @@ export function gatekeeperHandoff(args: {
     handoffKind: 'interactive-gatekeeper-request',
     instructions: [
       'Give this request, including evidenceText, to the ChatGPT gatekeeper.',
-      'Its answer is the decisionTemplate with decision, reason, nextClaudeInstruction, allowedActions, ' +
+      'Its answer is the decisionTemplate with decision, reason, nextClaudeInstruction, correctionPaths, allowedActions, ' +
         'forbiddenActions, ownerApprovalRequired and decidedAt filled in, and every other field unchanged.',
+      'For AMENDMENT_REQUIRED, correctionPaths is a non-empty JSON array of exact repository-relative file paths in ' +
+        'forward slashes, each inside the workerWritableMaximum shown in evidenceText. Directory patterns cannot be requested. ' +
+        'Any invalid path refuses the whole amendment. For every other verdict leave correctionPaths as [].',
       `decision must be one of: ${args.applicableVerdicts.join(', ')}.`,
       'allowedActions may never name an action in request.ownerOnlyActions.',
       'Save the answer as JSON at the decision path ProjectOS reported, then run again.',
@@ -171,6 +174,7 @@ export function gatekeeperHandoff(args: {
       decision: null,
       reason: null,
       nextClaudeInstruction: null,
+      correctionPaths: [],
       allowedActions: [],
       forbiddenActions: [],
       ownerApprovalRequired: null,
@@ -255,6 +259,7 @@ export function takeInteractiveTurn(input: GatekeeperTurnInput, deps: Interactiv
   const action = applyVerdictToStop(input.stop, {
     decision: record.decision as string,
     nextClaudeInstruction: typeof record.nextClaudeInstruction === 'string' ? record.nextClaudeInstruction : null,
+    correctionPaths: Array.isArray(record.correctionPaths) ? record.correctionPaths : undefined,
     problems,
   });
   if (problems.length === 0) lines.push(`interactive gatekeeper decision ${decisionId} accepted (InteractiveGatekeeperDecision)`);

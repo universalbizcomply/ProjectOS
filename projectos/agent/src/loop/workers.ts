@@ -572,6 +572,20 @@ export function phaseWritePaths(plan: Readonly<Record<string, unknown>>, phaseId
 }
 
 /**
+ * The phase's OWN correction exclusions, as the approved plan states them (Card 23). ABSENT IS NOT EMPTY:
+ * `undefined` means the owner approved no list for this phase, which makes its correction maximum empty
+ * (`correctionMaximumOf`). An empty list is a decision: nothing beyond the protected machinery is excluded.
+ * Anything that is not a list is returned as stated, so `correctionMaximumOf` reads it as malformed.
+ */
+export function phaseCorrectionExcludedPaths(plan: Readonly<Record<string, unknown>>, phaseId: string): unknown {
+  const phases = Array.isArray(plan['phases']) ? (plan['phases'] as unknown[]) : [];
+  const phase = phases.find((p) => typeof p === 'object' && p !== null && (p as Record<string, unknown>)['phaseId'] === phaseId) as
+    | Record<string, unknown>
+    | undefined;
+  return phase?.['correctionExcludedPaths'];
+}
+
+/**
  * The write grant for the phase being run, from its approved `writePaths`. See the note above for every
  * rule. An empty list grants nothing beyond the worker-owned records — the safe direction.
  */

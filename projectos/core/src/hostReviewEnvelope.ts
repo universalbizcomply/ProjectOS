@@ -129,6 +129,8 @@ export interface HostReviewedDecision {
   readonly verdict: string;
   readonly reason: string;
   readonly nextInstruction: string;
+  /** The files an amendment asks to change. Optional; when present, an array of strings taken exactly as stated. */
+  readonly correctionPaths?: readonly string[];
   readonly allowedActions: readonly string[];
   readonly forbiddenActions: readonly string[];
   readonly ownerApprovalRequired: boolean;
@@ -171,7 +173,7 @@ export type HostResponseRecord =
 
 const TOP_KEYS = ['schemaVersion', 'correlation', 'ask', 'outcome', 'providerDispatched', 'declared', 'decision', 'attestation', 'usage'];
 const DECLARED_KEYS = ['projectId', 'repository', 'planRef', 'phaseId', 'subjectCommit', 'requestId', 'requestDigest', 'scope', 'evidenceSubjectHead'];
-const DECISION_KEYS = ['decisionId', 'verdict', 'reason', 'nextInstruction', 'allowedActions', 'forbiddenActions', 'ownerApprovalRequired', 'decidedBy', 'decidedAt'];
+const DECISION_KEYS = ['decisionId', 'verdict', 'reason', 'nextInstruction', 'correctionPaths', 'allowedActions', 'forbiddenActions', 'ownerApprovalRequired', 'decidedBy', 'decidedAt'];
 const ATTESTATION_KEYS = [
   'schemaVersion', 'attestationId', 'requestCorrelation', 'project', 'repository', 'plan', 'planDigest', 'phase',
   'candidateDigest', 'baselineCommit', 'evidenceDigest', 'delegationId', 'providerResponseId', 'provider', 'model', 'tier', 'verdict', 'allowedActions',
@@ -295,6 +297,10 @@ export function readHostResponseRecord(
     strings(decision, ['decisionId', 'verdict', 'reason', 'nextInstruction', 'decidedBy', 'decidedAt'], 'decision.', e);
     if (!stringList(decision['allowedActions']) || !stringList(decision['forbiddenActions'])) e.push('the Host decision has no usable action lists');
     if (typeof decision['ownerApprovalRequired'] !== 'boolean') e.push('the Host decision does not state ownerApprovalRequired');
+    // Optional, and never coerced: when stated it is an array of strings or the record is refused.
+    if (decision['correctionPaths'] !== undefined && !stringList(decision['correctionPaths'])) {
+      e.push('the Host decision correctionPaths is not an array of strings');
+    }
   }
   if (!isObject(attestation)) e.push('an attested Host response record carries no attestation');
   else {
@@ -373,6 +379,8 @@ export function gatekeeperRecordFromHost(record: Extract<HostResponseRecord, { o
     ownerApprovalRequired: c.ownerApprovalRequired,
     reason: c.reason,
     nextClaudeInstruction: c.nextInstruction,
+    // Carried only when the Host stated it, so an absent list stays absent and is refused as missing.
+    ...(c.correctionPaths === undefined ? {} : { correctionPaths: [...c.correctionPaths] }),
     risks: [],
     carryForward: [],
     decidedBy: c.decidedBy,

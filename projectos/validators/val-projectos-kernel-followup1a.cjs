@@ -229,10 +229,10 @@ const PIN = {
   // RV-3 and GK-1 (PROJECTOS-KERNEL-CORRECTION-PATHS1A)
   citePaths: "`In each summary, cite every file by its repository-relative path",
   citeNotBare: ", not its bare name. ` +",
-  askNamesPaths: "'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +",
-  askRefusesNone: "'an amendment that names none is refused before any worker starts.',",
-  askExample: "` (for example ${exampleCorrectablePath(correctionMaximum[0])}), with forward slashes, and name no other file. Only the files named there are granted; ` +",
-  askEmptySaid: "'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'",
+  askNamesPaths: "'For AMENDMENT_REQUIRED, supply correctionPaths as a non-empty JSON array of exact repository-relative file paths within workerWritableMaximum,' +",
+  askRefusesNone: "'Any invalid path refuses the entire amendment. workerMayNeverWrite lists what is withheld, and no entry there can be requested.',",
+  askExample: "` in forward slashes (for example ${exampleCorrectablePath(correctionMaximum[0])}). ` +",
+  askEmptySaid: "'No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it, so an amendment is refused before any worker starts.'",
   citeQuoted: "` (for example ${JSON.stringify(shown[0])})`",
   // RC-1 (owner, 2026-10-30: "Claude fixes, re-review")
   rejectBounded: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {",
@@ -324,7 +324,7 @@ const MUTATIONS = [
   { name: "gatekeeper-not-told-to-name-paths", rule: "GK-1", rel: RUNNER_REL, from: PIN.askNamesPaths, to: "'In nextInstruction, say what to fix' +" },
   { name: "gatekeeper-not-told-unnamed-is-refused", rule: "GK-1", rel: RUNNER_REL, from: PIN.askRefusesNone, to: "'',"  },
   { name: "placeholder-grant-text-back", rule: "GK-1", rel: RUNNER_REL, from: "grantsIssued: 'edit and write grants on the named files only;", to: "grantsIssued: \"Edit(path) and Write(path) only;" },
-  { name: "gatekeeper-example-dropped", rule: "GK-1", rel: RUNNER_REL, from: PIN.askExample, to: "`. Only the files named there are granted; ` +" },
+  { name: "gatekeeper-example-dropped", rule: "GK-1", rel: RUNNER_REL, from: PIN.askExample, to: "`. Any path is granted; ` +" },
   { name: "empty-maximum-not-said", rule: "GK-1", rel: RUNNER_REL, from: PIN.askEmptySaid, to: "''" },
   { name: "reviewer-example-unquoted", rule: "RV-3", rel: ROLES_REL, from: PIN.citeQuoted, to: "` (for example ${shown[0]})`" },
   { name: "rejection-budget-unbounded", rule: "RC-1", rel: RUNNER_REL, from: PIN.rejectBounded, to: "if (writeGrant.grants.length > 0) {" },

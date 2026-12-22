@@ -42,6 +42,7 @@ import {
   fileGrantsNotFiles,
   gitIgnoredUnder,
   grantedPaths,
+  phaseCorrectionExcludedPaths,
   phaseWritePaths,
   writePathGrants,
   type AdapterRegistry,
@@ -94,7 +95,7 @@ import {
   type DegradedOperation,
   type DegradedOutcome,
 } from './degradedMode.js';
-import { authoriseCorrection, excludedByScope, implementationPathsNamedIn, pathsNamedIn } from './correctionBoundary.js';
+import { authoriseCorrection, CORRECTION_PROTECTED_PATHS, correctionMaximumOf, pathsNamedIn } from './correctionBoundary.js';
 import {
   gateBlockedByReconciliation,
   type GatekeeperUnavailabilityCause,
@@ -340,24 +341,11 @@ function withCorrectionGrants(args: readonly string[], grants: readonly string[]
 }
 
 /**
- * The paths the APPROVED PHASE SCOPE names, which a correction worker may therefore never write.
+ * The paths a phase scope names, for the workforce's `scopePaths` EVIDENCE ONLY (Card 23, C).
  *
- * WHY THE SCOPE'S OWN PATHS ARE THE DENY LIST. A phase scope names the files the governed IMPLEMENTER
- * is authorised to change. The autonomous correction worker is not the implementer: it is a bounded
- * repair of something a check found wrong, and this phase's approved scope says so in as many words -
- * "neither path is writable by the autonomous correction worker". Reading that sentence out of prose
- * is not something a machine can do safely, but the paths beside it can be read exactly, and refusing
- * every one of them enforces the sentence structurally rather than trusting it to be honoured.
- *
- * IT IS INERT WITHOUT A SCOPE, and that is deliberate rather than overlooked. A plan whose phases
- * carry no `scope` yields an empty list and the veto below never fires - which is the only
- * backward-compatible answer for every plan approved before scope was projected into the structured
- * record, and it is why the projection was added at all. A phase that wants this protection must
- * carry a scope. Raised as CODE-SCOPE-ABSENT-BYPASS by the live reviewer.
- *
- * IT FAILS CLOSED. A scope that named a path the worker genuinely should repair would be refused here
- * rather than allowed. That is the safe direction: the cost is a refusal the owner can see and widen
- * deliberately, and the alternative cost is a correction worker editing the machinery that bounds it.
+ * Nothing that grants or excludes reads this. The correction maximum comes from the approved writePaths and
+ * the explicit lists (`correctionMaximumOf`); the scope is prose and confers no write authority, and it
+ * determines no exclusion. `pathsNamedIn` is a reading aid here and no more.
  */
 function scopeImplementationPaths(context: GovernedContext, phaseId: string): readonly string[] {
   const phases = context.plan['phases'];
@@ -368,14 +356,6 @@ function scopeImplementationPaths(context: GovernedContext, phaseId: string): re
   );
   const scope = phase === undefined ? undefined : phase['scope'];
   return typeof scope === 'string' ? pathsNamedIn(scope) : [];
-}
-
-/**
- * The paths a phase scope names as implementation, for the correction EXCLUSION. Fail-closed: every
- * path-shaped token counts (see `implementationPathsNamedIn`). Read from the whole scope text.
- */
-function scopeExclusionPaths(context: GovernedContext, phaseId: string): readonly string[] {
-  return implementationPathsNamedIn(phaseScopeText(context.plan, phaseId));
 }
 
 /**
@@ -617,19 +597,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     ]);
   }
 
-  // WHAT A CORRECTION MAY EVER WRITE: the approved writePaths, as the write grant has them (Card 20b, B),
-  // MINUS every entry that overlaps a scope implementation path (either direction, `overlaps`). The phase
-  // is never refused for this: an approved entry that the scope names as implementation is simply not
-  // correctable, and the evidence says so (`workerMayNeverWrite`). A reviewer may narrow the maximum and
-  // may never widen it; `authoriseCorrection` checks every requested path against it.
+  // THE SCOPE'S NAMED PATHS, EVIDENCE ONLY (see `scopeImplementationPaths`). Nothing below grants or excludes from them.
   const scopePaths = scopeImplementationPaths(context, phaseId);
-  // The EXCLUSION reads the whole scope text with the fail-closed extractor (SEC-01): a scope naming
-  // `src/internal.css` or a bare directory must still withhold an approved source directory entry from correction.
-  const exclusionPaths = scopeExclusionPaths(context, phaseId);
-  // ...and a FILE entry whose name appears anywhere in the scope text is withheld too (`excludedByScope`).
-  const exclusionScopeText = phaseScopeText(context.plan, phaseId);
-  const correctionExcluded = writeGrant.paths.filter((m) => excludedByScope(m, exclusionScopeText, exclusionPaths));
-  const correctionMaximum = writeGrant.paths.filter((m) => !correctionExcluded.includes(m));
+  // WHAT A CORRECTION MAY EVER WRITE (Card 23). The approved writePaths, as the write grant has them, MINUS every
+  // entry overlapping ProjectOS's protected machinery (CORRECTION_PROTECTED_PATHS) or the phase's own
+  // correctionExcludedPaths. A phase WITHOUT that list is legacy: it runs, but its maximum is EMPTY, so no
+  // amendment is authorised until the owner approves a list. The run is never refused for any of this.
+  // A reviewer may narrow the maximum and may never widen it; `authoriseCorrection` checks every entry.
+  const correction = correctionMaximumOf(writeGrant.paths, phaseCorrectionExcludedPaths(context.plan, phaseId));
+  const correctionMaximum = correction.maximum;
 
   // A session belongs to the worker that created it. The id is phase+commit, so a run with a
   // DIFFERENT worker — `--worker`, or an edited default — would otherwise inherit the first worker's
@@ -914,8 +890,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let creditedAtLastDecision: readonly string[] = [];
   /** Grants for the NEXT attempt only. Cleared after use so authority never outlives its amendment. */
   let correctionGrants: readonly string[] = [];
-  /** The instruction and decision the last gatekeeper turn produced, for the correction that follows. */
-  let lastInstruction: string | null = null;
+  /**
+   * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
+   * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
+   */
+  let lastCorrectionPaths: readonly unknown[] | undefined = undefined;
   let lastDecisionId: string | null = null;
   /** The candidate identity carried in the last evidence pack, or null when none could be named. */
   let reviewedCandidate: CandidateIdentity | null = null;
@@ -1280,7 +1259,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       gateDecisionId: turn.request === null ? null : `GKDEC-${turn.request.requestId}`,
       lastStopCode: candidate.code,
     });
-    lastInstruction = turn.action.instruction;
+    lastCorrectionPaths = turn.action.correctionPaths;
     lastDecisionId = turn.request === null ? null : `GKDEC-${turn.request.requestId}`;
     return 'retry';
   };
@@ -1439,21 +1418,25 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       {
         correctionMechanism: {
           what: 'a bounded correction worker, already implemented, tested and in use',
+          // The effective maximum: approved writePaths minus the protected machinery and this phase's own list.
           workerWritableMaximum: correctionMaximum,
-          // Approved entries withheld from correction because the scope names them as implementation
-          // (`correctionExcluded`) are listed with the scope's own implementation paths.
-          workerMayNeverWrite: [...exclusionPaths, ...correctionExcluded],
+          // The approved entries WITHHELD from correction. Reported separately from the maximum, never a refusal.
+          workerMayNeverWrite: [...correction.withheld],
+          correctionExclusionState: correction.state,
+          correctionProtectedPaths: [...CORRECTION_PROTECTED_PATHS],
           grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',
-          // The worker is granted only the files the amendment's instruction names by path; the
-          // gatekeeper was never told, and named none (EXIT-PROOF1A, third run).
-          // An empty maximum is said plainly, not pointed at (ECC SECURITY F1).
+          // An empty maximum is said plainly, not pointed at (ECC SECURITY F1). The three cases are told apart.
           howToAskForACorrection:
-            correctionMaximum[0] === undefined
-              ? 'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'
-              : 'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +
-                ` (for example ${exampleCorrectablePath(correctionMaximum[0])}), with forward slashes, and name no other file. Only the files named there are granted; ` +
-                'nextInstruction must be plain text, because a wildcard, bracket, brace, question mark or markdown emphasis anywhere in it refuses the amendment; ' +
-                'an amendment that names none is refused before any worker starts.',
+            correction.state === 'legacy'
+              ? 'No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it, so an amendment is refused before any worker starts.'
+              : correction.state === 'malformed'
+                ? "No file is correctable by an amendment in this phase: the phase's correctionExcludedPaths is not a list of non-empty paths, so an amendment is refused before any worker starts."
+                : correctionMaximum[0] === undefined
+                  ? 'No file is correctable by an amendment in this phase: every approved writePath is withheld (see workerMayNeverWrite), so an amendment is refused before any worker starts.'
+                  : 'For AMENDMENT_REQUIRED, supply correctionPaths as a non-empty JSON array of exact repository-relative file paths within workerWritableMaximum,' +
+                    ` in forward slashes (for example ${exampleCorrectablePath(correctionMaximum[0])}). ` +
+                    'Directory patterns describe the maximum and cannot be requested. nextClaudeInstruction is guidance only. ' +
+                    'Any invalid path refuses the entire amendment. workerMayNeverWrite lists what is withheld, and no entry there can be requested.',
           correctionsApplied: correctionsApplied.length,
           correctionBudgetRemaining: MAX_CORRECTION_ATTEMPTS - correctionsApplied.length,
           unresolvedCritical: f.available
@@ -1830,7 +1813,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // previous `''` in `correctionsApplied` and look like a spent decision, or - worse - pass as
     // a fresh one. `authoriseCorrection` refuses an empty id too; this refuses it here so the
     // loop never even asks.
-    if (lastInstruction === null || lastDecisionId === null) {
+    if (lastDecisionId === null) {
       lines.push('  the gatekeeper asked for a correction but no decision was recorded for it; nothing was authorised');
       stop = reason;
       return 'break';
@@ -1840,7 +1823,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // narrow: `authoriseCorrection` refuses any path the approved scope does not already permit.
     const authorised = authoriseCorrection(
       {
-        requestedPaths: pathsNamedIn(lastInstruction),
+        requestedPaths: lastCorrectionPaths,
         projectId: context.projectId,
         phaseId,
         subjectCommit: reviewSubject(),
@@ -1848,6 +1831,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       },
       {
         maximumPaths: correctionMaximum,
+        withheldPaths: correction.withheld,
+        excludedPaths: correction.excluded,
         projectId: context.projectId,
         phaseId,
         subjectCommit: reviewSubject(),
@@ -1860,7 +1845,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // and says which path was refused, because a quietly dropped path looks like a fix.
       lines.push('  the correction the gatekeeper asked for is outside what this phase authorises:');
       lines.push(...authorised.reasons.map((r) => `    - ${r}`));
-      lastInstruction = null;
+      lastCorrectionPaths = undefined;
       lastDecisionId = null;
       stop = reason;
       return 'break';
@@ -1870,7 +1855,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // turn that returned no decision leaves `lastDecisionId` unchanged, and the loop would then
     // authorise a second correction against an instruction the reviewer never gave for it.
     // Raised as CORR-STALE-DECISION-ID by the live reviewer against this file.
-    lastInstruction = null;
+    lastCorrectionPaths = undefined;
     lastDecisionId = null;
     lines.push(
       `  correcting under gatekeeper direction (correction ${correctionsApplied.length} of ${MAX_CORRECTION_ATTEMPTS}); ` +
