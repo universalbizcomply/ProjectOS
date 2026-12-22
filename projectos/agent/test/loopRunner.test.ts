@@ -69,6 +69,11 @@ interface WorldOpts {
   readonly workerAttests?: (dispatch: number) => boolean;
   /** The validators' exit code, read on every run; `validatorExit` when absent. */
   readonly validatorExits?: () => number;
+  /**
+   * A seeded effects attestation is the fake worker's output: it is held back and written by the worker's first dispatch
+   * (round 23: the runner judges a record already on disk before any dispatch). `true`: it is on disk from the start.
+   */
+  readonly effectsOnDiskAtStart?: boolean;
   /** What `git status --porcelain` reports, read on every call; clean by default. */
   readonly status?: () => string;
 }
@@ -114,6 +119,14 @@ function world(opts: WorldOpts = {}) {
   const writes: string[] = [];
   // THE ATTESTATIONS THE RUNNER SET ASIDE (Card 26), so the fake worker can write its own again on its next attempt.
   const setAside: Record<string, string> = {};
+  if (opts.effectsOnDiskAtStart !== true) {
+    for (const p of Object.keys(files)) {
+      if (p.endsWith('.effects.json')) {
+        setAside[p] = files[p] as string;
+        delete files[p];
+      }
+    }
+  }
   let reattested = 0;
   let dispatched = 0;
   const branch = opts.branch ?? 'projectos-recovery-phase4-prep';
@@ -2183,8 +2196,10 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(calls.length).toBe(2);
     expect(text).toContain('required check(s) failing');
     expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
-    expect(text).toContain('attempt 1 of this run was sent back for correction without writing its own effects attestation');
+    expect(text).toContain('attempt 1 of this session was sent back for correction without writing its own effects attestation');
     expect(text).not.toContain('asking test again');
+    // Recorded where a resumed run will find it (round 23).
+    expect(JSON.parse(String(sys.read(`${ROOT}/.projectops/execution/${SESSION}.unattested.json`)))).toEqual({ attempt: 1, sessionId: SESSION });
   });
 
   /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */
@@ -2239,7 +2254,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     if (!r.ok) return;
     expect(calls.length).toBe(2);
     expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
-    expect(r.lines.join(String.fromCharCode(10))).toContain('attempt 1 of this run was sent back for correction without writing its own effects attestation');
+    expect(r.lines.join(String.fromCharCode(10))).toContain('attempt 1 of this session was sent back for correction without writing its own effects attestation');
   });
 
   /** Structured review round 20: the worker's records are read as it returns, and a check that writes one ends the run. */
@@ -2296,6 +2311,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   /** Structured review round 22, SEC-01: rejoining a session does not set aside a record that names a protected effect. */
   it('a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)', () => {
     const sys = world({
+      effectsOnDiskAtStart: true,
       files: {
         ...cleanFindings(SESSION),
         [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
@@ -2324,8 +2340,62 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).not.toBeNull();
   });
 
+  /** Structured review round 23, SEC-01: the check runs before every dispatch, so a resumed session with no handle is covered too. */
+  it('a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)', () => {
+    const sys = world({
+      effectsOnDiskAtStart: true,
+      files: {
+        ...cleanFindings(SESSION),
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+        [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+          sessionId: SESSION,
+          workerId: 'test',
+          kind: WORKER_KIND,
+          phaseId: PHASE,
+          briefId: `${PHASE}@${HEAD}`,
+          briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+          startedAt: '2026-08-11T18:00:00Z',
+          providerRef: null,
+          state: 'started',
+          exitCode: 0,
+          corrections: 0,
+        }),
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).not.toBeNull();
+  });
+
+  /** Structured review round 23, AC4-01: an earlier attempt's missing attestation survives an interrupted run. */
+  it('a session marked as having an unattested attempt certifies nothing in a later run, and offers no LOW (round 23)', () => {
+    const marker = `${ROOT}/.projectops/execution/${SESSION}.unattested.json`;
+    const clean = world({ files: { ...cleanFindings(SESSION), [marker]: JSON.stringify({ attempt: 1, sessionId: SESSION }) } });
+    const first = runLoop(clean, ROOT, { adapters: fakeAdapter().registry, expectedDecider: 'ChatGPT' });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(first.stop?.detail).toContain('attempt 1 of this session was sent back for correction without writing its own effects attestation');
+    // A marker that cannot be read is still a marker.
+    const low = world({ files: { ...unresolvedFindings(SESSION, ['L1'], 'LOW'), [marker]: '{ not json' } });
+    const second = runLoop(low, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    const text = second.lines.join(String.fromCharCode(10));
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).not.toContain('independent review by');
+  });
+
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
-    const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), effectsOnDiskAtStart: true });
     const sys = { ...base, removeFile: () => false };
     const { registry, calls } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });

@@ -351,7 +351,7 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
       reason: {
         code: 'EFFECTS_NOT_ATTESTED',
         detail:
-          `attempt ${unattested} of this run was sent back for correction without writing its own effects attestation, ` +
+          `${unattested > 0 ? `attempt ${unattested}` : 'an earlier attempt'} of this session was sent back for correction without writing its own effects attestation, ` +
           'so whether it touched anything protected is unknown; a later attempt\'s attestation does not cover it',
       },
     };

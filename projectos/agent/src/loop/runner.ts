@@ -903,8 +903,22 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * longer any answer that could carry a run past a missing attestation.
    */
   let attestationReasks = 0;
-  // THE FIRST ATTEMPT SENT BACK FOR CORRECTION WITHOUT ITS OWN ATTESTATION (owner Card 26, structured review round 18).
+  // THE FIRST ATTEMPT SENT BACK FOR CORRECTION WITHOUT ITS OWN ATTESTATION (owner Card 26, structured review rounds 18 and 23).
+  // Kept on disk beside the session's records, in a file the worker's grant does not cover, so a run that is interrupted and
+  // resumed still knows it: once set, the session certifies nothing and offers no LOW-only residual until the owner removes it.
+  // A marker that exists but cannot be read is still a marker (attempt 0: "an earlier attempt").
+  const unattestedMarkerPath = store.effectsPath(root, sessionId).replace(/\.effects\.json$/, '.unattested.json');
   let unattestedAttempt: number | null = null;
+  if (sys.exists(unattestedMarkerPath)) {
+    let marked = 0;
+    try {
+      const value = (JSON.parse(sys.readText(unattestedMarkerPath) ?? '') as { attempt?: unknown }).attempt;
+      if (typeof value === 'number' && Number.isInteger(value) && value > 0) marked = value;
+    } catch {
+      marked = 0;
+    }
+    unattestedAttempt = marked;
+  }
   // The label of the last attempt dispatched in this run, and whether the next dispatch is the free re-ask for a missing attestation.
   let lastAttemptLabel: number | null = null;
   // Whether the last attempt's own record, as the loop read it when judging that attempt, was a usable attestation (round 19).
@@ -2025,7 +2039,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // protected effect, as the loop read it or as it stands now, ends the run here: no later, clean attestation can replace it.
     // The same holds when a resumed run rejoins a session: the record an interrupted attempt left is not set aside if it names
     // one. It is the owner's to review and remove before the session runs again.
-    if (lastAttemptLabel !== null || rejoining) {
+    {
       const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;
       const named = [...new Set([...lastAttemptProtected, ...(onDisk !== null && onDisk.ok ? protectedEffects(onDisk.value) : [])])];
       if (named.length > 0) {
@@ -2034,12 +2048,23 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           detail:
             lastAttemptLabel !== null
               ? `attempt ${lastAttemptLabel} recorded a protected effect (${named.join(', ')}); it is not set aside for another attempt, and unattended execution ends here`
-              : `the effects record this session already holds names a protected effect (${named.join(', ')}); it is not set aside when the session is rejoined, and unattended execution ends here. The owner reviews it and removes the record before the session runs again`,
+              : `the effects record this session already holds names a protected effect (${named.join(', ')}); it is not set aside when the session is started or resumed, and unattended execution ends here. The owner reviews it and removes the record before the session runs again`,
         };
         break;
       }
     }
-    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) unattestedAttempt = lastAttemptLabel;
+    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) {
+      unattestedAttempt = lastAttemptLabel;
+      const marker = JSON.stringify({ attempt: unattestedAttempt, sessionId });
+      sys.writeText(unattestedMarkerPath, marker);
+      if (sys.readText(unattestedMarkerPath) !== marker) {
+        stop = {
+          code: 'SCOPE_DECISION',
+          detail: `attempt ${unattestedAttempt} was sent back without its own effects attestation, and that could not be recorded for a resumed run, so no worker was dispatched`,
+        };
+        break;
+      }
+    }
     reaskDispatch = false;
     if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
       stop = {
