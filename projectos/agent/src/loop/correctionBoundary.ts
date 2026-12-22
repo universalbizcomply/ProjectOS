@@ -354,6 +354,16 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
     if (!approved.includes(grantSpelling(path))) approved.push(grantSpelling(path));
   }
 
+  // THE LIST IS ONE SET OF FILES (structured review round 4, COR-02). Two entries where one is a path segment
+  // prefix of the other (`src/new` and `src/new/file.ts`) cannot both be files, so the whole amendment is refused.
+  const named = list.filter((raw): raw is string => canonicalProblem(raw) === null);
+  for (const [i, a] of named.entries()) {
+    const beneath = named.find((b, j) => j !== i && b.startsWith(`${a}/`));
+    if (beneath !== undefined) {
+      reasons.push(`correctionPaths names '${a}' and '${beneath}', which cannot both be files: [conflicting]`);
+    }
+  }
+
   if (reasons.length > 0) return { ok: false, reasons };
 
   return {

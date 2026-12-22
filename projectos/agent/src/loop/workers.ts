@@ -637,6 +637,18 @@ export function correctionFileProblem(
   governed: readonly string[] = [],
 ): string | null {
   const spelled = path.includes('/') ? path : `./${path}`;
+  // A PATH BENEATH AN EXISTING FILE (`src/ok.ts/x.ts`) is not a new file: the walk below stops where a listing
+  // fails, which would read it as new (structured review round 4, COR-02).
+  const segments = path.split('/');
+  for (let n = 1; n < segments.length; n += 1) {
+    let st;
+    try {
+      st = lstatSync(resolvePath(root, ...segments.slice(0, n)));
+    } catch {
+      break;
+    }
+    if (!st.isDirectory()) return `'${path}' lies beneath '${segments.slice(0, n).join('/')}', which is a file on disk, not a directory`;
+  }
   const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
   if (judged.problems[0] !== undefined) return judged.problems[0];
   if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {

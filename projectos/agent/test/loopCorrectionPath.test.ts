@@ -565,8 +565,26 @@ describe('Structured review round 3: a correction path is exactly one file', () 
       expect(correctionFileProblem(root, 'README.md', inspect)).toBeNull();
       expect(correctionFileProblem(root, 'src/AGENTS.md', inspect)).not.toBeNull();
       expect(correctionFileProblem(root, 'src/.git/config', inspect)).not.toBeNull();
+      expect(correctionFileProblem(root, 'src/ok.ts/x.ts', inspect)).toContain('which is a file on disk');
+      expect(correctionFileProblem(root, 'README.md/x', inspect)).toContain('which is a file on disk');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Structured review round 4: one amendment names one set of files', () => {
+  const ctx = {
+    maximumPaths: ['src/**'], withheldPaths: [] as string[], excludedPaths: [] as string[],
+    projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), consumedDecisionIds: [] as string[], attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: unknown[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-S4' });
+  it('COR-02: a path and a path beneath it cannot both be files, so the whole amendment is refused, in either order', () => {
+    for (const pair of [['src/new', 'src/new/file.ts'], ['src/new/file.ts', 'src/new']]) {
+      const r = authoriseCorrection(req(pair), ctx);
+      expect(r.ok, pair.join(' ')).toBe(false);
+      if (!r.ok) expect(r.reasons.join(' ')).toContain('[conflicting]');
+    }
+    expect(authoriseCorrection(req(['src/new', 'src/newer.ts', 'src/new.ts']), ctx).ok).toBe(true);
   });
 });
