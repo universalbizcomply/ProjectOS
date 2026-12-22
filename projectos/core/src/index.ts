@@ -66,5 +66,8 @@ export * from './agents/index.js';
 export * from './research/index.js';
 export * from './computer/index.js';
 
+/** The decision inbox, under its own name so its card words do not crowd the engine namespace. */
+export * as inbox from './inbox/index.js';
+
 /** Engine version — bump on breaking changes to the public API. */
 export const CORE_VERSION = '0.1.0';
