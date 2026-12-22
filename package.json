@@ -9,6 +9,8 @@
   },
   "scripts": {
     "validate": "node projectos/validators/validate-all.cjs",
+    "validate:nightly": "node projectos/validators/validate-all.cjs",
+    "validate:change": "node projectos/validators/validate-change.cjs",
     "validate:schemas": "node projectos/validators/validate-project-config.cjs && node projectos/validators/validate-phase-manifest.cjs && node projectos/validators/validate-evidence-pack.cjs",
     "validate:examples": "node projectos/validators/validate-examples.cjs",
     "validate:forbidden": "node projectos/validators/validate-forbidden-actions.cjs",

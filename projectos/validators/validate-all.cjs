@@ -189,7 +189,9 @@ const MODULES = [
   // PROJECTOS-CONNECTOR-CONTRACT1A — the connector rules with no connector: registry, release gate, receipt, error vocabulary.
   "val-projectos-connector-contract1a",
   // PROJECTOS-MEMORY-EXIT-PROOF1A - the Stage 3 exit proof over the recorded live run: a cut-off phase resumed by one fresh continue, the retrieval ledger, worker text never ranked as a decision, spend under the cap; a manifest pins every evidence file.
-  "val-projectos-memory-exit-proof1a"
+  "val-projectos-memory-exit-proof1a",
+  // PROJECTOS-VALIDATOR-TIERING-B1A — the validate:change selection rules: every validator in one tier, the fail-safe full fallback.
+  "val-projectos-validate-change1a"
 ];
 
 // RETIRED: validator files that are deliberately NOT run by this suite, each with its recorded reason.
@@ -247,9 +249,23 @@ const RECORD_EVIDENCE = process.argv.slice(2).includes("--record-evidence");
 // module count; `validate-all` itself is the wrapper and is never a module.
 const REGISTERED_MODULE_COUNT = MODULES.length;
 
+// `--only=<name>,<name>,...` runs just those registered validators, in registry order. validate:change
+// uses it. Without it the selection is the whole registry and nothing below changes. A partial run is
+// not evidence of the full suite, so it can never record evidence, and an empty or unknown list fails
+// rather than passing vacuously.
+const ONLY_ARG = process.argv.slice(2).find((a) => a.startsWith("--only="));
+const ONLY = ONLY_ARG === undefined ? null : ONLY_ARG.slice("--only=".length).split(",").filter((n) => n !== "");
+const SELECTED = ONLY === null ? MODULES : MODULES.filter((m) => ONLY.includes(m));
+const ONLY_PROBLEMS = ONLY === null ? [] : [
+  ...(ONLY.length === 0 ? ["--only lists no validators"] : []),
+  ...ONLY.filter((n) => !MODULES.includes(n)).map((n) => n + " is not a registered validator"),
+];
+
 const results = [];
 let total = 0;
-for (const m of MODULES) {
+ONLY_PROBLEMS.forEach((p) => console.error("[validate-all --only] FAIL: " + p));
+total += ONLY_PROBLEMS.length;
+for (const m of SELECTED) {
   let errs;
   // Release this validator's scratch as soon as it finishes — on pass, fail or crash. Without this,
   // every validator's directory stays alive until process exit and peak disk is the whole suite at once.
@@ -277,7 +293,10 @@ REGISTRY_PROBLEMS.forEach((p) => console.error("[validate-all registry] FAIL: " 
 total += REGISTRY_PROBLEMS.length;
 
 if (RECORD_EVIDENCE) {
-  if (REGISTRY_PROBLEMS.length) {
+  if (ONLY !== null) {
+    console.error("validate-all: evidence NOT recorded — a partial run (--only) is not the full suite");
+    total += 1;
+  } else if (REGISTRY_PROBLEMS.length) {
     console.error("validate-all: evidence NOT recorded — the validator registry is incomplete");
   } else {
     const w = validationRecord.writeRecord(ROOT, results, REGISTERED_MODULE_COUNT, new Date().toISOString());
@@ -287,7 +306,9 @@ if (RECORD_EVIDENCE) {
 }
 
 console.log(
-  "validate-all: " + REGISTERED_MODULE_COUNT + " registered module(s), " +
+  (ONLY === null
+    ? "validate-all: " + REGISTERED_MODULE_COUNT + " registered module(s), "
+    : "validate-all --only: " + results.length + " of " + REGISTERED_MODULE_COUNT + " registered module(s) selected, ") +
   results.filter((r) => r.passed).length + " PASS, " + results.filter((r) => !r.passed).length + " FAIL, " +
   RETIRED.length + " retired"
 );
