@@ -8,7 +8,7 @@
  * prose changes nothing, and that every malformed spelling from the eleven review rounds is refused as a
  * structured entry. The runner-level behaviour lives in loopRunner.test.ts.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -611,6 +611,37 @@ describe('Structured review round 5: Windows spellings', () => {
       const r = authoriseCorrection(req(pair), ctx);
       expect(r.ok, pair.join(' ')).toBe(false);
       if (!r.ok) expect(r.reasons.join(' ')).toContain('[conflicting]');
+    }
+  });
+});
+
+describe('Structured review round 6: the approved grant is re-judged before every dispatch that carries it', () => {
+  it('SEC-01: a grant whose directory became a link, or a file, no longer holds; an unchanged one does', async () => {
+    const { approvedGrantProblem, writePathGrants } = await import('../src/loop/workers.js');
+    const root = mkdtempSync(join(tmpdir(), 'projectos-regrant-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'projectos-regrant-target-'));
+    try {
+      mkdirSync(join(root, 'docs', 'a'), { recursive: true });
+      const inspect = () => ({ ignored: false, packageRoot: false });
+      const issued = writePathGrants(root, ['docs/a/'], inspect).grants;
+      expect(issued).toEqual(['Write(docs/a/**)', 'Edit(docs/a/**)']);
+      expect(approvedGrantProblem(root, ['docs/a/'], inspect, [], { grants: issued })).toBeNull();
+      // The directory is replaced by a link to somewhere else between dispatches.
+      rmSync(join(root, 'docs', 'a'), { recursive: true });
+      symlinkSync(elsewhere, join(root, 'docs', 'a'), 'junction');
+      expect(approvedGrantProblem(root, ['docs/a/'], inspect, [], { grants: issued })).toContain('link');
+      // ...or by a file.
+      rmSync(join(root, 'docs', 'a'), { recursive: true, force: true });
+      writeFileSync(join(root, 'docs', 'a'), '');
+      expect(approvedGrantProblem(root, ['docs/a/'], inspect, [], { grants: issued })).not.toBeNull();
+      // A grant that is now built differently from the one issued does not hold either.
+      expect(approvedGrantProblem(root, ['docs/b.md'], inspect, [], { grants: issued })).toContain('no longer the grant issued');
+      // A path that became ignored.
+      expect(approvedGrantProblem(root, ['docs/c.md'], () => ({ ignored: true, packageRoot: false }), [], { grants: writePathGrants(root, ['docs/c.md'], inspect).grants })).not.toBeNull();
+    } finally {
+      rmSync(join(root, 'docs', 'a'), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
 });

@@ -92,6 +92,7 @@ const TESTS = {
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
+    "SEC-01: a grant whose directory became a link, or a file, no longer holds; an unchanged one does",
   ],
   "projectos/agent/test/codexCliAdapter.test.ts": [
     "runs codex exec in the read-only sandbox, in the candidate checkout, with the instruction as the prompt",
@@ -255,6 +256,12 @@ const PIN = {
   ruleBeneathFile: "if (!st.isDirectory()) return `'${path}' lies beneath",
   ruleNoDotEnd: "if (base.split('/').some((seg) => seg.endsWith('.'))) return false;",
   ruleSameName: "const sameName = named.find((b, j) => j > i && b !== a && b.toLowerCase() === a.toLowerCase());",
+  ruleSpecialFile: "if (!st.isFile() && !st.isDirectory() && !st.isSymbolicLink()) {",
+  // CB-3 (structured review round 6, SEC-01): the approved grant is re-judged before every dispatch that carries it
+  regrantJudged: "const drift = approvedGrantProblem(root, declaredWritePaths.entries, grantInspector, governedForGrant, writeGrant);",
+  regrantGuard: "if (approvedDue) {\n      const drift",
+  regrantStops: "if (drift !== null) {",
+  regrantSame: "if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -360,6 +367,11 @@ const MUTATIONS = [
   { name: "path-beneath-file-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleBeneathFile, to: "if (false) return `'${path}' lies beneath" },
   { name: "exclusion-dot-alias-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleNoDotEnd, to: "" },
   { name: "case-twins-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleSameName, to: "const sameName = undefined;" },
+  { name: "special-file-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleSpecialFile, to: "if (false) {" },
+  { name: "retry-grant-not-rejudged", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantJudged, to: "const drift = null;" },
+  { name: "retry-grant-rejudged-first-only", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantGuard, to: "if (!writeGrantSpent) {\n      const drift" },
+  { name: "retry-grant-drift-ignored", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantStops, to: "if (false) {" },
+  { name: "retry-grant-shape-unchecked", rule: "CB-3", rel: WORKERS_REL, from: PIN.regrantSame, to: "if (false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -517,8 +529,11 @@ function check(raw) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
   }
   if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName].every((p) => src[BOUNDARY_REL].includes(p)) ||
-      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile].every((p) => src[WORKERS_REL].includes(p))) {
+      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
+  }
+  if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || !src[WORKERS_REL].includes(PIN.regrantSame)) {
+    E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
     E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");

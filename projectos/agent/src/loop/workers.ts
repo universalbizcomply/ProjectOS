@@ -649,10 +649,43 @@ export function correctionFileProblem(
     }
     if (!st.isDirectory()) return `'${path}' lies beneath '${segments.slice(0, n).join('/')}', which is a file on disk, not a directory`;
   }
+  // AN EXISTING PATH MUST BE A REGULAR FILE OR A DIRECTORY (round 6, COR-01). A FIFO, socket or device is refused
+  // here, before any worker, not by the regular-file check that runs after it.
+  try {
+    const st = lstatSync(resolvePath(root, ...segments));
+    if (!st.isFile() && !st.isDirectory() && !st.isSymbolicLink()) {
+      return `'${path}' exists on disk but is not a regular file (a pipe, socket or device)`;
+    }
+  } catch {
+    // Does not exist yet: a new file, judged below.
+  }
   const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
   if (judged.problems[0] !== undefined) return judged.problems[0];
   if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {
     return `'${path}' is a directory on disk, not a file; a correction names each file to correct`;
+  }
+  return null;
+}
+
+/**
+ * Whether the approved write grant issued at the start still holds on the checkout AS IT IS NOW (structured review
+ * round 6, SEC-01). Every dispatch that carries the approved grant re-judges it: a parent replaced by a link, a
+ * directory replaced by a file, or a path that became ignored between dispatches would otherwise be carried on the
+ * strength of an earlier inspection. Returns the first problem, or null when the same grant is built again.
+ */
+export function approvedGrantProblem(
+  root: string,
+  entries: readonly unknown[],
+  inspectDirectory: DirectoryInspector,
+  governed: readonly string[],
+  issuedGrant: { readonly grants: readonly string[] },
+): string | null {
+  const issued = issuedGrant.grants;
+  if (issued.length === 0) return null;
+  const now = writePathGrants(root, entries, inspectDirectory, governed);
+  if (now.problems[0] !== undefined) return now.problems[0];
+  if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {
+    return 'the grant built from the approved writePaths is no longer the grant issued at the start of the run';
   }
   return null;
 }

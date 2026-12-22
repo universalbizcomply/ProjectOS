@@ -46,6 +46,7 @@ import {
   phaseWritePaths,
   writePathGrants,
   correctionFileProblem,
+  approvedGrantProblem,
   type AdapterRegistry,
   type WorkerOutcome,
   type WorkerSession,
@@ -1944,6 +1945,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants];
     writeGrantSpent = true;
     approvedGrantOnRetry = false;
+    // THE APPROVED GRANT IS RE-JUDGED FOR EVERY DISPATCH THAT CARRIES IT (structured review round 6, SEC-01), against the
+    // checkout as it is now, with the same inputs. One that no longer holds stops the run before the worker starts.
+    if (approvedDue) {
+      const drift = approvedGrantProblem(root, declaredWritePaths.entries, grantInspector, governedForGrant, writeGrant);
+      if (drift !== null) {
+        stop = { code: 'SCOPE_DECISION', detail: `the approved write grant no longer holds on the checkout, so no worker was dispatched: ${drift}` };
+        break;
+      }
+    }
     const attemptWorker =
       attemptGrants.length === 0
         ? resolution.worker
