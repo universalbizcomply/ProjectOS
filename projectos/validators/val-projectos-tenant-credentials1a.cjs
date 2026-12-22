@@ -387,8 +387,9 @@ const PINS = [
   ["TCR-17", BROKER_REL, null, "if (bound.problem !== undefined) return bound.problem;"],
   // GK-01: the metered route needs its label positively allowed and not forbidden, read from the committed configuration.
   ["TCR-17", BROKER_REL, null, "return meteredRouteProblem(governedRoot);"],
-  ["TCR-17", BROKER_REL, null, "if (Array.isArray(config.forbiddenActions) && config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {"],
-  ["TCR-17", BROKER_REL, null, "if (!Array.isArray(config.allowedActions) || config.allowedActions.indexOf(METERED_LABEL) === -1) {"],
+  ["TCR-17", BROKER_REL, null, "if (config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {"],
+  ["TCR-17", BROKER_REL, null, "if (config.allowedActions.indexOf(METERED_LABEL) === -1) {"],
+  ["TCR-17", BROKER_REL, null, "if (!listIsWellFormed(config[name])) {"],
   ["TCR-17", BROKER_REL, null, "const overspend = reserveSpend(projectId, spendKey, requestId, spendLimit, boundTenant);"],
   ["TCR-17", BROKER_REL, null, 'const VAULT_REFERENCE = Object.freeze({\n  OPENAI_GATEKEEPER_KEY: "ProjectOS/projectos/development/openai/gatekeeper-api-key",\n});'],
   // TCR-27: the installation is the main checkout the registry names.
@@ -649,8 +650,10 @@ const MUTATIONS = [
   M("broker-spends-before-the-tenant", "TCR-17", BROKER_REL, "const overspend = reserveSpend(projectId, spendKey, requestId, spendLimit, boundTenant);", 'const overspend = reserveSpend(projectId, spendKey, requestId, spendLimit, "owner-personal");'),
   M("broker-holds-another-credential", "TCR-17", BROKER_REL, '  OPENAI_GATEKEEPER_KEY: "ProjectOS/projectos/development/openai/gatekeeper-api-key",\n', '  OPENAI_GATEKEEPER_KEY: "ProjectOS/projectos/development/openai/gatekeeper-api-key",\n  TENANT_KEY: "ProjectOS/tenant.agency-business/staging/x/y",\n'),
 M("broker-metered-route-unchecked", "TCR-17", BROKER_REL, "return meteredRouteProblem(governedRoot);", "return null;"),
-M("broker-forbidden-label-allowed", "TCR-17", BROKER_REL, "if (Array.isArray(config.forbiddenActions) && config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {", "if (false) {"),
-M("broker-allowed-label-not-required", "TCR-17", BROKER_REL, "if (!Array.isArray(config.allowedActions) || config.allowedActions.indexOf(METERED_LABEL) === -1) {", "if (false) {"),
+M("broker-forbidden-label-allowed", "TCR-17", BROKER_REL, "if (config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {", "if (false) {"),
+M("broker-allowed-label-not-required", "TCR-17", BROKER_REL, "if (config.allowedActions.indexOf(METERED_LABEL) === -1) {", "if (false) {"),
+// GK-03: disables the list-shape check, so a missing, empty, non-array or non-string-entry list is no longer refused.
+M("broker-list-shape-unchecked", "TCR-17", BROKER_REL, "if (!listIsWellFormed(config[name])) {", "if (false) {"),
   // TCR-27
   M("worktree-is-an-installation", "TCR-27", META_REL, 'const asked = ["--git-dir", "--git-common-dir"].map((flag) => git(installRoot, ["rev-parse", flag]));', 'const asked = ["--git-dir", "--git-dir"].map((flag) => git(installRoot, ["rev-parse", flag]));'),
   M("git-dir-compared-with-nothing", "TCR-27", META_REL, 'dirs[0] !== dirs[1] || dirs[0] !== pathKey(path.join(installRoot, ".git"))', "false"),

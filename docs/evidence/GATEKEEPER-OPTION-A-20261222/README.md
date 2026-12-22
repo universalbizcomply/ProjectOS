@@ -76,6 +76,61 @@ Without items 1 and 2, an unattended project has no route. The turn refuses befo
 
 Even with all four in place, the broker now refuses while the label is forbidden. This is true for both kinds of call. So nothing is paid until the owner commits the label as allowed and not forbidden. That commit is an owner decision.
 
+## Round 2 review: GK-01 and GK-02 resolved, one finding left
+
+Verdict. Codex round 2 found that GK-01 and GK-02 are resolved. It raised one new finding, GK-03.
+
+### Confirmed resolved
+
+- GK-01 (the broker never read the label). The broker now refuses both kinds when the committed label is forbidden or not allowed. See the round-1 section.
+- GK-02 (README said too little about `unattended`). The README now lists the four requirements. It also says the broker refuses while the label is forbidden.
+
+### Host route conclusion
+
+The Host route needs a committed activation before it can be used. The coordinator reached this conclusion in round 2. This round did not re-read the Host code. The Host review client does not go through the broker, so the broker's label check does not cover it. This is still open item 3 under the owner decisions.
+
+### GK-03 (MEDIUM, security): missing or malformed lists were accepted
+
+The round-1 check tested `forbiddenActions` for the label only when it was an array. It did not test that the lists had a usable shape. So a missing `allowedActions`, an empty list, or a list with a non-string entry could pass the broker check.
+
+The schema, `projectos/schemas/project-config.schema.json`, lines 35 and 36, says both lists are arrays of strings. `forbiddenActions` also has `minItems: 1`. There is no pattern or uniqueness rule for either list.
+
+### The fix
+
+In `meteredRouteProblem` in `projectos/security/gatekeeper-transport-broker.cjs`, before the label rules, each list must pass `listIsWellFormed`:
+
+- it is an array,
+- it has at least one entry,
+- every entry is a non-empty string.
+
+If either list fails, the broker refuses with the same refusal text and the reason `allowedActions is not a non-empty list of non-empty strings` or `forbiddenActions is not a non-empty list of non-empty strings`. The label rules run after this check and are unchanged.
+
+Where this goes further than the schema: the schema does not require `allowedActions` to be non-empty, and it does not forbid an empty string entry. The broker is stricter on both points. This is deliberate. A broker that spends money should refuse when it cannot read the lists.
+
+### Tests
+
+In `projectos/agent/test/meteredRouteBroker.test.ts`, a new block has 13 tests (GK-03). For each of `allowedActions` and `forbiddenActions`, five bad shapes are tested. Each test runs both kinds, the gatekeeper and plan-authoring:
+
+- an empty list,
+- a value that is not an array,
+- a non-string entry,
+- an empty-string entry,
+- a null entry.
+
+Two more tests cover a missing `allowedActions` and a missing `forbiddenActions`. One control test shows that well-formed lists with the label allowed still pass the shape check. Each refusal test checks that no spend row was written. The shape tests also check that the credential stage was not reached.
+
+The round-1 assertion for `forbiddenActions` that is not a list was updated to the new message text.
+
+### Validator change
+
+`projectos/validators/val-projectos-tenant-credentials1a.cjs` under TCR-17:
+
+- New pin: `if (!listIsWellFormed(config[name])) {`. It guards the shape check.
+- Named mutation: `broker-list-shape-unchecked`. It replaces the shape check with `if (false) {`. So a malformed list is no longer refused. TCR-17 is the only rule it must kill.
+- Three round-1 pins and their matching mutations were rewritten to the new broker text. The rules they guard did not change. They still check the forbidden label, the allowed label, and the call.
+
+The mutation count is now 283, up from 282.
+
 ## Why the registry role could go
 
 The registry code in `projectos/core/src/modelBroker/roleRegistry.ts` reads only the roles that the file names. A gatekeeper role is optional. The validator `val-projectos-provider-roles1a.cjs` requires an implementer. It does not require a gatekeeper. The loop never reads the registry to choose a worker.
@@ -165,6 +220,10 @@ The mutation count is now 282, up from 279.
 
 No change to `val-projectos-trust-boundary1a.cjs` or `val-projectos-closure-transport1a.cjs`. Both reference the broker. Both pass with the new check. Neither has a mutation list, so no mutation was added there.
 
+### `projectos/validators/val-projectos-tenant-credentials1a.cjs` (round 2, GK-03)
+
+One new pin and one new named mutation, described under Round 2 above. Three round-1 pins and their matching mutations were rewritten to the new broker text. The rules are unchanged.
+
 ## Test results
 
 Final results on the round-1 code (commit `6541b1fc`):
@@ -184,6 +243,21 @@ Targeted runs:
 - The seven broker-related agent test files passed after the fixture updates: 264 tests.
 - `test/meteredRouteBroker.test.ts`: 12 tests passed.
 - With the GK-01 check disabled, 9 of those 12 fail.
+
+Round 2 results, on the round-2 code (the GK-03 fix, its tests and its validator change):
+
+| Check | Result | Time |
+|---|---|---|
+| `npm run typecheck:all` in `projectos/agent` | exit 0 | 9 s |
+| Broker-related agent test files (8 files: `brokeredAuthoring`, `brokeredAuthoringBoundary`, `brokeredTransport`, `hostProviderRequestBroker`, `meteredRouteBroker`, `tenantCredentials`, `tenantCredentialsRecheck`, `tenantCredentialsReview`) | 8 files passed. 289 tests passed. | 222 s |
+| `test/meteredRouteBroker.test.ts` alone | 25 tests passed (12 from round 1, 13 new for GK-03) | 47 s |
+| `val-projectos-tenant-credentials1a.cjs` | PASS. 283 named mutations killed. | under 1 s |
+| `val-projectos-trust-boundary1a.cjs` | exit 0 | under 1 s |
+| `validate-no-secrets.cjs` | PASS | under 1 s |
+
+The broker test files must run with `projectos/agent` as the working directory. Some fixtures read the broker file from a relative path. A first run from the repository root failed for that reason alone. It was rerun from the right directory, and the rerun is the result above.
+
+Full core and agent suites were not run this round, as the coordinator asked. The owner runs the full validate.
 
 ## New tests
 

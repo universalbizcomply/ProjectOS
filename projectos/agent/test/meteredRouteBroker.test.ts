@@ -236,7 +236,7 @@ describe('GK-01: an absent, unreadable or dirty configuration refuses (fail clos
 
   it('forbiddenActions that is present but not a list refuses, rather than being read as "not forbidden"', () => {
     const w = world({ config: JSON.stringify({ allowedActions: [LABEL], forbiddenActions: 'use-openai-gatekeeper-api' }) });
-    expect(post(w, 'gatekeeper')).toContain('forbiddenActions is not a list');
+    expect(post(w, 'gatekeeper')).toContain('forbiddenActions is not a non-empty list of non-empty strings');
   });
 });
 
@@ -253,5 +253,63 @@ describe('GK-01: a label allowed and not forbidden is the one case that still pr
     const out = post(w, 'plan-authoring');
     expect(out).not.toContain('metered gatekeeper route');
     expect(out).toContain('credential adapter is not committed');
+  });
+});
+
+describe("GK-03: each list must be a non-empty array of non-empty strings, in both lists (fail closed)", () => {
+  // The label is present and correctly placed in both lists, except for the one malformed list under test.
+  const withLists = (allowed: unknown, forbidden: unknown): string =>
+    JSON.stringify({ projectId: PROJECT, allowedActions: allowed, forbiddenActions: forbidden });
+  const GOOD_ALLOWED = ["inspect-repository", LABEL];
+  const GOOD_FORBIDDEN = ["use-anthropic-api"];
+  const BAD_SHAPES: Array<[string, unknown]> = [
+    ["an empty list", []],
+    ["a list that is not an array", "use-openai-gatekeeper-api"],
+    ["a non-string entry", ["use-openai-gatekeeper-api", 7]],
+    ["an empty-string entry", ["use-openai-gatekeeper-api", ""]],
+    ["a null entry", [null, "use-openai-gatekeeper-api"]],
+  ];
+
+  for (const [label, bad] of BAD_SHAPES) {
+    it(`allowedActions as ${label} refuses, for the gatekeeper and for plan-authoring`, () => {
+      for (const kind of ["gatekeeper", "plan-authoring"] as const) {
+        const w = world({ config: withLists(bad, GOOD_FORBIDDEN), withPermission: kind === "plan-authoring" });
+        const out = post(w, kind);
+        expect(out).toContain(REFUSAL);
+        expect(out).toContain("allowedActions is not a non-empty list of non-empty strings");
+        expect(noSpendRow(w)).toBe(true);
+        expect(noCredentialStage(out)).toBe(true);
+      }
+    });
+
+    it(`forbiddenActions as ${label} refuses, for the gatekeeper and for plan-authoring`, () => {
+      for (const kind of ["gatekeeper", "plan-authoring"] as const) {
+        const w = world({ config: withLists(GOOD_ALLOWED, bad), withPermission: kind === "plan-authoring" });
+        const out = post(w, kind);
+        expect(out).toContain(REFUSAL);
+        expect(out).toContain("forbiddenActions is not a non-empty list of non-empty strings");
+        expect(noSpendRow(w)).toBe(true);
+        expect(noCredentialStage(out)).toBe(true);
+      }
+    });
+  }
+
+  it("a missing allowedActions refuses", () => {
+    const w = world({ config: JSON.stringify({ projectId: PROJECT, forbiddenActions: GOOD_FORBIDDEN }) });
+    expect(post(w, "gatekeeper")).toContain("allowedActions is not a non-empty list of non-empty strings");
+    expect(noSpendRow(w)).toBe(true);
+  });
+
+  it("a missing forbiddenActions refuses", () => {
+    const w = world({ config: JSON.stringify({ projectId: PROJECT, allowedActions: GOOD_ALLOWED }) });
+    expect(post(w, "gatekeeper")).toContain("forbiddenActions is not a non-empty list of non-empty strings");
+    expect(noSpendRow(w)).toBe(true);
+  });
+
+  it("well-formed lists with the label allowed still proceed past the shape check", () => {
+    const w = world({ config: withLists(GOOD_ALLOWED, GOOD_FORBIDDEN) });
+    const out = post(w, "gatekeeper");
+    expect(out).not.toContain("non-empty list");
+    expect(out).not.toContain("metered gatekeeper route");
   });
 });

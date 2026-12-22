@@ -821,16 +821,29 @@ function meteredRouteProblem(governedRoot) {
   if (config === null || typeof config !== "object" || Array.isArray(config)) {
     return refusal + " (" + PROJECT_CONFIG_REL + " is not a record)";
   }
-  if (config.forbiddenActions !== undefined && !Array.isArray(config.forbiddenActions)) {
-    return refusal + " (forbiddenActions is not a list)";
+  // Shape, as the schema's own list rules: each list must be a non-empty array of non-empty strings.
+  // Any other shape refuses, so a malformed list can never be read as "allowed" or "not forbidden".
+  for (const name of ["allowedActions", "forbiddenActions"]) {
+    if (!listIsWellFormed(config[name])) {
+      return refusal + " (" + name + " is not a non-empty list of non-empty strings)";
+    }
   }
-  if (Array.isArray(config.forbiddenActions) && config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {
+  if (config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {
     return refusal + " (the label is forbidden)";
   }
-  if (!Array.isArray(config.allowedActions) || config.allowedActions.indexOf(METERED_LABEL) === -1) {
+  if (config.allowedActions.indexOf(METERED_LABEL) === -1) {
     return refusal + " (the label is not in allowedActions)";
   }
   return null;
+}
+
+/** True only for a non-empty array whose every entry is a non-empty string. */
+function listIsWellFormed(list) {
+  return (
+    Array.isArray(list) &&
+    list.length > 0 &&
+    list.every((entry) => typeof entry === "string" && entry.length > 0)
+  );
 }
 
 /** The governed project's own committed owner decision for this phase. */
