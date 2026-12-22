@@ -259,7 +259,7 @@ const PIN = {
   ruleSpecialFile: "if (!st.isFile() && !st.isDirectory() && !st.isSymbolicLink()) {",
   // CB-3 (structured review round 6, SEC-01): the approved grant is re-judged before every dispatch that carries it
   regrantJudged: "const drift = approvedGrantProblem(root, declaredWritePaths.entries, grantInspector, governedForGrant, writeGrant);",
-  regrantGuard: "if (approvedDue) {\n      const drift",
+  regrantGuard: "if (attemptGrants.length > 0) {\n      const drift",
   regrantStops: "if (drift !== null) {",
   regrantSame: "if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
@@ -369,7 +369,7 @@ const MUTATIONS = [
   { name: "case-twins-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleSameName, to: "const sameName = undefined;" },
   { name: "special-file-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleSpecialFile, to: "if (false) {" },
   { name: "retry-grant-not-rejudged", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantJudged, to: "const drift = null;" },
-  { name: "retry-grant-rejudged-first-only", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantGuard, to: "if (!writeGrantSpent) {\n      const drift" },
+  { name: "retry-grant-rejudged-first-only", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantGuard, to: "if (approvedDue) {\n      const drift" },
   { name: "retry-grant-drift-ignored", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantStops, to: "if (false) {" },
   { name: "retry-grant-shape-unchecked", rule: "CB-3", rel: WORKERS_REL, from: PIN.regrantSame, to: "if (false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
