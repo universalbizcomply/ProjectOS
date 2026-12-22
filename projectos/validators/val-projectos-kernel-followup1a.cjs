@@ -81,12 +81,17 @@ const CLOSURE_REL = "projectos/agent/src/commands/closure.ts";
 const WAIT_REL = "projectos/agent/src/closureWait.ts";
 const RUNNER_REL = "projectos/agent/src/loop/runner.ts";
 const BOUNDARY_REL = "projectos/agent/src/loop/correctionBoundary.ts";
-const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL];
+const WORKERS_REL = "projectos/agent/src/loop/workers.ts";
+const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL];
 
 const TESTS = {
   "projectos/agent/test/loopRunner.test.ts": [
     "a correction beneath an approved directory is still refused when the worker path rules refuse the file",
     "a separately approved file stays correctable when its withheld parent directory is also approved",
+    "a root file is shown and requested by its canonical path, and following the example is authorised",
+  ],
+  "projectos/agent/test/loopCorrectionPath.test.ts": [
+    "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
   ],
   "projectos/agent/test/codexCliAdapter.test.ts": [
     "runs codex exec in the read-only sandbox, in the candidate checkout, with the instruction as the prompt",
@@ -244,6 +249,12 @@ const PIN = {
   ruleWired: "pathProblem: correctionPathProblem,",
   ruleCalled: "const ruleProblem = context.pathProblem?.(path) ?? null;",
   ruleRefuses: "if (ruleProblem !== null) {",
+  ruleSameGrant: "const judged = writePathGrants(root, [spelled], inspectDirectory, governed);",
+  ruleOneFile: "if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {",
+  ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
+  // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
+  shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
+  exampleAsRequested: ": requestSpelling(entry);",
   rejectBounded: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {",
   rejectCounted: "attempts += 1;",
   rejectRegrant: "correctionGrants = writeGrant.grants;",
@@ -339,6 +350,11 @@ const MUTATIONS = [
   { name: "correction-skips-worker-rules", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleWired, to: "" },
   { name: "boundary-ignores-worker-rules", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleCalled, to: "const ruleProblem = null;" },
   { name: "worker-rule-problem-not-refused", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleRefuses, to: "if (false) {" },
+  { name: "correction-directory-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleOneFile, to: "if (false) {" },
+  { name: "correction-rules-without-governed", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleSameGrant, to: "const judged = writePathGrants(root, [spelled], inspectDirectory, []);" },
+  { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
+  { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
+  { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
   { name: "rejection-budget-unbounded", rule: "RC-1", rel: RUNNER_REL, from: PIN.rejectBounded, to: "if (writeGrant.grants.length > 0) {" },
   { name: "rejection-correction-not-counted", rule: "RC-1", rel: RUNNER_REL, from: "            attempts += 1;\n            // Through the per-attempt slot", to: "            // Through the per-attempt slot" },
   { name: "rejection-correction-skips-doctor", rule: "RC-1", rel: RUNNER_REL, from: "const correctionPreflight = runDoctor(sys, root, { checkCommands: suites.checks.map((c) => c.command) });", to: "const correctionPreflight = { safeToActAutonomously: true } as never;" },
@@ -492,8 +508,12 @@ function check(raw) {
   if (![PIN.askNamesPaths, PIN.askRefusesNone, PIN.askExample, PIN.askEmptySaid].every((p) => runner.includes(p)) || /Edit\(path\)/.test(runner)) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
   }
-  if (!runner.includes(PIN.ruleWired) || ![PIN.ruleCalled, PIN.ruleRefuses].every((p) => src[BOUNDARY_REL].includes(p))) {
-    E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules before it is granted");
+  if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses].every((p) => src[BOUNDARY_REL].includes(p)) ||
+      ![PIN.ruleSameGrant, PIN.ruleOneFile].every((p) => src[WORKERS_REL].includes(p))) {
+    E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
+  }
+  if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
+    E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");
   }
   // The re-grant sits inside the bounded branch, after the count: the branch body is checked whole.
   // ...and only INSIDE the rejection branch, before the review-not-obtained `else`, behind the doctor

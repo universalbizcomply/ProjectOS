@@ -8,8 +8,9 @@
  * prose changes nothing, and that every malformed spelling from the eleven review rounds is refused as a
  * structured entry. The runner-level behaviour lives in loopRunner.test.ts.
  */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { decideContinuation, type EffectsRecord, type ReviewFinding, type LoopStop } from '../src/loop/outcome.js';
 import { applicableVerdictsFor, applyVerdictToStop, routeStop } from '../src/loop/gatekeeperRouting.js';
@@ -545,5 +546,27 @@ describe('Structured review round 2: maximum before withheld; the worker path ru
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reasons.join(' ')).toContain('[worker rule]');
     expect(authoriseCorrection(req(['docs/guide.md']), ctx).ok).toBe(true);
+  });
+});
+
+describe('Structured review round 3: a correction path is exactly one file', () => {
+  it('COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply', async () => {
+    const { correctionFileProblem } = await import('../src/loop/workers.js');
+    const root = mkdtempSync(join(tmpdir(), 'projectos-correction-file-'));
+    try {
+      mkdirSync(join(root, 'src', 'subdir'), { recursive: true });
+      writeFileSync(join(root, 'src', 'ok.ts'), '');
+      writeFileSync(join(root, 'README.md'), '');
+      const inspect = () => ({ ignored: false, packageRoot: false });
+      expect(correctionFileProblem(root, 'src/subdir', inspect)).toContain('is a directory on disk');
+      expect(correctionFileProblem(root, 'src', inspect)).toContain('is a directory on disk');
+      expect(correctionFileProblem(root, 'src/ok.ts', inspect)).toBeNull();
+      expect(correctionFileProblem(root, 'src/new.ts', inspect)).toBeNull();
+      expect(correctionFileProblem(root, 'README.md', inspect)).toBeNull();
+      expect(correctionFileProblem(root, 'src/AGENTS.md', inspect)).not.toBeNull();
+      expect(correctionFileProblem(root, 'src/.git/config', inspect)).not.toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -624,6 +624,27 @@ export function writePathGrants(
   return { grants, paths, problems };
 }
 
+/**
+ * One concrete FILE a correction names, judged exactly as the implementer's own grant judges a path, and
+ * required to stay one file. An existing directory would become a `dir/**` grant, so it is refused before any
+ * worker starts (structured review round 3, COR-01). A root file is judged in its anchored form (`./name`).
+ * Returns the first problem, or null when the path is grantable as exactly that one file.
+ */
+export function correctionFileProblem(
+  root: string,
+  path: string,
+  inspectDirectory: DirectoryInspector,
+  governed: readonly string[] = [],
+): string | null {
+  const spelled = path.includes('/') ? path : `./${path}`;
+  const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
+  if (judged.problems[0] !== undefined) return judged.problems[0];
+  if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {
+    return `'${path}' is a directory on disk, not a file; a correction names each file to correct`;
+  }
+  return null;
+}
+
 /** ProjectOS's own records. A worker is never granted authority over these. */
 export const PROJECTOS_OWNED_RECORD_SUFFIXES: readonly string[] = ['.brief.json', '.session.json', '.evidence.json', '.reviewer.json'];
 

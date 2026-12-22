@@ -426,7 +426,7 @@ function check() {
   if (!/const declaredWritePaths = phaseWritePaths\(context\.plan, phaseId\);/.test(runner) ||
       !/const governedForGrant: readonly string\[\] = \[\s*\.\.\.\(memory\?\.planPath === undefined/.test(runner) ||
       !/const grantInspector = gitDirectoryInspector\(sys, root\);\s*const writeGrant = writePathGrants\(root, declaredWritePaths\.entries, grantInspector, governedForGrant\);/.test(runner) ||
-      !/const correctionPathProblem = \(path: string\): string \| null =>\s*writePathGrants\(root, \[path\.includes\('\/'\) \? path : `\.\/\$\{path\}`\], grantInspector, governedForGrant\)\.problems\[0\] \?\? null;/.test(runner) ||
+      !/const correctionPathProblem = \(path: string\): string \| null =>\s*correctionFileProblem\(root, path, grantInspector, governedForGrant\);/.test(runner) ||
       !/\.\.\.\(memory\?\.currentStatePath === undefined \? \[\] : \[memory\.currentStatePath\]\)/.test(runner) ||
       !/const grantProblems = \[\.\.\.declaredWritePaths\.problems, \.\.\.writeGrant\.problems\];\s*if \(grantProblems\.length > 0\) \{\s*return refused\(/.test(runner) ||
       !/REFUSED \(WRITE_PATHS_REFUSED\)/.test(runner)) {

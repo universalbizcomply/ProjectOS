@@ -1961,6 +1961,25 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
   });
 
+  /**
+   * Structured review round 3, COR-02. A root file is granted anchored (./name) but shown to the gatekeeper, and
+   * requested, by its canonical path. Following the example in the request must be authorised.
+   */
+  it('a root file is shown and requested by its canonical path, and following the example is authorised', () => {
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['./README.md'] }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Restore README.md.', ['README.md']) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual(['README.md']);
+    expect(mechanism.howToAskForACorrection).toContain('(for example README.md)');
+    expect(r.lines.join(String.fromCharCode(10))).toContain('authorised to write: ./README.md');
+  });
+
   it('a declared phase with no exclusions keeps its full approved list as the correction maximum', () => {
     const OTHER = 'docs/fixtures/other-approved.json';
     const sent: string[] = [];

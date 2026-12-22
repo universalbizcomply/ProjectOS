@@ -45,6 +45,7 @@ import {
   phaseCorrectionExcludedPaths,
   phaseWritePaths,
   writePathGrants,
+  correctionFileProblem,
   type AdapterRegistry,
   type WorkerOutcome,
   type WorkerSession,
@@ -366,7 +367,15 @@ function scopeImplementationPaths(context: GovernedContext, phaseId: string): re
  */
 function exampleCorrectablePath(entry: string | undefined): string {
   if (entry === undefined) return '';
-  return /\/\*\*$/.test(entry) ? `a file beneath ${entry.replace(/\/\*\*$/, '')}/` : entry;
+  return /\/\*\*$/.test(entry) ? `a file beneath ${entry.replace(/\/\*\*$/, '')}/` : requestSpelling(entry);
+}
+
+/**
+ * The spelling the gatekeeper requests a maximum entry by. A root file is granted anchored (`./name`) but is
+ * requested by its canonical path (`name`), which is the only form the correction boundary accepts (round 3, COR-02).
+ */
+function requestSpelling(entry: string): string {
+  return entry.startsWith('./') ? entry.slice(2) : entry;
 }
 
 /**
@@ -594,9 +603,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // THE WORKER'S OWN PATH RULES, applied to every concrete path a correction names (structured review round 2,
   // SEC-01). A file beneath an approved directory is still judged exactly as the implementer's grant judges a
   // path: no agent instruction file, no git control file, hook or settings directory, no closure record or
-  // governed state, no link, the on-disk case. A root file is judged in its anchored form.
+  // governed state, no link, the on-disk case, and never an existing directory. A root file is judged anchored.
   const correctionPathProblem = (path: string): string | null =>
-    writePathGrants(root, [path.includes('/') ? path : `./${path}`], grantInspector, governedForGrant).problems[0] ?? null;
+    correctionFileProblem(root, path, grantInspector, governedForGrant);
   const grantProblems = [...declaredWritePaths.problems, ...writeGrant.problems];
   if (grantProblems.length > 0) {
     return refused([
@@ -1427,9 +1436,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         correctionMechanism: {
           what: 'a bounded correction worker, already implemented, tested and in use',
           // The effective maximum: approved writePaths minus the protected machinery and this phase's own list.
-          workerWritableMaximum: correctionMaximum,
+          workerWritableMaximum: correctionMaximum.map(requestSpelling),
           // The approved entries WITHHELD from correction. Reported separately from the maximum, never a refusal.
-          workerMayNeverWrite: [...correction.withheld],
+          workerMayNeverWrite: correction.withheld.map(requestSpelling),
           correctionExclusionState: correction.state,
           correctionProtectedPaths: [...CORRECTION_PROTECTED_PATHS],
           grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',
