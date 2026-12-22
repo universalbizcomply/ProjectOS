@@ -395,7 +395,8 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
     expect(overlaps('src/workerA.ts', implementationPathsNamedIn('Edit src/worker*.ts')[0]!)).toBe(true);
     expect(implementationPathsNamedIn('Edit *.ts')).toContain('**');
     // A bracket that only wraps a path is not a glob.
-    expect(implementationPathsNamedIn('see [src/x.ts]')).toEqual(['src/x.ts']);
+    // Round 8: a square bracket is always glob syntax in a scope, so this now excludes everything.
+    expect(implementationPathsNamedIn('see [src/x.ts]')).toContain('**');
   });
 
   it('SEC-02: authority is case-exact, and the grant is issued under the checked spelling', () => {
@@ -604,5 +605,37 @@ describe('Codex round 7: no quoting hides a scope path; no separator splits an a
   it('ordinary prose, including typographic quotes and parentheses, still names its paths', () => {
     expect(pathsNamedIn('Fix \u201Cnotes.md\u201D and (see docs/a.md), then src/b.ts.')).toEqual(['notes.md', 'docs/a.md', 'src/b.ts']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix \u201Cnotes.md\u201D (see docs/a.md).')), ctx).ok).toBe(true);
+  });
+});
+
+describe('Codex round 8: scope brackets are always globs; any path-like glob refuses the whole amendment', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', 'a/**'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R8' });
+  const excluded = (entry: string, scope: string) => excludedByScope(entry, scope, implementationPathsNamedIn(scope));
+
+  it('SEC-01: a bracket or brace pattern in the scope excludes everything it could cover', () => {
+    for (const scope of ['Edit [ab]', 'Edit {a,b}', 'Edit [a]/config.ts', 'Edit {a}']) {
+      expect(excluded('a/**', scope), scope).toBe(true);
+    }
+    // Parentheses that only wrap prose are still prose.
+    expect(excluded('a/**', '(see docs/x.md)')).toBe(false);
+  });
+
+  it('COR-01: a path-like glob anywhere in the amendment refuses it, even beside a permitted file', () => {
+    for (const asked of ['Fix docs/notes.md and src/**', 'Fix docs/notes.md and a/*', 'Fix notes.md, also [ab]', 'Fix notes.md and {a,b}', 'Fix notes.md and *.yml', 'Fix notes.md and @(a)']) {
+      expect(authoriseCorrection(req(pathsNamedIn(asked)), ctx).ok, asked).toBe(false);
+    }
+  });
+
+  it('markdown emphasis on plain words is not a glob', () => {
+    expect(pathsNamedIn('**Fix the bug** in notes.md. *Really*.')).toEqual(['notes.md']);
+    expect(authoriseCorrection(req(pathsNamedIn('**Fix the bug** in notes.md.')), ctx).ok).toBe(true);
   });
 });

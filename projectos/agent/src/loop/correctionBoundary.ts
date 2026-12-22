@@ -277,7 +277,8 @@ export function pathsNamedIn(instruction: string): readonly string[] {
     const trimEnd = (v: string): string => {
       let cur = v;
       for (;;) {
-        const next = cur.replace(/([A-Za-z0-9)\]}])[.:!]$/, '$1').replace(/\)$/, '');
+        // After `*` or `_` too: the wildcard stays in the token, so trimming cannot make it plain.
+        const next = cur.replace(/([A-Za-z0-9)\]}*_])[.:!]$/, '$1').replace(/\)$/, '');
         if (next === cur) return cur;
         cur = next;
       }
@@ -285,7 +286,13 @@ export function pathsNamedIn(instruction: string): readonly string[] {
     let t = trimEnd(raw);
     t = trimEnd(t.replace(/:\d+(?::\d+)?$/, '')).replace(/^\(+/, '').replace(/^\.\//, '');
     if (t === '') continue;
-    if (/\.(ts|tsx|js|cjs|mjs|json|md)(?![A-Za-z0-9])/.test(t)) out.add(t);
+    const mentionsExtension = /\.(ts|tsx|js|cjs|mjs|json|md)(?![A-Za-z0-9])/.test(t);
+    // ANY PATH-LIKE GLOB is returned too, extension or not (Codex round 8, COR-01): `src/**` beside
+    // `docs/notes.md` must refuse the whole amendment, not leave the permitted file to be dispatched alone.
+    // Path-like: a bracket or brace group, an extended-glob group, or `*`/`?` together with a `/` or `.`.
+    // Markdown emphasis on plain words (`**Fix the bug**`) has none of these and is ignored.
+    const pathLikeGlob = /[[\]{}]/.test(t) || /[*?+@!]\(/.test(t) || (/[*?]/.test(t) && /[/.]/.test(t));
+    if (mentionsExtension || pathLikeGlob) out.add(t);
   }
   return [...out];
 }
@@ -345,7 +352,9 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
   // removed first; one left inside it marks the token as a glob.
   for (const raw of scope.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
     // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
-    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{(]+/, '').replace(/[\]})]+$/, '');
+    // Only PARENTHESES that wrap a token are stripped as prose. A square bracket or brace is always glob
+    // syntax here: stripping `[ab]` to `ab` dropped a pattern that covers `a` (Codex round 8, SEC-01).
+    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^\(+/, '').replace(/\)+$/, '');
     t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
     // `./src` and `/src` are written as paths: kept even as one segment (Codex round 5, SEC-01).
     const explicitlyRelative = /^(\.\/|\/)/.test(t);
