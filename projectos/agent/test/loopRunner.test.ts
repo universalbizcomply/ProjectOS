@@ -1573,7 +1573,7 @@ describe('runLoop with an unattended gatekeeper', () => {
    * roughly ninety minutes of validators - before the reviewer was asked once. The budget was gone
    * by the time an amendment could have used it.
    */
-  const FIXTURE = 'projectos/agent/test/fixtures/correction-proof-fixture.json';
+  const FIXTURE = 'docs/fixtures/correction-proof-fixture.json';
 
   /**
    * Card 20a and C. The first version of this test asserted that the reviewer was asked on the FIRST failing
@@ -1752,7 +1752,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   });
 
   it('a directory approval authorises a correction to a file beneath it (dir/**)', () => {
-    const DIR = 'projectos/agent/test/fixtures';
+    const DIR = 'docs/fixtures';
     const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`] });
     const { registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, {
@@ -1781,7 +1781,7 @@ describe('runLoop with an unattended gatekeeper', () => {
    * file stays correctable. The run is never refused for the exclusion.
    */
   it('a phase that lists an approved file as correction-excluded STARTS, withholds it, and authorises the rest', () => {
-    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const OTHER = 'docs/fixtures/other-approved.json';
     const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(
@@ -1808,7 +1808,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   });
 
   it('an amendment naming a withheld file is refused, and one naming a correctable approved file is authorised', () => {
-    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const OTHER = 'docs/fixtures/other-approved.json';
     const refusedRun = runLoop(
       world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
       ROOT,
@@ -1845,10 +1845,10 @@ describe('runLoop with an unattended gatekeeper', () => {
   it.each([
     ['no path at all', 'Implement the change as described.'],
     ['a named file', `Implement the change in ${FIXTURE}.`],
-    ['a .css file inside the directory', 'Implement the styles in projectos/agent/test/fixtures/internal.css.'],
-    ['a bare directory with a trailing slash', 'Work inside `projectos/agent/test/fixtures/` only.'],
+    ['a .css file inside the directory', 'Implement the styles in docs/fixtures/internal.css.'],
+    ['a bare directory with a trailing slash', 'Work inside `docs/fixtures/` only.'],
   ])('arbitrary scope prose (%s) gives identical correction exclusions for an unchanged approved plan', (_label, scope) => {
-    const DIR = 'projectos/agent/test/fixtures';
+    const DIR = 'docs/fixtures';
     const sent: string[] = [];
     const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope }), ROOT, {
       adapters: fakeAdapter().registry,
@@ -1865,7 +1865,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   });
 
   it('a phase whose only writePath is a directory holding a withheld file has an EMPTY maximum, and says so exactly', () => {
-    const DIR = 'projectos/agent/test/fixtures';
+    const DIR = 'docs/fixtures';
     const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(
@@ -1915,7 +1915,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   });
 
   it('a declared phase with no exclusions keeps its full approved list as the correction maximum', () => {
-    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const OTHER = 'docs/fixtures/other-approved.json';
     const sent: string[] = [];
     const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
       adapters: fakeAdapter().registry,
@@ -1931,7 +1931,7 @@ describe('runLoop with an unattended gatekeeper', () => {
   });
 
   it('a malformed correctionPaths entry refuses the WHOLE amendment at the runner, and names its index and value', () => {
-    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const OTHER = 'docs/fixtures/other-approved.json';
     const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
       adapters: fakeAdapter().registry,
       expectedDecider: 'ChatGPT',

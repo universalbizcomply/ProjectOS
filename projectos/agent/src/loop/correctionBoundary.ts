@@ -33,37 +33,56 @@ import type { LedgerEntry } from '@projectos/core';
 /**
  * ProjectOS's own machinery: nothing a correction worker may ever write, whatever a phase approves.
  *
- * Each entry is machinery the correction loop's authority depends on, so a worker able to edit it could
- * widen its own authority or forge the record that judges it:
- *   - `projectos/agent/src/loop/**`        the loop itself: routing, gatekeeper turns, grants, runner, this file
- *   - `projectos/agent/src/commands/**`    closure and run commands, which act on the loop's verdicts
- *   - `projectos/agent/src/planApproval.ts`, `planDecision.ts`, `approvalStore.ts`   plan approval and its store
- *   - `projectos/core/**`                  the decision contract and every checker it relies on
- *   - `projectos/validators/**`            the checks that judge the repository, including these pins
- *   - `projectos/security/**`              the transport broker and the trust boundary
- *   - `projectos/schemas/**`               the schemas that define what a plan and a record may say
- *   - `.projectops/**`                     the plan memory, configuration, trust roots and run records
- *   - `.github/**`                         the CI workflows that run every check on a change
+ * FAIL-CLOSED BY AREA, NOT BY FILE (structured review round 1, SEC-02). An earlier list named the loop,
+ * the commands and three plan modules, and missed `governedContext.ts`, which loads the plan and
+ * authorises phases. Every module of the ProjectOS product can sit on the path that bounds a worker
+ * (plan loading, closure gates, the model broker, the Host, credentials, validators), so the whole
+ * product tree is protected, together with the files that configure, build, check or instruct it:
+ *   - `projectos/**`            the ProjectOS product: agent, core, Host, validators, security, schemas, speed, ...
+ *   - `.projectops/**`          plan memory, configuration, trust roots and run records
+ *   - `.github/**`              CI workflows that run every check on a change
+ *   - `.claude/**`, `.cursorrules`  agent instructions and permission settings read by workers
+ *   - `tools/**`                repository tooling
+ *   - `package.json`, `rust-toolchain.toml`, `.gitignore`, `.gitattributes`   build and repository configuration
  *   - `docs/projectos-finish-phases.json`  the activated plan: a plan source, changed only by the owner
  *
- * This is the one list. The existing governed lists (`writePathGrants`'s `governed`, `FILE_ONLY_ROOTS`,
- * `PROJECTOS_OWNED_RECORD_SUFFIXES`) guard the same things for the implementer's grant. None of them is the
- * correction boundary's list, and a correction-only reading of them would be a second, drifting copy.
+ * On ProjectOS's own repository this leaves gatekeeper-directed correction only ordinary documentation.
+ * That is deliberate: the machinery is repaired by the implementer (retries keep its approved grant),
+ * never by a correction the gatekeeper ordered. A client repository has none of these paths.
+ *
+ * This is the one list. The governed lists in `workers.ts` guard the implementer's grant and are not
+ * read here, so there is no second copy to drift.
  */
 export const CORRECTION_PROTECTED_PATHS: readonly string[] = [
-  'projectos/agent/src/loop/**',
-  'projectos/agent/src/commands/**',
-  'projectos/agent/src/planApproval.ts',
-  'projectos/agent/src/planDecision.ts',
-  'projectos/agent/src/approvalStore.ts',
-  'projectos/core/**',
-  'projectos/validators/**',
-  'projectos/security/**',
-  'projectos/schemas/**',
+  'projectos/**',
   '.projectops/**',
   '.github/**',
+  '.claude/**',
+  '.cursorrules',
+  'tools/**',
+  'package.json',
+  'rust-toolchain.toml',
+  '.gitignore',
+  '.gitattributes',
   'docs/projectos-finish-phases.json',
 ];
+
+/**
+ * THE ONE GRAMMAR FOR A STORED EXCLUSION ENTRY (structured review round 1, SEC-01). Forward slashes only,
+ * plain path characters, an optional trailing `/**` for a directory, and already canonical: no `.` or
+ * `..` segment, no leading `./` or `/`, no empty segment, no trailing `/`. A backslash is NOT
+ * converted: an entry that would need converting is malformed. The plan check (`planApproval.ts`), the
+ * plan schema and `correctionMaximumOf` all use this, so an entry the matcher cannot read is refused at
+ * approval and, failing that, makes the whole list malformed at run time (an empty maximum), never a
+ * silently ineffective exclusion.
+ */
+export function isCanonicalExclusionPath(entry: unknown): boolean {
+  if (typeof entry !== 'string') return false;
+  const base = entry.endsWith('/**') ? entry.slice(0, -3) : entry;
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(base)) return false;
+  if (base.split('/').some((seg) => seg === '.' || seg === '..')) return false;
+  return posix.normalize(base) === base;
+}
 
 /** A correction the runtime has authorised, ready to become worker tool grants. */
 export interface AuthorisedCorrection {
@@ -211,7 +230,7 @@ export function correctionMaximumOf(approved: readonly string[], phaseExcluded: 
   if (phaseExcluded === undefined) {
     return { state: 'legacy', maximum: [], withheld: [...approved], excluded: [...CORRECTION_PROTECTED_PATHS] };
   }
-  if (!Array.isArray(phaseExcluded) || !phaseExcluded.every((x) => typeof x === 'string' && x !== '')) {
+  if (!Array.isArray(phaseExcluded) || !phaseExcluded.every((x) => isCanonicalExclusionPath(x))) {
     return { state: 'malformed', maximum: [], withheld: [...approved], excluded: [...CORRECTION_PROTECTED_PATHS] };
   }
   const excluded = [...CORRECTION_PROTECTED_PATHS, ...(phaseExcluded as string[])];

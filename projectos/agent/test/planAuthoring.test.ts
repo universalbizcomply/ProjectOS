@@ -858,11 +858,11 @@ describe('an authored proposal materialises into a schema-valid plan', () => {
       });
     };
 
-    const listed = withExclusions(['src/generated/', 'src/app.ts']);
+    const listed = withExclusions(['src/generated/**', 'src/app.ts']);
     expect(listed.ok).toBe(true);
     if (!listed.ok) return;
     const phase = (listed.plan['phases'] as Record<string, unknown>[])[0]!;
-    expect(phase['correctionExcludedPaths']).toEqual(['src/generated/', 'src/app.ts']);
+    expect(phase['correctionExcludedPaths']).toEqual(['src/generated/**', 'src/app.ts']);
     const { engine, schema } = loadGovernanceEngine();
     expect(engine.validateAgainstSchema(listed.plan, schema)).toEqual([]);
 
@@ -874,10 +874,11 @@ describe('an authored proposal materialises into a schema-valid plan', () => {
     expect(absent.ok).toBe(true);
     if (absent.ok) expect('correctionExcludedPaths' in (absent.plan['phases'] as Record<string, unknown>[])[0]!).toBe(false);
 
-    for (const bad of ['src/app.ts', ['src/app.ts', ''], ['src/app.ts', 7], { a: 'b' }]) {
+    // Structured review SEC-01: a backslash or non-canonical entry is refused at approval, never stored to be silently ineffective.
+    for (const bad of ['src/app.ts', ['src/app.ts', ''], ['src/app.ts', 7], { a: 'b' }, ['src\\app.ts'], ['src/./app.ts'], ['./src/app.ts'], ['src/generated/'], ['src/*.ts']]) {
       const refused = withExclusions(bad);
       expect(refused.ok, JSON.stringify(bad)).toBe(false);
-      if (!refused.ok) expect(refused.problems.join('; '), JSON.stringify(bad)).toContain('correctionExcludedPaths that is not a list of non-empty path strings');
+      if (!refused.ok) expect(refused.problems.join('; '), JSON.stringify(bad)).toContain('correctionExcludedPaths that is not a list of canonical repository paths');
     }
   });
 });

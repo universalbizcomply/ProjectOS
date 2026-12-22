@@ -307,7 +307,8 @@ describe('correctionMaximumOf: legacy, declared and malformed phases', () => {
       '.projectops/**',
       '.github/**',
     ];
-    for (const entry of must) expect(CORRECTION_PROTECTED_PATHS).toContain(entry);
+    // Protected by area (review SEC-02): each must-protect area is covered by some protected entry.
+    for (const entry of must) expect(CORRECTION_PROTECTED_PATHS.some((p) => overlaps(entry, p)), entry).toBe(true);
   });
 
   it('a directory approval that contains protected machinery is withheld whole, not narrowed', () => {

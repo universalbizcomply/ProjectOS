@@ -16,6 +16,7 @@ import { applicableVerdictsFor, applyVerdictToStop, routeStop } from '../src/loo
 import {
   authoriseCorrection,
   CORRECTION_PROTECTED_PATHS,
+  isCanonicalExclusionPath,
   correctionMaximumOf,
   within,
   type CorrectionContext,
@@ -445,7 +446,7 @@ describe('Card 23: exclusions come from explicit lists, never from scope prose',
   });
 
   it('the protected list is applied to every phase, declared or not', () => {
-    expect(CORRECTION_PROTECTED_PATHS).toContain('projectos/core/**');
+    expect(CORRECTION_PROTECTED_PATHS).toContain('projectos/**');
     expect(within('projectos/core/src/x.ts', 'projectos/core/**')).toBe(true);
     expect(correctionMaximumOf(['projectos/core/src/x.ts'], []).maximum).toEqual([]);
   });
@@ -495,5 +496,25 @@ describe('SEC-01: a root file is granted anchored, as writePathGrants anchors it
     const w = authoriseCorrection(req(['notes.md']), ctx);
     expect(w.ok).toBe(true);
     if (w.ok) expect(w.correction.grants).toEqual(['Edit(./notes.md)', 'Write(./notes.md)']);
+  });
+});
+
+describe('Structured review round 1: one exclusion grammar; the protected list covers every machinery area', () => {
+  it('SEC-01: a backslash or non-canonical exclusion makes the whole list malformed, never silently ineffective', () => {
+    for (const bad of ['docs\\notes.md', 'docs/./notes.md', 'docs//notes.md', './docs/notes.md', '/docs/notes.md', 'docs/notes.md/', 'docs/../x', 'docs/*.md', 'docs/**/x', '']) {
+      expect(isCanonicalExclusionPath(bad), JSON.stringify(bad)).toBe(false);
+      const m = correctionMaximumOf(['docs/notes.md', 'docs/other.md'], [bad]);
+      expect(m.state, JSON.stringify(bad)).toBe('malformed');
+      expect(m.maximum).toEqual([]);
+    }
+    for (const good of ['docs/notes.md', 'docs/**', 'knowledge/a-b_c.v2.md']) expect(isCanonicalExclusionPath(good), good).toBe(true);
+    expect(correctionMaximumOf(['docs/notes.md', 'docs/other.md'], ['docs/notes.md']).maximum).toEqual(['docs/other.md']);
+  });
+
+  it('SEC-02: every ProjectOS module, including governedContext.ts, is protected', () => {
+    for (const machinery of ['projectos/agent/src/governedContext.ts', 'projectos/agent/src/closureGate.ts', 'projectos/agent/src/modelBroker/x.ts', 'projectos/host/core/src/ipc_session.rs', 'projectos/agent/test/x.test.ts', 'projectos/agent/package.json', '.claude/settings.json', 'package.json']) {
+      expect(correctionMaximumOf([machinery], []).maximum, machinery).toEqual([]);
+    }
+    expect(correctionMaximumOf(['docs/guide.md'], []).maximum).toEqual(['docs/guide.md']);
   });
 });
