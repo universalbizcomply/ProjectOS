@@ -79,7 +79,7 @@ Two points about these rules:
 
 ## The 32 heavy validators (approved by the owner)
 
-These are the 32 critical validators that took 5 seconds or more in the measurement. They no longer run on every change. They run when a change touches one of their read paths, and always in the full suite. Owner approval for this is in the decision card, "Option B ... Murad explicitly approves changing 'every change' for those 32".
+These are the 32 critical validators that took 5 seconds or more in the measurement. They no longer run on every change. They run when a change touches one of their read paths, and always in the full suite. Owner approval for this is in the decision card, "Option B ... the owner explicitly approves changing 'every change' for those 32".
 
 Most of the 32 have wide read paths. Examples:
 
