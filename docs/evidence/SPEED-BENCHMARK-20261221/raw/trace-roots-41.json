@@ -1,0 +1,840 @@
+{
+ "val-host-store-custody-10i": {
+  "ms": 955,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/host",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-host-review-path1b": {
+  "ms": 30,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/host",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-boot-continue1a": {
+  "ms": 1874,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/schemas",
+   "projectos/security",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-watchdog-core1a": {
+  "ms": 44,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/validators",
+   "projectos/watchdog"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-host-state-activation-wiring-10h": {
+  "ms": 383,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/host",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "validate-v2-closure-evidence": {
+  "ms": 27,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "docs",
+   "knowledge",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "validate-wsl2-provider": {
+  "ms": 26,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/bridge",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-kernel-role-review1a": {
+  "ms": 664,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/agent",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-kernel-cost-cap1a": {
+  "ms": 176,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/agent",
+   "projectos/core",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-kernel-platform-stop1a": {
+  "ms": 2276,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "projectos/agent",
+   "projectos/control-center",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-kernel-followup1a": {
+  "ms": 1098,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/agent",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "validate-speed-validation-cache": {
+  "ms": 293,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "nonexistent",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/example",
+   "projectos/examples",
+   "projectos/schemas",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-tenant-contract1a": {
+  "ms": 7333,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/schemas",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-tenant-rls1a": {
+  "ms": 139251,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "docs",
+   "projectos/control-center",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-credit1a": {
+  "ms": 10041,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "knowledge",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker",
+   "tools"
+  ],
+  "childProcesses": [
+   "git"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-search1a": {
+  "ms": 24557,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "THIRD_PARTY_NOTICES",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-memory1a": {
+  "ms": 49687,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-approvals1a": {
+  "ms": 9216,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-tenant-csp1a": {
+  "ms": 12779,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "docs",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-port-skills1a": {
+  "ms": 127728,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "THIRD_PARTY_NOTICES",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker",
+   "scripts"
+  ],
+  "childProcesses": [],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-context1a": {
+  "ms": 387533,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-tenant-principal1a": {
+  "ms": 1899,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "docs",
+   "projectos/agent",
+   "projectos/control-center",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-tenant-credentials1a": {
+  "ms": 2805,
+  "passedUnderTrace": false,
+  "tracedRoots": [
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/control-center",
+   "projectos/credentials",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/providers",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-routines1a": {
+  "ms": 53193,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-port-providers1a": {
+  "ms": 53289,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "THIRD_PARTY_NOTICES",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard-hosting",
+   "projectos/e2e",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-mcp1a": {
+  "ms": 250288,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-agents1a": {
+  "ms": 24764,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "node.exe"
+  ],
+  "externalReads": "none"
+ },
+ "val-projectos-port-research1a": {
+  "ms": 180718,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "THIRD_PARTY_NOTICES",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard-hosting",
+   "projectos/e2e",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-port-computer1a": {
+  "ms": 62876,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "node.exe"
+  ],
+  "externalReads": "none"
+ },
+ "val-projectos-worker-codex-implementer1a": {
+  "ms": 3753,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "projectos/agent",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-stage4-exit-proof1a": {
+  "ms": 2683,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-memory-owner-commands1a": {
+  "ms": 313,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "projectos/agent",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-proposal-door-wiring1a": {
+  "ms": 659,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".gitignore",
+   ".projectops",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-provider-roles1a": {
+  "ms": 12598,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ },
+ "val-projectos-memory-stores1a": {
+  "ms": 116100,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   ".projectops.",
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos/",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-memory-provenance1a": {
+  "ms": 96684,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   "THIRD_PARTY_NOTICES",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "git",
+   "node.exe"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-context-manager1a": {
+  "ms": 3442,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "git"
+  ],
+  "externalReads": "none"
+ },
+ "val-projectos-skills-adopt1a": {
+  "ms": 57354,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   "docs",
+   "projectos",
+   "projectos/adapters",
+   "projectos/agent",
+   "projectos/approval",
+   "projectos/bridge",
+   "projectos/connectors",
+   "projectos/contracts",
+   "projectos/control-center",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/dashboard",
+   "projectos/dashboard-hosting",
+   "projectos/docs",
+   "projectos/e2e",
+   "projectos/examples",
+   "projectos/forge",
+   "projectos/guards",
+   "projectos/host",
+   "projectos/launcher",
+   "projectos/providers",
+   "projectos/schemas",
+   "projectos/scripts",
+   "projectos/security",
+   "projectos/session-router",
+   "projectos/speed",
+   "projectos/state",
+   "projectos/templates",
+   "projectos/validators",
+   "projectos/vscode",
+   "projectos/watchdog",
+   "projectos/worker",
+   "scripts"
+  ],
+  "childProcesses": [
+   "git"
+  ],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-resume1a": {
+  "ms": 1437,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".",
+   ".projectops",
+   "docs",
+   "projectos/agent",
+   "projectos/core",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [
+   "git"
+  ],
+  "externalReads": "none"
+ },
+ "val-projectos-connector-contract1a": {
+  "ms": 11835,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   "docs",
+   "projectos/connectors",
+   "projectos/core",
+   "projectos/credentials",
+   "projectos/schemas",
+   "projectos/security",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "temporary scratch directories only"
+ },
+ "val-projectos-memory-exit-proof1a": {
+  "ms": 1526,
+  "passedUnderTrace": true,
+  "tracedRoots": [
+   ".projectops",
+   "docs",
+   "projectos/speed",
+   "projectos/validators"
+  ],
+  "childProcesses": [],
+  "externalReads": "none"
+ }
+}

@@ -1,0 +1,6 @@
+plain target/src hashed: true
+Cargo-marked target/src hashed: true
+nested .git hashed: true
+node_modules outside the package install dirs hashed: true
+projectos/core/node_modules contents not read: true
+a tree of only empty directories gives no digest: true

@@ -56,13 +56,24 @@ function hashDirectory(dirPath) {
   try {
     const files = [];
     walkDir(dirPath, files);
-    if (files.length === 0) return null;
-    files.sort();
+    // AT LEAST ONE REGULAR FILE (independent review COR-01, revision 15): a tree of empty directories
+    // gave no digest before directories became entries, and must still give none.
+    if (!files.some((f) => typeof f === "string")) return null;
+    const at = (f) => (typeof f === "string" ? f : f.path);
+    files.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
     const h = crypto.createHash("sha256");
     for (const f of files) {
-      // Include the relative path in the hash so renames invalidate.
-      h.update(path.relative(dirPath, f).replace(/\\/g, "/"));
+      // Include the relative path in the hash so renames invalidate. ONLY THE PLATFORM SEPARATOR is
+      // rewritten (independent review SEC-01, revision 8): folding every backslash made a POSIX file
+      // literally named "src\z.ts" hash like "src/z.ts". On Windows a name cannot hold a backslash,
+      // so the digest there is byte-for-byte what it was.
+      h.update(path.relative(dirPath, at(f)).split(path.sep).join("/"));
       h.update("\0");
+      if (typeof f !== "string") {
+        h.update(f.kind + ":");
+        h.update("\0");
+        continue;
+      }
       // A DIGEST PER FILE, NOT THE BYTES, so a file read for one declaration is not read again for
       // the declarations that contain it. `projectos` and `projectos/agent/src` are both declared;
       // every file under the second was previously read twice, and the sub-trees together cost
@@ -130,18 +141,76 @@ function snapshotHash(abs, compute) {
   return h;
 }
 
+/** The one directory the cache itself writes, excluded by its path rather than by its name. */
+const OWN_CACHE_DIR = path.resolve(__dirname, "..", "..", CACHE_DIR_NAME);
+
+/**
+ * The repository's own git directory, excluded BY PATH (independent review SEC-01, revision 9). By
+ * name, a nested .git directory inside a declared source tree went unread, yet a validator that scans
+ * that tree reads it. Every declared input is inside the repository, so the only .git the cache must
+ * leave out is the one at the root; any other is walked and hashed.
+ */
+const OWN_GIT_DIR = path.resolve(__dirname, "..", "..", ".git");
+
+/**
+ * The packages' installed dependencies, excluded BY PATH (independent review SEC-01, revision 11).
+ * By name, a node_modules directory anywhere in a declared tree went unread, yet several validators
+ * walk source and evidence trees without skipping one. Only these four install directories, each
+ * keyed through its package's manifest and lockfile, are left out; a node_modules directory anywhere
+ * else is walked and hashed. A new package's dependencies are hashed until it is added here.
+ */
+const DEPENDENCY_DIRS = new Set(
+  ["projectos/agent", "projectos/bridge/daemon", "projectos/control-center", "projectos/core"].map((p) =>
+    path.resolve(__dirname, "..", "..", ...p.split("/"), "node_modules")
+  )
+);
+
+/** Thrown out of walkDir when a tree holds a link or a special entry: no coverage (fail toward run). */
+const LINKED_TREE = Symbol("linked-tree");
+
 function walkDir(dir, out) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (_) {
-    return;
+  // AN UNREADABLE DIRECTORY IS NO COVERAGE (independent review SEC-01, revision 4). Returning
+  // quietly made it hash like an empty one, so a subtree the cache failed to inspect could replay a
+  // pass; the error now reaches hashDirectory's catch, which returns null, and the validator runs.
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  // A NAME THAT DOES NOT ROUND-TRIP MEANS NO COVERAGE (independent review SEC-01, revision 15): a name
+  // that is not valid UTF-8 (POSIX) or holds an unpaired surrogate (Windows) is read back with a
+  // replacement character, so two directories could alias and one would never be inspected.
+  for (const raw of fs.readdirSync(dir, { encoding: "buffer" })) {
+    if (!Buffer.from(raw.toString("utf8"), "utf8").equals(raw)) throw LINKED_TREE;
   }
   for (const ent of entries) {
-    if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "target" || ent.name === "validation-cache") continue;
     const p = path.join(dir, ent.name);
-    if (ent.isDirectory()) walkDir(p, out);
-    else if (ent.isFile()) out.push(p);
+    // A LINK MEANS NO COVERAGE (independent review SEC-01, revisions 2, 3 and 7), checked BEFORE any
+    // exclusion so a link cannot hide behind an excluded name. Symbolic links and Windows junctions
+    // (Node reports both as symbolic links) used to be skipped, so adding one changed no key;
+    // recording only the target would not cover what is behind it, and some validators follow links.
+    // So a tree holding one is not cached at all: the validator runs.
+    if (ent.isSymbolicLink()) throw LINKED_TREE;
+    // EXCLUDED DIRECTORIES ARE STILL PRESENT IN THE DIGEST, only their contents are not read
+    // (independent review COR-01, revision 7): the packages' dependency directories, the
+    // repository's git directory and the cache's own directory, all by path, not by name (reviews
+    // SEC-02, revision 3, SEC-01, revision 9, and SEC-01, revision 11). A FILE with one of those names is an ordinary file and is hashed like any
+    // other. A DIRECTORY NAMED target IS HASHED (reviews COR-01, revision 8, and SEC-01, revision 10):
+    // validators scan any package's src, including one under a directory called target, and no marker
+    // file proves a directory holds only build output. A Cargo build directory is a few hundred files,
+    // so hashing it costs little; a rebuild then misses the cache, which fails toward run.
+    if (
+      ent.isDirectory() &&
+      (DEPENDENCY_DIRS.has(path.resolve(p)) || path.resolve(p) === OWN_GIT_DIR || path.resolve(p) === OWN_CACHE_DIR)
+    ) {
+      out.push({ path: p, kind: "excluded-dir" });
+      continue;
+    }
+    if (ent.isDirectory()) {
+      // DIRECTORIES ARE ENTRIES TOO (independent review COR-01, revision 3): an empty directory
+      // appearing at a path a validator checks with existsSync must change the key.
+      out.push({ path: p, kind: "dir" });
+      walkDir(p, out);
+    } else if (ent.isFile()) out.push(p);
+    // A SPECIAL ENTRY MEANS NO COVERAGE (independent review SEC-01, revision 14): a FIFO, socket or
+    // device has no fixed content to hash, yet a validator may read it, so its tree is not cached.
+    else throw LINKED_TREE;
   }
 }
 
@@ -158,6 +227,17 @@ function environmentFingerprint() {
     process.version,      // Node.js version
     process.platform,     // OS platform
     process.arch,         // CPU architecture
+    // HOW THIS NODE RUNS CODE (independent review COR-01, revision 10): validators run in the runner's
+    // own process, and some refuse to pass without type stripping, so the same Node version with it
+    // switched off, or started with other flags, is a different environment.
+    String(process.features.typescript),
+    // Serialised with its boundaries kept (independent review SEC-01, revision 16): joined with spaces,
+    // one argument holding flag-like text keyed like several real flags.
+    JSON.stringify(process.execArgv),
+    process.env.NODE_OPTIONS || "",
+    // The system temporary directory (independent review COR-01, revision 16): validators that use
+    // projectos/validators/lib/scratch.cjs make their scratch trees there, so moving it can fail them.
+    require("os").tmpdir(),
   ].join("\0"));
 }
 
@@ -208,9 +288,21 @@ function computeCacheKey(params) {
       // MEMOISED PER RUN. See `hashSnapshot`: the same directory is declared by up to 79 validators
       // and was re-hashed for every one of them. The digest is identical either way.
       h = snapshotHash("input:" + abs, () => {
-        const st = fs.statSync(abs);
-        if (st.isDirectory()) return hashDirectory(abs);
-        if (st.isFile()) return hashFile(abs);
+        // NOT FOLLOWED, AT ANY DEPTH. A declared input that is a link or junction, or that sits under
+        // one, could point anywhere, so it gives no coverage and the validator runs (independent
+        // review SEC-01, revisions 1 and 6): every component from the repository root down is checked.
+        const rel = path.relative(path.resolve(root), abs);
+        let at = path.resolve(root);
+        for (const part of rel.split(path.sep).filter((s) => s.length > 0)) {
+          at = path.join(at, part);
+          if (fs.lstatSync(at).isSymbolicLink()) return null;
+        }
+        // THE INPUT'S TYPE IS PART OF ITS HASH (independent review SEC-01, revision 13): a regular file
+        // holding a directory's serialised digest input must not key like that directory.
+        const st = fs.lstatSync(abs);
+        const typed = (kind, digest) => (digest === null ? null : kind + ":" + digest);
+        if (st.isDirectory()) return typed("dir", hashDirectory(abs));
+        if (st.isFile()) return typed("file", hashFile(abs));
         return null;
       });
     } catch (_) {

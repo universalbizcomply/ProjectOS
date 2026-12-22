@@ -1,0 +1,31 @@
+# Validators that reference projectos/speed, each run directly with node, on c0ba7001 (A9G)
+validators=29 pass=29 fail=0 secs=895 head=c0ba7001 dirty=0
+val-projectos-connector-contract1a.cjs
+val-projectos-context-manager1a.cjs
+val-projectos-kernel-followup1a.cjs
+val-projectos-memory-exit-proof1a.cjs
+val-projectos-memory-provenance1a.cjs
+val-projectos-memory-stores1a.cjs
+val-projectos-port-agents1a.cjs
+val-projectos-port-approvals1a.cjs
+val-projectos-port-computer1a.cjs
+val-projectos-port-context1a.cjs
+val-projectos-port-credit1a.cjs
+val-projectos-port-mcp1a.cjs
+val-projectos-port-memory1a.cjs
+val-projectos-port-providers1a.cjs
+val-projectos-port-research1a.cjs
+val-projectos-port-routines1a.cjs
+val-projectos-port-search1a.cjs
+val-projectos-port-skills1a.cjs
+val-projectos-proposal-door-wiring1a.cjs
+val-projectos-provider-roles1a.cjs
+val-projectos-resume1a.cjs
+val-projectos-skills-adopt1a.cjs
+val-projectos-stage4-exit-proof1a.cjs
+val-projectos-tenant-contract1a.cjs
+val-projectos-tenant-credentials1a.cjs
+val-projectos-tenant-csp1a.cjs
+val-projectos-tenant-principal1a.cjs
+val-projectos-tenant-rls1a.cjs
+validate-speed-validation-cache.cjs
