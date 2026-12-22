@@ -3057,7 +3057,7 @@
         "docs/finish/"
       ],
       "exclusions": [
-        "No network: no fetch, pull, push, clone or remote change in any checkout. No write inside any scanned checkout, its .git folder included.",
+        "No network: no fetch, pull, push or clone, and no change to any remote, in any checkout. No write inside any scanned checkout, its .git folder included.",
         "No change to the decision inbox store, the card rules or the plain-English check in core; the executor uses executionCheck and recordStoredExecution as they are.",
         "No change to closure authority, the owner floor, gatekeeper composition, loop/workers.ts write grants, credential custody, the tenant or action registries, provider roles, or any existing authority record.",
         "No live provider call outside the loop's own subscription seats; no metered route; no worker entry committed to project-config.json.",
