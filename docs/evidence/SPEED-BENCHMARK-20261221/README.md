@@ -138,7 +138,28 @@ This is the one validator changed. It now strips `//` line comments before split
 
 ## After the fix
 
-The after-fix benchmark is being run on this PR from a cold cache. Its log and its per-standard results are added in the next commit.
+Run on head `54909727` from a cold cache, 21 Dec 22:30 to 22 Dec 00:25 ([`raw/after-benchmark-54909727.log`](raw/after-benchmark-54909727.log)). `benchmark.cjs` exited 1, with 3 of the 5 standards not proven. **Another session was running `validate-all` and `vitest` on this machine throughout, so the timed samples carry that load.**
+
+**The warm-up now finishes:** 1,639,388 ms, inside its own 7,200,000 ms bound. On main it was killed at 900,080 ms. So the root-cause defect is fixed.
+
+| Standard | Target | After (median of 3) | Before, on main `8dd2b541` | Result |
+|---|---|---|---|---|
+| warmUnchanged | 2,000 ms | **96 ms** (104, 96, 94) | not measured: `suite-cache-not-established` | **MET** |
+| dataOnly | 5,000 ms | 858,713 ms (892,263, 858,713, 815,234); 78 validators run | not measured: `ETIMEDOUT` | MISSED |
+| targetedSource | 60,000 ms | not measured: every sample hit the 900,000 ms bound; 121 validators run | not measured: `ETIMEDOUT` | not proven |
+| doctor | 10,000 ms | **437 ms** (501, 437, 333) | 416 ms | **MET** |
+| gatekeeperReplay | 2,000 ms, zero spend | 5,020 ms (15,839, 4,787, 5,020); provider ledger unchanged | 2,246 ms | MISSED |
+
+Notes on the results:
+- **data-only and targeted** behave as the projection said: they are slower than their targets by two orders of magnitude, because of the always-run validators (see "What still needs Murad").
+- **One validator failed under load.** `val-projectos-port-skills1a` failed inside the cached runs: the suite entry records `passed: false`, and the data-only samples exited 1. It is one of the clock-bound validators kept always-run. Run alone afterwards on the same head, it passes (exit 0, 106 s, 21 rules, 448 mutations killed). Its elapsed-time budget is not met under concurrent load. That is the verdict-depends-on-the-clock behaviour this change refuses to cache.
+- **gatekeeperReplay** was 2,246 ms on main without the concurrent load, and this change does not touch it. Both runs miss the 2,000 ms target.
+- **Other checks on this PR:**
+  - `speedBenchmarkScorer.test.ts`: 52/52 passed.
+  - The 29 validators that reference `projectos/speed`: 29/29 passed on `c0ba7001` ([`raw/speed-validators-c0ba7001.log`](raw/speed-validators-c0ba7001.log)). Later commits change only `validation-cache.cjs`, which only `validate-speed-validation-cache` and `validate-all` reference.
+  - `validate-speed-validation-cache` passes on every revision.
+  - The digest-rule test passes all 6 of its checks.
+  - The full `npm run validate` is run on the PR head by the parent seat.
 
 ## What still needs Murad
 
