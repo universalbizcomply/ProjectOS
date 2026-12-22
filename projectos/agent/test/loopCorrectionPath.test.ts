@@ -364,7 +364,7 @@ describe('Codex round 2: single-segment directories are excluded; a glob amendme
   it('SEC-01: a root-level directory named as `src/` or `src/**` is excluded, and covers an approved src/**', () => {
     expect(implementationPathsNamedIn('Work in `src/`')).toEqual(['src']);
     expect(implementationPathsNamedIn('touch src/**')).toEqual(['src']);
-    expect(implementationPathsNamedIn('touch src*')).toEqual(['src']);
+    expect(implementationPathsNamedIn('touch src*')).toEqual(['**']);
     expect(overlaps('src/**', implementationPathsNamedIn('Work in src/')[0]!)).toBe(true);
     // A plain word with no directory marker is still not a path.
     expect(implementationPathsNamedIn('Work in src')).toEqual([]);
@@ -375,5 +375,45 @@ describe('Codex round 2: single-segment directories are excluded; a glob amendme
     expect(pathsNamedIn('Fix src/**/a.ts')).toEqual(['src/**/a.ts']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix `*notes.md` now')), ctx).ok).toBe(false);
     expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md now')), ctx).ok).toBe(true);
+  });
+});
+
+describe('Codex round 3: a glob excludes its parent, authority keeps case, amendment paths are whole tokens', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', 'src/config.ts'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R3' });
+
+  it('SEC-01: a glob in the scope excludes its whole parent directory, so no sibling escapes it', () => {
+    expect(implementationPathsNamedIn('Edit src/worker*.ts')).toEqual(['src']);
+    expect(implementationPathsNamedIn('Edit src/worker[0-9].ts')).toEqual(['src']);
+    expect(overlaps('src/workerA.ts', implementationPathsNamedIn('Edit src/worker*.ts')[0]!)).toBe(true);
+    expect(implementationPathsNamedIn('Edit *.ts')).toEqual(['**']);
+    // A bracket that only wraps a path is not a glob.
+    expect(implementationPathsNamedIn('see [src/x.ts]')).toEqual(['src/x.ts']);
+  });
+
+  it('SEC-02: authority is case-exact, and the grant is issued under the checked spelling', () => {
+    expect(within('src/Config.ts', 'src/config.ts')).toBe(false);
+    expect(authoriseCorrection(req(['src/Config.ts']), ctx).ok).toBe(false);
+    const ok = authoriseCorrection(req(['./src/config.ts']), ctx);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.correction.grants).toEqual(['Edit(src/config.ts)', 'Write(src/config.ts)']);
+    // The exclusion side still folds case: matching more only excludes more.
+    expect(overlaps('src/Config.ts', 'src/config.ts')).toBe(true);
+  });
+
+  it('COR-01: a glob on either side of a path, or a longer name, is never read as the plain path', () => {
+    expect(pathsNamedIn('Fix notes.md*')).toEqual(['notes.md*']);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md*')), ctx).ok).toBe(false);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix *notes.md')), ctx).ok).toBe(false);
+    expect(pathsNamedIn('Fix docs/a.md.bak')).toEqual([]);
+    expect(pathsNamedIn('Fix docs/a.md, then docs/b.md.')).toEqual(['docs/a.md', 'docs/b.md']);
+    expect(pathsNamedIn('see docs/a.md:12')).toEqual(['docs/a.md']);
   });
 });

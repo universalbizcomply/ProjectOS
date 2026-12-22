@@ -61,10 +61,19 @@ export type CorrectionVerdict =
   | { readonly ok: true; readonly correction: AuthorisedCorrection }
   | { readonly ok: false; readonly reasons: readonly string[] };
 
-/** Normalise for comparison without letting separators or case invent a different path. */
-function norm(p: string): string {
+/** Separators and a leading `./` normalised, CASE KEPT. The spelling a grant is issued under. */
+function normExact(p: string): string {
   const parts = p.trim().split(String.fromCharCode(92)).join('/');
-  return parts.replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
+  return parts.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+/**
+ * Case-folded as well. FOR THE EXCLUSION LIST ONLY (`overlaps`), where matching more is the safe
+ * direction. Authority (`within`) never folds case: approval for `src/config.ts` must not reach a
+ * distinct `src/Config.ts` on a case-sensitive filesystem (Codex round 3, SEC-02).
+ */
+function norm(p: string): string {
+  return normExact(p).toLowerCase();
 }
 
 /**
@@ -79,8 +88,8 @@ function norm(p: string): string {
  * Segment-wise on both forms: `projectos/agent-secrets` is never inside `projectos/agent/**`.
  */
 export function within(candidate: string, boundary: string): boolean {
-  const c = norm(candidate);
-  const b = norm(boundary);
+  const c = normExact(candidate);
+  const b = normExact(boundary);
   if (/\/\*\*$/.test(b)) return c.startsWith(`${b.replace(/\/\*\*$/, '')}/`);
   return c === b;
 }
@@ -170,7 +179,8 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
       );
       continue;
     }
-    approved.push(clean);
+    // Granted under the normalised spelling that was checked, never the raw request text.
+    approved.push(normExact(clean));
   }
 
   if (reasons.length > 0) return { ok: false, reasons };
@@ -200,11 +210,21 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
  * reviewer. Widening it is a governed decision, not a convenience.
  */
 export function pathsNamedIn(instruction: string): readonly string[] {
-  // The token class includes the wildcard characters `*` and `?` and the backslash, so a glob such as
-  // `*notes.md` or `src/**/a.ts` is extracted WHOLE and then refused by `authoriseCorrection`, never
-  // trimmed down to a plain path that could be authorised (Codex round 2, COR-01).
-  const found = instruction.match(/[A-Za-z0-9_.\-/\\*?]+\.(ts|tsx|js|cjs|mjs|json|md)\b/g) ?? [];
-  return [...new Set(found.map((p) => p.replace(/^\.\//, '')))];
+  // WHOLE TOKENS, NEVER SUBSTRINGS (Codex rounds 2 and 3, COR-01). The instruction is split on
+  // whitespace, quotes, backticks, parentheses and list punctuation only; wildcard and bracket
+  // characters stay inside the token. A token is a request when it ends in one of the extensions, or
+  // when it carries a wildcard or bracket and mentions one. So `*notes.md`, `notes.md*` and
+  // `src/**/a.ts` are extracted whole and refused by `authoriseCorrection`, and `src/a.ts.bak` is not
+  // read as `src/a.ts`. A token that is not a clean path can only lead to a refusal.
+  const out = new Set<string>();
+  for (const raw of instruction.split(/[\s,;|<>()"'`=]+/)) {
+    const t = raw.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '').replace(/^\.\//, '');
+    if (t === '') continue;
+    const endsInExtension = /\.(ts|tsx|js|cjs|mjs|json|md)$/.test(t);
+    const globMentioningExtension = /[*?[\]{}]/.test(t) && /\.(ts|tsx|js|cjs|mjs|json|md)/.test(t);
+    if (endsInExtension || globMentioningExtension) out.add(t);
+  }
+  return [...out];
 }
 
 /**
@@ -220,13 +240,21 @@ export function pathsNamedIn(instruction: string): readonly string[] {
  */
 export function implementationPathsNamedIn(scope: string): readonly string[] {
   const out = new Set<string>();
-  for (const raw of scope.split(/[\s,;|<>()\[\]{}"'`=]+/)) {
-    let t = raw.replace(/\\/g, '/').replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '');
+  // Brackets and braces are NOT separators: they are wildcard syntax, and splitting on them left
+  // `src/worker[0-9].ts` as a plain `src/worker`. A bracket that only wraps a token is removed first;
+  // one left inside it marks the token as a glob.
+  for (const raw of scope.split(/[\s,;|<>()"'`=]+/)) {
+    let t = raw.replace(/\\/g, '/').replace(/[.:!?]+$/, '').replace(/^[[{]+/, '').replace(/[\]}]+$/, '');
+    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '');
     t = t.replace(/^\.\//, '');
-    const cut = t.search(/[*?[{]/);
-    if (cut >= 0) t = t.slice(0, cut);
-    // Written as a directory (`src/`) or a glob (`src/**`, `src*`): kept even when it is a single
-    // segment, which the path-shape test below would otherwise drop (Codex round 2, SEC-01).
+    const cut = t.search(/[*?[\]{}]/);
+    // A GLOB EXCLUDES ITS WHOLE PARENT DIRECTORY (Codex round 3, SEC-01). Cutting at the wildcard
+    // left `src/worker*.ts` as `src/worker`, which does not overlap `src/workerA.ts`. The literal part
+    // is now cut back to the last `/` before the wildcard: `src/worker*.ts` excludes `src`, and a glob
+    // with no directory in front of it (`src*`, `*.ts`) excludes everything.
+    if (cut >= 0) t = t.slice(0, t.lastIndexOf('/', cut) + 1);
+    // Written as a directory (`src/`) or a glob: kept even when it is a single segment, which the
+    // path-shape test below would otherwise drop (Codex round 2, SEC-01).
     const directoryShaped = cut >= 0 || /\/$/.test(t);
     t = t.replace(/\/+$/, '');
     // A glob with no literal directory in front of it (`**/*.ts`) could name any file: keep it as a token
