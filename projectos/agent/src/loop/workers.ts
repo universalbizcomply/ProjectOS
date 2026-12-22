@@ -393,8 +393,9 @@ export function fileGrantsNotFiles(root: string, grants: readonly string[]): rea
     if (rel.includes('*') || grants.some((g) => g.endsWith(`(${rel}/**)`))) continue;
     try {
       if (!lstatSync(resolvePath(root, ...rel.replace(/^\.[/]/, '').split('/'))).isFile()) out.push(rel);
-    } catch {
-      // Absent: the worker did not create the file. That is not a breach.
+    } catch (error) {
+      // Absent: the worker did not create the file. That is not a breach. A path that could not be inspected is reported.
+      if (!confirmedAbsent(error)) out.push(rel);
     }
   }
   return out.sort();
@@ -501,8 +502,11 @@ function judgeWritePath(
     let names: string[];
     try {
       names = readdirSync(dir);
-    } catch {
-      break; // The rest does not exist yet: a new path, created inside a contained existing parent.
+    } catch (error) {
+      // The rest does not exist yet: a new path, created inside a contained existing parent. Only a CONFIRMED absence
+      // reads that way; a listing that failed for any other reason fails closed (structured review round 9, SEC-01).
+      if (!confirmedAbsent(error)) return fail('could not be listed, so its links and case cannot be checked');
+      break;
     }
     if (!names.includes(seg)) {
       if (names.some((n) => n.toLowerCase() === seg.toLowerCase())) {
@@ -624,6 +628,16 @@ export function writePathGrants(
   return { grants, paths, problems };
 }
 
+/**
+ * Whether a filesystem error CONFIRMS that a path is absent (structured review round 9, SEC-01). Only ENOENT and ENOTDIR
+ * do. Any other error (permissions, I/O, a locked file) means the path could not be inspected, and every check that
+ * would read "absent" as "nothing to refuse" fails closed instead.
+ */
+export function confirmedAbsent(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /** The most entries a granted directory may hold for the hard-link check; beyond it the grant fails closed. */
 export const HARD_LINK_WALK_LIMIT = 20000;
 
@@ -639,8 +653,8 @@ export function hardLinkProblem(root: string, rel: string): string | null {
   let top;
   try {
     top = lstatSync(start);
-  } catch {
-    return null;
+  } catch (error) {
+    return confirmedAbsent(error) ? null : `'${rel}' could not be inspected to check it for hard links`;
   }
   if (top.isFile()) return top.nlink > 1 ? `'${rel}' is a file with ${top.nlink} hard links, so writing it would change another path too` : null;
   if (!top.isDirectory()) return null;
@@ -694,7 +708,8 @@ export function correctionFileProblem(
     let st;
     try {
       st = lstatSync(resolvePath(root, ...segments.slice(0, n)));
-    } catch {
+    } catch (error) {
+      if (!confirmedAbsent(error)) return `'${path}' could not be inspected at '${segments.slice(0, n).join('/')}'`;
       break;
     }
     if (!st.isDirectory()) return `'${path}' lies beneath '${segments.slice(0, n).join('/')}', which is a file on disk, not a directory`;
@@ -706,8 +721,9 @@ export function correctionFileProblem(
     if (!st.isFile() && !st.isDirectory() && !st.isSymbolicLink()) {
       return `'${path}' exists on disk but is not a regular file (a pipe, socket or device)`;
     }
-  } catch {
-    // Does not exist yet: a new file, judged below.
+  } catch (error) {
+    // Does not exist yet: a new file, judged below. Anything but a confirmed absence fails closed.
+    if (!confirmedAbsent(error)) return `'${path}' could not be inspected`;
   }
   const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
   if (judged.problems[0] !== undefined) return judged.problems[0];

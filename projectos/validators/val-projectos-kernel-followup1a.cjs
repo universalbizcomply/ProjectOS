@@ -93,6 +93,7 @@ const TESTS = {
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
     "SEC-01: a grant whose directory became a link, or a file, no longer holds; an unchanged one does",
+    "SEC-01: ENOENT and ENOTDIR confirm absence; any other error does not",
     "SEC-01: a hard-linked file is refused for correction and fails the approved-grant re-judge, file or beneath a directory",
   ],
   "projectos/agent/test/codexCliAdapter.test.ts": [
@@ -267,6 +268,8 @@ const PIN = {
   ruleHardLinkGrant: "const linked = hardLinkProblem(root, granted.replace(",
   ruleHardLinkCount: "else if (st.isFile() && st.nlink > 1) return",
   ruleDirSpelling: "} else if (prior !== exact) {",
+  absentOnly: "return code === 'ENOENT' || code === 'ENOTDIR';",
+  walkFailsClosed: "if (!confirmedAbsent(error)) return fail('could not be listed, so its links and case cannot be checked');",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -381,6 +384,8 @@ const MUTATIONS = [
   { name: "hard-link-grant-accepted", rule: "CB-3", rel: WORKERS_REL, from: PIN.ruleHardLinkGrant, to: "const linked = null && (" },
   { name: "hard-link-in-directory-accepted", rule: "CB-3", rel: WORKERS_REL, from: PIN.ruleHardLinkCount, to: "else if (false) return" },
   { name: "directory-two-spellings-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleDirSpelling, to: "} else if (false) {" },
+  { name: "any-error-reads-absent", rule: "CB-1", rel: WORKERS_REL, from: PIN.absentOnly, to: "return true;" },
+  { name: "walk-error-reads-absent", rule: "CB-1", rel: WORKERS_REL, from: PIN.walkFailsClosed, to: "" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -538,7 +543,7 @@ function check(raw) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
   }
   if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName, PIN.ruleDirSpelling].every((p) => src[BOUNDARY_REL].includes(p)) ||
-      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile, PIN.ruleHardLinkFile].every((p) => src[WORKERS_REL].includes(p))) {
+      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile, PIN.ruleHardLinkFile, PIN.absentOnly, PIN.walkFailsClosed].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
   }
   if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {

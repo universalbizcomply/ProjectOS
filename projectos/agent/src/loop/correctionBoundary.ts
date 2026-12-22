@@ -126,7 +126,12 @@ export interface CorrectionContext {
   readonly subjectCommit: string;
   /** Decisions already spent. A correction may not run twice on one decision. */
   readonly consumedDecisionIds: readonly string[];
-  /** What remains of the objective's ONE correction allowance. */
+  /**
+   * What remains of the GATEKEEPER-DIRECTED correction budget (MAX_CORRECTION_ATTEMPTS decisions). It is separate from
+   * the ordinary retry budget by design, unchanged from main: the gatekeeper is consulted for CORRECTION_EXHAUSTED
+   * precisely because the ordinary retries are spent, so a shared budget would leave no amendment ever possible.
+   * Each amendment is also bound to its decision and refused on replay.
+   */
   readonly attemptsRemaining: number;
 }
 
@@ -296,7 +301,7 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
   if (context.consumedDecisionIds.includes(request.decisionId)) {
     reasons.push(`[replay] decision ${request.decisionId} has already driven a correction and cannot drive another`);
   }
-  // BUDGET. The objective's ONE allowance. Nothing here can add to it.
+  // BUDGET. The gatekeeper-directed correction budget (see `attemptsRemaining`). Nothing here can add to it.
   if (context.attemptsRemaining <= 0) {
     reasons.push('[budget] the correction allowance for this objective is exhausted; the loop stops rather than retrying');
   }

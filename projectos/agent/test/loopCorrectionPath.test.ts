@@ -681,3 +681,15 @@ describe('Structured review round 8: hard links and directory spellings', () => 
     expect(authoriseCorrection(req(['src/New/a.ts', 'src/New/b.ts']), ctx).ok).toBe(true);
   });
 });
+
+describe('Structured review round 9: only a confirmed absence reads as absent', () => {
+  it('SEC-01: ENOENT and ENOTDIR confirm absence; any other error does not', async () => {
+    const { confirmedAbsent } = await import('../src/loop/workers.js');
+    expect(confirmedAbsent(Object.assign(new Error('x'), { code: 'ENOENT' }))).toBe(true);
+    expect(confirmedAbsent(Object.assign(new Error('x'), { code: 'ENOTDIR' }))).toBe(true);
+    for (const code of ['EACCES', 'EPERM', 'EIO', 'EBUSY', undefined]) {
+      expect(confirmedAbsent(Object.assign(new Error('x'), { code })), String(code)).toBe(false);
+    }
+    expect(confirmedAbsent(null)).toBe(false);
+  });
+});
