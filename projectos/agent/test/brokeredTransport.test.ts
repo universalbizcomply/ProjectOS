@@ -35,6 +35,7 @@ import { brokerRegistryText, TENANT_REGISTRY_FIXTURE_REL } from './support/tenan
 import { submitToOpenAi, type HttpPort } from '../src/loop/transports/openaiResponses.js';
 import { unprovisionedResolver, inMemoryResolverForTests } from '../src/loop/credentialResolver.js';
 import type { GatekeeperRequest } from '@projectos/core';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 const SECRET = 'sk-test-not-a-real-key-000000000000';
 const REF = 'OPENAI_GATEKEEPER_KEY';
@@ -439,6 +440,7 @@ describe('a receipt authorises a project, not unlimited spending', () => {
       writeFileSync(abs, text);
     };
     write(TRANSPORT_BROKER_REL, readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'));
+    write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     write(
       'projectos/security/installation-project-allowlist.json',
       JSON.stringify({
@@ -590,6 +592,7 @@ describe('the governed root is compared by identity, not spelling', () => {
       writeFileSync(abs, text);
     };
     write(TRANSPORT_BROKER_REL, readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'));
+    write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     write(
       'projectos/security/installation-project-allowlist.json',
       JSON.stringify({
@@ -737,6 +740,7 @@ describe('the governed root is compared by identity, not spelling', () => {
       writeFileSync(abs, text);
     };
     put(TRANSPORT_BROKER_REL, readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'));
+    put('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     put(
       'projectos/security/installation-project-allowlist.json',
       JSON.stringify({
@@ -819,6 +823,7 @@ describe('what the trusted side refuses to take on trust', () => {
       writeFileSync(abs, text);
     };
     write(TRANSPORT_BROKER_REL, readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'));
+    write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     write(
       'projectos/security/installation-project-allowlist.json',
       JSON.stringify({

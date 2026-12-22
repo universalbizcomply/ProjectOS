@@ -756,3 +756,27 @@ Asked first, per the owner's standing rule. Owner's answer (interactive prompt, 
 **SP-4 as amended.** Each closed run's reviewer record shows a reviewer of a different provider and kind than the implementer, an APPROVE, no unresolved MEDIUM, HIGH or CRITICAL finding (a LOW is allowed and must be the finding as the reviewer wrote it, bound to the evidence by hash), every requested review performed, and a hash bound to the evidence.
 
 **What this does not change.** The proof is still not a proof of what any worker READ (D4 stands). `providerDistinct` is by worker kind. A2 pre-dates the v1.44 fixes; the pair is not "one runtime" and the notes say so.
+
+## Plan v1.46 — one new phase, PROJECTOS-RBT-BACKUP-CHECK1A, the first real RBT Systems run (owner Card 11, approved 2026-12-22)
+
+**Why.** The owner asked for a pilot-ready running slice that he can watch end to end: instruction, governed phase, evidence, a plain-English card in the decision inbox, his approval, the action carried out, and the done state shown (issue #14, 2026-12-22 10:09 GMT). Card 11 chose the task, approved 10:39 GMT: check every git checkout on the A9G for work that exists only on this machine, then, after his approval in the inbox, write and verify a local safety copy to `E:\RBT-backups\2026-12-22\` and mark the card done with a receipt. Internal, reversible (delete the folder), no network, money, client messages or secrets.
+
+**ADDED.**
+- `docs/projectos-finish-phases.json`: one phase appended, `PROJECTOS-RBT-BACKUP-CHECK1A` (medium, gated-execution, no dependencies). Plan v1.46 records it; the plan grows from 57 to 58 phases.
+- The phase builds `projectos rbt backup-check` (read-only scan, report kept outside the repo) and `projectos inbox carry-out` for the one card kind `backup-copy` (the first executor behind the inbox's existing `executionCheck` and `recordStoredExecution` seams).
+
+**MODIFIED.** Nothing. Every existing phase entry is byte-identical.
+
+**PROTECTED, unchanged.** The decision inbox store, the card rules and the plain-English check in core; closure authority; the owner floor; gatekeeper composition; `loop/workers.ts` write grants; credential custody; the tenant and action registries; provider roles. The metered gatekeeper route stays forbidden (Card 4).
+
+**Owner acts this phase needs.** The tenant receipt for `C:/dev/ProjectOS`; `plan decide` on the v1.46 draft; the interactive gatekeeper relay; closure; the inbox decision on the safety-copy card. Each is typed by the owner; none is done for him.
+
+**What this does not prove.** The scan and the carry-out run after closure by the implementer (the worker has no shell). Bundles hold committed work only; uncommitted edits are counted, not copied. The report names client projects and stays on the A9G; the public repository receives counts, timings and hashes only.
+
+### Plan v1.46 amendment before activation — restore check and separate counts (issue #14, 2026-12-22 13:03 GMT)
+
+The v1.46 draft had not yet been decided, so the amendment goes into the same plan version. PROJECTOS-RBT-BACKUP-CHECK1A now also requires the following.
+- **Separate counts.** The card text, the report and `receipt.json` keep "commits copied" separate from "changed files detected, not copied".
+- **No protection claim.** No text says or implies that uncommitted work is protected.
+- **Restore check.** One written bundle is restored into a new, empty scratch folder outside every checkout. The restored history must contain the source checkout's newest commit on no remote. The result is recorded in the receipt, and a failed restore records the card as failed.
+- **One deletion exception.** The phase's no-deletion rule now has one exception: the scratch folder the restore check created itself. Every other field of every phase is unchanged.

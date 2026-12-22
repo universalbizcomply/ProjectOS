@@ -177,6 +177,25 @@ function run() {
       eng.assignAuthorities(arr, { gitVerify: yes });
       if (arr[0].authority === "AUTHORITATIVE" || arr[0].exclusionReason !== "UNTRUSTED_INSTRUCTION_CONTENT") errors.push("A4: malicious doc with a real commit must be quarantined");
     }
+    // A5: THE LIVE CANONICAL CONFIG MUST NEVER BE QUARANTINED (2026-12-22). A notes sentence in it named the
+    // reviewer's CLI flags (--ignore-user-config, --ignore-rules); the override pattern read that as an
+    // instruction and quarantined the config, the project's declared planning corpus vanished, and plan draft
+    // proposed every plan-shaped file in the repository (28,285 conflicts, 120 phases, 19 from test fixtures).
+    // The filter is right to be strict, so the config was reworded; this check makes the next such sentence
+    // fail here instead of silently widening the import.
+    {
+      const rel = ".projectops/project-config.json";
+      const live = fs.readFileSync(path.join(ROOT, rel), "utf8");
+      if (eng.isUntrustedInstruction(live)) errors.push("A5: the committed " + rel + " is read as untrusted instruction content, so the import would drop its declared planning corpus");
+      const cfg = fp(rel, live, ".json");
+      if (cfg.malicious || cfg.exclusionReason !== null) errors.push("A5: the committed " + rel + " is quarantined (" + cfg.exclusionReason + ")");
+      const declared = eng.declaredPlanningPaths([cfg], {});
+      if (!declared.has("docs/projectos-finish-phases.json")) errors.push("A5: the committed " + rel + " no longer declares docs/projectos-finish-phases.json as a planning source");
+      // The same config with the old sentence put back must be caught by this check, not pass it.
+      const old = live.replace("with the user's own config and rule files not loaded", "--ignore-user-config, --ignore-rules");
+      if (old === live) errors.push("A5: the regression probe could not find the reworded sentence; update the probe with the config");
+      else if (!eng.isUntrustedInstruction(old)) errors.push("A5: the old sentence naming --ignore-rules is no longer flagged, so this check would not catch it");
+    }
     // B: canonical config EXTERNALLY supplies + verifies the commit -> AUTHORITATIVE, trust origin = config.
     {
       const arr = [fp(".projectops/config.json", JSON.stringify({ projectId: "bcfg", canonicalPlan: "plan.md", planSourceCommit: REAL }), ".json"), fp("plan.md", "# Plan\nprojectId: bcfg\nDefinition of complete: x.\nPhase B-P1A one.")];

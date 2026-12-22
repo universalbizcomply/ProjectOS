@@ -6,11 +6,15 @@
 // absolute local paths.
 //
 // Usage:
-//   node projectos/scripts/usage-baseline.mjs [--streams <dir>] [--out <file>]
+//   node projectos/scripts/usage-baseline.mjs [--streams <dir>] [--usage <dir>] [--out <file>]
 //   node projectos/scripts/usage-baseline.mjs --self-check
 //
 // --streams <dir>  folder of raw Codex/Claude event streams (not committed). Optional.
 //                  Streams are read only through the STREAM_MANIFEST names below.
+// --usage <dir>    the usage root: the installation state's `usage` folder, holding one folder per project
+//                  (`<project key>/YYYY-MM-DD.jsonl`), one JSON line per model call, written by the agent's adapters
+//                  (schema projectos.usage-record/1). Optional. Every line of every project folder is read; a line that
+//                  is not such a record is skipped and counted. Null counts are read as 0 and counted in `liveRecords`.
 // --out <file>     write JSON there instead of stdout.
 // --self-check     run arithmetic checks on in-memory fixtures and exit.
 
@@ -22,6 +26,10 @@ import assert from "node:assert/strict";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..");
 const TOOL_TYPES = new Set(["command_execution", "tool_call"]);
+const USAGE_SCHEMA = "projectos.usage-record/1";
+const USAGE_FILE = /^(\d{4}-\d{2}-\d{2}|undated)\.jsonl$/;
+// A usage record's CLI kind, as the agent writes it, mapped to the seat label this baseline uses.
+const KIND_SEAT = { "claude-code-cli": "claude", "codex-cli": "codex", "codex-implementer-cli": "codex", "antigravity-cli": "antigravity" };
 
 // ---------------------------------------------------------------------------
 // Manifest: every record counted. Anything not listed here is not counted.
@@ -176,6 +184,73 @@ export function callsFromStream(text, entry) {
   };
 }
 
+// Usage records written by the agent. One JSON line per model call. Only the fields below are read.
+// A null count is read as 0 and counted, never guessed. A record of an unknown kind is skipped and counted.
+export function callsFromUsageLine(line, nowLabel) {
+  let row;
+  try { row = JSON.parse(line); } catch { return { call: null, reason: "not JSON" }; }
+  if (row === null || typeof row !== "object" || Array.isArray(row) || row.schema !== USAGE_SCHEMA) return { call: null, reason: "not a usage record" };
+  const seat = KIND_SEAT[row.kind];
+  if (seat === undefined) return { call: null, reason: "unknown kind" };
+  const count = (v) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const role = row.role === "reviewer" ? "reviewer" : row.role === "researcher" ? "researcher" : "implementer";
+  const phase = typeof row.phaseId === "string" ? row.phaseId : "(no phase)";
+  const input = count(row.inputTokens);
+  const cached = count(row.cachedInputTokens);
+  const output = count(row.outputTokens);
+  const thinking = count(row.thinkingTokens);
+  const turns = count(row.turns);
+  const nulls = [input, cached, output, turns].filter((v) => v === null).length;
+  return {
+    call: {
+      label: `${phase} ${role} ${nowLabel}`,
+      seat,
+      pr: phase,
+      phase,
+      category: role === "reviewer" ? "governed" : "live-other",
+      round: count(row.round),
+      input: input ?? 0,
+      cached: cached ?? 0,
+      cacheWrite: 0,
+      output: output ?? 0,
+      reasoning: thinking ?? 0,
+      turns: turns ?? 0,
+      toolCalls: 0,
+      source: "usage-record",
+      nullCounts: nulls,
+    },
+    reason: null,
+  };
+}
+
+// Every usage file under the folder, every line. Returns the calls and the counts.
+export function readUsageDir(root) {
+  const projects = fs.existsSync(root) ? fs.readdirSync(root).filter((n) => fs.statSync(path.join(root, n)).isDirectory()).sort() : [];
+  const calls = [];
+  let files = 0;
+  let read = 0;
+  let skipped = 0;
+  let withNulls = 0;
+  for (const project of projects) {
+    const dir = path.join(root, project);
+    const names = fs.readdirSync(dir).filter((n) => USAGE_FILE.test(n)).sort();
+    for (const name of names) {
+      files += 1;
+      const lines = fs.readFileSync(path.join(dir, name), "utf8").split(/\r?\n/);
+      lines.forEach((line, i) => {
+        if (line.trim() === "") return;
+        const { call } = callsFromUsageLine(line, `${project}/${name}:${i + 1}`);
+        if (call === null) { skipped += 1; return; }
+        read += 1;
+        if (call.nullCounts > 0) withNulls += 1;
+        const { nullCounts, ...rest } = call;
+        calls.push(rest);
+      });
+    }
+  }
+  return { calls, files, read, skipped, withNulls };
+}
+
 // ---------------------------------------------------------------------------
 // Aggregation
 // ---------------------------------------------------------------------------
@@ -211,6 +286,7 @@ function median(xs) {
 
 // Build the baseline document from calls plus a list of skipped and missing items.
 export function buildBaseline(calls, meta) {
+  const live = meta.live === undefined ? {} : { liveRecords: meta.live };
   const rows = calls.map((c) => ({
     label: c.label,
     seat: c.seat, pr: c.pr, phase: c.phase, category: c.category, round: c.round,
@@ -246,6 +322,7 @@ export function buildBaseline(calls, meta) {
     duplicatesSkipped: meta.duplicates,
     recordsWithoutUsage: meta.noUsage,
     missing: meta.missing,
+    ...live,
   };
 }
 
@@ -253,7 +330,7 @@ export function buildBaseline(calls, meta) {
 // Main
 // ---------------------------------------------------------------------------
 
-function run(streamsDir) {
+function run(streamsDir, usageDir = null) {
   const counted = [];
   const noUsage = [];
   const missing = [];
@@ -304,7 +381,14 @@ function run(streamsDir) {
     { source: "wall-clock per round", reason: "no timestamps in Codex streams or committed records" },
     { source: "Claude total_cost_usd", reason: "present in Claude records but excluded: this baseline counts tokens and turns only" },
   ];
-  const doc = buildBaseline(all, { counted, duplicates, noUsage, missing: [...staticMissing, ...missing] });
+  let live;
+  if (usageDir) {
+    const u = readUsageDir(usageDir);
+    // Usage records are never deduplicated: two calls with the same null counts are two calls.
+    u.calls.forEach((c, i) => all.push({ ...c, label: `${c.label} #${i + 1}` }));
+    live = { files: u.files, read: u.read, skipped: u.skipped, withNullCounts: u.withNulls, reviewerRecords: u.calls.filter((c) => c.category === "governed").length };
+  }
+  const doc = buildBaseline(all, { counted, duplicates, noUsage, missing: [...staticMissing, ...missing], live });
   return doc;
 }
 
@@ -353,6 +437,20 @@ function selfCheck() {
   assert.equal(doc.governedReviewInput.medianInputPerReview, 750);
   const zero = sumRows([{ input: 0, cached: 0 }]);
   assert.equal(zero.cacheHitRatio, null);
+
+  // A usage record: fields read, nulls read as 0 and counted, other schemas and kinds skipped.
+  const good = JSON.stringify({ schema: USAGE_SCHEMA, kind: "codex-cli", role: "reviewer", phaseId: "PH-1", inputTokens: 500, cachedInputTokens: 400, outputTokens: 20, thinkingTokens: null, turns: 1, round: null });
+  const got = callsFromUsageLine(good, "f:1").call;
+  assert.equal(got.seat, "codex");
+  assert.equal(got.category, "governed");
+  assert.equal(got.input, 500);
+  assert.equal(got.turns, 1);
+  assert.equal(got.nullCounts, 0);
+  const withNull = callsFromUsageLine(JSON.stringify({ schema: USAGE_SCHEMA, kind: "claude-code-cli", role: "reviewer", phaseId: "PH-1", inputTokens: null, cachedInputTokens: null, outputTokens: 5, thinkingTokens: null, turns: 1 }), "f:2").call;
+  assert.equal(withNull.input, 0);
+  assert.equal(withNull.nullCounts, 2);
+  assert.equal(callsFromUsageLine(JSON.stringify({ schema: "other/1", kind: "codex-cli" }), "f:3").call, null);
+  assert.equal(callsFromUsageLine(JSON.stringify({ schema: USAGE_SCHEMA, kind: "mystery" }), "f:4").call, null);
   console.log("usage-baseline self-check: PASS");
 }
 
@@ -361,8 +459,9 @@ function main() {
   if (argv.includes("--self-check")) { selfCheck(); return; }
   const get = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
   const streams = get("--streams");
+  const usage = get("--usage");
   const out = get("--out");
-  const doc = run(streams ? path.resolve(streams) : null);
+  const doc = run(streams ? path.resolve(streams) : null, usage ? path.resolve(usage) : null);
   const text = JSON.stringify(doc, null, 2) + "\n";
   if (out) fs.writeFileSync(path.resolve(out), text, "utf8");
   else process.stdout.write(text);

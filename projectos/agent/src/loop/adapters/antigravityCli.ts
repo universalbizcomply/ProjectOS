@@ -36,6 +36,7 @@
 import type { ExecResult, System } from '../../system.js';
 import type { AuthorisedWorker, ResearchJob, ResearchOutcome, ResearchTokens, WorkerAdapter, WorkerOutcome, WorkerSession } from '../workers.js';
 import type { WorkerBrief } from '../brief.js';
+import { recordedExec, researchCallMeta } from '../../usage/record.js';
 
 export const ANTIGRAVITY_CLI = 'antigravity-cli';
 
@@ -267,14 +268,14 @@ export const antigravityCliAdapter: WorkerAdapter = {
     const built = researchArgv(worker, job);
     if (!built.ok) return { kind: 'refused', detail: built.problem };
     return researchOutcomeFrom(
-      sys.exec(worker.command, built.argv, {
+      recordedExec(sys, researchCallMeta(worker, 'antigravity-json'), () => sys.exec(worker.command, built.argv, {
         // The worker inherits no credential-shaped variable, and runs in the directory the caller named.
         scrubCredentials: true,
         ensureSystemPath: true,
         cwd: job.cwd,
         timeoutMs: worker.timeoutMs,
         maxOutputBytes: MAX_OUTPUT_BYTES,
-      }),
+      })),
       worker.timeoutMs,
     );
   },

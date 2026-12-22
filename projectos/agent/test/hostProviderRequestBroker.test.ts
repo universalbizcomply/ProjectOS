@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import type { System } from '../src/system.js';
 import { nodeBrokeredTransport, TRANSPORT_BROKER_REL, type BrokeredTransport } from '../src/loop/transports/brokeredHttpPort.js';
 import { brokerRegistryText, TENANT_REGISTRY_FIXTURE_REL } from './support/tenantWorld.js';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 const V = JSON.parse(readFileSync(join(__dirname, '..', '..', 'contracts', 'host-review-path-vectors.v1.json'), 'utf8')) as {
   inputs: Record<string, string>;
@@ -83,6 +84,7 @@ function authorisedInstallation(): { root: string; stateDir: string } {
   };
   // THE REAL BROKER, byte for byte as the repository holds it.
   write(TRANSPORT_BROKER_REL, readFileSync(join(__dirname, '..', '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'));
+  write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
   write(
     'projectos/security/installation-project-allowlist.json',
     JSON.stringify({

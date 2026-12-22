@@ -36,6 +36,7 @@ import {
   type CredentialWorld,
   type Project,
 } from './support/credentialWorld.js';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 vi.unmock('../src/governedContext.js');
 
@@ -925,6 +926,7 @@ describe('the broker\'s own tenant check', () => {
       mkdirSync(join(abs, '..'), { recursive: true });
       writeFileSync(abs, text);
     };
+    write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     write('projectos/security/installation-project-allowlist.json', JSON.stringify({ schemaVersion: '1.0.0', projects: [{ projectId: PROJECT, repository: FIXTURE_REPOSITORY, governedRoot: root }] }));
     write(`.projectops/gates/${PHASE}.secrets-handling.json`, JSON.stringify({ gateName: 'secrets-handling', phaseId: PHASE, ownerChoice: 'APPROVE' }));
     const here = { projectId: PROJECT, repository: FIXTURE_REPOSITORY, governedRoot: root, tenant: OWNER_TENANT, domain: 'develop' };
