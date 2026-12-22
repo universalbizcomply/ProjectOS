@@ -8,9 +8,10 @@
 - Cross-check the instruction answers: comment `7951787180` (earlier on 22 Dec).
 - Connector catalogue instruction: comment `7952865417`, 13:32 GMT.
 - Discussion forum instruction: comment `7953108632`, 13:40 GMT.
+- Catalogue instruction (entries 38 and 39): issue #14, 22 Dec 2026, 18:10 GMT.
 - Repo files and line numbers, cited inline. "GitHub API" means the repo's `license.spdx_id` and metadata read through `gh api` on 22 Dec 2026. That is the repo's declared licence, not a byte check of its LICENSE file.
 
-**Status key:** `adopted` = in use or built on. `ported` = code copied or adapted into `projectos/` with a provenance header. `planned` = a design exists and a phase is named, not yet built. `deferred` = not now, with a reason. `rejected` = not used, with a reason.
+**Status key:** `adopted` = in use or built on. `ported` = code copied or adapted into `projectos/` with a provenance header. `planned` = a design exists and a phase is named, not yet built. `deferred` = not now, with a reason. `rejected` = not used, with a reason. `reference-only` = a catalogue read for ideas. No code is taken, and each template is carded before any of its code is used.
 
 **Phase names** follow the repo. `PORT-*1A` are the port phase records in `docs/finish/`. Two new design phases, `CONNECT-DESIGN` and `FORUM-DESIGN`, are proposed here. They are not yet in the plan's numbered phases, and `docs/execution-plan.md` gets one line each (see the commit that adds this file).
 
@@ -57,8 +58,10 @@
 | 35 | Superpowers (obra/superpowers) | Systems | planned (patterns only) | MIT (GitHub API) | TEAM-BUILD-DESIGN; plugin trial later, carded | yes |
 | 36 | Team build workflow | New, Murad 22 Dec | planned | design phase | TEAM-BUILD-DESIGN, after demo and LOOP-SPEED | yes |
 | 37 | Loop speed | New, Murad 22 Dec | planned | design phase | LOOP-SPEED, next after the demo | yes |
+| 38 | awesome-llm-apps (Shubhamsaboo) | Catalogue, 22 Dec | reference-only | Apache-2.0 (owner's note, not checked) | none; each template carded before use | yes |
+| 39 | n8n-workflows (Zie619) | Catalogue, 22 Dec | reference-only | MIT collection (owner's note, not checked) | none; each template carded before use | yes |
 
-**Counts:** 37 entries. 14 systems (incl. both OpenCompanys and Superpowers). 9 competitor rows (positioning only, not adoption). 10 of Murad's own pieces (incl. the Boris harness). 4 new design phases. Every system row has a phase or an explicit deferred or rejected reason. Details: section "Counts" at the end.
+**Counts:** 39 entries. 14 systems (incl. both OpenCompanys and Superpowers). 9 competitor rows (positioning only, not adoption). 10 of Murad's own pieces (incl. the Boris harness). 4 new design phases. 2 reference-only catalogues (Part E). Every system row has a phase or an explicit deferred or rejected reason. Details: section "Counts" at the end.
 
 ---
 
@@ -397,14 +400,58 @@ Both are design phases. Each needs a design doc and a card to Murad before build
 - **Phase:** `LOOP-SPEED`. Design first; card before build and before merge.
 - **Provenance:** issue #14 notes of 22 Dec 2026 (about 15:53 and 15:56 GMT); comment `7958843841`.
 
+## Part E. Reference-only catalogues (recorded 22 Dec 2026)
+
+Two public template catalogues. Both are recorded at the owner's instruction on issue #14 (22 Dec 2026, 18:10 GMT): "add two catalogues to adoption map, reference-only, card before build/merge. Do not derail demo/Card 20."
+
+- Both are **reference-only**. Nothing is installed, cloned, downloaded or imported. Build on client demand only.
+- Each template is carded to the owner before any of its code is used.
+- Neither catalogue is a system. Neither has a phase.
+
+**Rule for every template (Murad, 22 Dec 2026, issue #14).** Any template written for a metered API is re-targeted to subscription seats: Claude Code, Codex or Gemini, run headless through the provider broker. Usage is counted, work queues on caps, and context is cached and sliced (entries 25 and 27). The metered API is never used. Governance is proportional, and speed is a product requirement (entries 28 and 37).
+
+### 38. awesome-llm-apps (Shubhamsaboo)
+- **Status:** reference-only. No code is taken.
+- **Reason:** A catalogue of about 100 agent, RAG and skills templates. Recorded for its patterns. The rest is catalogue, built on client demand only.
+- **Licence and stars:** Apache-2.0, about 149k stars. Owner's note on issue #14; not checked against the repo.
+- **Relevant patterns, and the nearest ProjectOS concept** (only concepts found in the repo docs):
+  - **Mixture of Agents:** fan-out and synthesis through the broker (blueprint section 5, designed, not built), entry 25, and the team build workflow (entry 36).
+  - **Scope Creep Detector:** phase write grants and write-scope checks (blueprint section 5.1, items 3 and 4; `docs/06_Plan.md` line 239), and delegation scopes widening as metrics earn it (`docs/execution-plan.md` line 39). No detector compares a change with the approved spec.
+  - **Commit Archaeologist:** no current ProjectOS counterpart.
+  - **Dependency Doctor:** no current ProjectOS counterpart.
+  - **Self-Improving Agent Skills:** the self-written skills in the Hermes port (entry 2; blueprint section 8.5). The skill queue is not wired at runtime (entry 2). Self-learned skills pass validators and approval before they touch client work.
+  - **Insurance Claim Live Agent Team (voice intake):** the new-client intake loop (blueprint section 7.1; execution plan, Phase 3, workstream 3c). Voice is later (blueprint section 2), and the AI phone is deferred (entry 31). No insurance-claims counterpart.
+  - **Always-on briefing or proactive agent:** the daily batch (blueprint section 6) and proactive triage (blueprint section 8.9). The always-on competitors are positioning only (entries 21 and 22).
+  - **RAG with citations, knowledge graph, multimodal:** per-tenant memory is the nearest (blueprint section 8.8; entry 9, deferred until D4 isolation). Citations, knowledge graph and multimodal retrieval: no current ProjectOS counterpart.
+  - **Project Graveyard:** no current ProjectOS counterpart.
+  - **ExcaliFlow:** no current ProjectOS counterpart. The brainstorm room (entry 36) is a forum thread, not a diagram canvas.
+  - **Open Capture:** no current ProjectOS counterpart. The owner's note gives no description of it.
+- **Gap versus blueprint:** none of the patterns is in the blueprint, except the pointer in section 5.1 added in this commit. Nothing has a phase.
+- **Provenance:** issue #14, 22 Dec 2026, 18:10 GMT.
+
+### 39. n8n-workflows (Zie619)
+- **Status:** reference-only. Never imported blindly.
+- **Identity:** the best match, not certain. It was identified from a video Murad saved. The strong-match ID is not confirmed.
+- **Reason:** A catalogue of automation ideas only: marketing, lead generation, and Gmail, Slack and CRM glue. Nothing is imported. Credentials, sends and money go through decision cards (blueprint section 6; the decision inbox, entry 24).
+- **Licence:** "MIT collection", per the owner's note, not checked against the repo. **Original-author rights are unclear.** Settle them before any file is used.
+- **Claimed and observed (per owner's review):**
+  - The collection claims 4,343 workflows and 365 integrations.
+  - Per owner's review, the repo holds about 2,061 JSON files.
+  - Many AI nodes are replaced by No-Op placeholders.
+  - The collection has been stale since November 2025.
+- **Rule:** never imported blindly. Each workflow is carded before use. Any credential, send or payment step is held by a decision card.
+- **Nearest ProjectOS concept:** the intake loop (blueprint section 7.1) and the marketing loop (blueprint section 7.4). The decision inbox (entry 24) holds sends and money.
+- **Gap versus blueprint:** none of it is in the blueprint, except the pointer in section 5.1 added in this commit. Nothing has a phase.
+- **Provenance:** issue #14, 22 Dec 2026, 18:10 GMT.
+
 ---
 
 ## Counts
 
-- **Entries:** 37. That is 14 systems (both OpenCompanys and Superpowers included), 9 competitor rows, 10 of Murad's own pieces (the Boris harness included), and 4 new design phases (connector catalogue, forum, team build workflow, loop speed). The 9 competitor rows are positioning only and carry no phase by design.
+- **Entries:** 39. That is 14 systems (both OpenCompanys and Superpowers included), 9 competitor rows, 10 of Murad's own pieces (the Boris harness included), 4 new design phases (connector catalogue, forum, team build workflow, loop speed), and 2 reference-only catalogues (entries 38 and 39, Part E). The 9 competitor rows are positioning only and carry no phase by design. The catalogues are not counted as systems, and they carry no phase.
 - **Phase or stage:** all 13 systems have one or an explicit deferred or rejected reason. Phase or stage for the 4 adopted or ported systems (Hermes, OpenClaw, Agency Agents, ECC). Murad's 8 built, planned or reference pieces have a stage. The 2 new design phases have a phase ID. The 2 deferred own pieces (marketing agency add-on, AI phone) are deferred after Phase 2 proof.
 - **Deferred or rejected systems:** 9. Deferred (7): Paperclip, Orca, Atlas, Ruflo, Hindsight, Agent Reach, OpenCompany zeenie-ai. Rejected (2): Odysseus, OpenCompany tinyhumansai.
-- **Open gaps:** of the 28 non-competitor rows (14 systems, 10 own pieces, 4 new), 23 have an open gap. The rows without one are OpenCompany tinyhumansai (rule only), the Boris method, the governance core, the marketing agency add-on and the AI phone. Competitor rows are not compared in depth, so they carry "n/a" in the summary table.
+- **Open gaps:** of the 30 non-competitor rows (14 systems, 10 own pieces, 4 new design phases, 2 catalogues), 25 have an open gap. Both catalogues have one (no phase, cards not yet raised). The rows without one are OpenCompany tinyhumansai (rule only), the Boris method, the governance core, the marketing agency add-on and the AI phone. Competitor rows are not compared in depth, so they carry "n/a" in the summary table.
 
 ---
 
