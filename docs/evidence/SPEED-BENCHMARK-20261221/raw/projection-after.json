@@ -1,0 +1,93 @@
+{
+  "note": "Projection from the per-validator timings measured before the fix (raw/per-validator-timing-before.json) and the final input map: what a cached run on each benchmark surface must still run.",
+  "alwaysRun": {
+    "count": 17,
+    "ms": 899007,
+    "validators": [
+      {
+        "validator": "validate-speed-validation-cache",
+        "ms": 14
+      },
+      {
+        "validator": "val-projectos-tenant-rls1a",
+        "ms": 56049
+      },
+      {
+        "validator": "val-projectos-port-credit1a",
+        "ms": 6025
+      },
+      {
+        "validator": "val-projectos-port-search1a",
+        "ms": 15589
+      },
+      {
+        "validator": "val-projectos-port-skills1a",
+        "ms": 77473
+      },
+      {
+        "validator": "val-projectos-tenant-credentials1a",
+        "ms": 10298
+      },
+      {
+        "validator": "val-projectos-port-providers1a",
+        "ms": 26829
+      },
+      {
+        "validator": "val-projectos-port-mcp1a",
+        "ms": 194525
+      },
+      {
+        "validator": "val-projectos-port-agents1a",
+        "ms": 36071
+      },
+      {
+        "validator": "val-projectos-port-research1a",
+        "ms": 169422
+      },
+      {
+        "validator": "val-projectos-port-computer1a",
+        "ms": 45052
+      },
+      {
+        "validator": "val-projectos-memory-stores1a",
+        "ms": 84821
+      },
+      {
+        "validator": "val-projectos-memory-provenance1a",
+        "ms": 109607
+      },
+      {
+        "validator": "val-projectos-context-manager1a",
+        "ms": 3480
+      },
+      {
+        "validator": "val-projectos-skills-adopt1a",
+        "ms": 56502
+      },
+      {
+        "validator": "val-projectos-resume1a",
+        "ms": 2927
+      },
+      {
+        "validator": "val-projectos-memory-exit-proof1a",
+        "ms": 4323
+      }
+    ]
+  },
+  "dataOnly": {
+    "surface": [
+      ".projectops",
+      "projectos/examples"
+    ],
+    "count": 66,
+    "ms": 1220096
+  },
+  "targetedSource": {
+    "surface": [
+      ".projectops",
+      "projectos/agent/src"
+    ],
+    "count": 115,
+    "ms": 1283040
+  }
+}
