@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "jobId": "antigravity-proof-1",
+  "role": "researcher",
+  "workerId": "antigravity-seat",
+  "kind": "antigravity-cli",
+  "promptSha256": "021ac6731798c9e6a07cece892b74169c8b9164b5d266e98d4f660511d06020b",
+  "promptChars": 255,
+  "outcome": {
+    "kind": "completed",
+    "status": "SUCCESS",
+    "response": "1. A worker adapter in a multi-agent software delivery pipeline translates standardized task assignments, context, and lifecycle controls from the orchestrator into the specific invocation interface, tool permissions, and structured output format of an underlying agent runtime.\n2. By encapsulating runtime-specific details and enforcing role boundaries at execution time, the adapter lets different agents be swapped cleanly while keeping handoffs, telemetry, and error handling consistent across the pipeline.\n3. A research worker should not be allowed to write to the repository because read-only enforcement upholds least privilege, prevents speculative or unreviewed changes from contaminating the workspace or causing merge conflicts with implementation workers, and maintains a clean separation between discovery and code modification.\n",
+    "turns": 1,
+    "tokens": {
+      "input": 12361,
+      "output": 1007,
+      "thinking": 866,
+      "cacheRead": 0,
+      "total": 13368
+    }
+  }
+}

@@ -112,6 +112,8 @@ const ROLE_REGISTRY = core("roleRegistry.ts");
 const CONFIG = agent("committedConfig.ts");
 const LOCAL = agent("localModels.ts");
 const AGENT_BARREL = agent("index.ts");
+/** The research command (PROJECTOS-ANTIGRAVITY-ADAPTER1A): the only file outside the module besides the core barrel that may name it. PR-8 in the provider-roles validator pins its exact import. */
+const RESEARCH_CLI_REL = "projectos/agent/src/commands/research.ts";
 
 /** Every ported file, the source it came from, and exactly the upstream files it took. */
 const PORTED = {
@@ -162,7 +164,7 @@ function foldSpecifiers(text) {
 /** Whether comment-stripped code imports the module, in any spelling the fold can read. */
 const namesTheModule = (code) => IMPORT_OF_MODULE.test(foldSpecifiers(code));
 /** The only tracked file outside the module allowed to say its name: the core barrel's one export line. */
-const ALLOWED_IMPORTERS = [CORE_BARREL_REL];
+const ALLOWED_IMPORTERS = [CORE_BARREL_REL, RESEARCH_CLI_REL];
 /** What the roles report may take from the module: the one file, and exactly the registry reader. */
 const ROLES_IMPORT_SPEC = "../modelBroker/committedConfig.js";
 const ROLES_IMPORT_NAMES = ["loadCommittedRoleRegistry"];

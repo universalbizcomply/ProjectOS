@@ -18,6 +18,12 @@
       "capabilities": ["gatekeeper-review", "plan-authoring", "closure-question"],
       "cost": { "class": "metered", "model": "gpt-5.6-terra" },
       "notes": "The committed gatekeeper route, priced by its committed rate card. This registry holds no decision from it."
+    },
+    "researcher": {
+      "workerId": "antigravity-seat",
+      "capabilities": ["research"],
+      "cost": { "class": "unmetered" },
+      "notes": "The Gemini seat (Antigravity CLI) on the owner's Google AI Pro subscription. It has no metered price, so none is recorded; token counts and turns are. It answers research jobs only."
     }
   }
 }

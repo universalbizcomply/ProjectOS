@@ -251,6 +251,7 @@ describe('engaging', () => {
  * ------------------------------------------------------------------------------------------- */
 
 const REFUSED_UNDER_STOP: readonly (readonly string[])[] = [
+  ['research', '--job', 'j', '--prompt-file', 'p', '--cwd', 'c', '--out', 'o'],
   ['run', '--execute'],
   ['run', '--dry-run'],
   ['continue', '--execute'],
