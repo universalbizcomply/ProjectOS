@@ -54,8 +54,11 @@
 | 32 | Boris Cherny 7-layer harness | Design reference | adopted (reference only) | Murad's image; not code | Research Center method | no |
 | 33 | Connector catalogue | New, Murad 22 Dec | planned | design phase | CONNECT-DESIGN, after demo | yes |
 | 34 | Discussion forum | New, Murad 22 Dec | planned | design phase | FORUM-DESIGN, after demo | yes |
+| 35 | Superpowers (obra/superpowers) | Systems | planned (patterns only) | MIT (GitHub API) | TEAM-BUILD-DESIGN; plugin trial later, carded | yes |
+| 36 | Team build workflow | New, Murad 22 Dec | planned | design phase | TEAM-BUILD-DESIGN, after demo and LOOP-SPEED | yes |
+| 37 | Loop speed | New, Murad 22 Dec | planned | design phase | LOOP-SPEED, next after the demo | yes |
 
-**Counts:** 34 entries. 13 systems (incl. both OpenCompanys). 9 competitor rows (positioning only, not adoption). 10 of Murad's own pieces (incl. the Boris harness). 2 new design phases. Every system row has a phase or an explicit deferred or rejected reason. Details: section "Counts" at the end.
+**Counts:** 37 entries. 14 systems (incl. both OpenCompanys and Superpowers). 9 competitor rows (positioning only, not adoption). 10 of Murad's own pieces (incl. the Boris harness). 4 new design phases. Every system row has a phase or an explicit deferred or rejected reason. Details: section "Counts" at the end.
 
 ---
 
@@ -185,6 +188,22 @@
 - **Provenance:** issue #14 comment `7952216583`.
 
 ---
+
+### 35. Superpowers (obra/superpowers)
+- **Status:** planned, patterns only. The plugin is not installed into ProjectOS's governed sessions.
+- **Reason:** Murad approved Ronnie's recommendation (issue #14, comment `7958843841`, 22 Dec 2026, 16:29 GMT).
+  - Take four patterns into the team build workflow (entry 36) and its skills:
+    - verification before completion,
+    - systematic debugging,
+    - dispatching parallel agents,
+    - a fresh subagent per task (upstream skill `subagent-driven-development`).
+  - Do **not** install the plugin into the ProjectOS Claude session mid-demo. Its mandatory test-first and review steps would fight ProjectOS's own gates and slow small work.
+  - Trial the real plugin later on a non-governed Software Factory job. Measure speed and tokens against plain Claude Code, then card Murad before any install.
+- **Licence:** MIT. Source: GitHub API for `obra/superpowers`, read 22 Dec 2026 (342,215 stars; pushed 18 Dec 2026).
+- **What upstream has:** 15 skills under `skills/`: brainstorming, diagnosing-superpowers, dispatching-parallel-agents, executing-plans, finishing-a-development-branch, receiving-code-review, requesting-code-review, subagent-driven-development, systematic-debugging, test-driven-development, using-git-worktrees, using-superpowers, verification-before-completion, writing-plans, writing-skills.
+- **Phase:** `TEAM-BUILD-DESIGN` (entry 36). The plugin trial is a separate carded step.
+- **Gap versus blueprint:** none of it is adopted yet. No code is ported, so there are no rows in `docs/legal/PORTED_FILES.tsv`. If text or code is ever copied, it needs the MIT notice and a provenance row.
+- **Provenance:** comment `7958843841`.
 
 ## Part B. Competitors (positioning only, not adoption)
 
@@ -347,14 +366,45 @@ Both are design phases. Each needs a design doc and a card to Murad before build
 - **Gap versus blueprint:** not in the blueprint. The execution plan gets a line in this commit.
 - **Provenance:** issue #14 comment `7953108632` (22 Dec 2026, 13:40 GMT).
 
+### 36. Team build workflow (`TEAM-BUILD-DESIGN`)
+- **Status:** planned.
+- **Reason:** Murad's broker vision (blueprint §5.1; comment `7958843841`, 16:29 GMT): a project is given; Claude, ChatGPT/Codex and Gemini discuss among themselves who is best for which part, then work at the same time, like Perplexity, with governance in place. **The brainstorm must be visible to Murad.** Approved integration, in order:
+  1. **Brainstorm room**, a forum thread (entry 34). Each model posts its approach, its risks, the part it would take, and the cost and time. The models challenge each other in one time-boxed round, a cheap first pass. Murad can watch and vote.
+  2. **Spec card.** A synthesiser merges the debate into a spec, acceptance tests and out-of-scope items. It goes to the decision inbox as Approve / Not approve / Feedback. No approved spec, no build.
+  3. **Plan and routing.** Bite-size tasks, the best seat for each task, and parallel worktrees where tasks are independent. Routing and cost are recorded.
+  4. **Test-first, a fresh subagent per task.** Each subagent gets only the context slice it needs and a write grant for its own files only. Review is cross-model: an author never reviews its own work.
+  5. **Systematic debugging.** Reproduce, isolate, gather evidence, fix, add a regression test. No guess-and-patch retries.
+  6. **Verification before completion.** Checks pass, the evidence pack is complete, LOW findings are listed on the closure card, MEDIUM and above are fixed, and Murad closes. Nothing is done without proof.
+- **Governance and speed:**
+  - Small and internal work gets light, fast gates. Money, client-facing and production work gets the full gates.
+  - The brainstorm is time-boxed.
+  - Template jobs skip the brainstorm.
+- **Existing base:**
+  - Blueprint §5 (routing, fan-out and synthesis, designed, not built) and §5.1 (team working, PR #51).
+  - The forum design (`docs/forum-design.md`) and the decision inbox.
+  - Card 20b (LOW findings listed at closure) is being built in the loop correction fix.
+- **Phase:** `TEAM-BUILD-DESIGN`, after the demo and `LOOP-SPEED`. Card before build and before merge.
+- **Provenance:** comments `7958843841` and the 16:00 GMT team-working note on issue #14.
+
+### 37. Loop speed (`LOOP-SPEED`)
+- **Status:** planned. Murad said "yes" at about 15:53 GMT to carding it once the demo finishes.
+- **Reason:** speed is a product requirement. Murad: "if I am using it and I find it slow, imagine people are paying for it and they find it slow, then why would they pay for it?" Governance stays proportional.
+- **Scope, measured in today's runs:**
+  1. Retries carry the phase's write grant. This item is now being built early, as Card 20a, because it blocked the demo.
+  2. The loop's checks run only the tests a change affects, following `validate:change`. Today the whole agent suite, about 5,000 tests and about 11 minutes, runs on every round.
+  3. Fail fast when the worker writes nothing.
+  4. Per-stage timing on every run, and targets for a small governed change.
+- **Phase:** `LOOP-SPEED`. Design first; card before build and before merge.
+- **Provenance:** issue #14 notes of 22 Dec 2026 (about 15:53 and 15:56 GMT); comment `7958843841`.
+
 ---
 
 ## Counts
 
-- **Entries:** 34. That is 13 systems (both OpenCompanys included), 9 competitor rows, 10 of Murad's own pieces (the Boris harness included), and 2 new design phases. The 9 competitor rows are positioning only and carry no phase by design.
+- **Entries:** 37. That is 14 systems (both OpenCompanys and Superpowers included), 9 competitor rows, 10 of Murad's own pieces (the Boris harness included), and 4 new design phases (connector catalogue, forum, team build workflow, loop speed). The 9 competitor rows are positioning only and carry no phase by design.
 - **Phase or stage:** all 13 systems have one or an explicit deferred or rejected reason. Phase or stage for the 4 adopted or ported systems (Hermes, OpenClaw, Agency Agents, ECC). Murad's 8 built, planned or reference pieces have a stage. The 2 new design phases have a phase ID. The 2 deferred own pieces (marketing agency add-on, AI phone) are deferred after Phase 2 proof.
 - **Deferred or rejected systems:** 9. Deferred (7): Paperclip, Orca, Atlas, Ruflo, Hindsight, Agent Reach, OpenCompany zeenie-ai. Rejected (2): Odysseus, OpenCompany tinyhumansai.
-- **Open gaps:** of the 25 non-competitor rows (13 systems, 10 own pieces, 2 new), 20 have an open gap. The rows without one are OpenCompany tinyhumansai (rule only), the Boris method, the governance core, the marketing agency add-on and the AI phone. Competitor rows are not compared in depth, so they carry "n/a" in the summary table.
+- **Open gaps:** of the 28 non-competitor rows (14 systems, 10 own pieces, 4 new), 23 have an open gap. The rows without one are OpenCompany tinyhumansai (rule only), the Boris method, the governance core, the marketing agency add-on and the AI phone. Competitor rows are not compared in depth, so they carry "n/a" in the summary table.
 
 ---
 
