@@ -32,7 +32,10 @@ const scratch = require("../validators/lib/scratch.cjs");
 // The same module list as validate-all.cjs. Kept in sync by the validator
 // validate-speed-validation-cache.cjs.
 const MODULES = [
-  "validate-no-secrets", "validate-project-config", "validate-phase-manifest",
+  "validate-no-secrets",
+  // PROJECTOS-VALIDATOR-TIERING-B1A — the validate:change selection rules (see change-validation.cjs).
+  "val-projectos-validate-change1a",
+  "validate-project-config", "validate-phase-manifest",
   "validate-evidence-pack", "validate-forbidden-actions", "validate-examples",
   "validate-review-agents", "validate-ecc-routing",
   "validate-report-request", "validate-report-index", "validate-report-output", "validate-phase-reporter",
