@@ -609,24 +609,14 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     ]);
   }
 
-  // WHAT A CORRECTION MAY EVER WRITE: exactly the approved writePaths, as the write grant has them (Card 20b, B).
-  // A reviewer may narrow this and may never widen it; `authoriseCorrection` checks every requested path
-  // against it, so a path the phase never approved is refused before a worker exists.
-  const correctionMaximum = writeGrant.paths;
-  // A MAXIMUM THAT REACHES A PATH THE PHASE SCOPE NAMES AS IMPLEMENTATION IS REFUSED, before the run starts.
-  // Not narrowed quietly: a boundary that shrank on its own would look like it had been honoured. Checked
-  // in both directions (`overlaps`), because an approved directory entry that CONTAINS a named
-  // implementation file reaches it just as surely as a file does.
+  // WHAT A CORRECTION MAY EVER WRITE: the approved writePaths, as the write grant has them (Card 20b, B),
+  // MINUS every entry that overlaps a scope implementation path (either direction, `overlaps`). The phase
+  // is never refused for this: an approved entry that the scope names as implementation is simply not
+  // correctable, and the evidence says so (`workerMayNeverWrite`). A reviewer may narrow the maximum and
+  // may never widen it; `authoriseCorrection` checks every requested path against it.
   const scopePaths = scopeImplementationPaths(context, phaseId);
-  const overreaching = correctionMaximum.filter((m) => scopePaths.some((impl) => overlapsPath(m, impl)));
-  if (overreaching.length > 0) {
-    return refused([
-      'REFUSED (CORRECTION_BOUNDARY_OVERREACHES_SCOPE): a correction boundary may not include a path the',
-      'approved phase scope names as implementation.',
-      ...overreaching.map((m) => `  - ${m}`),
-      '  the autonomous correction worker never writes the machinery that bounds it',
-    ]);
-  }
+  const correctionExcluded = writeGrant.paths.filter((m) => scopePaths.some((impl) => overlapsPath(m, impl)));
+  const correctionMaximum = writeGrant.paths.filter((m) => !correctionExcluded.includes(m));
 
   // A session belongs to the worker that created it. The id is phase+commit, so a run with a
   // DIFFERENT worker — `--worker`, or an edited default — would otherwise inherit the first worker's
@@ -1437,7 +1427,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         correctionMechanism: {
           what: 'a bounded correction worker, already implemented, tested and in use',
           workerWritableMaximum: correctionMaximum,
-          workerMayNeverWrite: scopePaths,
+          // Approved entries withheld from correction because the scope names them as implementation
+          // (`correctionExcluded`) are listed with the scope's own implementation paths.
+          workerMayNeverWrite: [...scopePaths, ...correctionExcluded],
           grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',
           // The worker is granted only the files the amendment's instruction names by path; the
           // gatekeeper was never told, and named none (EXIT-PROOF1A, third run).

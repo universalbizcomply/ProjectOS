@@ -52,6 +52,8 @@ interface WorldOpts {
   readonly committedConfig?: unknown;
   /** The approved writePaths of the phase under test; the real plan's phase declares none. */
   readonly writePaths?: readonly string[];
+  /** The scope text of the phase under test; when given, it replaces the real plan's scope for that phase. */
+  readonly scope?: string;
 }
 
 /**
@@ -70,12 +72,18 @@ function world(opts: WorldOpts = {}) {
   const files: Record<string, string> = {
     [`${ROOT}/.projectops/project-config.json`]: JSON.stringify(config),
     [`${ROOT}/state/plan.json`]: JSON.stringify(
-      opts.writePaths === undefined
+      opts.writePaths === undefined && opts.scope === undefined
         ? realPlan()
         : {
             ...realPlan(),
             phases: (realPlan()['phases'] as Record<string, unknown>[]).map((p) =>
-              p['phaseId'] === PHASE ? { ...p, writePaths: opts.writePaths } : p,
+              p['phaseId'] === PHASE
+                ? {
+                    ...p,
+                    ...(opts.writePaths === undefined ? {} : { writePaths: opts.writePaths }),
+                    ...(opts.scope === undefined ? {} : { scope: opts.scope }),
+                  }
+                : p,
             ),
           },
     ),
@@ -1732,7 +1740,7 @@ describe('runLoop with an unattended gatekeeper', () => {
 
   it('a directory approval authorises a correction to a file beneath it (dir/**)', () => {
     const DIR = 'projectos/agent/test/fixtures';
-    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [DIR] });
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`] });
     const { registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, {
       adapters: registry,
@@ -1743,6 +1751,110 @@ describe('runLoop with an unattended gatekeeper', () => {
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
     expect(text).toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  /** The evidence the gatekeeper was sent: the pretty-printed JSON object inside the request text, parsed. */
+  const correctionEvidenceOf = (body: string) => {
+    const request = JSON.parse(body) as { input: { content: { text: string }[] }[] };
+    const text = request.input[0]?.content[0]?.text ?? '';
+    return JSON.parse(text.slice(text.indexOf('{'))) as {
+      correctionMechanism: { workerWritableMaximum: string[]; workerMayNeverWrite: string[]; howToAskForACorrection: string };
+    };
+  };
+
+  /**
+   * Scope overlap never refuses the run. A phase whose scope names files its approved writePaths also cover
+   * (the FINISH-API-GATEKEEPER1A shape) starts; the overlapping entries are excluded from correction and
+   * listed under workerMayNeverWrite; the other approved files stay correctable.
+   */
+  it('a phase whose scope names files its writePaths also cover STARTS, excludes them from correction, and authorises the rest', () => {
+    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const scope = `Implement the change in ${FIXTURE}.`;
+    const approved = [FIXTURE, OTHER];
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: approved, scope }), ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    // The evidence the gatekeeper reads: the excluded entry is named as never writable, the rest is correctable.
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([OTHER]);
+    expect(mechanism.workerMayNeverWrite).toContain(FIXTURE);
+    // The gatekeeper's amendment named the excluded file: it is refused, never authorised.
+    const text = r.lines.join('\n');
+    expect(text).toContain('outside what this phase authorises');
+    expect(text).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  it('an amendment naming an excluded file is refused, and one naming a non-excluded approved file is authorised', () => {
+    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const scope = `Implement the change in ${FIXTURE}.`;
+    const refusedRun = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+    });
+    expect(refusedRun.ok).toBe(true);
+    if (!refusedRun.ok) return;
+    const refusedText = refusedRun.lines.join('\n');
+    expect(refusedText).toContain('outside what this phase authorises');
+    expect(refusedText).not.toContain(`authorised to write: ${FIXTURE}`);
+
+    const authorisedRun = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${OTHER}.`) }),
+    });
+    expect(authorisedRun.ok).toBe(true);
+    if (!authorisedRun.ok) return;
+    expect(authorisedRun.lines.join('\n')).toContain(`authorised to write: ${OTHER}`);
+  });
+
+  it('a phase whose only writePath is a directory containing a scope-named file starts with an empty maximum and says so exactly', () => {
+    const DIR = 'projectos/agent/test/fixtures';
+    const scope = `Implement the change in ${FIXTURE}.`;
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope }), ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    const request = sent[0] ?? '';
+    const mechanism = correctionEvidenceOf(request).correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([]);
+    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE, `${DIR}/**`]);
+    expect(mechanism.howToAskForACorrection).toBe(
+      'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.',
+    );
+    expect(request).toContain('No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.');
+    // Nothing is correctable, so an amendment naming the file is refused, never authorised.
+    expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  it('a phase whose scope names no paths keeps its full approved list as the correction maximum', () => {
+    const OTHER = 'projectos/agent/test/fixtures/other-approved.json';
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], scope: 'Implement the change as described.' }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([FIXTURE, OTHER]);
+    expect(mechanism.workerMayNeverWrite).toEqual([]);
   });
 
   /** Unresolved findings of one severity, every check passing by default, and effects attested. */
