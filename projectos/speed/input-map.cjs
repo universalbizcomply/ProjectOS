@@ -98,7 +98,10 @@ function buildInputMap() {
     "validate-staging-deploy-request", "validate-staging-deploy-guard", "validate-staging-deploy-output",
     "validate-proof-request", "validate-proof-plan", "validate-proof-output", "validate-proof-factory",
     "validate-drift-request", "validate-drift-snapshot", "validate-drift-output", "validate-drift-detector",
-    "validate-ci-governance-policy", "validate-ci-workflow-template", "validate-ci-output", "validate-ci-governance",
+    // validate-ci-workflow-template is NOT declared: it walks the whole repository for a .github/workflows
+    // directory, and a new directory anywhere would change its answer without touching these roots
+    // (validator tiering review, 22 December 2026). Undeclared, the cache always runs it.
+    "validate-ci-governance-policy", "validate-ci-output", "validate-ci-governance",
     "validate-dashboard-config", "validate-dashboard-data", "validate-dashboard-output", "validate-dashboard-safety", "validate-dashboard",
   ];
   for (const v of govValidators) {
@@ -263,6 +266,67 @@ function buildInputMap() {
   // covers the entire scanned tree. This validator is fast enough that the hashing cost may
   // approach the scan cost, but it still benefits from the suite-level fast path.
   map["validate-no-secrets"] = ["projectos", "knowledge"];
+
+  // --- The 41 validators registered after this map was written (PROJECTOS-KERNEL-HYGIENE1A onwards) ---
+  // Undeclared, each ALWAYS ran: on the A9G (21 December 2026) they were 1,262,665ms of a
+  // 2,084,028ms sweep, so no cached run (the benchmark's warm-up, its data-only and targeted
+  // samples) could finish inside its 900,000ms bound. Each list below is every top-level root that a
+  // runtime trace saw the validator touch, in its own process or as the working directory or a path
+  // argument of a process it started, joined with every root its source names. A source mention of
+  // .projectops is not taken on its own: in these validators it is a fixture path in an in-memory
+  // file system, a mutation string or a pinned line, and the trace shows which ones really read it.
+  // Method and per-validator trace: docs/evidence/SPEED-BENCHMARK-20261221.
+  //
+  // THIRTY STAY UNDECLARED, SO THE CACHE ALWAYS RUNS THEM (independent review, codex-reviewer, REJECT
+  // COR-01 and SEC-01 on the first version of this change):
+  // - nine ask git which files are TRACKED or IGNORED (`git ls-files`, `git check-ignore`) across the
+  //   repository or their own directories. A cache key is file content, and an index-only change (a
+  //   `git rm --cached`, a `git add`, a new ignore rule) changes their answer without changing any
+  //   content, so a declaration here could replay a pass the index no longer earns:
+  //   val-projectos-port-credit1a, val-projectos-port-search1a, val-projectos-port-providers1a,
+  //   val-projectos-port-mcp1a, val-projectos-port-research1a, val-projectos-memory-stores1a,
+  //   val-projectos-memory-provenance1a, val-projectos-context-manager1a, val-projectos-resume1a;
+  // - val-projectos-tenant-credentials1a, whose trace did not reach a pass, so its reads are not
+  //   known (a whole-repository declaration was refused as SEC-01: a top-level link or junction would
+  //   take the hashing outside the repository).
+  // - val-projectos-skills-adopt1a, which asks git to resolve an abbreviated commit
+  //   (`git show e269e5c5:...`): missing history or a newly ambiguous abbreviation changes its answer
+  //   without changing a file (independent review COR-01, revision 4).
+  // - val-projectos-port-agents1a, val-projectos-port-computer1a and val-projectos-tenant-rls1a, which do
+  //   their work in a child process the trace cannot see into, so their reads are not known (a
+  //   declaration from their source strings missed a dynamic scan of every product directory and
+  //   THIRD_PARTY_NOTICES: independent review COR-01 and SEC-01, revision 5).
+  // - validate-speed-validation-cache, which probes paths that must NOT exist (a file appearing at one
+  //   changes its answer without touching any declared input: independent review COR-01, revision 6);
+  //   it takes milliseconds, so caching it would buy nothing.
+  // - val-projectos-port-skills1a and val-projectos-memory-exit-proof1a, which assert elapsed-time
+  //   limits (performance.now and Date.now budgets): machine load can change their verdict without
+  //   changing any file, so a cached pass would hide a slow run (independent review COR-01,
+  //   revision 11).
+  // - thirteen that take under a second each (measured on the A9G; 1,777ms together), where a cache
+  //   hit saves nothing worth the risk of a declaration that under-covers: val-host-store-custody-10i,
+  //   val-projectos-host-review-path1b, val-projectos-boot-continue1a, val-watchdog-core1a (whose
+  //   sentinel registry names paths from a config file: independent review SEC-01, revision 12),
+  //   val-host-state-activation-wiring-10h, validate-v2-closure-evidence (which requires a former
+  //   report to be absent: review COR-01, revision 12), validate-wsl2-provider,
+  //   val-projectos-kernel-role-review1a, val-projectos-kernel-cost-cap1a,
+  //   val-projectos-kernel-platform-stop1a, val-projectos-kernel-followup1a,
+  //   val-projectos-memory-owner-commands1a and val-projectos-proposal-door-wiring1a.
+  // THE RULE, THEREFORE: a validator is declared only when every read was traced in its own process,
+  // it starts no process that reads the repository, its verdict does not depend on the clock, every
+  // path it probes or follows lies inside its declaration, and caching it saves at least a second.
+  // validate-all.cjs is uncached and stays the authority either way.
+  map["val-projectos-tenant-contract1a"] = ["docs", "projectos/agent", "projectos/core", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-memory1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-port-approvals1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-tenant-csp1a"] = ["docs", "projectos/control-center", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-context1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-tenant-principal1a"] = ["docs", "projectos/agent", "projectos/control-center", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-port-routines1a"] = ["THIRD_PARTY_NOTICES", "docs", "projectos"];
+  map["val-projectos-worker-codex-implementer1a"] = ["projectos/agent", "projectos/validators"];
+  map["val-projectos-stage4-exit-proof1a"] = ["docs", "projectos/agent", "projectos/security", "projectos/speed", "projectos/validators"];
+  map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
+  map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
 
   return map;
 }

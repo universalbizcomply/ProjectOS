@@ -112,6 +112,23 @@ function timeMs(fn) {
  */
 const SAMPLES = 3;
 
+/**
+ * HOW LONG ONE TIMED VALIDATION RUN MAY TAKE before it is called "did not complete". A run past this
+ * bound is already fifteen times the slowest target, so it is recorded as unmeasured, never as a pass.
+ */
+const SAMPLE_BOUND_MS = 900000;
+
+/**
+ * HOW LONG THE WARM-UP MAY TAKE. It is NOT a measurement: it exists so that standards 1-3 meet a
+ * cache holding current answers, and it has to be allowed to finish for that to be true. It used to
+ * share the 900000ms sample bound, which a full cold cached run outgrew once the suite reached 184
+ * validators: on the A9G (21 December 2026) one in-process sweep took 2,084,028ms, so the warm-up was
+ * killed at 900,077ms twice, the suite entry was never written, and standard 1 was reported
+ * "suite-cache-not-established" on a machine where it measures in milliseconds. Two hours is ample
+ * for that sweep and still a bound: a hung validator fails the benchmark instead of hanging it.
+ */
+const WARM_UP_BOUND_MS = 7200000;
+
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
@@ -199,13 +216,13 @@ function timeCommand(command, args, timeoutMs, allowNonZero) {
 }
 
 /** One validation run, in its own process, timed from the outside. */
-function timeValidationRun(surface) {
+function timeValidationRun(surface, boundMs) {
   const args = [path.join(ROOT, "projectos", "speed", "cached-runner.cjs")];
   if (surface.length > 0) args.push("--surface=" + surface.join(","));
   // A FAILING VALIDATOR IS NOT A FAILED MEASUREMENT. The run happened and took what it took; whether
   // the repository passes validation is `validate-all`'s question, and answering it twice, in a
   // timing check, would report one defect as two.
-  return timeCommand(process.execPath, args, 900000, true);
+  return timeCommand(process.execPath, args, boundMs === undefined ? SAMPLE_BOUND_MS : boundMs, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +359,11 @@ function runBenchmark() {
   // cache holds current answers for everything that did not change. Measuring them against a cold
   // cache would measure the cold cache, so one plain cached run happens first and is timed only for
   // the report. Its cost is entirely the first run's; a second benchmark on the same tree skips it.
-  const warmUp = timeValidationRun([]);
-  console.log(`Warm-up: ${warmUp.elapsed}ms in its own process — not a measurement`);
+  const warmUp = timeValidationRun([], WARM_UP_BOUND_MS);
+  console.log(
+    `Warm-up: ${warmUp.elapsed}ms in its own process — not a measurement` +
+      (warmUp.started ? "" : ` (it did not finish within ${WARM_UP_BOUND_MS}ms: ${warmUp.problem})`),
+  );
 
   const git = cache.gitState(ROOT);
   console.log(`Git: HEAD ${git.head || "unknown"}, clean ${git.clean}`);
@@ -528,4 +548,4 @@ if (require.main === module) {
   console.log("benchmark: all five standards proven on this machine");
 }
 
-module.exports = { runBenchmark, environment, benchmarkFailures, median, TARGETS, SURFACES, EXCUSABLE, REQUIRED_STANDARDS, SAMPLES };
+module.exports = { runBenchmark, environment, benchmarkFailures, median, TARGETS, SURFACES, EXCUSABLE, REQUIRED_STANDARDS, SAMPLES, SAMPLE_BOUND_MS, WARM_UP_BOUND_MS };

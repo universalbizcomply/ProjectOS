@@ -1,0 +1,45 @@
+=== Validation Timing Benchmark — all five standards ===
+Environment:
+  platform: win32
+  arch: x64
+  nodeVersion: v24.21.0
+  rustVersion: rustc 1.96.1 (31fca3adb 2026-06-26)
+  osRelease: 10.0.26300
+  osType: Windows_NT
+  cpuModel: AMD Ryzen AI 9 HX 470 w/ Radeon 890M           
+  cpuCount: 24
+  totalMemoryGB: 27.6
+  cwd: <worktree>
+
+Warm-up: 1639388ms in its own process — not a measurement
+Git: HEAD 54909727413ba9a805d7c3208dc0bc621e50e48c, clean true
+
+--- warmUnchanged (target ≤2000ms) ---
+  method: checkSuiteCache on a clean tree at an unchanged HEAD, 3 samples, median judged
+  measured: 96ms — MET (samples 104, 96, 94ms)
+
+--- dataOnly (target ≤5000ms) ---
+  method: a fresh process per sample running the cached runner with the cache refused for the 78 validator(s) that declare .projectops or projectos/examples; 3 samples, median judged
+  measured: 858713ms — MISSED (samples 892263, 858713, 815234ms)
+  invalidated 78 of 184 (exited 1)
+
+--- targetedSource (target ≤60000ms) ---
+  method: a fresh process per sample running the cached runner with the cache refused for the 121 validator(s) that declare .projectops or projectos/agent/src; 3 samples, median judged
+  NOT MEASURED: validation-run-did-not-start: did not complete: spawnSync C:\Program Files\nodejs\node.exe ETIMEDOUT
+  invalidated 121 of 184 (did not complete: spawnSync C:\Program Files\nodejs\node.exe ETIMEDOUT)
+
+--- doctor (target ≤10000ms) ---
+  method: node projectos/agent/bin/projectos.js doctor, wall clock including process start; 3 samples, median judged
+  measured: 437ms — MET (samples 501, 437, 333ms)
+
+--- gatekeeperReplay (target ≤2000ms) ---
+  method: vitest binary directly on test/replay, ledger fingerprinted either side; 3 samples, median judged
+  measured: 5020ms — MISSED (samples 15839, 4787, 5020ms)
+  provider ledger unchanged: true
+
+Cache: 154 entries, 61.8 KB; maintenance 102ms
+
+benchmark: MISSED TARGET: 'dataOnly' took 858713ms against its 5000ms target
+benchmark: MISSED TARGET: 'targetedSource' was not measured (validation-run-did-not-start: did not complete: spawnSync C:\Program Files\nodejs\node.exe ETIMEDOUT), and that is not a pass
+benchmark: MISSED TARGET: 'gatekeeperReplay' took 5020ms against its 2000ms target
+benchmark: 3 of the five standards not proven

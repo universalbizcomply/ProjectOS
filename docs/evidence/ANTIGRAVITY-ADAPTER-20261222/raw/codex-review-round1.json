@@ -1,0 +1,52 @@
+{
+  "round": 1,
+  "reviewedHead": "97fa86d2+40bffe17 (round 1 at 40bffe17)",
+  "reviewer": "codex-reviewer (Codex 0.179, read-only sandbox)",
+  "verdict": "REJECT",
+  "reviews": [
+    "correctness",
+    "security",
+    "acceptance-criteria"
+  ],
+  "findings": [
+    {
+      "id": "reviewer:F1",
+      "severity": "HIGH",
+      "category": "security",
+      "summary": "projectos/agent/src/commands/research.ts:71-75,82-103 reloads working-tree workers after projectos/agent/src/commands/roles.ts:111-113 verifies committed execution settings. Dispatch from the same verified snapshot to prevent executable substitution.",
+      "resolved": false
+    },
+    {
+      "id": "reviewer:F2",
+      "severity": "HIGH",
+      "category": "security",
+      "summary": "projectos/agent/src/commands/research.ts:125-138 accepts repository, populated and Windows drive-relative directories. Canonicalize and enforce an empty external scratch directory before dispatch.",
+      "resolved": false
+    },
+    {
+      "id": "reviewer:F3",
+      "severity": "MEDIUM",
+      "category": "acceptance-criteria",
+      "summary": "projectos/agent/src/loop/adapters/antigravityCli.ts:58,91,109-129 permits opaque credentials as model values. Restrict model values to approved identifiers.",
+      "resolved": false
+    },
+    {
+      "id": "reviewer:F4",
+      "severity": "MEDIUM",
+      "category": "acceptance-criteria",
+      "summary": "projectos/agent/test/antigravityCli.test.ts:157-160,287-293,319-324 omits assertions for refusal reasons and role-read ordering and bypasses production worker loading. Add explicit assertions and configuration-drift regression coverage.",
+      "resolved": false
+    }
+  ],
+  "reads": 9,
+  "beyondReading": [],
+  "turnCompleted": true,
+  "failure": null,
+  "turns": 1,
+  "usage": {
+    "input_tokens": 139219,
+    "cached_input_tokens": 115653,
+    "output_tokens": 1385,
+    "reasoning_output_tokens": 6
+  }
+}

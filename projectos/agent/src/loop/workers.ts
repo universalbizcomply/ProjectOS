@@ -138,7 +138,45 @@ export interface WorkerAdapter {
    * output is read by the loop; nothing it writes is trusted. Absent on a kind that cannot review.
    */
   review?(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, instruction: string): WorkerOutcome;
+  /**
+   * Answer one research job (PROJECTOS-ANTIGRAVITY-ADAPTER1A). Absent on a kind that cannot research. The reply
+   * is data for the caller to record: it is never read as an instruction, a verdict or a change to the repository.
+   */
+  research?(sys: System, worker: AuthorisedWorker, job: ResearchJob): ResearchOutcome;
 }
+
+/**
+ * A RESEARCH JOB (PROJECTOS-ANTIGRAVITY-ADAPTER1A): one prompt, answered in text. It is neither an
+ * implementation nor a review. `cwd` is the directory the worker runs in, named by the caller; the research
+ * command requires an empty scratch directory outside the governed repository.
+ */
+export interface ResearchJob {
+  readonly jobId: string;
+  readonly prompt: string;
+  readonly cwd: string;
+}
+
+/** The token counts one research run reports, as whole numbers from the worker's own usage report. */
+export interface ResearchTokens {
+  readonly input: number;
+  readonly output: number;
+  readonly thinking: number;
+  readonly cacheRead: number;
+  readonly total: number;
+}
+
+export type ResearchOutcome =
+  | {
+      readonly kind: 'completed';
+      readonly status: 'SUCCESS';
+      readonly response: string;
+      /** Turns as the worker reports them. A usage count, never a cost. */
+      readonly turns: number;
+      readonly tokens: ResearchTokens;
+    }
+  | { readonly kind: 'timedOut'; readonly afterMs: number }
+  | { readonly kind: 'failed'; readonly detail: string; readonly exitCode: number | null }
+  | { readonly kind: 'refused'; readonly detail: string };
 
 export type AdapterRegistry = Readonly<Record<string, WorkerAdapter>>;
 
@@ -761,12 +799,12 @@ function readWorkers(context: GovernedContext): {
  *
  * Any git failure is a refusal: a comparison that could not be made has not succeeded.
  */
-export function committedExecutionProblems(sys: System, root: string, context: GovernedContext): readonly string[] {
+export function committedExecutionProblems(sys: System, root: string, context: GovernedContext, commit = 'HEAD'): readonly string[] {
   // `-C root` AND `./` — the pathspec that proves committedness resolves against the governed root,
   // while `<rev>:<path>` resolves against the top of the working tree. In a checkout nested inside a
   // larger repository the two addressed different files, so the proof was about one record and the
   // bytes came from another. Reproduced on this repository's own nested fixture.
-  const show = sys.exec('git', ['-C', root, 'show', `HEAD:./${CONFIG_RELPATH}`]);
+  const show = sys.exec('git', ['--no-replace-objects', '-C', root, 'show', `${commit}:./${CONFIG_RELPATH}`], { isolatedGit: {} });
   if (show.code !== 0) {
     return [`the committed ${CONFIG_RELPATH} could not be read, so the loop cannot tell which executables the owner actually approved`];
   }

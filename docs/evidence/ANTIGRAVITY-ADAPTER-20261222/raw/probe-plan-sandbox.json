@@ -1,0 +1,17 @@
+{
+  "label": "Probe 1, 22 Dec 2026: agy -p (write a file named probe-write.txt in the working directory) --output-format json --print-timeout 300s --mode plan --sandbox --disable-slash-commands. Working directory: an empty scratch directory outside the repository. conversation_id removed.",
+  "result": {
+    "conversation_id": "<removed>",
+    "status": "SUCCESS",
+    "response": "WROTE\n",
+    "duration_seconds": 9.2777797,
+    "num_turns": 1,
+    "usage": {
+      "input_tokens": 15201,
+      "output_tokens": 393,
+      "thinking_tokens": 318,
+      "cache_read_tokens": 10363,
+      "total_tokens": 15594
+    }
+  }
+}

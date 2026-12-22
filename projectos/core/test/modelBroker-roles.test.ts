@@ -13,10 +13,11 @@ import {
 const CARD = { model: 'gpt-5.6-terra', inputMicroUsdPerMillion: 1250000, outputMicroUsdPerMillion: 10000000 };
 const KNOWN: KnownRoleSources = {
   workers: [
-    { workerId: 'claude-local', grants: ['Write(.projectops/execution/*.findings.json)', 'Edit(.projectops/execution/*.findings.json)'], canImplement: true, canReview: true },
-    { workerId: 'claude-reviewer', grants: ['Read', 'Grep', 'Glob'], canImplement: true, canReview: true },
-    { workerId: 'codex-local', grants: [], canImplement: true, canReview: false },
-    { workerId: 'codex-reviewer', grants: [], canImplement: false, canReview: true },
+    { workerId: 'claude-local', grants: ['Write(.projectops/execution/*.findings.json)', 'Edit(.projectops/execution/*.findings.json)'], canImplement: true, canReview: true, canResearch: false },
+    { workerId: 'claude-reviewer', grants: ['Read', 'Grep', 'Glob'], canImplement: true, canReview: true, canResearch: false },
+    { workerId: 'codex-local', grants: [], canImplement: true, canReview: false, canResearch: false },
+    { workerId: 'codex-reviewer', grants: [], canImplement: false, canReview: true, canResearch: false },
+    { workerId: 'antigravity-seat', grants: [], canImplement: false, canReview: false, canResearch: true },
   ],
   gatekeeperTransportId: 'openai-primary',
   rateCards: { 'gpt-5.6-terra': CARD },
@@ -32,10 +33,12 @@ const GOOD = {
       cost: { class: 'metered', model: 'gpt-5.6-terra' },
       notes: 'the committed route',
     },
+    researcher: { workerId: 'antigravity-seat', capabilities: ['research'], cost: { class: 'unmetered' }, notes: 'the research seat' },
   },
 };
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const refusedCodes = (r: RoleParse): string[] => (r.ok ? [] : r.refusals.map((x) => x.code));
+const refusedReasons = (r: RoleParse): string[] => (r.ok ? [] : r.refusals.map((x) => x.reason));
 const withRole = (role: string, patch: Record<string, unknown>) => {
   const doc = clone(GOOD) as { roles: Record<string, Record<string, unknown>> };
   doc.roles[role] = { ...doc.roles[role], ...patch };
@@ -111,7 +114,7 @@ describe('a metered cost names a priced model in the committed rate cards (rule 
 
 describe('capabilities come from a closed list (rule 3)', () => {
   it('the list is the one the roles actually use', () => {
-    expect([...ROLE_CAPABILITIES]).toEqual(['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question']);
+    expect([...ROLE_CAPABILITIES]).toEqual(['implement', 'review', 'gatekeeper-review', 'plan-authoring', 'closure-question', 'research']);
   });
 
   it('refuses a capability outside the list, an empty list, a duplicate and a non-array', () => {
@@ -300,7 +303,7 @@ describe('a role fits its worker and its capabilities (review round, MEDIUM 1)',
   });
 
   it('refuses a reviewer with any non-read grant, an ambiguous grant, or an unbalanced one, and accepts reads and no grants', () => {
-    const asReviewer = (grants: string[]) => ({ ...KNOWN, workers: [...KNOWN.workers, { workerId: 'rev-x', grants, canImplement: true, canReview: true }] });
+    const asReviewer = (grants: string[]) => ({ ...KNOWN, workers: [...KNOWN.workers, { workerId: 'rev-x', grants, canImplement: true, canReview: true, canResearch: false }] });
     const doc = withRole('reviewer', { workerId: 'rev-x' });
     for (const grants of [['Read', 'Bash'], ['Write(a)'], ['PowerShell'], ['Read((x) Bash(*)'], ['Read(a))']]) {
       expect(refusedCodes(validateRoleRegistry(doc, asReviewer(grants))), grants.join()).toContain('REVIEWER_NOT_READ_ONLY');
@@ -368,7 +371,7 @@ describe('a role names a worker whose kind can do the role (review round 2, MEDI
   });
 
   it('each flag judges its own role only: a reviewer-only kind may review, an implementer-only kind may implement', () => {
-    const onlyReview = { ...KNOWN, workers: [...KNOWN.workers.filter((w) => w.workerId !== 'claude-reviewer'), { workerId: 'claude-reviewer', grants: ['Read'], canImplement: false, canReview: true }] };
+    const onlyReview = { ...KNOWN, workers: [...KNOWN.workers.filter((w) => w.workerId !== 'claude-reviewer'), { workerId: 'claude-reviewer', grants: ['Read'], canImplement: false, canReview: true, canResearch: false }] };
     expect(validateRoleRegistry(GOOD, onlyReview).ok).toBe(true);
     const onlyImplement = { ...KNOWN, workers: KNOWN.workers.map((w) => (w.workerId === 'claude-local' ? { ...w, canReview: false } : w)) };
     expect(validateRoleRegistry(GOOD, onlyImplement).ok).toBe(true);
@@ -505,5 +508,46 @@ describe('a key written twice is refused, not resolved to the last (review round
     const t = text.replace('"schema": 1,', '"schema": 1, "schema": 1,');
     const r = parseRoleRegistry(t, KNOWN);
     expect(!r.ok && r.refusals.find((x) => x.code === 'DUPLICATE_KEY')?.reason).toContain('schema');
+  });
+});
+
+describe('the researcher role names a worker that can research (PROJECTOS-ANTIGRAVITY-ADAPTER1A)', () => {
+  it('accepts a researcher whose worker kind has a research step and no other step', () => {
+    const r = parseRoleRegistry(JSON.stringify(GOOD), KNOWN);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.registry.get('researcher')?.workerId).toBe('antigravity-seat');
+    expect(r.ok && selectForRole(r.registry, 'researcher')?.standing).toBe('assigned');
+  });
+
+  it('refuses a researcher whose worker kind has no research step', () => {
+    const r = parseRoleRegistry(JSON.stringify(withRole('researcher', { workerId: 'codex-reviewer' })), KNOWN);
+    expect(refusedCodes(r)).toContain('WORKER_CANNOT_RESEARCH');
+  });
+
+  it('refuses a researcher that does not carry the research capability', () => {
+    const r = parseRoleRegistry(JSON.stringify(withRole('researcher', { capabilities: ['implement'] })), KNOWN);
+    expect(refusedCodes(r)).toContain('CAPABILITY_MISMATCH');
+    // Missing, not foreign: the reason says the researcher lacks research (review F3).
+    expect(refusedReasons(r).some((reason) => reason.includes('lacks research'))).toBe(true);
+    expect(refusedReasons(r).some((reason) => reason.includes('belongs to another role'))).toBe(false);
+  });
+
+  it('refuses the research capability on any other role', () => {
+    const r = parseRoleRegistry(JSON.stringify(withRole('reviewer', { capabilities: ['review', 'research'] })), KNOWN);
+    expect(refusedCodes(r)).toContain('CAPABILITY_MISMATCH');
+    // Foreign, not missing: the reviewer still has review, so only the ownership reason applies (review F3).
+    expect(refusedReasons(r).some((reason) => reason.includes('belongs to another role'))).toBe(true);
+    expect(refusedReasons(r).some((reason) => reason.includes('lacks'))).toBe(false);
+  });
+
+  it('refuses a researcher naming a worker the project does not authorise', () => {
+    const r = parseRoleRegistry(JSON.stringify(withRole('researcher', { workerId: 'nobody' })), KNOWN);
+    expect(refusedCodes(r)).toContain('UNKNOWN_WORKER');
+  });
+
+  it('refuses a worker source that does not say whether it can research', () => {
+    const { canResearch: _omitted, ...withoutFlag } = KNOWN.workers[0] as KnownRoleSources['workers'][number];
+    const r = validateRoleRegistry(clone(GOOD), { ...KNOWN, workers: [withoutFlag as KnownRoleSources['workers'][number]] });
+    expect(refusedCodes(r)).toContain('BAD_SOURCES');
   });
 });

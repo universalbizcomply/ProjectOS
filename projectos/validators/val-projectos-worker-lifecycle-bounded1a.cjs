@@ -104,8 +104,9 @@ function run() {
   }
   // PROJECTOS-KERNEL-FOLLOWUP1A added the Codex REVIEWER adapter (owner-approved plan v1.19). The set is
   // still closed: an unlisted file is still a second channel nobody reconciled, and every listed adapter is
-  // held to the same bound rules below.
-  const KNOWN_ADAPTERS = ["claudeCodeCli.ts", "codexCli.ts", "codexImplementer.ts"];
+  // held to the same bound rules below. PROJECTOS-ANTIGRAVITY-ADAPTER1A added the research adapter (issue #14,
+  // instruction 5, owner-approved); it is listed here and held to the same bound rules.
+  const KNOWN_ADAPTERS = ["claudeCodeCli.ts", "codexCli.ts", "codexImplementer.ts", "antigravityCli.ts"];
   const adapterFiles = fs.readdirSync(adapterDirAbs).filter((f) => f.endsWith(".ts"));
   const unknown = adapterFiles.filter((f) => !KNOWN_ADAPTERS.includes(f));
   if (unknown.length > 0 || !adapterFiles.includes("claudeCodeCli.ts")) {

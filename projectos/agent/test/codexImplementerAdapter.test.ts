@@ -675,7 +675,8 @@ describe('roles: this kind implements and never reviews; the reviewer kind never
   });
 
   it('is registered next to the reviewer kind and the Claude kind, and the registered one is the real adapter', () => {
-    expect(Object.keys(BUILT_IN_ADAPTERS).sort()).toEqual([CODEX_CLI, CODEX_IMPLEMENTER, 'claude-code-cli'].sort());
+    // antigravity-cli is the research kind added by PROJECTOS-ANTIGRAVITY-ADAPTER1A; it has no review or start step.
+    expect(Object.keys(BUILT_IN_ADAPTERS).sort()).toEqual([CODEX_CLI, CODEX_IMPLEMENTER, 'claude-code-cli', 'antigravity-cli'].sort());
     expect(BUILT_IN_ADAPTERS[CODEX_IMPLEMENTER]?.review).toBeUndefined();
     expect(BUILT_IN_ADAPTERS[CODEX_CLI]?.start({} as System, worker(), briefOf(), BRIEF_PATH)).toMatchObject({ kind: 'refused' });
   });

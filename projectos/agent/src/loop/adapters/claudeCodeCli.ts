@@ -23,6 +23,7 @@ import { PROTECTED_EFFECT_FIELDS } from '../outcome.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome, WorkerSession } from '../workers.js';
 import { CODEX_CLI, codexCliAdapter } from './codexCli.js';
 import { CODEX_IMPLEMENTER, codexImplementerAdapterWith } from './codexImplementer.js';
+import { ANTIGRAVITY_CLI, antigravityCliAdapter } from './antigravityCli.js';
 
 export const CLAUDE_CODE_CLI = 'claude-code-cli';
 
@@ -349,4 +350,6 @@ export const BUILT_IN_ADAPTERS: Readonly<Record<string, WorkerAdapter>> = {
   [CLAUDE_CODE_CLI]: claudeCodeCliAdapter,
   [CODEX_CLI]: codexCliAdapter,
   [CODEX_IMPLEMENTER]: codexImplementerAdapterWith({ pointerInstruction, correctionInstruction, contextPointerPathOf }),
+  // A research kind (PROJECTOS-ANTIGRAVITY-ADAPTER1A): it answers research jobs only; start and rejoin refuse.
+  [ANTIGRAVITY_CLI]: antigravityCliAdapter,
 };

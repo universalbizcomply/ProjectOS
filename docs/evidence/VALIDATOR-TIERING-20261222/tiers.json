@@ -1,0 +1,1869 @@
+[
+  {
+    "name": "validate-no-secrets",
+    "tier": "critical-always",
+    "guards": "Secrets: no raw secret or key-shaped value anywhere in the project tree",
+    "paths": null,
+    "measuredMs": 272,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-project-config",
+    "tier": "affected-module",
+    "guards": "Project config schema and template shape",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-phase-manifest",
+    "tier": "critical-always",
+    "guards": "Approval gates: the phase manifest's forbidden actions and owner-approval list",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-evidence-pack",
+    "tier": "critical-always",
+    "guards": "Phase closure: the evidence pack schema that closure relies on",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forbidden-actions",
+    "tier": "critical-always",
+    "guards": "Protected actions: the forbidden-action and production-deploy safety gates",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-examples",
+    "tier": "affected-module",
+    "guards": "Example projects still valid against the schemas",
+    "paths": [
+      "projectos/schemas",
+      "projectos/examples"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-review-agents",
+    "tier": "critical-always",
+    "guards": "Approval gates: required independent reviews and owner approval for external tools",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-ecc-routing",
+    "tier": "affected-module",
+    "guards": "Routing template for ECC skill selection",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-report-request",
+    "tier": "affected-module",
+    "guards": "Report request schema and template",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 0,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-report-index",
+    "tier": "affected-module",
+    "guards": "Report index consistency",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-report-output",
+    "tier": "affected-module",
+    "guards": "Generated report examples",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-phase-reporter",
+    "tier": "affected-module",
+    "guards": "Phase reporter output shape",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-staging-deploy-request",
+    "tier": "critical-always",
+    "guards": "Protected actions: a staging deploy needs an owner approval token",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-staging-deploy-guard",
+    "tier": "critical-always",
+    "guards": "Protected actions: production refused by default, staging deploy needs owner approval",
+    "paths": null,
+    "measuredMs": 0,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-staging-deploy-output",
+    "tier": "critical-always",
+    "guards": "Secrets: secret scan of deploy templates and examples",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-proof-request",
+    "tier": "critical-always",
+    "guards": "Protected actions: staging proof needs owner approval; secrets not required",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-proof-plan",
+    "tier": "affected-module",
+    "guards": "Proof plan schema and cleanup plan",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-proof-output",
+    "tier": "affected-module",
+    "guards": "Generated proof plan and evidence skeleton",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-proof-factory",
+    "tier": "affected-module",
+    "guards": "Proof request, plan and evidence generation",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-drift-request",
+    "tier": "affected-module",
+    "guards": "Drift check request schema",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-drift-snapshot",
+    "tier": "affected-module",
+    "guards": "Drift snapshot schema",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-drift-output",
+    "tier": "affected-module",
+    "guards": "Drift report output",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-drift-detector",
+    "tier": "affected-module",
+    "guards": "Drift detector schema pairing",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-ci-governance-policy",
+    "tier": "affected-module",
+    "guards": "CI governance policy schema",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-ci-workflow-template",
+    "tier": "affected-module",
+    "guards": "CI workflow template: no workflow file may sit under the forbidden path",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src",
+      ".github/workflows"
+    ],
+    "measuredMs": 16,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-ci-output",
+    "tier": "affected-module",
+    "guards": "CI governance report output",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-ci-governance",
+    "tier": "affected-module",
+    "guards": "CI governance schemas",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-dashboard-config",
+    "tier": "affected-module",
+    "guards": "Dashboard config schema",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 0,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-dashboard-data",
+    "tier": "affected-module",
+    "guards": "Dashboard data file shape",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 0,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-dashboard-output",
+    "tier": "affected-module",
+    "guards": "Dashboard HTML output",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-dashboard-safety",
+    "tier": "affected-module",
+    "guards": "Dashboard static build safety",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-dashboard",
+    "tier": "affected-module",
+    "guards": "Dashboard schemas and output",
+    "paths": [
+      "projectos/schemas",
+      "projectos/templates",
+      "projectos/examples",
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-project-plan",
+    "tier": "affected-module",
+    "guards": "Project plan record shape and commit references",
+    "paths": [
+      "projectos/schemas",
+      "projectos/agent/src",
+      "projectos/core/src",
+      ".projectops"
+    ],
+    "measuredMs": 973,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-current-project-state",
+    "tier": "affected-module",
+    "guards": "Current project state record shape and completion count",
+    "paths": [
+      "projectos/schemas",
+      "projectos/agent/src",
+      "projectos/core/src",
+      ".projectops"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-active-execution-session",
+    "tier": "affected-module",
+    "guards": "Active execution session shape and no forbidden side effect",
+    "paths": [
+      "projectos/schemas",
+      "projectos/agent/src",
+      "projectos/core/src",
+      ".projectops"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-ready-gate",
+    "tier": "critical-always",
+    "guards": "Approval gates: PLAN READY is computed from evidence and cannot be self-approved",
+    "paths": null,
+    "measuredMs": 7,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-status",
+    "tier": "critical-always",
+    "guards": "Approval gates: a plan cannot claim PLAN READY without passing the gate",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-version",
+    "tier": "critical-always",
+    "guards": "Approval gates: an approved plan version cannot be approved by the implementer",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-staleness",
+    "tier": "critical-always",
+    "guards": "Approval gates: an approved plan goes stale when a recorded input changes",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-no-secrets",
+    "tier": "critical-always",
+    "guards": "Secrets: no raw secret in plan memory, session or state records",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-plan-discovery-import",
+    "tier": "critical-always",
+    "guards": "Approval gates: imported plans never become PLAN READY automatically; owner approval required",
+    "paths": null,
+    "measuredMs": 59,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-projectos-recovery-plan-authority1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: whose approval a PLAN READY record is",
+    "paths": null,
+    "measuredMs": 22,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-secret-broker",
+    "tier": "critical-always",
+    "guards": "Secrets: local secret broker never stores or returns a raw secret",
+    "paths": null,
+    "measuredMs": 1059,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-secret-operation-broker",
+    "tier": "critical-always",
+    "guards": "Secrets: operations on secrets go through the broker only",
+    "paths": null,
+    "measuredMs": 1280,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-session-launcher",
+    "tier": "critical-always",
+    "guards": "Approval gates and secrets: gated operations blocked, prohibited refused, secrets as references only",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-desktop-bridge",
+    "tier": "critical-always",
+    "guards": "Approval gates and secrets: owner-gated side effects not dispatched; secrets redacted both ways",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-e2e-runner",
+    "tier": "affected-module",
+    "guards": "End-to-end scenario outcomes on synthetic data",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1429,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-approval-queue",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner approval queue; actions cannot run without the owner decision",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-provider-context-guards",
+    "tier": "critical-always",
+    "guards": "Approval gates, money and client data: prohibited actions refused, owner-gated actions queued, provider context guarded",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-desktop-e2e",
+    "tier": "full-only",
+    "guards": "Control Centre desktop app: needs a production build (pre-release)",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-reliability-hardening",
+    "tier": "critical-always",
+    "guards": "Cross-cutting: junk and oversized input at every governed entry point (launcher, bridge, brokers, approval queue)",
+    "paths": null,
+    "measuredMs": 340,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-blueprint",
+    "tier": "affected-module",
+    "guards": "Forge blueprint engine rules",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 7,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-scaffold",
+    "tier": "affected-module",
+    "guards": "Forge scaffold engine rules",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 5,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-provisioner",
+    "tier": "affected-module",
+    "guards": "Forge local provisioner in a temp directory",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 70,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-generation",
+    "tier": "affected-module",
+    "guards": "Forge generation loop with synthetic workers",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-verify",
+    "tier": "affected-module",
+    "guards": "Forge verification harness",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-snapshot",
+    "tier": "affected-module",
+    "guards": "Forge env snapshot and rollback",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-deploy",
+    "tier": "critical-always",
+    "guards": "Secrets, client data and protected actions: secret or service key reachable from the client, missing row-level security, production deploy refused, staging owner-gated",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-integrations",
+    "tier": "critical-always",
+    "guards": "Secrets: integration playbooks keep keys server-side and carry names only, never values",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-forge-e2e",
+    "tier": "affected-module",
+    "guards": "Forge end-to-end scenarios",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/forge"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-shared-runtime-no-tauri",
+    "tier": "affected-module",
+    "guards": "Shared host runtime has no UI framework dependency",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/control-center"
+    ],
+    "measuredMs": 6,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-runtime-no-raw-string-events",
+    "tier": "affected-module",
+    "guards": "Shared host runtime exposes no raw string event channel",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-windows-runtime-primitives-boundary",
+    "tier": "affected-module",
+    "guards": "Windows runtime primitives crate boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 24,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-host-identity-boundary",
+    "tier": "affected-module",
+    "guards": "Canonical host identity lives in one place",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 30,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-host-authority-contract-boundary",
+    "tier": "affected-module",
+    "guards": "Host authority contract crate boundary (frozen contract)",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 96,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-host-authority-windows-boundary",
+    "tier": "critical-always",
+    "guards": "Approval gates: synthetic Windows host authority token boundary",
+    "paths": null,
+    "measuredMs": 98,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-service-identity-proof-3kideb",
+    "tier": "affected-module",
+    "guards": "Service identity proof contract crate boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 98,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-service-control-capability-b1",
+    "tier": "affected-module",
+    "guards": "Service control contract crate boundary (frozen)",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 119,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-local-ipc-capability-b1",
+    "tier": "affected-module",
+    "guards": "Local IPC contract crate boundary (frozen)",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 111,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-service-proof-runner-capability-b1",
+    "tier": "affected-module",
+    "guards": "Proof runner contract crate boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 81,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-service-control-capability-b2",
+    "tier": "affected-module",
+    "guards": "Bounded Windows service control adapter boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 43,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-host-authority-pipe-security-contract1a",
+    "tier": "critical-always",
+    "guards": "Protected operations: who may reach the host named pipe",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-local-ipc-capability-b3",
+    "tier": "affected-module",
+    "guards": "Bounded Windows named-pipe transport boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 122,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-binding-consumer-surface1a",
+    "tier": "affected-module",
+    "guards": "Service-instance binding consumers compile only as designed",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 78696,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-windows-service-proof-runner-capability-b4",
+    "tier": "affected-module",
+    "guards": "Proof runner orchestration boundary",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 5,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-effect-witness-contract1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: opaque effect witnesses and typed grants",
+    "paths": null,
+    "measuredMs": 4045,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-elevation-observation-engine1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: elevation facts observed internally, mint no witness",
+    "paths": null,
+    "measuredMs": 20258,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-operation-phase-binding1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: operation-bound phase identity",
+    "paths": null,
+    "measuredMs": 14813,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-protected-plan-store1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner-approved plan record is the only plan authority",
+    "paths": null,
+    "measuredMs": 10457,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-protected-plan-reducer-permit1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: a plan-governed operation cannot hold a permit without an active approved plan",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-plan-durable-store1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: the durable approved-plan store adds no second storage authority",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-repository-baseline-adapter1a",
+    "tier": "affected-module",
+    "guards": "Repository baseline: closed read-only git allowlist, untrusted observation only",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 43,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-repository-authority-integration1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: fail-closed reducer requires a verified repository baseline",
+    "paths": null,
+    "measuredMs": 10847,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-owner-presence-integration1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner presence is a validated fact, distinct from owner approval",
+    "paths": null,
+    "measuredMs": 25355,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-elevation-integration1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: elevation is a validated, process-bound fact",
+    "paths": null,
+    "measuredMs": 29698,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-effect-grant-integration1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: a permit becomes a single-use effect grant only through the crate",
+    "paths": null,
+    "measuredMs": 34939,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-runtime-instance-authority1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: runtime instance authority cannot be forged",
+    "paths": null,
+    "measuredMs": 21031,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-ipc-session-authority1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: IPC session authority cannot be forged",
+    "paths": null,
+    "measuredMs": 23530,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-runtime-ipc-permit-integration1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: runtime and IPC authority folded into the permit",
+    "paths": null,
+    "measuredMs": 19700,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-production-trusted-clock1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: security currentness uses only monotonic time",
+    "paths": null,
+    "measuredMs": 15222,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-production-runtime-provider1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: production clock binding grant cannot be forged",
+    "paths": null,
+    "measuredMs": 14848,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-production-ipc-provider1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: production IPC verifier mints session authority only internally",
+    "paths": null,
+    "measuredMs": 90284,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-production-owner-presence-provider1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: production owner presence returns only a verified fact",
+    "paths": null,
+    "measuredMs": 18123,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-windows-user-verification-adapter1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: Windows owner verification adapter fails closed",
+    "paths": null,
+    "measuredMs": 5995,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-control-centre-window-observation-bridge1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner window observation is untrusted and cannot approve",
+    "paths": null,
+    "measuredMs": 5052,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-provider-authority-seam1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: cold-start provider authority is guarded",
+    "paths": null,
+    "measuredMs": 17418,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-sealed-expected-window-facts1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner window facts reach the sink only through the lease",
+    "paths": null,
+    "measuredMs": 12813,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-owner-presence-capability-bridge1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner presence bridge returns only a verified owner presence",
+    "paths": null,
+    "measuredMs": 11674,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-host-authority-acquisition1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: host authority acquisition is corroborated, not asserted",
+    "paths": null,
+    "measuredMs": 2052,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-canonical-installation-identity1a",
+    "tier": "affected-module",
+    "guards": "Installation identity contract: no placeholder identity",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 23688,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-host-authority-observer1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: live host authority facts obtained internally",
+    "paths": null,
+    "measuredMs": 1267,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-installer-canonical-identity-writer1a",
+    "tier": "affected-module",
+    "guards": "Installer-only identity record writer",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 23161,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-installer-id-source-closeout1b",
+    "tier": "affected-module",
+    "guards": "Installer CSPRNG identity source",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 35241,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-elevated-installer-composition1a",
+    "tier": "affected-module",
+    "guards": "Elevated installer composes frozen contracts only",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 59416,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-installer-readiness1a",
+    "tier": "affected-module",
+    "guards": "Installer dry-run readiness and fixed install paths",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 81334,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-projectoshost-service-runtime1a",
+    "tier": "affected-module",
+    "guards": "ProjectOSHost service runtime is inert",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 21219,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-installed-host-status-contract1a",
+    "tier": "affected-module",
+    "guards": "Installed host status message contract",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 31809,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-record-file-acl-correction1a",
+    "tier": "affected-module",
+    "guards": "Identity record file ACL",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-cd-b4-release-currentness1a",
+    "tier": "affected-module",
+    "guards": "Installed service runs the executable its identity record names",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 38,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-build-provenance1a",
+    "tier": "full-only",
+    "guards": "Release build provenance for ProjectOSHost (pre-release)",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-ipc-operation-contract1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: the protected-operation wire cannot carry authority it should not",
+    "paths": null,
+    "measuredMs": 348,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-ipc-peer-authentication1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: IPC peer authentication (superseded in part; see header)",
+    "paths": null,
+    "measuredMs": 25,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-ipc-kernel-peer-capture1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: kernel peer identity captured per attempt",
+    "paths": null,
+    "measuredMs": 69,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-ipc-peer-contract-reconciliation1a",
+    "tier": "affected-module",
+    "guards": "No duplicate peer-identity model in windows-local-ipc",
+    "paths": [
+      "projectos/host"
+    ],
+    "measuredMs": 32,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectoshost-configured-owner-enrolment-record1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: configured owner enrolment record",
+    "paths": null,
+    "measuredMs": 4,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-packaged-runtime-contract1a",
+    "tier": "full-only",
+    "guards": "Packaged runtime contract for release (pre-release)",
+    "paths": null,
+    "measuredMs": 211,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-release-workspace-freshness1a",
+    "tier": "full-only",
+    "guards": "Release build owns its workspace output (pre-release)",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-validator-scratch-lifecycle1a",
+    "tier": "affected-module",
+    "guards": "Validators leave no build copies in temp",
+    "paths": [
+      "projectos/validators/lib"
+    ],
+    "measuredMs": 324,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-credential-vault1a",
+    "tier": "critical-always",
+    "guards": "Secrets: credential vault and operation gate hold references only",
+    "paths": null,
+    "measuredMs": 3690,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-session-router1a",
+    "tier": "critical-always",
+    "guards": "Secrets: credential session routing, profiles and environment projection",
+    "paths": null,
+    "measuredMs": 2513,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-credential-router-adversarial1a",
+    "tier": "critical-always",
+    "guards": "Secrets: adversarial pass on the credential router",
+    "paths": null,
+    "measuredMs": 41310,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-v3-owner-presence-confirmation-ux1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: the owner confirmation surface is one universal, fail-closed surface",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-v3-active-phase-consistency1a",
+    "tier": "critical-always",
+    "guards": "Phase closure: durable execution memory cannot contradict the phase lifecycle",
+    "paths": null,
+    "measuredMs": 15,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-v3-webdriver-e2e-isolation1a",
+    "tier": "affected-module",
+    "guards": "WebDriver control surface only behind its explicit feature",
+    "paths": [
+      "projectos/agent/src"
+    ],
+    "measuredMs": 9,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-v3-validation-evidence1a",
+    "tier": "critical-always",
+    "guards": "Phase closure: a closure gate can refuse when a required validator did not run",
+    "paths": null,
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-zero-relay-continuity",
+    "tier": "affected-module",
+    "guards": "Zero-relay handoff acceptance (phase 17)",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/worker"
+    ],
+    "measuredMs": 5,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-v3-zero-relay-failure-matrix1a",
+    "tier": "affected-module",
+    "guards": "Twenty-one handoff failure modes",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 1963,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-v3.1-crosswalk",
+    "tier": "affected-module",
+    "guards": "V3.1 status crosswalk and closure ledger consistency",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 6,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-v3.2-ai-provider-independence",
+    "tier": "affected-module",
+    "guards": "V3.2 AI-provider-independence amendment persisted correctly",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-gatekeeper-contract1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: gatekeeper decisions, grounds and refusals",
+    "paths": null,
+    "measuredMs": 24,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-trust-boundary1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: the declared trust boundary is the one the code implements",
+    "paths": null,
+    "measuredMs": 6,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-provider-key-shapes1a",
+    "tier": "critical-always",
+    "guards": "Secrets: five secret detectors share one vocabulary",
+    "paths": null,
+    "measuredMs": 4,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-file-inbox-inert1a",
+    "tier": "affected-module",
+    "guards": "Imported owner files are stored, not believed",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 18,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-live-worker-truth1a",
+    "tier": "affected-module",
+    "guards": "Health reflects live processes, not session records",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/worker"
+    ],
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-gate-decision-evidence1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: persisted gatekeeper decisions are evidence, not permits",
+    "paths": null,
+    "measuredMs": 23,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-portfolio-read-only1a",
+    "tier": "affected-module",
+    "guards": "Reading the portfolio has no side effects",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src"
+    ],
+    "measuredMs": 3,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-work-record-not-authority1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: a work checkpoint remembers and never permits",
+    "paths": null,
+    "measuredMs": 60,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-worker-lifecycle-bounded1a",
+    "tier": "affected-module",
+    "guards": "Only the right worker process can be ended",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/worker"
+    ],
+    "measuredMs": 39,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-live-gate-owner-floor1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner-only actions stay owner-only at the live gate",
+    "paths": null,
+    "measuredMs": 37,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-technical-continuation1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: automatic technical continuation needs four authorities and cannot run a command freely",
+    "paths": null,
+    "measuredMs": 21,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-closure-transport1a",
+    "tier": "critical-always",
+    "guards": "Phase closure: a model's closure verdict cannot become authority",
+    "paths": null,
+    "measuredMs": 7,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-host-store-custody-10i",
+    "tier": "affected-module",
+    "guards": "Host durable stores governed by one committed descriptor",
+    "paths": [
+      "projectos/host",
+      "projectos/validators"
+    ],
+    "measuredMs": 40,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-host-review-path1a",
+    "tier": "affected-module",
+    "guards": "Dormant unattended Agent to Host review path",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/core/test/host-review-path-vectors.test.ts",
+      "projectos/contracts",
+      "projectos/host/windows-local-ipc/src",
+      "projectos/host/gatekeeper-attestation/src",
+      "projectos/host/gatekeeper-review-composition/src",
+      "projectos/host/service-host/src"
+    ],
+    "measuredMs": 61,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-host-review-path1b",
+    "tier": "affected-module",
+    "guards": "Five owner-ruled production boundaries of the review path",
+    "paths": [
+      "projectos/host",
+      "projectos/validators"
+    ],
+    "measuredMs": 5,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-agent-workforce1a",
+    "tier": "affected-module",
+    "guards": "Governed agent workforce: owner, governance, one leader per project",
+    "paths": [
+      "projectos/agent/src",
+      "projectos/core/src",
+      "projectos/agent/test",
+      ".projectops/workforce"
+    ],
+    "measuredMs": 11,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-boot-continue1a",
+    "tier": "critical-always",
+    "guards": "Phase closure: safe continuation across approved phases only",
+    "paths": null,
+    "measuredMs": 327,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-watchdog-core1a",
+    "tier": "affected-module",
+    "guards": "Watchdog core static checks",
+    "paths": [
+      "projectos/schemas",
+      "projectos/scripts",
+      "projectos/validators",
+      "projectos/watchdog"
+    ],
+    "measuredMs": 12,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-host-state-activation-wiring-10h",
+    "tier": "affected-module",
+    "guards": "Host reaches durable state by one production route",
+    "paths": [
+      "projectos/host",
+      "projectos/validators"
+    ],
+    "measuredMs": 36,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-v2-closure-evidence",
+    "tier": "full-only",
+    "guards": "V2 final closure record (historical; pre-release check)",
+    "paths": null,
+    "measuredMs": 2,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-wsl2-provider",
+    "tier": "full-only",
+    "guards": "WSL2 provider regression tests (opt-in)",
+    "paths": null,
+    "measuredMs": 1,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-kernel-role-review1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: independent role-separated review",
+    "paths": null,
+    "measuredMs": 118,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-kernel-cost-cap1a",
+    "tier": "critical-always",
+    "guards": "Money: hard monthly, phase and daily spend caps",
+    "paths": null,
+    "measuredMs": 37,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-kernel-platform-stop1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: platform-wide emergency stop",
+    "paths": null,
+    "measuredMs": 467,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-kernel-followup1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: registry pin and Codex reviewer rules",
+    "paths": null,
+    "measuredMs": 187,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "validate-speed-validation-cache",
+    "tier": "affected-module",
+    "guards": "Validation cache correctness",
+    "paths": [
+      ".projectops",
+      "nonexistent",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/example",
+      "projectos/examples",
+      "projectos/schemas",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 14,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-tenant-contract1a",
+    "tier": "critical-always",
+    "guards": "Client data: tenant contract and action registries",
+    "paths": null,
+    "measuredMs": 1274,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-tenant-rls1a",
+    "tier": "critical-always",
+    "guards": "Client data: tenant boundary enforced in the database",
+    "paths": null,
+    "measuredMs": 56049,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-credit1a",
+    "tier": "affected-module",
+    "guards": "Ported code carries its credit",
+    "paths": [
+      ".",
+      ".projectops",
+      "THIRD_PARTY_NOTICES",
+      "docs",
+      "knowledge",
+      "projectos/agent",
+      "projectos/approval",
+      "projectos/bridge",
+      "projectos/control-center",
+      "projectos/core",
+      "projectos/credentials",
+      "projectos/dashboard",
+      "projectos/dashboard-hosting",
+      "projectos/e2e",
+      "projectos/examples",
+      "projectos/forge",
+      "projectos/guards",
+      "projectos/host",
+      "projectos/launcher",
+      "projectos/providers",
+      "projectos/scripts",
+      "projectos/security",
+      "projectos/session-router",
+      "projectos/speed",
+      "projectos/templates",
+      "projectos/validators",
+      "projectos/vscode",
+      "projectos/watchdog",
+      "projectos/worker",
+      "tools"
+    ],
+    "measuredMs": 6025,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-search1a",
+    "tier": "affected-module",
+    "guards": "Cited search: uncited results refused, indexed text is data",
+    "paths": [
+      ".",
+      "THIRD_PARTY_NOTICES",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 15589,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-memory1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: every memory write is a proposal the owner decides, scanned first",
+    "paths": null,
+    "measuredMs": 11405,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-approvals1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: approval bound to run, tool and arguments; taint; receipts",
+    "paths": null,
+    "measuredMs": 2886,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-tenant-csp1a",
+    "tier": "critical-always",
+    "guards": "Client data: strict Control Centre content security policy",
+    "paths": null,
+    "measuredMs": 4630,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-skills1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: skills promote only after validation, independent review and hash pin",
+    "paths": null,
+    "measuredMs": 77473,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-context1a",
+    "tier": "affected-module",
+    "guards": "Context accounting and compaction keep decisions",
+    "paths": [
+      "THIRD_PARTY_NOTICES",
+      "docs",
+      "projectos"
+    ],
+    "measuredMs": 267595,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-tenant-principal1a",
+    "tier": "critical-always",
+    "guards": "Client data: tenant read from committed bytes and minted at real crossings",
+    "paths": null,
+    "measuredMs": 2009,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-tenant-credentials1a",
+    "tier": "critical-always",
+    "guards": "Secrets and client data: credential use bound to a kernel-issued run handle",
+    "paths": null,
+    "measuredMs": 10298,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-routines1a",
+    "tier": "critical-always",
+    "guards": "Money: routine floors, enabled-routine cap, unattended ceiling",
+    "paths": null,
+    "measuredMs": 25248,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-providers1a",
+    "tier": "critical-always",
+    "guards": "Money: model broker budget on every call, committed prices, loopback only",
+    "paths": null,
+    "measuredMs": 26829,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-mcp1a",
+    "tier": "critical-always",
+    "guards": "Money and approvals: MCP connectors pinned, sampling off, owner elicitation, per-tool spend cap",
+    "paths": null,
+    "measuredMs": 194525,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-agents1a",
+    "tier": "affected-module",
+    "guards": "Agent records, same-tenant routes and delegation never past parent",
+    "paths": [
+      ".",
+      "docs",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/security",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 36071,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-research1a",
+    "tier": "critical-always",
+    "guards": "Money and security: paid-search budget and SSRF guard on every fetch",
+    "paths": null,
+    "measuredMs": 169422,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-port-computer1a",
+    "tier": "critical-always",
+    "guards": "Protected actions: exec grants bound to argv, default-deny action policy",
+    "paths": null,
+    "measuredMs": 45052,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-worker-codex-implementer1a",
+    "tier": "affected-module",
+    "guards": "Codex implementer write scope and sandbox",
+    "paths": [
+      "projectos/agent",
+      "projectos/validators"
+    ],
+    "measuredMs": 2658,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-stage4-exit-proof1a",
+    "tier": "affected-module",
+    "guards": "Stage 4 exit proof over recorded evidence",
+    "paths": [
+      "docs",
+      "projectos/agent",
+      "projectos/security",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 1402,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-memory-owner-commands1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: owner-confirmed memory decisions and deletion ledger",
+    "paths": null,
+    "measuredMs": 157,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-proposal-door-wiring1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: the loop calls the proposal door; proposals pend the owner",
+    "paths": null,
+    "measuredMs": 388,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-provider-roles1a",
+    "tier": "affected-module",
+    "guards": "Provider role registry: selection and recording only",
+    "paths": [
+      ".projectops",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 12227,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json); file changed after the run (b7f85f03): re-measure"
+  },
+  {
+    "name": "val-projectos-memory-stores1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: one proposal door; worker cannot write memory or skills directly",
+    "paths": null,
+    "measuredMs": 84821,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-memory-provenance1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: committed decisions outrank recollection; approved-memory deletion is owner-only and recorded",
+    "paths": null,
+    "measuredMs": 109607,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-context-manager1a",
+    "tier": "affected-module",
+    "guards": "Context manager retrieval and compaction ledger",
+    "paths": [
+      ".",
+      ".projectops",
+      "docs",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 3480,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-skills-adopt1a",
+    "tier": "critical-always",
+    "guards": "Approval gates: skill promotion needs validator, independent review and hash pin",
+    "paths": null,
+    "measuredMs": 56502,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-resume1a",
+    "tier": "affected-module",
+    "guards": "A new worker resumes from retrieved state",
+    "paths": [
+      ".",
+      ".projectops",
+      "docs",
+      "projectos/agent",
+      "projectos/core",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 2927,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-connector-contract1a",
+    "tier": "affected-module",
+    "guards": "Connector rules with no connector: registry, release gate, receipts",
+    "paths": [
+      "docs",
+      "projectos/connectors",
+      "projectos/core",
+      "projectos/credentials",
+      "projectos/schemas",
+      "projectos/security",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 30547,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  },
+  {
+    "name": "val-projectos-memory-exit-proof1a",
+    "tier": "affected-module",
+    "guards": "Stage 3 memory exit proof over recorded evidence",
+    "paths": [
+      ".projectops",
+      "docs",
+      "projectos/speed",
+      "projectos/validators"
+    ],
+    "measuredMs": 4323,
+    "timingSource": "measured: speed benchmark 2026-12-21, one process, run order (timing-source.json)"
+  }
+]

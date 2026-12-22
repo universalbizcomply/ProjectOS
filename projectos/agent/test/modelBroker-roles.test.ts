@@ -5,6 +5,7 @@ import { argvGrants, type AuthorisedWorker } from '../src/loop/workers.js';
 import { BUILT_IN_ADAPTERS } from '../src/loop/adapters/claudeCodeCli.js';
 import { CODEX_CLI, CODEX_NOT_AN_IMPLEMENTER } from '../src/loop/adapters/codexCli.js';
 import { CODEX_IMPLEMENTER } from '../src/loop/adapters/codexImplementer.js';
+import { ANTIGRAVITY_CLI, ANTIGRAVITY_NOT_AN_IMPLEMENTER } from '../src/loop/adapters/antigravityCli.js';
 import { loadCommittedRoleRegistry } from '../src/modelBroker/index.js';
 import { ROLE_REGISTRY_REL, kindCapabilities, roles, type RoleSourcesPort } from '../src/commands/roles.js';
 import { parseArgs, run as cli } from '../src/cli.js';
@@ -14,7 +15,7 @@ const CLAUDE_KIND = 'claude-code-cli';
 const COMMIT = '3'.repeat(40);
 const PATH = '.projectops/provider-roles.json';
 const CARD = { model: 'gpt-5.6-terra', inputMicroUsdPerMillion: 1250000, outputMicroUsdPerMillion: 10000000 };
-const KNOWN: KnownRoleSources = { workers: [{ workerId: 'claude-local', grants: ['Write(.projectops/execution/*.findings.json)'], canImplement: true, canReview: true }, { workerId: 'claude-reviewer', grants: ['Read', 'Grep', 'Glob'], canImplement: true, canReview: true }], gatekeeperTransportId: 'openai-primary', rateCards: { 'gpt-5.6-terra': CARD } };
+const KNOWN: KnownRoleSources = { workers: [{ workerId: 'claude-local', grants: ['Write(.projectops/execution/*.findings.json)'], canImplement: true, canReview: true, canResearch: false }, { workerId: 'claude-reviewer', grants: ['Read', 'Grep', 'Glob'], canImplement: true, canReview: true, canResearch: false }], gatekeeperTransportId: 'openai-primary', rateCards: { 'gpt-5.6-terra': CARD } };
 const GOOD = {
   schema: 1,
   roles: {
@@ -122,7 +123,7 @@ describe('`projectos roles` is a read-only report from committed bytes', () => {
     expect(text).toContain('metered');
     expect(text).toContain('gpt-5.6-terra');
     expect(text).toMatch(/gatekeeper.*awaiting/);
-    expect(text).toMatch(/nothing consults/i);
+    expect(text).toMatch(/chooses nothing/i);
     expect(writes).toEqual([]);
   });
 
@@ -165,7 +166,7 @@ describe('`projectos roles` is a read-only report from committed bytes', () => {
 
   it('refuses a committed registry that names a worker the project does not authorise', () => {
     const { sys } = fake({ [PATH]: GOOD_TEXT }, { [PATH]: GOOD_TEXT });
-    const r = roles({ sys, root: '/proj' }, {}, [], sourcesOf({ ...KNOWN, workers: [{ workerId: 'claude-local', grants: [], canImplement: true, canReview: true }] }));
+    const r = roles({ sys, root: '/proj' }, {}, [], sourcesOf({ ...KNOWN, workers: [{ workerId: 'claude-local', grants: [], canImplement: true, canReview: true, canResearch: false }] }));
     expect(r.code).toBe(2);
     expect(r.lines.join('\n')).toContain('UNKNOWN_WORKER');
   });
@@ -189,7 +190,7 @@ describe('`projectos roles` is a read-only report from committed bytes', () => {
   });
 
   it('prints an ACCEPTED registry inert: non-ASCII in a worker id and a note reaches the terminal as plain ASCII', () => {
-    const known: KnownRoleSources = { ...KNOWN, workers: [{ workerId: 'caf\u00e9-worker', grants: [], canImplement: true, canReview: true }, ...KNOWN.workers] };
+    const known: KnownRoleSources = { ...KNOWN, workers: [{ workerId: 'caf\u00e9-worker', grants: [], canImplement: true, canReview: true, canResearch: false }, ...KNOWN.workers] };
     const accented = { ...GOOD, roles: { ...GOOD.roles, implementer: { ...GOOD.roles.implementer, workerId: 'caf\u00e9-worker', notes: 'the caf\u00e9 login \u2014 owner' } } };
     const { sys } = fake({ [PATH]: JSON.stringify(accented) }, { [PATH]: JSON.stringify(accented) });
     const r = roles({ sys, root: '/proj' }, {}, [], sourcesOf(known));
@@ -254,8 +255,8 @@ describe('the registry agrees with the loop on what a reviewer may hold (review 
     const known: KnownRoleSources = {
       ...KNOWN,
       workers: [
-        { workerId: 'impl', grants: [], canImplement: true, canReview: true },
-        { workerId: 'rev', grants: argvGrants(reviewerArgs), canImplement: true, canReview: true },
+        { workerId: 'impl', grants: [], canImplement: true, canReview: true, canResearch: false },
+        { workerId: 'rev', grants: argvGrants(reviewerArgs), canImplement: true, canReview: true, canResearch: false },
       ],
     };
     const doc = { schema: 1, roles: { implementer: { ...GOOD.roles.implementer, workerId: 'impl' }, reviewer: { ...GOOD.roles.reviewer, workerId: 'rev' } } };
@@ -316,14 +317,14 @@ describe('HEAD is resolved once, and the bytes are read at that commit (review r
 });
 
 describe('the registry agrees with the adapter table on what each worker kind can do (review round 2, MEDIUM 1)', () => {
-  const kinds = [CLAUDE_KIND, CODEX_CLI, CODEX_IMPLEMENTER];
+  const kinds = [CLAUDE_KIND, CODEX_CLI, CODEX_IMPLEMENTER, ANTIGRAVITY_CLI];
   const worker = (kind: string): AuthorisedWorker => ({ workerId: 'w', kind, command: '/bin/w', args: [], timeoutMs: 1000 });
   const throwingSys = new Proxy({}, { get: () => () => { throw new Error('the adapter touched the system'); } }) as unknown as System;
   /** Whether `adapter.start` is the outright refusal a reviewer-only kind gives. Any other outcome, including a throw before work, is a kind that starts. */
   const startRefusesAsReviewerOnly = (kind: string): boolean => {
     try {
       const out = (BUILT_IN_ADAPTERS[kind] as NonNullable<(typeof BUILT_IN_ADAPTERS)[string]>).start(throwingSys, worker(kind), {} as never, 'p');
-      return out.kind === 'refused' && out.detail === CODEX_NOT_AN_IMPLEMENTER;
+      return out.kind === 'refused' && (out.detail === CODEX_NOT_AN_IMPLEMENTER || out.detail === ANTIGRAVITY_NOT_AN_IMPLEMENTER);
     } catch {
       return false;
     }
@@ -335,18 +336,18 @@ describe('the registry agrees with the adapter table on what each worker kind ca
 
   it.each(kinds)('says what %s can do the way its adapter does', (kind) => {
     const adapter = BUILT_IN_ADAPTERS[kind] as NonNullable<(typeof BUILT_IN_ADAPTERS)[string]>;
-    expect(kindCapabilities(kind)).toEqual({ canImplement: !startRefusesAsReviewerOnly(kind), canReview: adapter.review !== undefined });
+    expect(kindCapabilities(kind)).toEqual({ canImplement: !startRefusesAsReviewerOnly(kind), canReview: adapter.review !== undefined, canResearch: adapter.research !== undefined });
   });
 
   it('the three kinds come out as the loop treats them', () => {
-    expect(kindCapabilities(CLAUDE_KIND)).toEqual({ canImplement: true, canReview: true });
-    expect(kindCapabilities(CODEX_CLI)).toEqual({ canImplement: false, canReview: true });
-    expect(kindCapabilities(CODEX_IMPLEMENTER)).toEqual({ canImplement: true, canReview: false });
+    expect(kindCapabilities(CLAUDE_KIND)).toEqual({ canImplement: true, canReview: true, canResearch: false });
+    expect(kindCapabilities(CODEX_CLI)).toEqual({ canImplement: false, canReview: true, canResearch: false });
+    expect(kindCapabilities(CODEX_IMPLEMENTER)).toEqual({ canImplement: true, canReview: false, canResearch: false });
   });
 
   it('a kind with no adapter can do nothing', () => {
-    expect(kindCapabilities('made-up-kind')).toEqual({ canImplement: false, canReview: false });
-    expect(kindCapabilities('toString')).toEqual({ canImplement: false, canReview: false });
+    expect(kindCapabilities('made-up-kind')).toEqual({ canImplement: false, canReview: false, canResearch: false });
+    expect(kindCapabilities('toString')).toEqual({ canImplement: false, canReview: false, canResearch: false });
   });
 
   it('through the registry: a codex-implementer worker named reviewer and a codex-cli worker named implementer are refused', () => {
