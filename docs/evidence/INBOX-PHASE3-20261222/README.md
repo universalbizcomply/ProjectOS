@@ -78,6 +78,17 @@ Chosen by grep: every validator in `projectos/validators/` whose source mentions
 | `val-projectos-host-review-path1a.cjs` | 0 | 0.2 s | PASS |
 | `val-projectos-port-computer1a.cjs` | 0 | 30.6 s | PASS (345 scenarios; 306 behaviour and 120 text mutations killed) |
 
+### Full validate, and the fix it found
+
+The full `npm run validate` on `b6aa6c12` gave **182 of 184 PASS, 2 FAIL**. Core tests passed (119 files, 5,143), and agent tests passed (144 files, 4,885). The grep above had missed both failing validators, because neither mentions `inbox`:
+
+- `val-projectos-port-providers1a`, rule PP-24: an importer outside the model broker module.
+- `val-projectos-provider-roles1a`, rule PR-8: the model broker imported outside its allowed files.
+
+Both had the same cause. `producers.ts` imported the broker's `FailoverReason` type from `../modelBroker/cooldown.js`. The fix is in the new code, not the validators: the import is gone, and `seatFailureOfReason` now takes the reason as a plain string and matches the broker's names as text. No validator was changed. After the fix, both validators pass (17 s and 8 s), and the inbox tests pass (core 52, agent 227). The second full validate is reported on the PR.
+
+**Lesson for targeted runs:** picking validators by a word in their source misses boundary validators that guard what a file imports. A change that adds an import must also run the import-boundary validators.
+
 ## Design choices
 
 1. **Observe, do not hook.** The loop is not touched. A producer reads a record a run already wrote. The owner, or a

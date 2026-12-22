@@ -20,7 +20,6 @@ import type { Result } from '../types.js';
 import { ok, err } from '../types.js';
 import type { CreateCardInput } from './card.js';
 import { checkPlainEnglish } from './plainEnglish.js';
-import type { FailoverReason } from '../modelBroker/cooldown.js';
 
 /** Who is raising the card, and when. The id is supplied by the caller (sortable, unique). */
 export interface ProducerContext {
@@ -71,8 +70,12 @@ export function seatFailureOfOutput(text: string): SeatFailure | null {
   return null;
 }
 
-/** The broker's own failure reason, mapped to a seat failure. Only the two named reasons raise a card. */
-export function seatFailureOfReason(reason: FailoverReason): SeatFailure | null {
+/**
+ * The broker's own failure reason, mapped to a seat failure. Only the named reasons raise a card. The reason is
+ * taken as a plain string, not the broker's type: the inbox does not import the model broker (validators PP-24 and
+ * PR-8 keep the broker behind its barrel), so the broker's reason names are matched here as text.
+ */
+export function seatFailureOfReason(reason: string): SeatFailure | null {
   if (reason === 'authentication') return 'signed-out';
   if (reason === 'rate_limit' || reason === 'upstream_rate_limit') return 'rate-cap';
   return null;
