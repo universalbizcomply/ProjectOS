@@ -826,8 +826,8 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
   - Authority (`within`) is case-exact. Both sides are normalised the same way (`posix.normalize`: dot segments, repeated slashes and a leading `./` removed).
   - A requested path must match the allow-list `[A-Za-z0-9._-/]` after separators are unified, must not contain `..` and must not start with `/`. Anything else is refused.
   - The grant is issued under the checked spelling, and a root file is anchored (`./name`), as `writePathGrants` anchors it.
-  - `pathsNamedIn` reads whole tokens and never a substring, so `*notes.md`, `notes.md*`, `notes.md?` and `src/a.ts.bak` are never read as a plain path. A wildcard token reaches `authoriseCorrection` whole and is refused.
-  - `implementationPathsNamedIn`: a glob excludes its whole parent directory; a single-segment directory (`src/`) is kept; a leading `/` is read as repository-relative.
+  - `pathsNamedIn` extracts generously and decides nothing: every whitespace-separated token that mentions an allowed extension is returned whole, with only sentence punctuation and wrapping brackets trimmed. `*notes.md`, `notes.md*`, `notes.md?`, `*(notes.md)` and `*(a.md|notes.md)` therefore reach `authoriseCorrection` whole, and its allow-list refuses them. `src/a.ts.bak` is authorised only as itself, never as `src/a.ts`.
+  - `implementationPathsNamedIn`: a glob excludes its whole parent directory; a single-segment directory (`src/`, `./src`, `/src`) is kept; a leading `/` is read as repository-relative.
   - `overlaps` (exclusion only) folds case and also matches a scope name relative to a package, segment-aligned at any depth, so `planApproval.ts` or `src/loop/runner.ts` excludes `projectos/agent/src/...`.
   - Replay over the plan's 58 phases: 0 refused at start, 15 with a reduced maximum, 9 with an empty maximum, 71 entries excluded. The RBT demo phase is unchanged.
 - `gatekeeperRouting.ts`: the `CORRECTION_EXHAUSTED` route lists `APPROVED_TO_PROCEED`, offered only under the LOW-only condition above. No other route changes.

@@ -412,7 +412,11 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
     expect(pathsNamedIn('Fix notes.md*')).toEqual(['notes.md*']);
     expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md*')), ctx).ok).toBe(false);
     expect(authoriseCorrection(req(pathsNamedIn('Fix *notes.md')), ctx).ok).toBe(false);
-    expect(pathsNamedIn('Fix docs/a.md.bak')).toEqual([]);
+    expect(pathsNamedIn('Fix docs/a.md.bak')).toEqual(['docs/a.md.bak']);
+    // Inside the approved docs/**, so it is authorised, but only as itself, never as docs/a.md.
+    const bak = authoriseCorrection(req(pathsNamedIn('Fix docs/a.md.bak')), ctx);
+    expect(bak.ok && bak.correction.grants).toEqual(['Edit(docs/a.md.bak)', 'Write(docs/a.md.bak)']);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix src/config.ts.bak')), ctx).ok).toBe(false);
     expect(pathsNamedIn('Fix docs/a.md, then docs/b.md.')).toEqual(['docs/a.md', 'docs/b.md']);
     expect(pathsNamedIn('see docs/a.md:12')).toEqual(['docs/a.md']);
   });
@@ -489,5 +493,38 @@ describe('Design pass after round 4: allow-listed characters, package-relative a
   it('a scope name written from the repository root with a leading slash still excludes', () => {
     expect(implementationPathsNamedIn('Edit /projectos/agent/src/loop/')).toEqual(['projectos/agent/src/loop']);
     expect(overlaps('projectos/agent/src/loop/**', '/projectos/agent/src/loop')).toBe(true);
+  });
+});
+
+describe('Codex round 5: explicitly relative single segments are excluded; extraction never decides what a glob is', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', './README.md'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R5' });
+
+  it('SEC-01: ./src and /src exclude an approved src/**', () => {
+    expect(implementationPathsNamedIn('Work in ./src')).toEqual(['src']);
+    expect(implementationPathsNamedIn('Work in /src')).toEqual(['src']);
+    expect(implementationPathsNamedIn('Work in .\\src')).toEqual(['src']);
+    expect(overlaps('src/**', implementationPathsNamedIn('Work in ./src')[0]!)).toBe(true);
+  });
+
+  it('COR-01: extended globs and alternations are extracted whole and refused', () => {
+    for (const glob of ['*(notes.md)', '?(notes.md)', '+(notes.md)', '@(notes.md)', '!(notes.md)', '*(a.md|notes.md)', '{a.md,notes.md}', '[n]otes.md', 'notes.m[d]']) {
+      const named = pathsNamedIn(`Fix ${glob} now`);
+      expect(authoriseCorrection(req(named), ctx).ok, glob).toBe(false);
+    }
+  });
+
+  it('ordinary prose still names its paths', () => {
+    expect(pathsNamedIn('Fix notes.md (see docs/a.md), then README.md.')).toEqual(['notes.md', 'docs/a.md', 'README.md']);
+    expect(pathsNamedIn('(notes.md)')).toEqual(['notes.md']);
+    const ok = authoriseCorrection(req(pathsNamedIn('Fix notes.md (see docs/a.md).')), ctx);
+    expect(ok.ok).toBe(true);
   });
 });

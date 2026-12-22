@@ -254,21 +254,22 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
  * reviewer. Widening it is a governed decision, not a convenience.
  */
 export function pathsNamedIn(instruction: string): readonly string[] {
-  // WHOLE TOKENS, NEVER SUBSTRINGS (Codex rounds 2 and 3, COR-01). The instruction is split on
-  // whitespace, quotes, backticks, parentheses and list punctuation only; wildcard and bracket
-  // characters stay inside the token. A token is a request when it ends in one of the extensions, or
-  // when it carries a wildcard or bracket and mentions one. So `*notes.md`, `notes.md*` and
-  // `src/**/a.ts` are extracted whole and refused by `authoriseCorrection`, and `src/a.ts.bak` is not
-  // read as `src/a.ts`. A token that is not a clean path can only lead to a refusal.
+  // EXTRACT GENEROUSLY, AUTHORISE STRICTLY (Codex rounds 2 to 5, COR-01). This function does not
+  // decide what a glob is; every attempt to recognise one here was a way to trim a pattern down to the
+  // plain path inside it (`*notes.md`, `notes.md*`, `notes.md?`, `*(notes.md)`). It returns every
+  // token that MENTIONS an allowed extension, whole, and `authoriseCorrection` refuses any token that
+  // is not a plain path by its character allow-list. A wrong token can only lead to a refusal.
+  //
+  // Tokens split on whitespace, quotes, backticks, `,`, `;`, `<`, `>` and `=` only. Not on `|` or
+  // brackets, which are glob syntax. Only sentence punctuation is trimmed: trailing `.`, `:`, `!`, a
+  // `:line` suffix, and a bracket that opens the token or closes it. A bracket preceded by anything
+  // stays, so `*(notes.md)` reaches the allow-list as `*(notes.md`.
   const out = new Set<string>();
-  for (const raw of instruction.split(/[\s,;|<>()"'`=]+/)) {
-    // A trailing `?` is a WILDCARD, never sentence punctuation: `notes.md?` stays a glob and is
-    // refused (Codex round 4, COR-01). Only `.`, `:` and `!` are trimmed.
-    const t = raw.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '').replace(/^\.\//, '');
+  for (const raw of instruction.split(/[\s,;<>"'`=]+/)) {
+    let t = raw.replace(/[.:!]+$/, '').replace(/\)+$/, '');
+    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '').replace(/^\(+/, '').replace(/^\.\//, '');
     if (t === '') continue;
-    const endsInExtension = /\.(ts|tsx|js|cjs|mjs|json|md)$/.test(t);
-    const globMentioningExtension = /[*?[\]{}]/.test(t) && /\.(ts|tsx|js|cjs|mjs|json|md)/.test(t);
-    if (endsInExtension || globMentioningExtension) out.add(t);
+    if (/\.(ts|tsx|js|cjs|mjs|json|md)(?![A-Za-z0-9])/.test(t)) out.add(t);
   }
   return [...out];
 }
@@ -293,6 +294,8 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
     // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
     let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{]+/, '').replace(/[\]}]+$/, '');
     t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
+    // `./src` and `/src` are written as paths: kept even as one segment (Codex round 5, SEC-01).
+    const explicitlyRelative = /^(\.\/|\/)/.test(t);
     t = t.replace(/^\.\//, '').replace(/^\/+/, '');
     const cut = t.search(/[*?[\]{}]/);
     // A GLOB EXCLUDES ITS WHOLE PARENT DIRECTORY (Codex round 3, SEC-01). Cutting at the wildcard
@@ -302,7 +305,7 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
     if (cut >= 0) t = t.slice(0, t.lastIndexOf('/', cut) + 1);
     // Written as a directory (`src/`) or a glob: kept even when it is a single segment, which the
     // path-shape test below would otherwise drop (Codex round 2, SEC-01).
-    const directoryShaped = cut >= 0 || /\/$/.test(t);
+    const directoryShaped = cut >= 0 || explicitlyRelative || /\/$/.test(t);
     t = t.replace(/\/+$/, '');
     // A glob with no literal directory in front of it (`**/*.ts`) could name any file: keep it as a token
     // that overlaps everything, which `overlaps` treats as the whole repository.
