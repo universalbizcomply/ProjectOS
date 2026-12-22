@@ -772,3 +772,11 @@ Asked first, per the owner's standing rule. Owner's answer (interactive prompt, 
 **Owner acts this phase needs.** The tenant receipt for `C:/dev/ProjectOS`; `plan decide` on the v1.46 draft; the interactive gatekeeper relay; closure; the inbox decision on the safety-copy card. Each is typed by the owner; none is done for him.
 
 **What this does not prove.** The scan and the carry-out run after closure by the implementer (the worker has no shell). Bundles hold committed work only; uncommitted edits are counted, not copied. The report names client projects and stays on the A9G; the public repository receives counts, timings and hashes only.
+
+### Plan v1.46 amendment before activation — restore check and separate counts (issue #14, 2026-12-22 13:03 GMT)
+
+The v1.46 draft had not yet been decided, so the amendment goes into the same plan version. PROJECTOS-RBT-BACKUP-CHECK1A now also requires the following.
+- **Separate counts.** The card text, the report and `receipt.json` keep "commits copied" separate from "changed files detected, not copied".
+- **No protection claim.** No text says or implies that uncommitted work is protected.
+- **Restore check.** One written bundle is restored into a new, empty scratch folder outside every checkout. The restored history must contain the source checkout's newest commit on no remote. The result is recorded in the receipt, and a failed restore records the card as failed.
+- **One deletion exception.** The phase's no-deletion rule now has one exception: the scratch folder the restore check created itself. Every other field of every phase is unchanged.
