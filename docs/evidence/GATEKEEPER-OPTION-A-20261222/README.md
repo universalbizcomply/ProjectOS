@@ -379,3 +379,16 @@ No validator spawns a model CLI or reaches the network. The ones that spawn proc
 5. Add a registry refusal for a metered gatekeeper role. This would also need a named mutation.
 6. Correct the plan-fingerprint note in `.projectops/gatekeeper.json` and in `projectos/agent/src/loop/gatekeeperConfig.ts`.
 7. Update the other documents that still describe the metered route.
+
+## Codex review rounds and usage
+
+Reviewer: `codex-reviewer`, Codex CLI on the owner's ChatGPT subscription seat (no metered cost). Each round reviewed the whole change in a separate read-only checkout. Sanitised records are in `raw/codex-review-round*.json`.
+
+| Round | Base | Verdict | Findings | Read-only commands | Input tokens | Cached | Uncached | Output | Turns |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `f3d48cf8` | REJECT | GK-01 HIGH (the broker did not enforce the label), GK-02 MEDIUM (an evidence sentence was wrong) | 42 | 288,260 | 259,790 | 28,470 | 1,919 | 1 |
+| 2 | `f3d48cf8` | REJECT | GK-03 MEDIUM (malformed action lists were accepted) | 32 | 367,016 | 325,460 | 41,556 | 1,883 | 1 |
+| 3 | `e01f9c8e` (main, after PR #37) | **APPROVE** | none | 17 | 329,840 | 294,895 | 34,945 | 1,841 | 1 |
+| **Total** | | | | | **985,116** | **880,145** | **104,971** | **5,643** | **3** |
+
+Against the approved per-PR targets (Card 8): input 985,116 against 1,000,000 is **met**; uncached 104,971 against 150,000 is **met**; reviewer turns 3 against 6 is **met**. Round 3 confirmed that GK-01, GK-02 and GK-03 are resolved, that the interactive relay is intact, and that the active plan does not go stale. It also noted that the Host provider's billing is outside what it could verify, and that no Host route is active in this configuration.
