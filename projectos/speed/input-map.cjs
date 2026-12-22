@@ -98,7 +98,10 @@ function buildInputMap() {
     "validate-staging-deploy-request", "validate-staging-deploy-guard", "validate-staging-deploy-output",
     "validate-proof-request", "validate-proof-plan", "validate-proof-output", "validate-proof-factory",
     "validate-drift-request", "validate-drift-snapshot", "validate-drift-output", "validate-drift-detector",
-    "validate-ci-governance-policy", "validate-ci-workflow-template", "validate-ci-output", "validate-ci-governance",
+    // validate-ci-workflow-template is NOT declared: it walks the whole repository for a .github/workflows
+    // directory, and a new directory anywhere would change its answer without touching these roots
+    // (validator tiering review, 22 December 2026). Undeclared, the cache always runs it.
+    "validate-ci-governance-policy", "validate-ci-output", "validate-ci-governance",
     "validate-dashboard-config", "validate-dashboard-data", "validate-dashboard-output", "validate-dashboard-safety", "validate-dashboard",
   ];
   for (const v of govValidators) {

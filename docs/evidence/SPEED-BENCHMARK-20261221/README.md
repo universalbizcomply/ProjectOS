@@ -180,7 +180,7 @@ Notes on the results:
 4. **Known cache limits that predate this change**, recorded rather than fixed:
    - The contents of the four package install directories are not hashed, so a dependency change is keyed only through each package's manifest and lockfile. A validator that loads `projectos/core/node_modules/typescript` (port-approvals, port-routines) depends on that.
    - 21 validators declared before this change call git, so they share the git-index limit.
-   - The 143 declarations made before this change were not re-audited against the new rule.
+   - The 143 declarations made before this change were not re-audited against the new rule. One was found wrong afterwards, by the validator tiering review (PR #33): `validate-ci-workflow-template` walks the whole repository for a `.github/workflows` directory, but was declared only on the schema, template, example and source roots. It is now undeclared, so the cache always runs it (fail toward running). The results above were measured before this fix; it adds one fast validator to every cached run.
    - `validate-all.cjs` stays uncached and is the authority.
 
 ## Codex gatekeeper review
