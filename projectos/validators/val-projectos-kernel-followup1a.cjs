@@ -90,6 +90,7 @@ const TESTS = {
     "a separately approved file stays correctable when its withheld parent directory is also approved",
     "a root file is shown and requested by its canonical path, and following the example is authorised",
     "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
+    "a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)",
     "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
     "an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
@@ -279,6 +280,8 @@ const PIN = {
   // CB-4 (structured review round 10): the independent review sees all the work; a LOW acceptance is for the candidate shown
   reviewHeadIsBase: "if (head.code !== 0 || head.stdout.trim() !== baseHead) {",
   lowSameCandidate: "if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {",
+  lowCheckedCandidate: "if (!checkedCandidate.ok || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {",
+  lowCheckedTaken: "const checkedCandidate = computeCandidateIdentity(sys, root);",
   lowNotOnHostRoute: "if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {",
   lowGuidanceDropped: "/ Only LOW findings remain\\. The gatekeeper may accept them as residual[\\s\\S]*$/,",
   closureParsesVerified: "const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));",
@@ -406,6 +409,8 @@ const MUTATIONS = [
   { name: "walk-error-reads-absent", rule: "CB-1", rel: WORKERS_REL, from: PIN.walkFailsClosed, to: "" },
   { name: "review-ignores-moved-head", rule: "CB-4", rel: REVIEW_REL, from: PIN.reviewHeadIsBase, to: "if (false) {" },
   { name: "low-acceptance-carries-to-changed-candidate", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowSameCandidate, to: "if (false) {" },
+  { name: "low-acceptance-carries-past-checks", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowCheckedCandidate, to: "if (false) {" },
+  { name: "low-checked-candidate-untaken", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowCheckedTaken, to: "const checkedCandidate = { ok: false } as const;" },
   { name: "low-offered-on-host-route", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowNotOnHostRoute, to: "if (false) {" },
   { name: "low-guidance-kept-when-withheld", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowGuidanceDropped, to: "/$^/," },
   { name: "closure-rereads-findings", rule: "CB-4", rel: CLOSURE_REL, from: PIN.closureParsesVerified, to: "const findings = readFindings(sys, root, sessionId);" },
@@ -577,9 +582,9 @@ function check(raw) {
   if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
   }
-  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
+  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowCheckedCandidate) || !runner.includes(PIN.lowCheckedTaken) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
-    E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait");
+    E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
   if (![PIN.attestSetAside, PIN.attestPath].every((p) => runner.includes(p))) {
     E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch)");

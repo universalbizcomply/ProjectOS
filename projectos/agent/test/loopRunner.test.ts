@@ -65,6 +65,8 @@ interface WorldOpts {
    * seeded attestation again on every attempt, as a real worker is told to. `true`: it attests on its first dispatch only.
    */
   readonly workerAttestsOnce?: boolean;
+  /** What `git status --porcelain` reports, read on every call; clean by default. */
+  readonly status?: () => string;
 }
 
 /**
@@ -145,7 +147,7 @@ function world(opts: WorldOpts = {}) {
       if (key.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true', stderr: '' };
       if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${HEAD}\n`, stderr: '' };
       if (key.includes('remote get-url origin')) return { code: 0, stdout: `${remote}\n`, stderr: '' };
-      if (key.includes('status --porcelain')) return { code: 0, stdout: '', stderr: '' };
+      if (key.includes('status --porcelain')) return { code: 0, stdout: key.includes('-z') ? (opts.status?.() ?? '').split('\n').join('\0') : (opts.status?.() ?? ''), stderr: '' };
       // The write grant asks git whether a granted path is ignored (1 = not ignored) and what it tracks.
       if (key.includes('check-ignore')) return { code: 1, stdout: '', stderr: '' };
       if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
@@ -2165,6 +2167,28 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(calls).toEqual([]);
     expect(r.stop?.code).toBe('SCOPE_DECISION');
     expect(r.lines.join(String.fromCharCode(10))).toContain("the previous attempt's effects attestation could not be set aside");
+  });
+
+  /** Structured review round 18: the acceptance is for the candidate the checks ran on, not for bytes that arrived after them. */
+  it('a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)', () => {
+    let changed = false;
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), status: () => (changed ? ' D src/late.ts\n' : '') });
+    const r = runLoop(sys, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+      // Between the checks finishing and the question being asked: the moment the run reports it is waiting on a gate.
+      onWorkState: (p: { readonly state: string }) => {
+        if (p.state === 'AWAITING_GATE') changed = true;
+      },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('the candidate changed after its checks ran');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).not.toContain('independent review by');
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
   });
 
   /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */

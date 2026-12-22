@@ -2168,6 +2168,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lastCompletedStep: `checks ran for attempt ${attempts + 1}`,
     });
 
+    // THE CANDIDATE THE CHECKS RAN ON (structured review round 18). Named here, as the checks finish and before anything else
+    // writes. A LOW-only acceptance carries only to a candidate whose work is this one: the loop's own lifecycle records
+    // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
+    // design, and are the only difference allowed.
+    const checkedCandidate = computeCandidateIdentity(sys, root);
     // ONE SNAPSHOT OF EACH WORKER RECORD (structured review round 15, SEC-01). Read once, hashed into the evidence from these
     // bytes, and parsed from the same bytes, so a record replaced in between cannot make the loop judge (or a LOW-only
     // acceptance evaluate) different facts from those the evidence binds and the closure card later shows.
@@ -2329,6 +2334,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       const shownCandidate = reviewedCandidate as CandidateIdentity | null;
       if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {
         lines.push('  the candidate changed, or could not be named, while the gatekeeper was asked; the LOW-only acceptance does not apply to it');
+        stop = lowStop;
+        break;
+      }
+      // AND THE CANDIDATE SHOWN IS THE ONE THE CHECKS RAN ON (structured review round 18): its work, every path but the loop's
+      // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
+      const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
+      const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
+      if (!checkedCandidate.ok || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
+        lines.push('  the candidate changed after its checks ran, or could not be named when they finished; the LOW-only acceptance does not apply to it');
         stop = lowStop;
         break;
       }
