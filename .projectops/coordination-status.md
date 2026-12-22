@@ -51,12 +51,14 @@ Protocol: `docs/coordination-protocol.md`
 
 ## Next actions
 
-1. Decision inbox Phase 2 (store + CLI), Instruction 3. Owner: Claude Code (A9G). In progress.
+1. Decision inbox Phase 2 (store + CLI), Instruction 3: PR #30 open on branch `a9g/inbox-phase2`, reviewed by
+   `codex-reviewer`, **merge held for Murad's approval card** (phase closure is protected). Owner: Claude Code (A9G).
 2. Speed benchmark fix (Murad approval, 21 Dec). Owner: Claude Code (A9G).
+3. Decision inbox Phase 3 (producers, internal first), after Phase 2 closes.
 
 ## Protected actions awaiting Murad
 
-- Decision inbox Phase 2: merge held for Murad's approval card on issue #14 (Instruction 3).
+- Decision inbox Phase 2: merge of PR #30 held for Murad's approval card on issue #14 (Instruction 3).
 - PRs #26 and #27 were merged before Instruction 4's Codex review and approval card. Codex reviews done afterwards: #26 APPROVE
   (round 4), #27 APPROVE (round 6, after three evidence-note corrections). Keep or revert: Murad's decision card on issue #14.
 - This correction PR (evidence-note fixes + review evidence): merge held for Murad's card.

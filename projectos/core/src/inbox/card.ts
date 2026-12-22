@@ -165,7 +165,8 @@ function validatePayload(input: CreateCardInput): string | null {
     if (p.type !== 'payment') {
       return 'A money card must carry exactly one payment';
     }
-    if (p.amountPence === undefined || !Number.isInteger(p.amountPence) || p.amountPence <= 0) {
+    // A SAFE INTEGER ONLY (Codex review round 4, F2): past 2^53 two different amounts read as the same number.
+    if (p.amountPence === undefined || !Number.isSafeInteger(p.amountPence) || p.amountPence <= 0) {
       return 'A money card must show an exact amount in pence, above zero';
     }
     if (input.cost.amountPence !== p.amountPence) {
@@ -184,6 +185,13 @@ function validatePayload(input: CreateCardInput): string | null {
   if ((p.type === 'change' || p.type === 'action') && (!p.summary || p.summary.trim().length === 0)) {
     return 'A change or action card must show exactly what will happen';
   }
+  // A DETAIL NUMBER IS A WHOLE NUMBER (Codex review round 8, F3): a decimal is stored as a binary fraction,
+  // so two different decimals can read as one number and share a fingerprint. A decimal is written as text.
+  for (const [key, value] of Object.entries(p.details ?? {})) {
+    if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+      return `The detail ${JSON.stringify(key.slice(0, 40))} must be a whole number; write a decimal as text`;
+    }
+  }
   return null;
 }
 
@@ -200,14 +208,18 @@ export function createCard(input: CreateCardInput): Result<DecisionCard> {
   if (payloadProblem !== null) {
     return err(payloadProblem);
   }
-  const created = Date.parse(input.createdAt);
-  if (Number.isNaN(created)) {
-    return err(`createdAt is not a valid time: ${input.createdAt}`);
+  const created = utcInstantMs(input.createdAt);
+  if (created === null) {
+    return err(`createdAt is not a valid time: ${shownTime(input.createdAt)}; write it in UTC, like 2026-12-21T09:00:00Z`);
   }
   const expiresAt =
     input.expiresAt ??
     new Date(created + EXPIRY_HOURS[input.category] * 3_600_000).toISOString();
-  if (Date.parse(expiresAt) <= created) {
+  const expires = utcInstantMs(expiresAt);
+  if (expires === null) {
+    return err(`expiresAt is not a valid time: ${shownTime(expiresAt)}; write it in UTC, like 2026-12-21T09:00:00Z`);
+  }
+  if (expires <= created) {
     return err('A card must expire after it is created');
   }
   return ok({
@@ -234,14 +246,57 @@ export function createCard(input: CreateCardInput): Result<DecisionCard> {
   });
 }
 
+/**
+ * ONE INSTANT, ONE WAY OF WRITING IT (Codex review round 7, F1 and F2). A card's times are exact UTC instants,
+ * `YYYY-MM-DDTHH:MM:SS[.sss]Z`, and nothing else: a time with no zone means a different moment on another
+ * machine, and the looser forms `Date.parse` accepts can carry text (even terminal control sequences) that
+ * would then be shown to the owner. A calendar date that does not exist (30 February) is refused too.
+ */
+const UTC_INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?Z$/;
+
+export function utcInstantMs(text: string): number | null {
+  const m = typeof text === 'string' ? UTC_INSTANT.exec(text) : null;
+  if (m === null) return null;
+  const ms = Date.parse(text);
+  if (Number.isNaN(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 19) === m[1] ? ms : null;
+}
+
+/** A refused time is quoted, short and escaped in the error, never echoed raw. */
+const shownTime = (text: string): string => JSON.stringify(String(text).slice(0, 40));
+
+/** A card's expiry as it is shown: the exact UTC instant, or plain words when it cannot be read. Never the raw text. */
+export function expiryShown(card: DecisionCard): string {
+  const ms = utcInstantMs(card.expiresAt);
+  return ms === null ? 'an unreadable time' : new Date(ms).toISOString();
+}
+
+/** A card whose expiry cannot be read counts as expired: it fails closed, never open. */
 export function isExpired(card: DecisionCard, nowIso: string): boolean {
-  return Date.parse(nowIso) >= Date.parse(card.expiresAt);
+  const expires = utcInstantMs(card.expiresAt);
+  const now = Date.parse(nowIso);
+  return expires === null || Number.isNaN(now) || now >= expires;
 }
 
 /** Expire a waiting card. Nothing happens; silence is not approval. */
 export function expireCard(card: DecisionCard, nowIso: string): Result<DecisionCard> {
   if (card.state !== 'waiting') {
     return err(`Card ${card.id} is ${card.state}, not waiting; it cannot expire`);
+  }
+  if (!isExpired(card, nowIso)) {
+    return err(`Card ${card.id} has not reached its expiry time`);
+  }
+  return ok({ ...card, state: 'expired' });
+}
+
+/**
+ * An approval lapses at the card's expiry if it was not carried out by then (design §8: an approval for a
+ * card that has since expired does not execute). The card becomes `expired`; its decision is kept, so the
+ * record still shows it was approved, and when.
+ */
+export function lapseApproval(card: DecisionCard, nowIso: string): Result<DecisionCard> {
+  if (card.state !== 'approved' || card.decision === null) {
+    return err(`Card ${card.id} is ${card.state}; only an approved card's approval can lapse`);
   }
   if (!isExpired(card, nowIso)) {
     return err(`Card ${card.id} has not reached its expiry time`);
