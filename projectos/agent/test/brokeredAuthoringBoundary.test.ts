@@ -24,6 +24,7 @@ import type { System } from '../src/system.js';
 import { nodeBrokeredTransport, TRANSPORT_BROKER_REL } from '../src/loop/transports/brokeredHttpPort.js';
 import { brokerRegistryText, TENANT_REGISTRY_FIXTURE_REL } from './support/tenantWorld.js';
 import type { ProjectosRuntime } from '../src/nodeRuntimeRoot.js';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 const REF = 'OPENAI_GATEKEEPER_KEY';
 const PROJECT = 'projectos';
@@ -101,6 +102,7 @@ function installation(opts: {
     TRANSPORT_BROKER_REL,
     readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'),
   );
+  write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
   write(
     'projectos/security/installation-project-allowlist.json',
     JSON.stringify({
@@ -218,6 +220,15 @@ describe('the trusted side of plan authoring', () => {
 
   it('refuses a project whose permission is absent', () => {
     expect(call(installation({ permission: null }))).toContain('commits no plan-authoring permission');
+  });
+
+  it('refuses a permission that was committed and then WITHDRAWN (Card 4 option A), before any credential', () => {
+    const world = installation();
+    execFileSync('git', ['-C', world.root, 'rm', '-q', '.projectops/authority/plan-authoring-permission.json']);
+    execFileSync('git', ['-C', world.root, 'commit', '-q', '-m', 'withdraw plan-authoring permission'], { encoding: 'utf8' });
+    const out = call(world);
+    expect(out).toContain('commits no plan-authoring permission');
+    expect(out).not.toContain(ALL_GATES_PASSED);
   });
 
   it('refuses a permission that exists in the working tree but is not committed', () => {

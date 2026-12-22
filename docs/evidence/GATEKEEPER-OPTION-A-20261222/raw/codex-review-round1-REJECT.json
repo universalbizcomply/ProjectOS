@@ -1,0 +1,32 @@
+{
+  "round": 1,
+  "reviewer": "codex-reviewer (codex-cli, subscription seat)",
+  "base": "f3d48cf8",
+  "readOnlyCommands": 42,
+  "verdict": "REJECT",
+  "reviews": [
+    "correctness",
+    "security",
+    "acceptance-criteria"
+  ],
+  "findings": [
+    {
+      "id": "GK-01",
+      "severity": "HIGH",
+      "category": "security",
+      "summary": "projectos/security/gatekeeper-transport-broker.cjs:1085–1174 permits gatekeeper requests independently of interactive mode and the withdrawn authoring permission. An existing approval in .projectops/gates/PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A.secrets-handling.json:5–9 can still satisfy the phase approval check without a new commit, allowing metered credential use if the remaining installation and spend checks pass."
+    },
+    {
+      "id": "GK-02",
+      "severity": "MEDIUM",
+      "category": "acceptance-criteria",
+      "summary": "docs/evidence/GATEKEEPER-OPTION-A-20261222/README.md:195 incorrectly claims that changing mode to unattended restores brokered routing. projectos/agent/src/commands/run.ts:96–120,224–259 requires explicit installation-broker opt-in in both committed and working configuration. .projectops/gatekeeper.json lacks that opt-in, so changing mode alone leaves the normal unattended turn without a broker route."
+    }
+  ],
+  "usage": {
+    "input": 288260,
+    "cached": 259790,
+    "output": 1919,
+    "turns": 1
+  }
+}
