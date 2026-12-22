@@ -842,6 +842,11 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
 - **Attempt budget, doctor preflight, platform stop, store guard, binding and replay.** Unchanged. A retry is a counted attempt and passes the same preflight.
 - **No metered route added.** No provider, model, route or spend path is added. The OpenAI schema gained one required field.
 
+**Structured review round 2 fixes.**
+- **Worker path rules apply to every corrected path (SEC-01).** Being inside the correction maximum is necessary, not sufficient. Each requested path is also run through `writePathGrants`, with the same governed list and directory inspector that build the implementer's own grant. A path that check refuses is refused `[worker rule]`: an agent instruction file (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), a `.git`, `.claude`, `.husky` or `.vscode` segment, a reserved device name, a governed or closure path, a link, a case mismatch. One such entry refuses the whole amendment.
+- **Maximum first, then withheld (COR-01).** A path covered by a maximum entry is judged on that entry. A withheld approved entry only explains the refusal of a path that no maximum entry covers. So a file approved on its own stays correctable when a broader approved directory that also holds it is withheld.
+- Per-entry order: exclusion overlap `[excluded]`; not within the maximum `[excluded]` (inside a withheld entry) or `[outside maximum]`; worker rule `[worker rule]`; then the grant.
+
 **Known gaps (stated, not hidden).**
 - Any approved directory that contains the activated plan source `docs/projectos-finish-phases.json` is withheld from correction. In practice that is any approved `docs/**`. This follows from the rule "overlapping entries are removed", and the owner may choose to revisit the protected list.
 - The protected list is a constant in the loop package. Changing it is a code change, reviewed like any other.

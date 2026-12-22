@@ -518,3 +518,32 @@ describe('Structured review round 1: one exclusion grammar; the protected list c
     expect(correctionMaximumOf(['docs/guide.md'], []).maximum).toEqual(['docs/guide.md']);
   });
 });
+
+describe('Structured review round 2: maximum before withheld; the worker path rules apply to every corrected path', () => {
+  const base = (maximumPaths: string[], withheldPaths: string[], excludedPaths: string[], pathProblem?: (p: string) => string | null) => ({
+    maximumPaths, withheldPaths, excludedPaths, ...(pathProblem === undefined ? {} : { pathProblem }),
+    projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), consumedDecisionIds: [] as string[], attemptsRemaining: 3,
+  });
+  const req = (requestedPaths: unknown[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-S2' });
+
+  it('COR-01: a file approved on its own is authorised although its approved parent directory is withheld', () => {
+    const m = correctionMaximumOf(['docs/**', 'docs/ok.md'], ['docs/private.md']);
+    expect(m.maximum).toEqual(['docs/ok.md']);
+    expect(m.withheld).toEqual(['docs/**']);
+    const ctx = base([...m.maximum], [...m.withheld], [...m.excluded]);
+    expect(authoriseCorrection(req(['docs/ok.md']), ctx).ok).toBe(true);
+    const other = authoriseCorrection(req(['docs/other.md']), ctx);
+    expect(other.ok).toBe(false);
+    if (!other.ok) expect(other.reasons.join(' ')).toContain('withheld');
+    expect(authoriseCorrection(req(['docs/private.md']), ctx).ok).toBe(false);
+  });
+
+  it('SEC-01: a path the worker rules refuse is refused even inside the maximum, with the rule named', () => {
+    const rule = (p: string) => (/(^|\/)(AGENTS|CLAUDE|GEMINI)\.md$/i.test(p) ? 'is an agent instruction file' : null);
+    const ctx = base(['docs/**'], [], [], rule);
+    const r = authoriseCorrection(req(['docs/AGENTS.md']), ctx);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reasons.join(' ')).toContain('[worker rule]');
+    expect(authoriseCorrection(req(['docs/guide.md']), ctx).ok).toBe(true);
+  });
+});

@@ -583,12 +583,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // THE PROJECT'S OWN GOVERNED FILES, as the configuration names them (repository-relative): never a grant.
   const memory = context.config.planMemory;
   const declaredWritePaths = phaseWritePaths(context.plan, phaseId);
-  const writeGrant = writePathGrants(root, declaredWritePaths.entries, gitDirectoryInspector(sys, root), [
+  const governedForGrant: readonly string[] = [
     ...(memory?.planPath === undefined ? [DEFAULT_PLAN_RELPATH] : [memory.planPath]),
     ...(memory?.currentStatePath === undefined ? [] : [memory.currentStatePath]),
     ...(((context.config as unknown as Record<string, unknown>)['planSources'] as readonly string[] | undefined) ?? []),
     '.projectops/project-config.json',
-  ]);
+  ];
+  const grantInspector = gitDirectoryInspector(sys, root);
+  const writeGrant = writePathGrants(root, declaredWritePaths.entries, grantInspector, governedForGrant);
+  // THE WORKER'S OWN PATH RULES, applied to every concrete path a correction names (structured review round 2,
+  // SEC-01). A file beneath an approved directory is still judged exactly as the implementer's grant judges a
+  // path: no agent instruction file, no git control file, hook or settings directory, no closure record or
+  // governed state, no link, the on-disk case. A root file is judged in its anchored form.
+  const correctionPathProblem = (path: string): string | null =>
+    writePathGrants(root, [path.includes('/') ? path : `./${path}`], grantInspector, governedForGrant).problems[0] ?? null;
   const grantProblems = [...declaredWritePaths.problems, ...writeGrant.problems];
   if (grantProblems.length > 0) {
     return refused([
@@ -1833,6 +1841,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         maximumPaths: correctionMaximum,
         withheldPaths: correction.withheld,
         excludedPaths: correction.excluded,
+        pathProblem: correctionPathProblem,
         projectId: context.projectId,
         phaseId,
         subjectCommit: reviewSubject(),

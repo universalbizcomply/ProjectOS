@@ -112,6 +112,12 @@ export interface CorrectionContext {
   readonly withheldPaths: readonly string[];
   /** Every path the correction may never touch: CORRECTION_PROTECTED_PATHS and the phase's own list. */
   readonly excludedPaths: readonly string[];
+  /**
+   * The worker's own path rules for one concrete path (`writePathGrants` in `workers.ts`), or null when the
+   * path passes. Supplied by the runner, which holds the checkout and the governed list. Absent only in unit
+   * tests of the boundary itself; the runner always supplies it.
+   */
+  readonly pathProblem?: (path: string) => string | null;
   readonly projectId: string;
   readonly phaseId: string;
   readonly subjectCommit: string;
@@ -316,21 +322,32 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
       continue;
     }
     const path = raw as string;
+    // EXCLUSIONS FIRST: a path that overlaps protected machinery or the phase's own list is never correctable.
     const excludedBy = context.excludedPaths.find((e) => overlaps(path, e));
-    const withheldBy = context.withheldPaths.find((w) => within(path, w));
-    if (excludedBy !== undefined || withheldBy !== undefined) {
-      const why =
-        excludedBy !== undefined
-          ? `it overlaps '${excludedBy}', which ProjectOS protects or this phase excludes from correction`
-          : `it lies inside '${withheldBy}', which is approved but withheld from correction`;
-      reasons.push(`${at} is [excluded]: ${why}`);
+    if (excludedBy !== undefined) {
+      reasons.push(`${at} is [excluded]: it overlaps '${excludedBy}', which ProjectOS protects or this phase excludes from correction`);
       continue;
     }
+    // THEN THE MAXIMUM. A file approved on its own stays correctable even when a broader approved directory that
+    // also holds it was withheld (structured review round 2, COR-01). The withheld entry only explains a refusal
+    // of a path that no maximum entry covers.
     if (!context.maximumPaths.some((max) => within(path, max))) {
+      const withheldBy = context.withheldPaths.find((w) => within(path, w));
+      if (withheldBy !== undefined) {
+        reasons.push(`${at} is [excluded]: it lies inside '${withheldBy}', which is approved but withheld from correction`);
+        continue;
+      }
       reasons.push(
         `${at} is [outside maximum]: it is not inside this phase's correction maximum ` +
           `(${context.maximumPaths.join(', ') || 'none'}); the decision may narrow the maximum and never widen it`,
       );
+      continue;
+    }
+    // THE WORKER'S PATH RULES. Within the maximum is necessary, not sufficient: the path must also pass the rules
+    // the implementer's own grant applies (agent instruction files, git control files, links, case).
+    const ruleProblem = context.pathProblem?.(path) ?? null;
+    if (ruleProblem !== null) {
+      reasons.push(`${at} is [worker rule]: ${ruleProblem}`);
       continue;
     }
     // Granted under the spelling that was checked, anchored when it is a root file.

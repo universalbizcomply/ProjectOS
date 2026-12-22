@@ -1766,6 +1766,53 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(text).toContain(`authorised to write: ${FIXTURE}`);
   });
 
+  /**
+   * Structured review round 2, SEC-01. Within an approved directory is necessary, not sufficient: a file the
+   * worker's own path rules refuse (an agent instruction file, a git control file) is refused for correction too.
+   */
+  it('a correction beneath an approved directory is still refused when the worker path rules refuse the file', () => {
+    const DIR = 'docs/fixtures';
+    for (const named of [`${DIR}/AGENTS.md`, `${DIR}/.git/config`, `${DIR}/.claude/settings.json`]) {
+      const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`] });
+      const { registry } = fakeAdapter();
+      const r = runLoop(sys, ROOT, {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${named}.`, [named]) }),
+      });
+      expect(r.ok, named).toBe(true);
+      if (!r.ok) continue;
+      const text = r.lines.join(String.fromCharCode(10));
+      expect(text, named).toContain('[worker rule]');
+      expect(text, named).not.toContain(`authorised to write: ${named}`);
+    }
+  });
+
+  /**
+   * Structured review round 2, COR-01. A file approved on its own stays correctable when a broader approved
+   * directory that also holds it is withheld because it overlaps the phase's exclusions.
+   */
+  it('a separately approved file stays correctable when its withheld parent directory is also approved', () => {
+    const DIR = 'docs/fixtures';
+    const PRIVATE = `${DIR}/private.json`;
+    const sent: string[] = [];
+    const { registry } = fakeAdapter();
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`, FIXTURE], correctionExcludedPaths: [PRIVATE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([FIXTURE]);
+    expect(r.lines.join(String.fromCharCode(10))).toContain(`authorised to write: ${FIXTURE}`);
+  });
+
   /** The evidence the gatekeeper was sent: the pretty-printed JSON object inside the request text, parsed. */
   const correctionEvidenceOf = (body: string) => {
     const request = JSON.parse(body) as { input: { content: { text: string }[] }[] };
