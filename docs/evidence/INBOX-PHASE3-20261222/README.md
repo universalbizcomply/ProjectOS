@@ -105,7 +105,9 @@ Chosen by grep: every validator in `projectos/validators/` whose source mentions
 - **Sign-in detection is a guess.** The seat classifier matches common wording such as "not logged in" and "usage
   limit". I could not check this against real signed-out output from the seats, because no seat was run. A real
   message may read differently, and then no card is raised. This needs one real check on a machine where a seat is
-  signed out.
+  signed out. It can also be wrong the other way: the pattern matches a bare `401` or the word "unauthorized" anywhere in
+  the output, so an unrelated message can raise a false "signed out" card. That card is low risk, since it asks only for
+  a sign-in, but it should be narrowed after the real check.
 - **A later pass does not clear a card.** A passing run writes nothing, so an older failure card stays waiting until
   it is decided or expires. This follows the "pass is silence" rule, and it means the owner may see a stale card.
 - **Missing evidence is only detected for a named record.** The producer detects a record that is missing or
