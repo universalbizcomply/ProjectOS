@@ -26,6 +26,7 @@
  *
  * Created in PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A.
  */
+import { posix } from 'node:path';
 import type { LedgerEntry } from '@projectos/core';
 
 /** A correction the runtime has authorised, ready to become worker tool grants. */
@@ -61,10 +62,27 @@ export type CorrectionVerdict =
   | { readonly ok: true; readonly correction: AuthorisedCorrection }
   | { readonly ok: false; readonly reasons: readonly string[] };
 
-/** Separators and a leading `./` normalised, CASE KEPT. The spelling a grant is issued under. */
+/**
+ * One spelling per path, CASE KEPT: separators unified, then `.` segments, repeated slashes and a
+ * leading `./` removed by `posix.normalize`, so `src/./config.ts` and `src//config.ts` are
+ * `src/config.ts` on both sides of every comparison (Codex round 4, SEC-02). A request containing
+ * `..` is refused before it is normalised, so normalising never resolves one away.
+ */
 function normExact(p: string): string {
-  const parts = p.trim().split(String.fromCharCode(92)).join('/');
-  return parts.replace(/^\.\//, '').replace(/\/+$/, '');
+  const unified = p.trim().split(String.fromCharCode(92)).join('/');
+  if (unified === '') return '';
+  const n = posix.normalize(unified).replace(/^\.\//, '').replace(/\/+$/, '');
+  return n === '.' ? '' : n;
+}
+
+/**
+ * The spelling a correction grant is issued under. A file at the repository root is ANCHORED
+ * (`./name`), exactly as `writePathGrants` does in `workers.ts`, so the rule cannot match the same
+ * name deeper down (Codex round 4, SEC-01).
+ */
+function grantSpelling(p: string): string {
+  const n = normExact(p);
+  return n.includes('/') ? n : `./${n}`;
 }
 
 /**
@@ -109,10 +127,31 @@ function everything(base: string): boolean {
  * direction for a list of excluded paths. This is NOT an authority test; `within` is.
  */
 export function overlaps(a: string, b: string): boolean {
-  const x = norm(a).replace(/\/\*\*$/, '');
-  const y = norm(b).replace(/\/\*\*$/, '');
+  const x = norm(a).replace(/^\/+/, '').replace(/\/\*\*$/, '');
+  const y = norm(b).replace(/^\/+/, '').replace(/\/\*\*$/, '');
   if (everything(x) || everything(y)) return true;
-  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+  if (x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)) return true;
+  // A PATH IN A SCOPE MAY BE RELATIVE TO A PACKAGE, not to the repository: `src/loop/runner.ts` in a
+  // phase about `projectos/agent`. Fail-closed, the two overlap when either one's segments, read from
+  // any depth of the other, agree for as long as both last: the second may continue beneath the first,
+  // or lie wholly inside it. Segment-aligned, so `agent` never matches `agent-secrets`.
+  return alignedAnywhere(x.split('/'), y.split('/')) || alignedAnywhere(y.split('/'), x.split('/'));
+}
+
+/** Does `b`, started at some segment of `a`, agree with `a` for as long as both have segments? */
+function alignedAnywhere(a: readonly string[], b: readonly string[]): boolean {
+  for (let i = 1; i < a.length; i += 1) {
+    const n = Math.min(a.length - i, b.length);
+    let same = true;
+    for (let k = 0; k < n; k += 1) {
+      if (a[i + k] !== b[k]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+  }
+  return false;
 }
 
 /**
@@ -168,7 +207,11 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
     const clean = requested.trim();
     // A GLOB IS NOT A PATH. `pathsNamedIn` cannot produce one, but this function takes its input as
     // given, and a `dir/**` requested here would become a grant over the whole directory.
-    if (clean === '' || clean.includes('..') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean) || /[*?[\]{}]/.test(clean)) {
+    // AN ALLOW-LIST, NOT A DENY-LIST (Codex round 4, design pass). The grant is written into a
+    // permission rule, `Edit(<path>)`, where `(`, `)`, `!`, `#`, `~`, whitespace, wildcards and
+    // look-alike characters can each change what the rule matches. Only plain path characters pass.
+    const unified = clean.split(String.fromCharCode(92)).join('/');
+    if (clean === '' || unified.includes('..') || unified.startsWith('/') || !/^[A-Za-z0-9._\-/]+$/.test(unified)) {
       reasons.push(`requested path ${JSON.stringify(requested)} is not a repository-relative path`);
       continue;
     }
@@ -179,8 +222,9 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
       );
       continue;
     }
-    // Granted under the normalised spelling that was checked, never the raw request text.
-    approved.push(normExact(clean));
+    // Granted under the normalised spelling that was checked, never the raw request text, and
+    // anchored when it is a root file.
+    approved.push(grantSpelling(clean));
   }
 
   if (reasons.length > 0) return { ok: false, reasons };
@@ -218,7 +262,9 @@ export function pathsNamedIn(instruction: string): readonly string[] {
   // read as `src/a.ts`. A token that is not a clean path can only lead to a refusal.
   const out = new Set<string>();
   for (const raw of instruction.split(/[\s,;|<>()"'`=]+/)) {
-    const t = raw.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '').replace(/^\.\//, '');
+    // A trailing `?` is a WILDCARD, never sentence punctuation: `notes.md?` stays a glob and is
+    // refused (Codex round 4, COR-01). Only `.`, `:` and `!` are trimmed.
+    const t = raw.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '').replace(/^\.\//, '');
     if (t === '') continue;
     const endsInExtension = /\.(ts|tsx|js|cjs|mjs|json|md)$/.test(t);
     const globMentioningExtension = /[*?[\]{}]/.test(t) && /\.(ts|tsx|js|cjs|mjs|json|md)/.test(t);
@@ -244,9 +290,10 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
   // `src/worker[0-9].ts` as a plain `src/worker`. A bracket that only wraps a token is removed first;
   // one left inside it marks the token as a glob.
   for (const raw of scope.split(/[\s,;|<>()"'`=]+/)) {
-    let t = raw.replace(/\\/g, '/').replace(/[.:!?]+$/, '').replace(/^[[{]+/, '').replace(/[\]}]+$/, '');
-    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '');
-    t = t.replace(/^\.\//, '');
+    // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
+    let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{]+/, '').replace(/[\]}]+$/, '');
+    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
+    t = t.replace(/^\.\//, '').replace(/^\/+/, '');
     const cut = t.search(/[*?[\]{}]/);
     // A GLOB EXCLUDES ITS WHOLE PARENT DIRECTORY (Codex round 3, SEC-01). Cutting at the wildcard
     // left `src/worker*.ts` as `src/worker`, which does not overlap `src/workerA.ts`. The literal part

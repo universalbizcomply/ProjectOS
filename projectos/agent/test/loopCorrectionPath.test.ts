@@ -417,3 +417,77 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
     expect(pathsNamedIn('see docs/a.md:12')).toEqual(['docs/a.md']);
   });
 });
+
+describe('Codex round 4: root files stay anchored, dot segments cannot hide a path, a trailing ? is a wildcard', () => {
+  const ctx = {
+    maximumPaths: ['./README.md', 'notes.md', 'src/config.ts', 'docs/**'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R4' });
+
+  it('SEC-01: a root file is granted anchored, as writePathGrants anchors it, never as a bare name', () => {
+    for (const asked of ['README.md', './README.md']) {
+      const ok = authoriseCorrection(req([asked]), ctx);
+      expect(ok.ok).toBe(true);
+      if (ok.ok) expect(ok.correction.grants).toEqual(['Edit(./README.md)', 'Write(./README.md)']);
+    }
+    const nested = authoriseCorrection(req(['docs/sub/a.md']), ctx);
+    if (nested.ok) expect(nested.correction.grants).toEqual(['Edit(docs/sub/a.md)', 'Write(docs/sub/a.md)']);
+    expect(nested.ok).toBe(true);
+  });
+
+  it('SEC-02: dot segments and repeated slashes normalise away on both sides', () => {
+    expect(overlaps('src/config.ts', implementationPathsNamedIn('Edit src/./config.ts')[0]!)).toBe(true);
+    expect(overlaps('src/config.ts', 'src//config.ts')).toBe(true);
+    const ok = authoriseCorrection(req(['src/./config.ts']), ctx);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.correction.grants).toEqual(['Edit(src/config.ts)', 'Write(src/config.ts)']);
+    expect(authoriseCorrection(req(['src/../src/config.ts']), ctx).ok).toBe(false);
+    expect(authoriseCorrection(req(['~/notes.md']), ctx).ok).toBe(false);
+  });
+
+  it('COR-01: a trailing ? is kept as a wildcard and the request is refused', () => {
+    expect(pathsNamedIn('Fix notes.md?')).toEqual(['notes.md?']);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md?')), ctx).ok).toBe(false);
+    expect(implementationPathsNamedIn('Edit src/x.ts?')).toEqual(['src']);
+    expect(pathsNamedIn('Fix notes.md!')).toEqual(['notes.md']);
+  });
+});
+
+describe('Design pass after round 4: allow-listed characters, package-relative and root-anchored scope names', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', './README.md'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-DP' });
+
+  it('refuses any requested path with a character outside the plain path set', () => {
+    for (const bad of ['docs/a).md', 'docs/(a).md', '!docs/a.md', 'docs/#a.md', 'docs/a b.md', 'docs/a\u200b.md', 'docs/~a.md', 'docs/a%2e.md']) {
+      expect(authoriseCorrection(req([bad]), ctx).ok).toBe(false);
+    }
+    expect(authoriseCorrection(req(['docs/a-b_c.v2.md']), ctx).ok).toBe(true);
+    expect(authoriseCorrection(req(['docs\\sub\\a.md']), ctx).ok).toBe(true);
+  });
+
+  it('a scope name relative to a package still excludes the repository-relative entry', () => {
+    expect(overlaps('projectos/agent/src/planApproval.ts', 'planApproval.ts')).toBe(true);
+    expect(overlaps('projectos/agent/src/**', 'src/loop/runner.ts')).toBe(true);
+    expect(overlaps('projectos/host/core/src/ipc.rs', 'host/core')).toBe(true);
+    // Segment-aligned only.
+    expect(overlaps('projectos/agent-secrets/x.ts', 'agent/x.ts')).toBe(false);
+    expect(overlaps('projectos/agent/src/loopy.ts', 'loop')).toBe(false);
+  });
+
+  it('a scope name written from the repository root with a leading slash still excludes', () => {
+    expect(implementationPathsNamedIn('Edit /projectos/agent/src/loop/')).toEqual(['projectos/agent/src/loop']);
+    expect(overlaps('projectos/agent/src/loop/**', '/projectos/agent/src/loop')).toBe(true);
+  });
+});
