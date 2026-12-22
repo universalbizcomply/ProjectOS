@@ -200,7 +200,10 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
  * reviewer. Widening it is a governed decision, not a convenience.
  */
 export function pathsNamedIn(instruction: string): readonly string[] {
-  const found = instruction.match(/[A-Za-z0-9_.\-/]+\.(ts|tsx|js|cjs|mjs|json|md)\b/g) ?? [];
+  // The token class includes the wildcard characters `*` and `?` and the backslash, so a glob such as
+  // `*notes.md` or `src/**/a.ts` is extracted WHOLE and then refused by `authoriseCorrection`, never
+  // trimmed down to a plain path that could be authorised (Codex round 2, COR-01).
+  const found = instruction.match(/[A-Za-z0-9_.\-/\\*?]+\.(ts|tsx|js|cjs|mjs|json|md)\b/g) ?? [];
   return [...new Set(found.map((p) => p.replace(/^\.\//, '')))];
 }
 
@@ -222,6 +225,9 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
     t = t.replace(/^\.\//, '');
     const cut = t.search(/[*?[{]/);
     if (cut >= 0) t = t.slice(0, cut);
+    // Written as a directory (`src/`) or a glob (`src/**`, `src*`): kept even when it is a single
+    // segment, which the path-shape test below would otherwise drop (Codex round 2, SEC-01).
+    const directoryShaped = cut >= 0 || /\/$/.test(t);
     t = t.replace(/\/+$/, '');
     // A glob with no literal directory in front of it (`**/*.ts`) could name any file: keep it as a token
     // that overlaps everything, which `overlaps` treats as the whole repository.
@@ -230,7 +236,7 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
       continue;
     }
     if (t === '') continue;
-    if (!t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
+    if (!directoryShaped && !t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
     out.add(t);
   }
   return [...out];

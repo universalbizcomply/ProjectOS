@@ -350,3 +350,30 @@ describe('SEC-01: the exclusion extractor is fail-closed; amendment parsing stay
     expect(overlaps('src/loop/**', 'src/loopy.ts')).toBe(false);
   });
 });
+
+describe('Codex round 2: single-segment directories are excluded; a glob amendment is never trimmed', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R2' });
+  it('SEC-01: a root-level directory named as `src/` or `src/**` is excluded, and covers an approved src/**', () => {
+    expect(implementationPathsNamedIn('Work in `src/`')).toEqual(['src']);
+    expect(implementationPathsNamedIn('touch src/**')).toEqual(['src']);
+    expect(implementationPathsNamedIn('touch src*')).toEqual(['src']);
+    expect(overlaps('src/**', implementationPathsNamedIn('Work in src/')[0]!)).toBe(true);
+    // A plain word with no directory marker is still not a path.
+    expect(implementationPathsNamedIn('Work in src')).toEqual([]);
+  });
+
+  it('COR-01: a glob in an amendment is extracted whole and refused, never authorised as the plain path inside it', () => {
+    expect(pathsNamedIn('Fix `*notes.md` now')).toEqual(['*notes.md']);
+    expect(pathsNamedIn('Fix src/**/a.ts')).toEqual(['src/**/a.ts']);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix `*notes.md` now')), ctx).ok).toBe(false);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix notes.md now')), ctx).ok).toBe(true);
+  });
+});
