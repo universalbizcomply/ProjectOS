@@ -2278,6 +2278,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       );
       if (answered === 'continue') continue;
       if (answered === 'break') break;
+      // THE ACCEPTANCE IS FOR THE CANDIDATE THAT WAS SHOWN (structured review round 10, COR-01). The interactive wait can be
+      // long; a candidate that changed meanwhile, or can no longer be named, is not the one whose checks passed and whose
+      // findings were LOW, so the acceptance does not carry to it and the run stops where it was.
+      const afterWait = computeCandidateIdentity(sys, root);
+      // Assigned inside `candidateEvidence`, a closure, so the compiler cannot see it here; widened explicitly.
+      const shownCandidate = reviewedCandidate as CandidateIdentity | null;
+      if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {
+        lines.push('  the candidate changed, or could not be named, while the gatekeeper was asked; the LOW-only acceptance does not apply to it');
+        stop = lowStop;
+        break;
+      }
       const acceptedIds = lowStop.acceptableLow?.map((f) => f.id) ?? [];
       turnFacts = { ...turnFacts, acceptedLow: acceptedIds };
       lines.push(

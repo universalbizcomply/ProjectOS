@@ -270,6 +270,9 @@ const PIN = {
   ruleDirSpelling: "} else if (prior !== exact) {",
   absentOnly: "return code === 'ENOENT' || code === 'ENOTDIR';",
   walkFailsClosed: "if (!confirmedAbsent(error)) return fail('could not be listed, so its links and case cannot be checked');",
+  // CB-4 (structured review round 10): the independent review sees all the work; a LOW acceptance is for the candidate shown
+  reviewHeadIsBase: "if (head.code !== 0 || head.stdout.trim() !== baseHead) {",
+  lowSameCandidate: "if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -386,6 +389,8 @@ const MUTATIONS = [
   { name: "directory-two-spellings-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleDirSpelling, to: "} else if (false) {" },
   { name: "any-error-reads-absent", rule: "CB-1", rel: WORKERS_REL, from: PIN.absentOnly, to: "return true;" },
   { name: "walk-error-reads-absent", rule: "CB-1", rel: WORKERS_REL, from: PIN.walkFailsClosed, to: "" },
+  { name: "review-ignores-moved-head", rule: "CB-4", rel: REVIEW_REL, from: PIN.reviewHeadIsBase, to: "if (false) {" },
+  { name: "low-acceptance-carries-to-changed-candidate", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowSameCandidate, to: "if (false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -548,6 +553,9 @@ function check(raw) {
   }
   if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
+  }
+  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate)) {
+    E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
     E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");
