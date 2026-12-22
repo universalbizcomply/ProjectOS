@@ -270,7 +270,7 @@ export function pathsNamedIn(instruction: string): readonly string[] {
   // `:line` suffix, and a bracket that opens the token or closes it. A bracket preceded by anything
   // stays, so `*(notes.md)` reaches the allow-list as `*(notes.md`.
   const out = new Set<string>();
-  for (const raw of instruction.split(/[\s,;<>"'`=]+/)) {
+  for (const raw of globAwareTokens(instruction)) {
     // Sentence punctuation is trimmed only where it cannot be part of a path: a `.`, `:` or `!` right
     // after a letter, digit or closing bracket. A dot after a dot or a slash (`notes.md/..`,
     // `notes.md/.`) is a path segment and stays, so the request is refused (Codex round 6, COR-01).
@@ -291,6 +291,42 @@ export function pathsNamedIn(instruction: string): readonly string[] {
 }
 
 /**
+ * Split an instruction into tokens WITHOUT EVER SPLITTING A GLOB (Codex round 7, COR-01). Separators are
+ * whitespace, ASCII and typographic quotes, backticks, `,`, `;`, `<`, `>` and `=`, but only outside a
+ * glob group: nothing inside `{...}`, `[...]` or an extended-glob group (`*(`, `?(`, `+(`, `@(`, `!(`)
+ * is split, so `{foo,notes.md,bar}` stays one token and is refused. A group closes only on its own
+ * bracket; an unclosed group runs to the end of the text, which can only make a longer, refused token.
+ */
+function globAwareTokens(text: string): string[] {
+  const closers: Record<string, string> = { '{': '}', '[': ']', '(': ')' };
+  const tokens: string[] = [];
+  const stack: string[] = [];
+  let cur = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    const opensGroup = ch === '{' || ch === '[' || (ch === '(' && i > 0 && /[*?+@!]/.test(text[i - 1]!));
+    if (opensGroup) {
+      stack.push(closers[ch]!);
+      cur += ch;
+      continue;
+    }
+    if (stack.length > 0) {
+      if (ch === stack[stack.length - 1]) stack.pop();
+      cur += ch;
+      continue;
+    }
+    if (/[\s,;<>"'`=\u2018\u2019\u201C\u201D]/.test(ch)) {
+      if (cur !== '') tokens.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur !== '') tokens.push(cur);
+  return tokens;
+}
+
+/**
  * The implementation paths a phase scope names, for the EXCLUSION list. FAIL-CLOSED, unlike
  * `pathsNamedIn`: any path-shaped token counts, so a scope naming `src/internal.css`, a `.yml`, a
  * `.sql`, a bare `src/loop/` directory or a glob is never missed. A token is path-shaped when it contains
@@ -307,7 +343,7 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
   // `{a,b}`, `@(src|lib)`), and splitting on them left a plain fragment such as `src/worker` or `lib/x.ts`
   // with the rest of the pattern lost (Codex rounds 3 and 5). A bracket that only wraps a token is
   // removed first; one left inside it marks the token as a glob.
-  for (const raw of scope.split(/[\s,;<>"'`=]+/)) {
+  for (const raw of scope.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
     // As in `pathsNamedIn`, a trailing `?` is kept: it is a wildcard, and here a glob only excludes more.
     let t = raw.replace(/\\/g, '/').replace(/[.:!]+$/, '').replace(/^[[{(]+/, '').replace(/[\]})]+$/, '');
     t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '');
@@ -334,15 +370,18 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
     if (!directoryShaped && !t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
     out.add(t);
   }
-  // THE PLAIN PREFIX OF EVERY TOKEN, too (Codex round 6, SEC-01). A location or other suffix after a path
-  // (`src/config.ts#L10`, `src/config.ts:10-20`, `src/loop@main`) is cut at its first character outside
-  // the plain path set, and what is left is excluded as well. Adding names only excludes more.
-  for (const raw of scope.split(/[\s,;<>"'`=]+/)) {
-    const t = raw.replace(/\\/g, '/').replace(/^[[{(]+/, '').replace(/^\.\//, '').replace(/^\/+/, '');
-    const plain = /^[A-Za-z0-9._\-/]*/.exec(t)?.[0] ?? '';
-    const p = plain.replace(/[.]+$/, '').replace(/\/+$/, '');
-    if (p === '' || p === t) continue;
-    if (!p.includes('/') && !/\.[A-Za-z0-9]+$/.test(p)) continue;
+  // EVERY RUN OF PLAIN PATH CHARACTERS in the scope is a name as well (Codex rounds 6 and 7, SEC-01).
+  // This needs no separators at all: a quote of any kind, a location suffix (`#L10`, `:10-20`), a
+  // non-ASCII letter or any other character simply ends a run, so no spelling around a path can hide it.
+  // Runs that are not path-shaped (no `/`, no extension, not written `./x` or `x/`) are ignored.
+  for (const m of scope.split(String.fromCharCode(92)).join('/').matchAll(/[A-Za-z0-9._\-/]+/g)) {
+    const run = m[0];
+    const relative = /^(\.\/|\/)/.test(run);
+    let p = run.replace(/^\.\//, '').replace(/^\/+/, '');
+    const directoryMarked = /\/$/.test(p);
+    p = p.replace(/\.+$/, '').replace(/\/+$/, '');
+    if (p === '') continue;
+    if (!relative && !directoryMarked && !p.includes('/') && !/\.[A-Za-z0-9]+$/.test(p)) continue;
     out.add(p);
   }
   return [...out];

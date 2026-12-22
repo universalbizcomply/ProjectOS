@@ -335,7 +335,7 @@ describe('SEC-01: the exclusion extractor is fail-closed; amendment parsing stay
   });
 
   it('a glob with no literal directory in front of it excludes everything', () => {
-    expect(implementationPathsNamedIn('run **/*.ts')).toEqual(['**']);
+    expect(implementationPathsNamedIn('run **/*.ts')).toContain('**');
     expect(overlaps('src/x.ts', '**')).toBe(true);
   });
 
@@ -364,7 +364,7 @@ describe('Codex round 2: single-segment directories are excluded; a glob amendme
   it('SEC-01: a root-level directory named as `src/` or `src/**` is excluded, and covers an approved src/**', () => {
     expect(implementationPathsNamedIn('Work in `src/`')).toEqual(['src']);
     expect(implementationPathsNamedIn('touch src/**')).toEqual(['src']);
-    expect(implementationPathsNamedIn('touch src*')).toEqual(['**']);
+    expect(implementationPathsNamedIn('touch src*')).toContain('**');
     expect(overlaps('src/**', implementationPathsNamedIn('Work in src/')[0]!)).toBe(true);
     // A plain word with no directory marker is still not a path.
     expect(implementationPathsNamedIn('Work in src')).toEqual([]);
@@ -393,7 +393,7 @@ describe('Codex round 3: a glob excludes its parent, authority keeps case, amend
     expect(implementationPathsNamedIn('Edit src/worker*.ts')).toContain('src');
     expect(implementationPathsNamedIn('Edit src/worker[0-9].ts')).toContain('src');
     expect(overlaps('src/workerA.ts', implementationPathsNamedIn('Edit src/worker*.ts')[0]!)).toBe(true);
-    expect(implementationPathsNamedIn('Edit *.ts')).toEqual(['**']);
+    expect(implementationPathsNamedIn('Edit *.ts')).toContain('**');
     // A bracket that only wraps a path is not a glob.
     expect(implementationPathsNamedIn('see [src/x.ts]')).toEqual(['src/x.ts']);
   });
@@ -531,9 +531,9 @@ describe('Codex round 5: explicitly relative single segments are excluded; extra
 
 describe('Before round 6: scope alternations and extended globs are globs, not separators', () => {
   it('excludes everything an alternation could name', () => {
-    expect(implementationPathsNamedIn('Edit @(src|lib)/x.ts')).toEqual(['**']);
-    expect(implementationPathsNamedIn('Edit pkg/@(src|lib)/x.ts')).toEqual(['pkg']);
-    expect(implementationPathsNamedIn('Edit pkg/*(a|b).ts')).toEqual(['pkg']);
+    expect(implementationPathsNamedIn('Edit @(src|lib)/x.ts')).toContain('**');
+    expect(implementationPathsNamedIn('Edit pkg/@(src|lib)/x.ts')).toContain('pkg');
+    expect(implementationPathsNamedIn('Edit pkg/*(a|b).ts')).toContain('pkg');
     // A bracket that only wraps a path is still not a glob.
     expect(implementationPathsNamedIn('(see src/x.ts)')).toEqual(['src/x.ts']);
     expect(implementationPathsNamedIn('see (src/loop/).')).toEqual(['src/loop']);
@@ -574,5 +574,35 @@ describe('Codex round 6: location suffixes cannot hide a scope file; a request m
     expect(pathsNamedIn('Fix notes.md).')).toEqual(['notes.md']);
     expect(authoriseCorrection(req(['./notes.md']), ctx).ok).toBe(true);
     expect(authoriseCorrection(req(['docs/']), ctx).ok).toBe(false);
+  });
+});
+
+describe('Codex round 7: no quoting hides a scope path; no separator splits an amendment glob', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', 'src/**'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R7' });
+  const excluded = (entry: string, scope: string) => excludedByScope(entry, scope, implementationPathsNamedIn(scope));
+
+  it('SEC-01: a scope path in any quotes or next to any character still excludes the approved directory', () => {
+    for (const scope of ['Edit \u201Csrc/config.ts\u201D', 'Edit \u2018src/config.ts\u2019', 'Edit «src/config.ts»', 'Edit \u300Csrc/config.ts\u300D', 'Edit src/config.ts\u00A0now', 'see\u2014src/config.ts']) {
+      expect(excluded('src/**', scope), scope).toBe(true);
+    }
+  });
+
+  it('COR-01: brace, class and extended-glob groups stay whole and are refused', () => {
+    for (const asked of ['Fix {foo,notes.md,bar}', 'Fix {foo, notes.md}', 'Fix *(foo | notes.md)', 'Fix [ab, notes.md]', 'Fix @(x,notes.md)', 'Fix {notes.md']) {
+      expect(authoriseCorrection(req(pathsNamedIn(asked)), ctx).ok, asked).toBe(false);
+    }
+  });
+
+  it('ordinary prose, including typographic quotes and parentheses, still names its paths', () => {
+    expect(pathsNamedIn('Fix \u201Cnotes.md\u201D and (see docs/a.md), then src/b.ts.')).toEqual(['notes.md', 'docs/a.md', 'src/b.ts']);
+    expect(authoriseCorrection(req(pathsNamedIn('Fix \u201Cnotes.md\u201D (see docs/a.md).')), ctx).ok).toBe(true);
   });
 });
