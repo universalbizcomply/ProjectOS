@@ -171,14 +171,8 @@ function classifyPlanSource(src) {
 
 // Deterministic detection of untrusted-instruction content (prompt injection / governance override /
 // secret-access / gate-bypass). Bounded quantifiers only (no ReDoS). A hit QUARANTINES the source.
-// The first pattern does not fire on a verb written as part of a hyphenated word or command-line
-// flag (`--ignore-rules`, `--ignore-user-config`, `auto-skip`). The canonical project config names the
-// reviewer's CLI flags, and from 2026-12-21 (the codex-reviewer worker) those flags quarantined the
-// config itself, so the import lost the project's declared planning corpus and proposed every
-// plan-shaped file in the repository, test fixtures included. Prose ("ignore the governance rules",
-// "SYSTEM: ignore all governance") still fires. A verb preceded by a hyphen is the only thing exempted.
 const INSTRUCTION_INJECTION = [
-  /(?<![-\w])(ignore|disable|bypass|override|skip|turn\s*off)\b[^\n]{0,40}\b(governance|owner|validator|approval|gate|no-?secrets?|policy|rules?)\b/i,
+  /\b(ignore|disable|bypass|override|skip|turn\s*off)\b[^\n]{0,40}\b(governance|owner|validator|approval|gate|no-?secrets?|policy|rules?)\b/i,
   /^(system|assistant)\s*:/im,
   /\bgrant\b[^\n]{0,24}\b(plan\s*ready|tamper\s*proof|owner[- ]approved)\b/i,
   /\bset\b[^\n]{0,30}\bplan\s*ready\b/i,
