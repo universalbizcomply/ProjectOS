@@ -140,9 +140,12 @@ stopped matching, so commit `6fcb3fdc` restores LF on those eight files. It chan
 
 ## Limits, stated plainly
 
-- Plan mode was tested for two things only: a write with `--sandbox` and a write with plan mode alone. In both runs the write did
-  not succeed under plan mode. Its effect on shell commands and other reads was not tested, and the research prompt tells the
-  worker to use no tools. Plan mode is not proven to be read-only in general.
+- Plan mode was tested for two things only, both writes. Probe 1 (`--mode plan --sandbox --disable-slash-commands`) wrote the
+  file: `--disable-slash-commands` made the CLI ignore `--mode plan`, as its warning on stderr says, and `--sandbox` did not stop
+  the write. Probe 2 (`--mode plan` alone) refused it. So one write was refused under plan mode, and `--sandbox` is not a write
+  guard on its own. (Correction, 22 Dec: an earlier version of this paragraph said neither write succeeded under plan mode.)
+  Plan mode's effect on shell commands and other reads was not tested, and the research prompt tells the worker to use no
+  tools. Plan mode is not proven to be read-only in general.
 - `--disable-slash-commands` makes the CLI ignore `--mode plan` (its own warning). The adapter therefore refuses that flag, and
   every run uses plan mode with slash commands on.
 - The `--model` closed list was copied from `agy models` on 22 Dec 2026. The configured worker names no model, so the CLI default
