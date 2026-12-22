@@ -76,4 +76,4 @@ Protocol: `docs/coordination-protocol.md`
 - Speed benchmark fix (PR #32): after-fix benchmark running; merge held for Murad's card.
 - Gatekeeper to the subscription seat (Instruction 6): its own governed phase, merge held for Murad's card. Until it lands,
   no governed phase is dispatched through the metered `use-openai-gatekeeper-api` route.
-- Antigravity adapter (Instruction 5): Phase 2 has merged, so it starts next; governed phase, merge held for Murad's card.
+- Antigravity adapter (Instruction 5, PROJECTOS-ANTIGRAVITY-ADAPTER1A): research worker for the Gemini seat plus the `researcher` role and `projectos research`; routed job proven at head 6fcb3fdc (1 turn, 13,512 tokens; 4 live seat calls); Codex rounds 1-3 REJECT and fixed, round 4 not run (Murad's proportionality instruction); PR held for Murad's card, not merged.

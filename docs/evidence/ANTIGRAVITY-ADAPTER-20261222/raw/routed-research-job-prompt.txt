@@ -1,0 +1,1 @@
+Research task. No tools are needed. In exactly three numbered sentences, explain what a worker adapter does in a multi-agent software delivery pipeline, and why a research worker should not be allowed to write to the repository. Reply in plain text only.
