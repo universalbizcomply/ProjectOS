@@ -94,7 +94,7 @@ import {
   type DegradedOperation,
   type DegradedOutcome,
 } from './degradedMode.js';
-import { authoriseCorrection, implementationPathsNamedIn, overlaps as overlapsPath, pathsNamedIn } from './correctionBoundary.js';
+import { authoriseCorrection, excludedByScope, implementationPathsNamedIn, pathsNamedIn } from './correctionBoundary.js';
 import {
   gateBlockedByReconciliation,
   type GatekeeperUnavailabilityCause,
@@ -626,7 +626,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // The EXCLUSION reads the whole scope text with the fail-closed extractor (SEC-01): a scope naming
   // `src/internal.css` or a bare directory must still withhold an approved source directory entry from correction.
   const exclusionPaths = scopeExclusionPaths(context, phaseId);
-  const correctionExcluded = writeGrant.paths.filter((m) => exclusionPaths.some((impl) => overlapsPath(m, impl)));
+  // ...and a FILE entry whose name appears anywhere in the scope text is withheld too (`excludedByScope`).
+  const exclusionScopeText = phaseScopeText(context.plan, phaseId);
+  const correctionExcluded = writeGrant.paths.filter((m) => excludedByScope(m, exclusionScopeText, exclusionPaths));
   const correctionMaximum = writeGrant.paths.filter((m) => !correctionExcluded.includes(m));
 
   // A session belongs to the worker that created it. The id is phase+commit, so a run with a

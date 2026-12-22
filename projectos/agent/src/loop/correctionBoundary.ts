@@ -211,7 +211,12 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
     // permission rule, `Edit(<path>)`, where `(`, `)`, `!`, `#`, `~`, whitespace, wildcards and
     // look-alike characters can each change what the rule matches. Only plain path characters pass.
     const unified = clean.split(String.fromCharCode(92)).join('/');
-    if (clean === '' || unified.includes('..') || unified.startsWith('/') || !/^[A-Za-z0-9._\-/]+$/.test(unified)) {
+    // CANONICAL ONLY (Codex round 6, COR-01). A request that would need normalising to become a path
+    // (`src/./config.ts`, `notes.md/.`, `docs//a.md`, a trailing `/`) is refused, never normalised into an
+    // approved one. One leading `./` is allowed: it only anchors a root file.
+    const body = unified.replace(/^\.\//, '');
+    const canonical = body !== '' && posix.normalize(body) === body && !body.endsWith('/');
+    if (clean === '' || !canonical || unified.includes('..') || unified.startsWith('/') || !/^[A-Za-z0-9._\-/]+$/.test(unified)) {
       reasons.push(`requested path ${JSON.stringify(requested)} is not a repository-relative path`);
       continue;
     }
@@ -266,8 +271,19 @@ export function pathsNamedIn(instruction: string): readonly string[] {
   // stays, so `*(notes.md)` reaches the allow-list as `*(notes.md`.
   const out = new Set<string>();
   for (const raw of instruction.split(/[\s,;<>"'`=]+/)) {
-    let t = raw.replace(/[.:!]+$/, '').replace(/\)+$/, '');
-    t = t.replace(/:\d+(?::\d+)?$/, '').replace(/[.:!]+$/, '').replace(/^\(+/, '').replace(/^\.\//, '');
+    // Sentence punctuation is trimmed only where it cannot be part of a path: a `.`, `:` or `!` right
+    // after a letter, digit or closing bracket. A dot after a dot or a slash (`notes.md/..`,
+    // `notes.md/.`) is a path segment and stays, so the request is refused (Codex round 6, COR-01).
+    const trimEnd = (v: string): string => {
+      let cur = v;
+      for (;;) {
+        const next = cur.replace(/([A-Za-z0-9)\]}])[.:!]$/, '$1').replace(/\)$/, '');
+        if (next === cur) return cur;
+        cur = next;
+      }
+    };
+    let t = trimEnd(raw);
+    t = trimEnd(t.replace(/:\d+(?::\d+)?$/, '')).replace(/^\(+/, '').replace(/^\.\//, '');
     if (t === '') continue;
     if (/\.(ts|tsx|js|cjs|mjs|json|md)(?![A-Za-z0-9])/.test(t)) out.add(t);
   }
@@ -318,7 +334,33 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
     if (!directoryShaped && !t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
     out.add(t);
   }
+  // THE PLAIN PREFIX OF EVERY TOKEN, too (Codex round 6, SEC-01). A location or other suffix after a path
+  // (`src/config.ts#L10`, `src/config.ts:10-20`, `src/loop@main`) is cut at its first character outside
+  // the plain path set, and what is left is excluded as well. Adding names only excludes more.
+  for (const raw of scope.split(/[\s,;<>"'`=]+/)) {
+    const t = raw.replace(/\\/g, '/').replace(/^[[{(]+/, '').replace(/^\.\//, '').replace(/^\/+/, '');
+    const plain = /^[A-Za-z0-9._\-/]*/.exec(t)?.[0] ?? '';
+    const p = plain.replace(/[.]+$/, '').replace(/\/+$/, '');
+    if (p === '' || p === t) continue;
+    if (!p.includes('/') && !/\.[A-Za-z0-9]+$/.test(p)) continue;
+    out.add(p);
+  }
   return [...out];
+}
+
+/**
+ * Is this approved entry withheld from correction by the phase scope? FAIL-CLOSED. True when the entry
+ * overlaps any path the scope names (`implementationPathsNamedIn`, `overlaps`), OR, for a FILE entry,
+ * when its file name appears anywhere in the scope text as plain text, case-folded (Codex round 6).
+ * The second test needs no parsing at all, so no spelling of a path in the scope can hide that file.
+ * Over-matching only shrinks what a correction may touch.
+ */
+export function excludedByScope(entry: string, scopeText: string, scopeNames: readonly string[]): boolean {
+  if (scopeNames.some((n) => overlaps(entry, n))) return true;
+  const e = norm(entry);
+  if (/\/\*\*$/.test(e)) return false;
+  const base = e.slice(e.lastIndexOf('/') + 1);
+  return base !== '' && scopeText.toLowerCase().includes(base);
 }
 
 /** Correction attempts left, given the bound and what has been spent. */
