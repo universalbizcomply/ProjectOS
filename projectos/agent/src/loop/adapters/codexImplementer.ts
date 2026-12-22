@@ -36,8 +36,9 @@
  * until Stage 4.3). Stored context is handed over by reference (PROJECTOS-CONTEXT-CODEX1A): this kind is in
  * `CONTEXT_POINTABLE_KINDS`, and both fixed sentences name the file by its project-relative path when the brief has one.
  */
-import type { System } from '../../system.js';
+import type { ExecResult, System } from '../../system.js';
 import type { WorkerBrief } from '../brief.js';
+import { briefCallMeta, recordExec, safeNow, type CallMeta } from '../../usage/record.js';
 import { nodeScratchHost, plainName, type Refusal, type ScratchCheckout, type ScratchHost } from '../scratchCheckout.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../workers.js';
 import { ambiguousGrants, argvGrants } from '../workers.js';
@@ -437,6 +438,8 @@ export function codexImplementerAdapterWith(instructions: InstructionBuilders, s
       const opened = scratchHost.open(sys, root);
       if (!opened.ok) return { kind: 'refused', detail: `no scratch checkout could be made, so no worker was started: ${opened.reason}` };
       const scratch = opened.scratch;
+      // The one run's usage, held until the scope check and copy-back have settled (see the record step in `start`).
+      let captured: { meta: CallMeta; startedAt: string | null; result: ExecResult } | null = null;
       const runWorker = (): WorkerOutcome => {
         const prepared = prepareScratch(sys, scratch, brief, briefPath);
         if (!prepared.ok) return { kind: 'refused', detail: prepared.problem };
@@ -446,12 +449,16 @@ export function codexImplementerAdapterWith(instructions: InstructionBuilders, s
         if (!built.ok) return { kind: 'refused', detail: built.problem };
         const baselined = scratch.baseline();
         if (baselined !== null) return { kind: 'refused', detail: `the scratch checkout could not be read before the run, so no worker was started: ${baselined}` };
+        // The usage record is written AFTER the scope check and copy-back (see `start`), never inside the window the
+        // backstop examines: a record in the governed checkout during the run would read as an out-of-grant change.
+        const startedAt = safeNow(sys);
         const result = sys.exec(worker.command, built.argv, {
           // No credential-shaped variable is inherited, and the worker runs in the scratch checkout, never the governed one.
           scrubCredentials: true, ensureSystemPath: true, cwd: scratch.root,
           // BOUNDED, from the committed config, like every worker spawn.
           timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
         });
+        captured = { meta: briefCallMeta(brief, worker, 'implementer', 'codex-stream'), startedAt, result };
         if (result.failure !== 'not-started') {
           // The scratch is judged and copied back FIRST, and the real tree is read AFTER that (review F1(c)): the backstop judges what
           // actually landed, copy-back included, not what the tree looked like before it.
@@ -479,7 +486,13 @@ export function codexImplementerAdapterWith(instructions: InstructionBuilders, s
       } finally {
         cleanup = scratch.dispose();
       }
-      return withCleanupNote(outcome, cleanup);
+      try {
+        return withCleanupNote(outcome, cleanup);
+      } finally {
+        // Recorded last, under the governed checkout, once nothing is judged against it any more. recordExec never throws.
+        const run = captured as { meta: CallMeta; startedAt: string | null; result: ExecResult } | null;
+        if (run !== null) recordExec(sys, run.meta, run.startedAt, run.result);
+      }
     },
 
     rejoin(): WorkerOutcome {
