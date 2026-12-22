@@ -2210,7 +2210,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('the candidate changed while its checks ran or after them');
+    expect(text).toContain('LOW finding(s) are not offered for acceptance: the candidate changed while its checks ran or after them');
     expect(text).not.toContain('gatekeeper accepted');
     expect(text).not.toContain('independent review by');
   });
@@ -2267,6 +2267,30 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.code).toBe('SCOPE_DECISION');
     expect(text).toContain("the worker's findings or effects record changed while the checks ran");
     expect(text).not.toContain('gatekeeper accepted');
+  });
+
+  /** Structured review round 21, SEC-01: an attempt's protected effect is never set aside, whatever sends the attempt back. */
+  it('a protected effect named by an attempt sent back for an amendment ends the run before the next dispatch (round 21)', () => {
+    const sys = world({
+      writePaths: [FIXTURE],
+      files: {
+        // An unreadable findings record goes to the gatekeeper, which asks for an amendment.
+        [`${ROOT}/.projectops/execution/${SESSION}.findings.json`]: '{ not json',
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+      },
+    });
+    const sent: string[] = [];
+    const { calls, registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls.length).toBe(1);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('attempt 1 recorded a protected effect (deploymentOccurred)');
   });
 
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {

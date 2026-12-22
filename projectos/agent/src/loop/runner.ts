@@ -60,6 +60,7 @@ import {
   loopStopLines,
   MAX_CORRECTION_ATTEMPTS,
   outstandingReviews,
+  protectedEffects,
   type EffectsRecord,
   type LoopStop,
   type LoopStopCode,
@@ -909,6 +910,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // Whether the last attempt's own record, as the loop read it when judging that attempt, was a usable attestation (round 19).
   // False from its dispatch until then, so an attempt sent back before it was judged counts as unattested.
   let lastAttemptAttested = false;
+  // The protected effects the last attempt's own record named, as the loop read it (round 21). Never set aside for another attempt.
+  let lastAttemptProtected: readonly string[] = [];
   let reaskDispatch = false;
   const MAX_ATTESTATION_REASKS = 1;
   let stop: LoopStop | null = null;
@@ -2017,6 +2020,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // a later write could fill): no usable attestation there means it was sent back (to correct a check, a finding, a rejection
     // or a gatekeeper's correction) without attesting. A later attestation does not cover it: nothing is certified and no LOW-only
     // residual is offered (`decideContinuation`), and it ends on the owner. The free re-ask exists to write it, so it is exempt.
+    // A PROTECTED EFFECT IS NEVER SET ASIDE (structured review round 21, SEC-01). Whatever sent the attempt back (a gatekeeper's
+    // correction after a refusal, an unreadable findings record, a rejection), an attempt whose own record named a protected
+    // effect, as the loop read it or as it stands now, ends the run here: no later, clean attestation can replace it.
+    if (lastAttemptLabel !== null) {
+      const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;
+      const named = [...new Set([...lastAttemptProtected, ...(onDisk !== null && onDisk.ok ? protectedEffects(onDisk.value) : [])])];
+      if (named.length > 0) {
+        stop = {
+          code: 'PROTECTED_EFFECT',
+          detail: `attempt ${lastAttemptLabel} recorded a protected effect (${named.join(', ')}); it is not set aside for another attempt, and unattended execution ends here`,
+        };
+        break;
+      }
+    }
     if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) unattestedAttempt = lastAttemptLabel;
     reaskDispatch = false;
     if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
@@ -2050,6 +2067,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     lines.push(`attempt ${attempts + 1}: ${rejoining ? 'rejoined' : 'started'} ${resolution.worker.workerId}; ${described.line}`);
     lastAttemptLabel = attempts + 1;
     lastAttemptAttested = false;
+    lastAttemptProtected = [];
     // A worker is really running. Reported only here, after the start actually happened — a state
     // written before the attempt would claim execution the loop had not yet begun.
     options.onWorkState?.({
@@ -2133,6 +2151,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       const refusedFindings = store.readFindings(sys, root, sessionId);
       const refusedEffects = store.readEffects(sys, root, sessionId);
       lastAttemptAttested = refusedEffects.ok && refusedEffects.value !== null;
+      lastAttemptProtected = refusedEffects.ok ? protectedEffects(refusedEffects.value) : [];
       const answered = applyReviewerAnswer(refused, evidenceFor(refused, {
         checks: unavailable(
           refused.code === 'WORKER_TIMED_OUT'
@@ -2212,6 +2231,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const checkedCandidate = computeCandidateIdentity(sys, root);
     const attestedInSnapshot = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
     lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;
+    lastAttemptProtected = attestedInSnapshot.ok ? protectedEffects(attestedInSnapshot.value) : [];
     const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
@@ -2331,22 +2351,47 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // the independent review that must follow a LOW-only acceptance (AC5) refuses a moved HEAD rather than review only part
     // of the work. The owner kept the option off on every automatic, paid route. So outside interactive mode the LOW
     // findings are not attached, the stop stands, and the route's ordinary handling applies.
+    // THE GUIDANCE GOES WITH THE ELIGIBILITY (round 12, COR-01): a stop whose LOW findings are not offered no longer says they may be
+    // accepted. One place for every reason they are withheld.
+    const withholdLow = (reason: LoopStop, why: string, instead: string): LoopStop => {
+      const { acceptableLow: notOffered, ...withoutLow } = reason;
+      lines.push(`  ${notOffered?.length ?? 0} LOW finding(s) are not offered for acceptance: ${why}`);
+      return {
+        ...withoutLow,
+        detail: withoutLow.detail.replace(
+          / Only LOW findings remain\. The gatekeeper may accept them as residual[\s\S]*$/,
+          ` Only LOW findings remain. ${instead}`,
+        ),
+      };
+    };
     if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {
-      const { acceptableLow: notOffered, ...withoutLow } = decision.reason;
-      lines.push(
-        `  ${notOffered.length} LOW finding(s) are not offered for acceptance: the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)`,
-      );
-      // THE GUIDANCE GOES WITH THE ELIGIBILITY (round 12, COR-01): the detail no longer says the LOW findings may be accepted.
       decision = {
         ...decision,
-        reason: {
-          ...withoutLow,
-          detail: withoutLow.detail.replace(
-            / Only LOW findings remain\. The gatekeeper may accept them as residual[\s\S]*$/,
-            ' Only LOW findings remain. On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
-          ),
-        },
+        reason: withholdLow(
+          decision.reason,
+          'the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)',
+          'On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
+        ),
       };
+    }
+    // THE CANDIDATE IS ESTABLISHED BEFORE THE OPTION IS OFFERED (structured review round 21, AC4-01). The work must be the same as
+    // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
+    // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
+    // allowed, because the lifecycle writes them on purpose. The checks after the answer below still stand.
+    const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
+    const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
+    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined) {
+      const offeredOn = computeCandidateIdentity(sys, root);
+      if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {
+        decision = {
+          ...decision,
+          reason: withholdLow(
+            decision.reason,
+            'the candidate changed while its checks ran or after them, or could not be named around them',
+            'They cannot be accepted as residual: the candidate is not the one the checks ran on.',
+          ),
+        };
+      }
     }
     if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
       const lowStop = decision.reason;
@@ -2373,8 +2418,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       }
       // AND THE CANDIDATE SHOWN IS THE ONE THE CHECKS RAN ON (structured review round 18): its work, every path but the loop's
       // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
-      const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
-      const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
       if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
         lines.push('  the candidate changed while its checks ran or after them, or could not be named around them; the LOW-only acceptance does not apply to it');
         stop = lowStop;
