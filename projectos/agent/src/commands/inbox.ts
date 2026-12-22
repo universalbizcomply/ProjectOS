@@ -9,6 +9,8 @@
  *   projectos inbox expire                             record every card past its expiry as expired
  *   projectos inbox check --id <card> --payload <file> the execution check: is this exactly what was approved?
  *   projectos inbox record --id <card> --outcome done|failed --receipt "<what happened>"
+ *   projectos inbox observe --evidence <record.json>   a failed check or an unreadable record raises a card
+ *   projectos inbox observe --seat <claude-code|codex> --output <file>   a sign-in or usage-cap failure raises a card
  *
  * WHOSE INBOX. The tenant and project come from the installation's tenant registry for this checkout
  * (`checkoutIdentityOf`), the same as `memory`; no flag names them, and a card that names another tenant
@@ -21,8 +23,10 @@
  * nothing. Approving money or anything that cannot be undone asks a second time (design §3.3, §3.4):
  * money by retyping the amount. One card per decision: there is no bulk path at all.
  *
- * WHAT IS NOT HERE. Producers (Phase 3), the Control Center screen (Phase 4) and any executor (Phases 5–6)
- * are later phases. `check` and `record` are the seams an executor calls; nothing in this command sends a
+ * PRODUCERS. `create` takes a card a producer built. `observe` raises the internal cards of Phase 3 (failed
+ * checks, missing check records, sign-in and usage-cap failures) from records that already exist; see inboxProducers.ts.
+ *
+ * WHAT IS NOT HERE. The Control Center screen (Phase 4) and any executor (Phases 5–6) are later phases. `check` and `record` are the seams an executor calls; nothing in this command sends a
  * message, moves money or changes anything outside `.projectops/inbox/`.
  */
 import { randomBytes } from 'node:crypto';
@@ -58,6 +62,7 @@ import {
   type OwnerTerminal,
 } from '../memory/ownerTerminalVerifier.js';
 import { nodeTerminal } from './tenant.js';
+import { observeEvidence, observeSeatOutput, type ObserveResult } from '../inboxProducers.js';
 
 type DecisionCard = core.DecisionCard;
 
@@ -71,6 +76,8 @@ export const INBOX_USAGE: readonly string[] = [
   '  projectos inbox expire                          record cards past their expiry (nothing is done)',
   '  projectos inbox check --id <card> --payload <file>   is this exactly what was approved? (an executor)',
   '  projectos inbox record --id <card> --outcome done|failed --receipt "<what happened>"',
+  '  projectos inbox observe --evidence <record.json>   raise cards for failed checks (pass is silence)',
+  '  projectos inbox observe --seat <claude-code|codex> --output <file>   raise a card for a sign-in or usage-cap failure',
 ];
 
 /** The things this command reaches outside the process for. A test passes its own; production never passes any. */
@@ -307,6 +314,39 @@ function parseInput(raw: unknown, i: number, who: Who, id: string, createdAt: st
 
 const MAX_CARDS_PER_FILE = 200;
 
+// ---------------------------------------------------------------------------
+// Producers: observe (Phase 3)
+// ---------------------------------------------------------------------------
+
+/**
+ * THE PRODUCERS READ WHAT EXISTS (design §4, Phase 3). `observe` reads one check evidence record that a run
+ * already wrote, or a seat's output the owner hands in, and raises cards through the inbox store. It runs no check and
+ * no seat, and changes nothing the loop decides. Every line shown is cut and escaped, the same as any other output.
+ */
+function observeCommand(ctx: CommandContext, flags: Flags, who: Who, deps: InboxCommandDeps): CommandResult {
+  const evidence = str(flags, 'evidence');
+  const seat = str(flags, 'seat');
+  if ((evidence === '') === (seat === '')) return usage('`inbox observe` needs one of --evidence <record.json> or --seat <claude-code|codex> --output <file>');
+  const scope = { tenantId: who.tenant, project: who.project, newId: deps.newId };
+  let observed: ObserveResult;
+  if (evidence !== '') {
+    observed = observeEvidence(ctx.sys, ctx.root, scope, evidence);
+  } else {
+    if (!Object.prototype.hasOwnProperty.call(core.SEAT_NAMES, seat)) return refused(`there is no seat ${visibleText(seat, 40)} this inbox knows`, 'use claude-code or codex');
+    const output = str(flags, 'output');
+    if (output === '') return usage('`inbox observe --seat` needs --output <file> holding the seat output');
+    const text = ctx.sys.readText(/^([A-Za-z]:[\\/]|\/)/.test(output) ? output : join(ctx.root, output));
+    if (text === null) return refused(`there is no file at ${visibleText(output, 120)}`);
+    observed = observeSeatOutput(ctx.sys, ctx.root, scope, seat, text);
+  }
+  if (!observed.ok) return refused(observed.error);
+  const refusedAny = observed.observations.some((o) => o.outcome === 'refused');
+  return {
+    code: refusedAny ? REFUSED_EXIT : 0,
+    lines: observed.observations.map((o) => visibleText(o.line, 400)),
+  };
+}
+
 
 function createCommand(ctx: CommandContext, flags: Flags, who: Who, deps: InboxCommandDeps): CommandResult {
   const file = str(flags, 'file');
@@ -524,7 +564,7 @@ function recordCommand(ctx: CommandContext, flags: Flags, who: Who): CommandResu
  */
 export function inbox(ctx: CommandContext, flags: Flags, positionals: readonly string[], overrides: Partial<InboxCommandDeps> = {}): CommandResult {
   const sub = positionals[0] ?? 'list';
-  const known = ['list', 'show', 'create', 'decide', 'expire', 'check', 'record'];
+  const known = ['list', 'show', 'create', 'decide', 'expire', 'check', 'record', 'observe'];
   if (!known.includes(sub)) return usage(`there is no \`inbox ${visibleText(sub, 30)}\` command`);
   const deps: InboxCommandDeps = { ...nodeDeps(), ...overrides };
   const found = identityOf(ctx, deps);
@@ -543,6 +583,8 @@ export function inbox(ctx: CommandContext, flags: Flags, positionals: readonly s
       return expireCommand(ctx, who);
     case 'check':
       return checkCommand(ctx, flags, who);
+    case 'observe':
+      return observeCommand(ctx, flags, who, deps);
     default:
       return recordCommand(ctx, flags, who);
   }

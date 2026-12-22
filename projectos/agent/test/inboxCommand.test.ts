@@ -176,9 +176,9 @@ const idsIn = (r: CommandResult): string[] => [...text(r).matchAll(/(?:ADDED|SAM
 
 describe('the CLI knows the inbox', () => {
   it('lists it in help and lets only its reads through an emergency stop', () => {
-    expect(HELP.some((l) => l.includes('inbox [list|show|create|decide|expire|check|record]'))).toBe(true);
+    expect(HELP.some((l) => l.includes('inbox [list|show|create|decide|expire|check|record|observe]'))).toBe(true);
     for (const sub of [undefined, 'list', 'show']) expect(readOnlyUnderPlatformStop('inbox', sub === undefined ? [] : [sub], {})).toBe(true);
-    for (const sub of ['create', 'decide', 'expire', 'check', 'record']) expect(readOnlyUnderPlatformStop('inbox', [sub], {})).toBe(false);
+    for (const sub of ['create', 'decide', 'expire', 'check', 'record', 'observe']) expect(readOnlyUnderPlatformStop('inbox', [sub], {})).toBe(false);
   });
 
   it('refuses a checkout the tenant registry does not name, and reads nothing', () => {

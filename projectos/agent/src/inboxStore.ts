@@ -484,6 +484,63 @@ function submitLocked(sys: System, root: string, input: core.CreateCardInput, ca
   return written.ok ? ok({ card: written.value, deduplicated: false }) : err(written.error);
 }
 
+/**
+ * THE ISSUE, NOT THE PAYLOAD (design §4). Two cards are about the same decision when they have the same kind,
+ * project, source phase and source rule. A producer that re-raises an issue either finds its waiting card,
+ * identical in payload and source, and leaves it, or the card is voided and one new card is issued. Both
+ * happen under one lock, so a re-raise can never leave two waiting cards for one issue.
+ */
+function issueKeyOf(c: { readonly kind: string; readonly project: string; readonly sourceRef: { readonly phaseId?: string; readonly ruleId?: string } }): string {
+  return core.canonicalJson({ kind: c.kind, project: c.project, phaseId: c.sourceRef.phaseId ?? null, ruleId: c.sourceRef.ruleId ?? null });
+}
+
+export interface RaiseOutcome {
+  readonly card: DecisionCard;
+  /** True when an identical waiting card was already there, so nothing new was written. */
+  readonly deduplicated: boolean;
+  /** Waiting cards of the same issue that were voided because what they described changed. */
+  readonly voided: readonly string[];
+}
+
+/**
+ * A producer raises an issue. Identical waiting card: returned, nothing written. Changed waiting card of the
+ * same issue: voided (`void` is recorded, with the reason), then the new card is issued. VOID FIRST, THEN ISSUE:
+ * a failure between the two leaves no waiting card for the issue, and the next raise issues it again; the
+ * other order could leave two waiting cards for one decision.
+ */
+export function raiseCard(sys: System, root: string, input: core.CreateCardInput, by: string): StoreResult<RaiseOutcome> {
+  const bad = tenantProblem(input.tenantId);
+  if (bad !== null) return err(bad);
+  if (!CARD_ID.test(input.id)) return err(`'${input.id.slice(0, 64)}' is not a card id`);
+  const made = core.createCard(input);
+  if (!made.ok) return err(made.error);
+  const unshowable = payloadShowProblem(made.value.exactPayload);
+  if (unshowable !== null) return err(unshowable);
+  return locked(sys, root, input.tenantId, () => raiseLocked(sys, root, input, made.value, by));
+}
+
+function raiseLocked(sys: System, root: string, input: core.CreateCardInput, card: DecisionCard, by: string): StoreResult<RaiseOutcome> {
+  const all = loadAllCards(sys, root, input.tenantId);
+  if (!all.ok) return err(all.error);
+  const issue = issueKeyOf(card);
+  const same = all.value.filter((c) => c.state === 'waiting' && core.isDecidable(c, input.createdAt) && issueKeyOf(c) === issue);
+  const twin = same.find((c) => c.payloadHash === card.payloadHash && sameSource(c, input));
+  if (twin !== undefined) return ok({ card: twin, deduplicated: true, voided: [] });
+  if (all.value.some((c) => c.id === input.id)) return err(`card ${input.id} already exists`);
+  const voided: string[] = [];
+  for (const old of same) {
+    const history = loadCardHistory(sys, root, input.tenantId, old.id);
+    if (!history.ok) return err(history.error);
+    const next = core.voidCard(old);
+    if (!next.ok) return err(next.error);
+    const written = appendVersion(sys, root, next.value, history.value.versions.length, by, input.createdAt, 'replaced: what this card described changed');
+    if (!written.ok) return err(written.error);
+    voided.push(old.id);
+  }
+  const written = appendVersion(sys, root, card, 0, by, input.createdAt, null);
+  return written.ok ? ok({ card: written.value, deduplicated: false, voided }) : err(written.error);
+}
+
 /** Move every waiting card past its expiry to `expired`. Nothing else happens: silence is not approval. */
 export function expireDueCards(sys: System, root: string, tenantId: string, nowIso: string, by: string): StoreResult<readonly DecisionCard[]> {
   return locked(sys, root, tenantId, () => expireLocked(sys, root, tenantId, nowIso, by));

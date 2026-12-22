@@ -1,6 +1,6 @@
 # Coordination status
 
-Last updated: 22 December 2026, by Claude Code (A9G), in the Antigravity adapter PR (#36), merging on Murad's approval of
+Last updated: 22 December 2026, by Claude Code (A9G), in the decision inbox Phase 3 PR (#37), merging on Murad's approval of
 Cards 4 to 10 (issue #14, comment 7943371226, 08:29 GMT: "Tell him all approved").
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
@@ -53,7 +53,9 @@ Protocol: `docs/coordination-protocol.md`
 - PR #32 **merged** (`fc17c976`, 22 Dec): speed benchmark fix (Card 5). Validated 184/184 at `986288a8` before `8b789ed2`.
 - PRs #34, #33 and #35 **merged** (`253713bf`, `a076cb75`, `f63f54d3`, 22 Dec): Atlas decode (reference only, Card 7),
   validator tiering proposal (Card 6), smart harness design and usage baseline (Card 8). Documents plus one standalone script.
-- PR #36 (Antigravity adapter, Card 9): merging on Murad's approval. Validated 184/184 at `5384d826`.
+- PR #36 **merged** (`35422aa6`, 22 Dec): Antigravity adapter (Card 9). Validated 184/184 at its head `f3d48cf8`, the same
+  tree as the merge.
+- PR #37 (decision inbox Phase 3, Card 10): merging on Murad's approval.
 
 ## Approved and still to build (Murad, 22 Dec 08:29 GMT)
 
@@ -69,11 +71,10 @@ Protocol: `docs/coordination-protocol.md`
 
 ## Next actions
 
-1. Merge PR #37 (inbox Phase 3) after PR #36, re-validating after each. Owner: Claude Code (A9G).
-2. Gatekeeper phase (Card 4 option A). Owner: Claude Code (A9G).
-3. Tiering option B runner and dropping the benchmark from per-phase checks (Cards 5 and 6).
-4. Harness Phase 2: adapters record usage per call (Card 8).
-5. Inbox: wire `observe` into the loop (Card 10).
+1. Gatekeeper phase (Card 4 option A). Owner: Claude Code (A9G).
+2. Tiering option B runner and dropping the benchmark from per-phase checks (Cards 5 and 6).
+3. Harness Phase 2: adapters record usage per call (Card 8).
+4. Inbox: wire `observe` into the loop (Card 10).
 
 ## Protected actions awaiting Murad
 

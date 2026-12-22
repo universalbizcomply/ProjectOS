@@ -102,7 +102,7 @@ export const HELP: readonly string[] = [
   '  memory <index|delete|proposals|approve|reject>  Memory: build the index, and delete or decide proposals as the owner (needs a terminal)',
   '  roles                        Which authorised worker or route fills each role, from committed bytes (read-only)',
   '  research --job <id> --prompt-file <path> --cwd <dir> --out <path>  Route one research job to the researcher worker (spends quota)',
-  '  inbox [list|show|create|decide|expire|check|record]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
+  '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];
