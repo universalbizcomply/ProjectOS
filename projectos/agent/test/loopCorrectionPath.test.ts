@@ -11,8 +11,8 @@ import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { decideContinuation, type EffectsRecord, type ReviewFinding, type LoopStop } from '../src/loop/outcome.js';
 import { applicableVerdictsFor, applyVerdictToStop, routeStop } from '../src/loop/gatekeeperRouting.js';
-import { authoriseCorrection, overlaps, within } from '../src/loop/correctionBoundary.js';
-import { lowFindingLines } from '../src/commands/closure.js';
+import { authoriseCorrection, implementationPathsNamedIn, overlaps, pathsNamedIn, within } from '../src/loop/correctionBoundary.js';
+import { lowFindingLines, unresolvedLowRecords } from '../src/commands/closure.js';
 import { buildWorkerBrief, type WorkerBrief } from '../src/loop/brief.js';
 import type { GovernedContext } from '../src/governedContext.js';
 import type { RepositoryObservation } from '../src/loop/observation.js';
@@ -265,16 +265,28 @@ describe('Card 20a/B: approved boundaries match exact files and dir/** entries (
   });
 });
 
-describe('Card 20b: an accepted LOW is listed on the closure card one by one (closure)', () => {
-  it('lists each unresolved LOW on its own line, flagging the ones the gatekeeper accepted', () => {
-    const lines = lowFindingLines([
-      { id: 'L1', summary: 'first nit', acceptedByGatekeeper: true },
-      { id: 'L2', summary: 'second nit', acceptedByGatekeeper: false },
-    ]);
+describe('Card 20b closure card: the LOW list comes from the findings record, never from a run claim (AC-01)', () => {
+  it('lists each unresolved LOW on its own line, from the bound findings record', () => {
+    const lines = lowFindingLines(unresolvedLowRecords([
+      { id: 'L1', severity: 'LOW', summary: 'first nit', resolved: false },
+      { id: 'L2', severity: 'LOW', summary: 'second nit', resolved: false },
+      { id: 'M1', severity: 'MEDIUM', summary: 'not minor', resolved: false },
+      { id: 'L3', severity: 'LOW', summary: 'already fixed', resolved: true },
+    ]));
     expect(lines[0]).toBe('- Unresolved LOW (minor, does not block closure): 2');
-    expect(lines).toContain('  - L1: first nit — accepted as residual by the gatekeeper at run time');
+    expect(lines).toContain('  - L1: first nit');
     expect(lines).toContain('  - L2: second nit');
     expect(lines).toHaveLength(3);
+  });
+
+  it('an evidence entry that CLAIMS acceptance shows no accepted label: the claim is not an input', () => {
+    const lines = lowFindingLines([{ id: 'L1', summary: 'first nit', acceptedByGatekeeper: true }]);
+    expect(lines).toContain('  - L1: first nit');
+    expect(lines.join('\n')).not.toContain('accepted');
+  });
+
+  it('the LOW selection takes only the findings record: a record with no LOW yields none', () => {
+    expect(unresolvedLowRecords([{ id: 'M1', severity: 'MEDIUM', summary: 's', resolved: false }])).toEqual([]);
   });
 
   it('shows a zero count and nothing else when there are no LOW findings', () => {
@@ -282,7 +294,59 @@ describe('Card 20b: an accepted LOW is listed on the closure card one by one (cl
   });
 
   it('drops a malformed entry rather than showing it as a finding', () => {
-    const lines = lowFindingLines([null, 'nope', { id: 'L9', summary: 's', acceptedByGatekeeper: false }]);
+    const lines = lowFindingLines([null, 'nope', { id: 'L9', summary: 's' }]);
     expect(lines).toEqual(['- Unresolved LOW (minor, does not block closure): 1', '  - L9: s']);
+  });
+});
+
+describe('COR-01: a file entry matches exactly that file; only a directory entry reaches beneath it', () => {
+  const req = (requestedPaths: string[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-COR01' });
+  const fileCtx = {
+    maximumPaths: ['src/config.ts'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [],
+    attemptsRemaining: 3,
+  };
+
+  it('a file entry does not authorise a path beneath it', () => {
+    expect(within('src/config.ts/extra.ts', 'src/config.ts')).toBe(false);
+    expect(within('src/config.ts', 'src/config.ts')).toBe(true);
+    expect(authoriseCorrection(req(['src/config.ts/extra.ts']), fileCtx).ok).toBe(false);
+    expect(authoriseCorrection(req(['src/config.ts']), fileCtx).ok).toBe(true);
+  });
+
+  it('a directory entry still reaches every path beneath it, but not the directory itself', () => {
+    expect(within('src/config.ts/extra.ts', 'src/config.ts/**')).toBe(true);
+    expect(within('src/config.ts', 'src/config.ts/**')).toBe(false);
+  });
+});
+
+describe('SEC-01: the exclusion extractor is fail-closed; amendment parsing stays strict', () => {
+  it('names an implementation path of any extension, with or without a directory form', () => {
+    expect(implementationPathsNamedIn('Edit src/internal.css.')).toEqual(['src/internal.css']);
+    expect(implementationPathsNamedIn('Update config/app.yml and db/schema.sql')).toEqual(['config/app.yml', 'db/schema.sql']);
+    expect(implementationPathsNamedIn('Work in `src/loop/`')).toEqual(['src/loop']);
+    expect(implementationPathsNamedIn('Work in src/loop')).toEqual(['src/loop']);
+    expect(implementationPathsNamedIn('touch src/loop/**')).toEqual(['src/loop']);
+    expect(implementationPathsNamedIn('see src/x.ts:12')).toEqual(['src/x.ts']);
+    expect(implementationPathsNamedIn('plain words only')).toEqual([]);
+  });
+
+  it('a glob with no literal directory in front of it excludes everything', () => {
+    expect(implementationPathsNamedIn('run **/*.ts')).toEqual(['**']);
+    expect(overlaps('src/x.ts', '**')).toBe(true);
+  });
+
+  it('the amendment extractor is still strict: a .css is not read as a requested path', () => {
+    expect(pathsNamedIn('Edit src/internal.css')).toEqual([]);
+  });
+
+  it('the exclusion overlaps in both directions, and never a sibling that only shares a prefix', () => {
+    expect(overlaps('src/**', 'src/internal.css')).toBe(true);
+    expect(overlaps('src/loop/**', 'src')).toBe(true);
+    expect(overlaps('src/loop/**', 'src/other.ts')).toBe(false);
+    expect(overlaps('src/loop/**', 'src/loopy.ts')).toBe(false);
   });
 });

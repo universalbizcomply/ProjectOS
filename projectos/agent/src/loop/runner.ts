@@ -94,7 +94,7 @@ import {
   type DegradedOperation,
   type DegradedOutcome,
 } from './degradedMode.js';
-import { authoriseCorrection, overlaps as overlapsPath, pathsNamedIn } from './correctionBoundary.js';
+import { authoriseCorrection, implementationPathsNamedIn, overlaps as overlapsPath, pathsNamedIn } from './correctionBoundary.js';
 import {
   gateBlockedByReconciliation,
   type GatekeeperUnavailabilityCause,
@@ -371,6 +371,14 @@ function scopeImplementationPaths(context: GovernedContext, phaseId: string): re
 }
 
 /**
+ * The paths a phase scope names as implementation, for the correction EXCLUSION. Fail-closed: every
+ * path-shaped token counts (see `implementationPathsNamedIn`). Read from the whole scope text.
+ */
+function scopeExclusionPaths(context: GovernedContext, phaseId: string): readonly string[] {
+  return implementationPathsNamedIn(phaseScopeText(context.plan, phaseId));
+}
+
+/**
  * A concrete example path for the gatekeeper, drawn from one entry of the correction maximum.
  *
  * A file entry is shown as itself. A directory entry (`dir/**`) is not a path the gatekeeper may name, so it
@@ -615,7 +623,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // correctable, and the evidence says so (`workerMayNeverWrite`). A reviewer may narrow the maximum and
   // may never widen it; `authoriseCorrection` checks every requested path against it.
   const scopePaths = scopeImplementationPaths(context, phaseId);
-  const correctionExcluded = writeGrant.paths.filter((m) => scopePaths.some((impl) => overlapsPath(m, impl)));
+  // The EXCLUSION reads the whole scope text with the fail-closed extractor (SEC-01): a scope naming
+  // `src/internal.css` or a bare directory must still withhold an approved source directory entry from correction.
+  const exclusionPaths = scopeExclusionPaths(context, phaseId);
+  const correctionExcluded = writeGrant.paths.filter((m) => exclusionPaths.some((impl) => overlapsPath(m, impl)));
   const correctionMaximum = writeGrant.paths.filter((m) => !correctionExcluded.includes(m));
 
   // A session belongs to the worker that created it. The id is phase+commit, so a run with a
@@ -1429,7 +1440,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           workerWritableMaximum: correctionMaximum,
           // Approved entries withheld from correction because the scope names them as implementation
           // (`correctionExcluded`) are listed with the scope's own implementation paths.
-          workerMayNeverWrite: [...scopePaths, ...correctionExcluded],
+          workerMayNeverWrite: [...exclusionPaths, ...correctionExcluded],
           grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',
           // The worker is granted only the files the amendment's instruction names by path; the
           // gatekeeper was never told, and named none (EXIT-PROOF1A, third run).

@@ -1857,6 +1857,32 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(mechanism.workerMayNeverWrite).toEqual([]);
   });
 
+  /**
+   * SEC-01. The exclusion reads the scope with the fail-closed extractor: a scope that names a file the
+   * strict amendment reader would never extract (.css, .yml) or a directory (bare, or with a trailing
+   * slash) still withholds an overlapping approved directory from correction.
+   */
+  it.each([
+    ['a .css file', (d: string) => `Implement the styles in ${d}/internal.css.`],
+    ['a .yml file', (d: string) => `Update ${d}/config.yml before closing.`],
+    ['a bare directory', (d: string) => `Work inside ${d} only.`],
+    ['a directory with a trailing slash', (d: string) => `Work inside \`${d}/\`.`],
+  ])('a scope naming %s excludes an overlapping approved directory from correction', (_label, scopeOf) => {
+    const DIR = 'projectos/agent/test/fixtures';
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope: scopeOf(DIR) }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([]);
+    expect(mechanism.workerMayNeverWrite).toContain(`${DIR}/**`);
+  });
+
   /** Unresolved findings of one severity, every check passing by default, and effects attested. */
   const unresolvedFindings = (sessionId: string, ids: readonly string[], severity: 'LOW' | 'MEDIUM') => ({
     [`${ROOT}/.projectops/execution/${sessionId}.findings.json`]: JSON.stringify({

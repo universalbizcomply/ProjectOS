@@ -797,6 +797,18 @@ export function ownRecordsLines(outcome: OwnRecordsOutcome, kind: OwnRecordsKind
   }
 }
 
+/**
+ * The unresolved LOW findings of the BOUND findings record, one entry each, for the closure card.
+ * Takes only what the findings record says: no run claim can add to it or label it (AC-01).
+ */
+export function unresolvedLowRecords(
+  findings: readonly { readonly id: string; readonly severity: string; readonly summary: string; readonly resolved: boolean }[],
+): readonly { readonly id: string; readonly summary: string }[] {
+  return findings
+    .filter((f) => !f.resolved && f.severity === 'LOW')
+    .map((f) => ({ id: inert(f.id), summary: inert(f.summary) }));
+}
+
 /** Write the three records from facts already established, and say what was written. */
 function writePreparedRecords(
   sys: System,
@@ -829,14 +841,14 @@ function writePreparedRecords(
   const credited = creditedReviews(required, recorded.reviews, reviewer);
   const reviews = credited.map(inert);
   const unresolved = blockingFindings(recorded.findings);
-  // CARD 20b. Every unresolved LOW is listed on the closure card one by one, never only counted, and says whether
-  // the gatekeeper accepted it as residual at run time. The run's `acceptedLowFindings` is a claim; it is shown
-  // only for ids the BOUND findings record holds as unresolved LOW, so a claim cannot invent a finding.
-  // LOW does not block closure (the closure gate refuses CRITICAL and HIGH only), so this is disclosure, not a gate.
-  const acceptedLowIds = new Set(Array.isArray(run['acceptedLowFindings']) ? (run['acceptedLowFindings'] as unknown[]).map(String) : []);
-  const unresolvedLow = recorded.findings
-    .filter((f) => !f.resolved && f.severity === 'LOW')
-    .map((f) => ({ id: inert(f.id), summary: inert(f.summary), acceptedByGatekeeper: acceptedLowIds.has(f.id) }));
+  // CARD 20b. Every unresolved LOW is listed on the closure card one by one, never only counted. LOW does not
+  // block closure (the closure gate refuses CRITICAL and HIGH only), so this is disclosure, not a gate.
+  // NO "ACCEPTED" LABEL (AC-01). The run's `acceptedLowFindings` is a mutable claim, and nothing this path
+  // verifies binds it: the gatekeeper's request body is not stored, so its acceptableLow ids cannot be checked
+  // against the request digest, and the decision record holds the verdict but not which ids were accepted.
+  // The card therefore shows each unresolved LOW as unresolved and says nothing about acceptance, until an
+  // authority record binds acceptance to these ids.
+  const unresolvedLow = unresolvedLowRecords(recorded.findings);
   const evidence = {
     schemaVersion: '1.0.0',
     phaseId: id,
@@ -869,7 +881,7 @@ function writePreparedRecords(
     `  reviews (credited): ${evidence.reviewsComplete ? 'complete' : `missing ${required.filter((r) => !credited.includes(r)).join(', ') || 'an independent review'}`}`,
     `  unresolved CRITICAL/HIGH: ${evidence.unresolvedCriticalOrHigh}`,
     `  unresolved LOW (minor, listed individually): ${unresolvedLow.length}`,
-    ...unresolvedLow.map((l) => `    LOW ${l.id} — ${l.summary}${l.acceptedByGatekeeper ? ' (accepted as residual by the gatekeeper at run time)' : ''}`),
+    ...unresolvedLow.map((l) => `    LOW ${l.id} — ${l.summary}`),
     '',
     'generated (closure-tail records; nobody was asked):',
     `  .projectops/validation/${subject}.json`,
@@ -929,8 +941,7 @@ export function lowFindingLines(value: unknown): readonly string[] {
   const entries = (Array.isArray(value) ? value : []).filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object');
   const lines: string[] = [`- Unresolved LOW (minor, does not block closure): ${entries.length}`];
   for (const rec of entries) {
-    const accepted = rec['acceptedByGatekeeper'] === true ? ' — accepted as residual by the gatekeeper at run time' : '';
-    lines.push(`  - ${String(rec['id'])}: ${String(rec['summary'])}${accepted}`);
+    lines.push(`  - ${String(rec['id'])}: ${String(rec['summary'])}`);
   }
   return lines;
 }

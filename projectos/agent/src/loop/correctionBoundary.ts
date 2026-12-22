@@ -68,37 +68,42 @@ function norm(p: string): string {
 }
 
 /**
- * Is `candidate` inside `boundary`?
+ * Is `candidate` inside `boundary`? Authority, so STRICT.
  *
- * PREFIX MATCHING ON SEGMENTS, not on characters. A character prefix would make
- * `projectos/agent-secrets` look like it is inside `projectos/agent`, which is exactly the kind of
- * near-miss a boundary check exists to catch.
+ * ONLY A DIRECTORY ENTRY REACHES BENEATH ITSELF. A directory entry is `dir/**`, the form
+ * `writePathGrants` emits for an approved directory: it contains every path strictly under the
+ * directory, and not the directory itself. Any other entry is a FILE and matches exactly that path
+ * (COR-01). Before this was split out, a file entry `src/config.ts` also matched
+ * `src/config.ts/extra.ts`, because a prefix test was applied to files too.
  *
- * A DIRECTORY ENTRY IS `dir/**`, the form `writePathGrants` emits for an approved directory. A
- * boundary of that form contains every path strictly under the directory, and not the directory
- * itself. Before this was understood, `dir/**` never matched anything, so an approved directory
- * could not authorise a single correction.
+ * Segment-wise on both forms: `projectos/agent-secrets` is never inside `projectos/agent/**`.
  */
 export function within(candidate: string, boundary: string): boolean {
   const c = norm(candidate);
   const b = norm(boundary);
   if (/\/\*\*$/.test(b)) return c.startsWith(`${b.replace(/\/\*\*$/, '')}/`);
-  return c === b || c.startsWith(`${b}/`);
+  return c === b;
+}
+
+/** A base that names the whole repository rather than one place in it. */
+function everything(base: string): boolean {
+  return base === '' || base === '*' || base === '**';
 }
 
 /**
- * Do two approved entries share any path? Symmetric, and glob-aware on both sides.
+ * Could these two entries name a common path? FAIL-CLOSED, for the exclusion list only.
  *
- * WHY BOTH DIRECTIONS. The scope guard asks whether a correction boundary reaches a path the phase
- * names as implementation. A boundary `dir/**` that CONTAINS an implementation file overlaps it, and a
- * one-directional check (the boundary inside the scope path) misses that entirely, which would let a
- * directory approval hand the correction worker the loop's own machinery.
+ * Each side is reduced to its base path (a trailing `/**` removed). They overlap when one base is the
+ * other or lies beneath it, in EITHER direction: an approved `src/**` contains a named `src/a.css`, and
+ * a named `src/` directory contains an approved `src/a.ts`. An empty base names everything, so it
+ * overlaps everything. Over-matching only shrinks what a correction may touch, which is the safe
+ * direction for a list of excluded paths. This is NOT an authority test; `within` is.
  */
 export function overlaps(a: string, b: string): boolean {
   const x = norm(a).replace(/\/\*\*$/, '');
   const y = norm(b).replace(/\/\*\*$/, '');
-  if (x === y) return true;
-  return within(x, b) || within(y, a);
+  if (everything(x) || everything(y)) return true;
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
 /**
@@ -197,6 +202,38 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
 export function pathsNamedIn(instruction: string): readonly string[] {
   const found = instruction.match(/[A-Za-z0-9_.\-/]+\.(ts|tsx|js|cjs|mjs|json|md)\b/g) ?? [];
   return [...new Set(found.map((p) => p.replace(/^\.\//, '')))];
+}
+
+/**
+ * The implementation paths a phase scope names, for the EXCLUSION list. FAIL-CLOSED, unlike
+ * `pathsNamedIn`: any path-shaped token counts, so a scope naming `src/internal.css`, a `.yml`, a
+ * `.sql`, a bare `src/loop/` directory or a glob is never missed. A token is path-shaped when it contains
+ * a `/` or ends in a file extension. Quotes, backticks, brackets and trailing punctuation are stripped,
+ * `./` and a trailing `/**` or `/` are normalised away, a `:line` suffix is removed, and a glob keeps only
+ * the directory before its first wildcard. Over-inclusion is harmless here: it can only exclude more.
+ *
+ * `pathsNamedIn` stays strict on purpose: it reads what an amendment ASKS to change, and widening that is
+ * a governed decision (see its comment).
+ */
+export function implementationPathsNamedIn(scope: string): readonly string[] {
+  const out = new Set<string>();
+  for (const raw of scope.split(/[\s,;|<>()\[\]{}"'`=]+/)) {
+    let t = raw.replace(/\\/g, '/').replace(/:\d+(?::\d+)?$/, '').replace(/[.:!?]+$/, '');
+    t = t.replace(/^\.\//, '');
+    const cut = t.search(/[*?[{]/);
+    if (cut >= 0) t = t.slice(0, cut);
+    t = t.replace(/\/+$/, '');
+    // A glob with no literal directory in front of it (`**/*.ts`) could name any file: keep it as a token
+    // that overlaps everything, which `overlaps` treats as the whole repository.
+    if (t === '' && cut >= 0) {
+      out.add('**');
+      continue;
+    }
+    if (t === '') continue;
+    if (!t.includes('/') && !/\.[A-Za-z0-9]+$/.test(t)) continue;
+    out.add(t);
+  }
+  return [...out];
 }
 
 /** Correction attempts left, given the bound and what has been spent. */

@@ -19,7 +19,7 @@ const PHASE = 'PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A';
 
 function context(over: Partial<CorrectionContext> = {}): CorrectionContext {
   return {
-    maximumPaths: ['projectos/agent/src/loop', 'projectos/core/src'],
+    maximumPaths: ['projectos/agent/src/loop/**', 'projectos/core/src/**'],
     projectId: 'projectos',
     phaseId: PHASE,
     subjectCommit: SUBJECT,
