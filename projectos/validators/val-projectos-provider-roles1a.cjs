@@ -733,6 +733,7 @@ const MUTATIONS = [
   { name: "inherited-kind-finds-an-adapter", rule: "PR-13", ...rep(ROLES_REL, PIN.kindOwn, "const adapter = adapters[kind];") },
   { name: "codex-cli-may-implement", rule: "PR-13", ...rep(ROLES_REL, PIN.implementerKinds, "const IMPLEMENTER_KINDS: readonly string[] = [CLAUDE_CODE_CLI, CODEX_IMPLEMENTER, 'codex-cli'];") },
   { name: "unknown-kind-can-do-something", rule: "PR-13", ...rep(ROLES_REL, PIN.kindNoAdapter, "if (adapter === undefined) return { canImplement: true, canReview: true, canResearch: false };") },
+  { name: "unknown-kind-can-research", rule: "PR-13", ...rep(ROLES_REL, PIN.kindNoAdapter, "if (adapter === undefined) return { canImplement: false, canReview: false, canResearch: true };") },
   { name: "reviewer-may-hold-a-shell", rule: "PR-13", ...rep(REGISTRY_REL, PIN.readOnlyGrant, "const READ_ONLY_GRANT = /^(Read|Grep|Glob|LS|Bash)(\\(.*\\))?$/;") },
   { name: "ambiguous-grant-allowed", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadGrants, "const bad = worker.grants.filter((grant) => !READ_ONLY_GRANT.test(grant));") },
   { name: "non-read-grant-not-refused", rule: "PR-13", ...rep(REGISTRY_REL, PIN.nonReadClean, "if (true) return [];") },

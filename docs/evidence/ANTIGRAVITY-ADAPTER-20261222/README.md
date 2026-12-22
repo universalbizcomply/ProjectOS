@@ -91,7 +91,7 @@ The full `npm run validate` was not run, as asked.
 | `platformStop.test.ts` (agent) | 131 passed |
 | `codexImplementerAdapter.test.ts` (agent) | 124 passed |
 | `modelBroker-roles.test.ts` (core) | 90 passed |
-| `val-projectos-provider-roles1a` | PASS, 143 named mutations killed (was 141) |
+| `val-projectos-provider-roles1a` | PASS, 144 named mutations killed (was 141) |
 | `val-projectos-port-providers1a` | PASS, 17 real files, 234 text and 89 behavioural mutations killed |
 | `val-projectos-worker-lifecycle-bounded1a` | PASS |
 | `val-projectos-worker-codex-implementer1a` | PASS, 223 named mutations killed |
@@ -124,7 +124,8 @@ These are the amendments an owner should read, since they are pins that describe
 
 - `projectos/validators/val-projectos-provider-roles1a.cjs`: pins and mutations updated for the `knownSourcesOf` extraction,
   the `research` capability, the `research` command's import from the committed reader (one narrow allowance, `research.ts`
-  only), and the approval wording. 141 to 143 named mutations.
+  only), and the approval wording. 141 to 144 named mutations. The 144th, added after the line-by-line amendment check,
+  refuses an unknown worker kind that gains research.
 - `projectos/validators/val-projectos-port-providers1a.cjs`: `ALLOWED_IMPORTERS` adds `commands/research.ts`, the only new
   agent file that imports the broker reader.
 - `projectos/validators/val-projectos-worker-lifecycle-bounded1a.cjs`: `KNOWN_ADAPTERS` lists `antigravityCli.ts`.
