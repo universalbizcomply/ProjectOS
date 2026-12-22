@@ -31,6 +31,7 @@ import {
   underTest,
   type CredentialWorld,
 } from './support/credentialWorld.js';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 vi.unmock('../src/governedContext.js');
 vi.setConfig({ testTimeout: 60_000 });
@@ -166,6 +167,7 @@ describe('HIGH: every committed read in the broker is the object\'s own bytes', 
       mkdirSync(join(abs, '..'), { recursive: true });
       writeFileSync(abs, text);
     };
+    write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
     write('projectos/security/installation-project-allowlist.json', JSON.stringify({ schemaVersion: '1.0.0', projects: [{ projectId: 'projectos', repository: 'github.com/local/fixture', governedRoot: root }] }));
     write('projectos/security/tenant-registry.json', registryText([{ projectId: 'projectos', repository: 'github.com/local/fixture', governedRoot: root, tenant: OWNER_TENANT, domain: 'develop' }]));
     write(`.projectops/gates/${PHASE}.secrets-handling.json`, JSON.stringify({ gateName: 'secrets-handling', phaseId: PHASE, ownerChoice: 'APPROVE' }));

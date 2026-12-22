@@ -24,6 +24,7 @@ import type { System } from '../src/system.js';
 import { nodeBrokeredTransport, TRANSPORT_BROKER_REL } from '../src/loop/transports/brokeredHttpPort.js';
 import { brokerRegistryText, TENANT_REGISTRY_FIXTURE_REL } from './support/tenantWorld.js';
 import type { ProjectosRuntime } from '../src/nodeRuntimeRoot.js';
+import { ALLOWS_METERED_ROUTE_CONFIG } from './support/projectConfigFixture.js';
 
 const REF = 'OPENAI_GATEKEEPER_KEY';
 const PROJECT = 'projectos';
@@ -101,6 +102,7 @@ function installation(opts: {
     TRANSPORT_BROKER_REL,
     readFileSync(join(process.cwd(), '..', 'security', 'gatekeeper-transport-broker.cjs'), 'utf8'),
   );
+  write('.projectops/project-config.json', ALLOWS_METERED_ROUTE_CONFIG);
   write(
     'projectos/security/installation-project-allowlist.json',
     JSON.stringify({

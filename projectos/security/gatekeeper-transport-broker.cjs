@@ -793,6 +793,46 @@ function tenantOfProject(installRoot, governedRoot, projectId) {
   return { tenant: entry.tenant };
 }
 
+/**
+ * THE METERED ROUTE NEEDS THE LABEL POSITIVELY ALLOWED, AND NOT FORBIDDEN, READ FROM THE TRUSTED SIDE.
+ *
+ * WHY THIS EXISTS. Card 4 option A forbids the metered label `use-openai-gatekeeper-api`. Before this check
+ * the label was only a word: the broker paid for a gatekeeper call from an existing committed receipt
+ * (`ownerApproved`) whatever the committed configuration said. So the label is now a control here, on
+ * the side that spends, for BOTH kinds of call. The agent side repeats the question as defence in depth.
+ *
+ * FAIL CLOSED. The committed `.projectops/project-config.json` must be readable (absent, uncommitted,
+ * dirty, not JSON or not a record all refuse), must not forbid the label, and must allow it. A
+ * `forbiddenActions` that is present but not a list refuses too: it cannot be read as "not forbidden".
+ */
+const METERED_LABEL = "use-openai-gatekeeper-api";
+const PROJECT_CONFIG_REL = ".projectops/project-config.json";
+function meteredRouteProblem(governedRoot) {
+  const refusal =
+    "this project's committed configuration does not allow the metered gatekeeper route (" + METERED_LABEL + "), so no credential is used";
+  const raw = readCommitted(governedRoot, PROJECT_CONFIG_REL);
+  if (raw === null) return refusal + " (" + PROJECT_CONFIG_REL + " is absent, uncommitted, dirty or unreadable)";
+  let config;
+  try {
+    config = JSON.parse(raw);
+  } catch {
+    return refusal + " (" + PROJECT_CONFIG_REL + " is not JSON)";
+  }
+  if (config === null || typeof config !== "object" || Array.isArray(config)) {
+    return refusal + " (" + PROJECT_CONFIG_REL + " is not a record)";
+  }
+  if (config.forbiddenActions !== undefined && !Array.isArray(config.forbiddenActions)) {
+    return refusal + " (forbiddenActions is not a list)";
+  }
+  if (Array.isArray(config.forbiddenActions) && config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {
+    return refusal + " (the label is forbidden)";
+  }
+  if (!Array.isArray(config.allowedActions) || config.allowedActions.indexOf(METERED_LABEL) === -1) {
+    return refusal + " (the label is not in allowedActions)";
+  }
+  return null;
+}
+
 /** The governed project's own committed owner decision for this phase. */
 function ownerApproved(governedRoot, phaseId) {
   if (!/^[A-Za-z0-9_-]{4,128}$/.test(phaseId)) return "the phase id could not safely name a receipt";
@@ -1075,7 +1115,8 @@ async function main() {
     const bound = tenantOfProject(installRoot, governedRoot, projectId);
     if (bound.problem !== undefined) return bound.problem;
     boundTenant = bound.tenant;
-    return null;
+    // THE METERED ROUTE, FOR BOTH KINDS, BEFORE ANY SPEND OR CREDENTIAL (GK-01).
+    return meteredRouteProblem(governedRoot);
   };
 
   /** Where this kind counts its calls, and how many it may make. */
