@@ -803,3 +803,42 @@ After its first pass, the worker held no write grant on the loop's ordinary retr
 ### Plan v1.47 wording fix before decision (issue #14, 2026-12-22)
 
 v1.47 had not yet been decided, so this wording fix goes into the same plan version. The first exclusion of PROJECTOS-RBT-BACKUP-CHECK1A said "no fetch, pull, push, clone or remote change in any checkout". The plan importer reads `remote <word>` as a claim about the repository's remote. So it took this phrase to mean a remote named "change", and the v1.47 draft came out PLAN CONFLICT against the remote recorded in the activated v1.46 plan. The exclusion now reads "no fetch, pull, push or clone, and no change to any remote, in any checkout". The meaning is the same, and no other field changes.
+
+## Loop correction path — owner Cards 20a and 20b (22 Dec 2026)
+
+**Why.** Live governed runs on 22 Dec 2026 showed three defects in the correction path. An ordinary correction retry carried no write grant, so the implementer could not fix its own files, and three retries were spent that way. The gatekeeper could not direct a correction, because `correctionMaximumPaths` was never supplied and so every amendment was refused before a worker started. An unresolved LOW finding blocked closure for ever, because the exhausted route offered no proceed. The owner approved two changes, verbatim:
+
+- **Card 20a:** "(1) a retry keeps the worker's write permission for the phase's own approved files, so it can fix its own mistakes; (2) when ChatGPT orders a fix, it may name files from the phase's approved list (today it can name none). Nothing widens beyond what you already approved for the phase."
+- **Card 20b:** "a phase may close with MINOR (LOW) findings that the worker documents but cannot fix, when every check passes … ChatGPT would get a 'go ahead' option only when the leftovers are LOW (never MEDIUM or above), each one listed on your closure card, and closure still stays yours."
+
+**ADDED**
+- A retry re-issues the phase's approved write grant to the next dispatch, once per ordinary correction retry, counted against `MAX_CORRECTION_ATTEMPTS` (`projectos/agent/src/loop/runner.ts`, `approvedGrantOnRetry`).
+- A LOW-only residual: `DecisionInput.acceptedLow` and `LoopStop.acceptableLow` (`projectos/agent/src/loop/outcome.ts`). Set only on a `CORRECTION_EXHAUSTED` stop with every required check passing, effects attested, and nothing above LOW unresolved.
+- `applicableVerdictsFor` (`projectos/agent/src/loop/gatekeeperRouting.ts`): `APPROVED_TO_PROCEED` is offered for `CORRECTION_EXHAUSTED` only when the stop carries acceptable LOW findings. Refused otherwise by `applyVerdictToStop`.
+- `dir/**` matching and `overlaps` (`projectos/agent/src/loop/correctionBoundary.ts`).
+- Evidence: the run evidence carries `acceptedLowFindings` (ids). Closure prepare reads them against the digest-bound findings record and writes `unresolvedLowFindings` into the closure evidence, with one line per LOW on the closure report (`projectos/agent/src/commands/closure.ts`).
+- Tests: `projectos/agent/test/loopCorrectionPath.test.ts`, and new cases in `projectos/agent/test/loopRunner.test.ts`.
+
+**MODIFIED**
+- `runner.ts`: the grant composition (first dispatch, then ordinary retries, then nothing); the consult-first shortcut now fires only when `writeGrant.grants` is empty, that is, when no write path is approved (was: when the attempt held no correction authority); the `correctionMaximumPaths` option is removed, and the correction maximum is the approved write grant's own paths; the scope-overreach refusal is symmetric (`overlaps`), so a directory entry that contains an implementation file is refused as a file would be.
+- `correctionBoundary.ts`: `within` matches `dir/**` entries (strictly beneath the directory, on whole segments); `authoriseCorrection` refuses any glob in a requested path.
+- `gatekeeperRouting.ts`: the `CORRECTION_EXHAUSTED` route lists `APPROVED_TO_PROCEED`, offered only under the LOW-only condition above. No other route changes.
+- `interactiveGatekeeper.ts`: the handoff offers `applicableVerdictsFor(stop)`, the same list the verdict check uses.
+- `closure.ts`: LOW findings are listed individually, flagged when the gatekeeper accepted them. LOW still does not block closure; the closure gate is unchanged.
+- Validator pins that quote changed text, each updated to the new text and nothing else: `val-projectos-boot-continue1a` (BC-8n reworded, BC-9 needle), `val-projectos-context-manager1a` (CM-9 allowed evidence write, CM-14 mutation), `val-projectos-kernel-followup1a` (GK-1 example text), `val-projectos-kernel-role-review1a` (RR-15 evidence write), `val-projectos-proposal-door-wiring1a` (loop anchor).
+- Tests whose expectations encoded the old behaviour: in `loopRunner.test.ts`, the test that asked the reviewer on the first failing check is now two tests (a phase with a grant retries first; a phase without one is asked at once); the request-text test declares its fixture as an approved path; the dispatch-argument test now asserts the retry grant. In `degradedMode.test.ts`, a source-pin marker moved from the removed option to the next field.
+
+**PROTECTED, unchanged**
+- **Closure authority.** Closure stays with the owner. The closure gate refuses CRITICAL and HIGH exactly as before. An accepted LOW is disclosed on the closure card and never closes a phase.
+- **Owner floor.** `ABSOLUTE_OWNER_ONLY` and `ALWAYS_OWNER_ONLY` (`core/src/ownerOnlyActions.ts`) are unchanged. No gatekeeper verdict answers an owner gate. `OWNER_GATE`, `PROTECTED_EFFECT`, `SCOPE_DECISION`, `DOCTOR_PREFLIGHT_FAILED`, `EFFECTS_NOT_ATTESTED` offer no verdict, as before.
+- **Gatekeeper composition.** The same checks run on every decision: `checkGatekeeperDecision`, binding to the candidate, replay refusal, the owner-only set and the closed action vocabulary. The only routing change is the `CORRECTION_EXHAUSTED` LOW-only proceed above.
+- **No metered route.** No provider, model, route or spend path is added. The LOW-only path makes at most one more gatekeeper call than before, and it is the same route.
+- **Write grants never beyond approved writePaths.** Every grant is built from the phase's approved `writePaths` (`writePathGrants`). A gatekeeper dispatch receives only the subset `authoriseCorrection` released, never the whole approved grant. There is still no `Bash` grant. A correction maximum that reaches a path the phase scope names as implementation is still refused before the run starts.
+- **Independent review (D11).** An accepted LOW does not satisfy any review. The independent review runs after acceptance, and a rejection still stops the run on `REVIEW_OUTSTANDING`.
+- **MEDIUM and above, and failing checks, are never acceptable.** `decideContinuation` attaches acceptable findings only when none of them is above LOW and no check fails.
+- **Attempt budget, doctor preflight, platform stop, store guard.** Unchanged. A retry is a counted attempt and passes the same preflight before its dispatch.
+
+**Known gaps (stated, not hidden).**
+- The consult-first shortcut is coarse. A phase that holds a write grant retries a failing check under that grant, even when the failing check reads a file the grant does not cover. A check does not declare its target, so the loop cannot tell which file it reads. Such a run uses its ordinary budget, then goes to the gatekeeper.
+- An accepted LOW is put to the gatekeeper before the independent review, and the continuation is put to it again after the review. Two gatekeeper calls on that path, where a sound run makes one.
+- The LOW acceptance is only as strong as the gatekeeper's answer. The owner's closure card is where a LOW residual is judged, and each accepted one is listed there.

@@ -125,7 +125,7 @@ const PIN = {
   afterChecks: "const storeAfterChecks = storeGuardNow();",
   validating: "state: 'VALIDATING',",
   evidenceWritten: "const evidence = withStoredContext(",
-  loopStart: "let writeGrantSpent = false;\n  for (;;) {",
+  loopStart: "let approvedGrantOnRetry = false;\n  for (;;) {",
   checksStart: "const checks: readonly CheckResult[] = withPinnedValidators(",
   refusedBranch: "const refused: LoopStop = described.stop;",
   dryRun: "if (dryRun) {",

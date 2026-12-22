@@ -1,0 +1,288 @@
+/**
+ * The correction path, as owner Cards 20a and 20b (22 Dec 2026) changed it.
+ *
+ * The runner-level behaviour (retry grants, consult-first, the LOW residual ask, the review that still
+ * follows it) is exercised in loopRunner.test.ts, where the fake worker and reviewer live. This file pins the
+ * pure rules those paths depend on: which LOW-only residuals may be accepted, which verdicts may answer
+ * which stop, how a `dir/**` approval is matched, and how an accepted LOW is shown on the closure card.
+ */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, it, expect } from 'vitest';
+import { decideContinuation, type EffectsRecord, type ReviewFinding, type LoopStop } from '../src/loop/outcome.js';
+import { applicableVerdictsFor, applyVerdictToStop, routeStop } from '../src/loop/gatekeeperRouting.js';
+import { authoriseCorrection, overlaps, within } from '../src/loop/correctionBoundary.js';
+import { lowFindingLines } from '../src/commands/closure.js';
+import { buildWorkerBrief, type WorkerBrief } from '../src/loop/brief.js';
+import type { GovernedContext } from '../src/governedContext.js';
+import type { RepositoryObservation } from '../src/loop/observation.js';
+import type { ProjectConfig } from '@projectos/core';
+import type { CheckResult } from '../src/loop/verification.js';
+
+const ROOT = '/proj';
+const BASE = 'd'.repeat(40);
+const PHASE = 'PROJECTOS-RECOVERY-AUTONOMOUS-LOOP1A';
+const ATTESTED: EffectsRecord = {
+  productionTouched: false,
+  deploymentOccurred: false,
+  databaseMutationOccurred: false,
+  externalSendOccurred: false,
+  paymentOccurred: false,
+  rawSecretStored: false,
+};
+
+function realConfig(): ProjectConfig {
+  return JSON.parse(readFileSync(resolve(__dirname, '../../../.projectops/project-config.json'), 'utf8')) as ProjectConfig;
+}
+function realPlan(): Record<string, unknown> {
+  return JSON.parse(readFileSync(resolve(__dirname, '../../state/projectos-recovery.plan.json'), 'utf8')) as Record<string, unknown>;
+}
+function brief(): WorkerBrief {
+  const config = realConfig();
+  const observed: RepositoryObservation = {
+    root: ROOT,
+    branch: 'projectos-recovery-phase4-prep',
+    head: BASE,
+    remote: 'universalbizcomply/ProjectOS',
+    clean: true,
+    dirtyPaths: [],
+  };
+  const context: GovernedContext = {
+    config,
+    plan: realPlan(),
+    projectId: config.projectId,
+    planPath: 'projectos/state/projectos-recovery.plan.json',
+    currentStatePath: null,
+  };
+  const records = {
+    briefPath: `${ROOT}/.projectops/execution/s1.brief.json`,
+    findingsPath: `${ROOT}/.projectops/execution/s1.findings.json`,
+    effectsPath: `${ROOT}/.projectops/execution/s1.effects.json`,
+    evidencePath: `${ROOT}/.projectops/execution/s1.evidence.json`,
+  };
+  const r = buildWorkerBrief(context, PHASE, observed, '2026-08-11T18:00:00Z', records);
+  if (!r.ok) throw new Error(r.problems.join('; '));
+  return r.brief;
+}
+
+const PASS: CheckResult = { id: 'validate-all', kind: 'validator', passed: true, exitCode: 0, output: '', at: 'now' };
+const FAIL: CheckResult = { ...PASS, passed: false, exitCode: 1, output: 'FAIL' };
+const finding = (id: string, severity: ReviewFinding['severity']): ReviewFinding => ({
+  id,
+  severity,
+  category: 'style',
+  summary: `${severity.toLowerCase()} ${id}`,
+  resolved: false,
+});
+
+/** A run whose checks pass, whose reviews are all recorded and whose effects are attested, with the budget spent. */
+function exhaustedInput(findings: readonly ReviewFinding[], over: Partial<Parameters<typeof decideContinuation>[0]> = {}) {
+  const b = brief();
+  return {
+    brief: b,
+    checks: [PASS],
+    findings,
+    effects: ATTESTED as EffectsRecord | null,
+    reviewsRecorded: [...b.phase.requiredReviews],
+    attemptsSpent: 3,
+    ...over,
+  };
+}
+
+describe('Card 20b: which residuals the gatekeeper may accept (decideContinuation)', () => {
+  it('a LOW-only residual with every check passing exhausts into a stop that carries the LOW findings as acceptable', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW'), finding('L2', 'LOW')]));
+    expect(d.kind).toBe('stop');
+    if (d.kind !== 'stop') return;
+    expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+    expect(d.reason.acceptableLow?.map((f) => f.id)).toEqual(['L1', 'L2']);
+    expect(d.reason.detail).toContain('Only LOW findings remain');
+  });
+
+  it('a MEDIUM anywhere in the residual makes the stop text-only: nothing is acceptable', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW'), finding('M1', 'MEDIUM')]));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') {
+      expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+      expect(d.reason.acceptableLow).toBeUndefined();
+    }
+  });
+
+  it('a failing check makes the stop text-only, even when the only other residual is LOW', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { checks: [FAIL] }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') expect(d.reason.acceptableLow).toBeUndefined();
+  });
+
+  it('a run that attested nothing about its effects cannot have a LOW residual accepted', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { effects: null }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') {
+      expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+      expect(d.reason.acceptableLow).toBeUndefined();
+    }
+  });
+
+  it('while attempts remain, a LOW residual is still work: a retry, not a question', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { attemptsSpent: 1 }));
+    expect(d.kind).toBe('retry');
+  });
+
+  it('an accepted LOW is no longer outstanding, so the run proceeds to the continuation question', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { acceptedLow: ['L1'] }));
+    expect(d.kind).toBe('stop');
+    // The real plan reserves commit and push to the owner, so the question after acceptance is OWNER_GATE here;
+    // what matters is that the residual no longer holds the run in the correction loop.
+    if (d.kind === 'stop') expect(['CONTINUATION_READY', 'OWNER_GATE']).toContain(d.reason.code);
+  });
+
+  it('acceptance removes LOW only: an unaccepted MEDIUM alongside an accepted LOW still stops the run', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW'), finding('M1', 'MEDIUM')], { acceptedLow: ['L1'] }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') {
+      expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+      expect(d.reason.detail).toContain('M1');
+      expect(d.reason.detail).not.toContain('L1');
+      expect(d.reason.acceptableLow).toBeUndefined();
+    }
+  });
+
+  it('a MEDIUM finding can never be accepted, even when its id is on the accepted list', () => {
+    const d = decideContinuation(exhaustedInput([finding('M1', 'MEDIUM')], { acceptedLow: ['M1'] }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') {
+      expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+      expect(d.reason.detail).toContain('M1');
+    }
+  });
+
+  it('a failing check is never removed by acceptance', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { checks: [FAIL], acceptedLow: ['L1'] }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') expect(d.reason.code).toBe('CORRECTION_EXHAUSTED');
+  });
+
+  it('an accepted LOW still needs the independent review: with no review recorded, the run stops on REVIEW_OUTSTANDING', () => {
+    const d = decideContinuation(exhaustedInput([finding('L1', 'LOW')], { acceptedLow: ['L1'], reviewsRecorded: [] }));
+    expect(d.kind).toBe('stop');
+    if (d.kind === 'stop') expect(d.reason.code).toBe('REVIEW_OUTSTANDING');
+  });
+});
+
+describe('Card 20b: which verdicts may answer which stop (gatekeeperRouting)', () => {
+  const exhausted = (acceptableLow?: ReviewFinding[]): LoopStop => ({
+    code: 'CORRECTION_EXHAUSTED',
+    detail: 'exhausted',
+    ...(acceptableLow === undefined ? {} : { acceptableLow }),
+  });
+  const approved = { decision: 'APPROVED_TO_PROCEED', nextClaudeInstruction: null, problems: [] as string[] };
+
+  it('APPROVED_TO_PROCEED is offered for an exhausted stop only when it carries acceptable LOW findings', () => {
+    expect(applicableVerdictsFor(exhausted())).not.toContain('APPROVED_TO_PROCEED');
+    expect(applicableVerdictsFor(exhausted([finding('L1', 'LOW')]))).toContain('APPROVED_TO_PROCEED');
+  });
+
+  it('an approval of a text-only exhausted stop is refused and the run ends on the owner', () => {
+    const a = applyVerdictToStop(exhausted(), approved);
+    expect(a.kind).toBe('owner');
+    if (a.kind === 'owner') expect(a.reasons.join(' ')).toContain('cannot answer this stop');
+  });
+
+  it('an approval of a LOW-only exhausted stop is a proceed', () => {
+    const a = applyVerdictToStop(exhausted([finding('L1', 'LOW')]), approved);
+    expect(a.kind).toBe('proceed');
+  });
+
+  it('the other stops keep their verdicts: a CRITICAL/HIGH stop still takes APPROVED_TO_PROCEED as before', () => {
+    const stop: LoopStop = { code: 'UNRESOLVED_CRITICAL_OR_HIGH', detail: 'x' };
+    expect(applyVerdictToStop(stop, approved).kind).toBe('proceed');
+  });
+
+  it('REVIEW_OUTSTANDING and WORKER_REFUSED still never offer APPROVED_TO_PROCEED', () => {
+    for (const code of ['REVIEW_OUTSTANDING', 'WORKER_REFUSED', 'WORKER_TIMED_OUT'] as const) {
+      expect(applicableVerdictsFor({ code, detail: 'x' })).not.toContain('APPROVED_TO_PROCEED');
+      expect(applyVerdictToStop({ code, detail: 'x' }, approved).kind).toBe('owner');
+    }
+  });
+
+  it('owner-only stops still offer no verdict at all', () => {
+    for (const code of ['PROTECTED_EFFECT', 'OWNER_GATE', 'SCOPE_DECISION', 'EFFECTS_NOT_ATTESTED'] as const) {
+      expect(routeStop({ code, detail: 'x' }).audience).toBe('owner');
+      expect(applicableVerdictsFor({ code, detail: 'x' })).toEqual([]);
+    }
+  });
+});
+
+describe('Card 20a/B: approved boundaries match exact files and dir/** entries (correctionBoundary)', () => {
+  it('a dir/** entry contains every path strictly beneath it, and not the directory itself', () => {
+    expect(within('projectos/agent/src/loop/runner.ts', 'projectos/agent/src/loop/**')).toBe(true);
+    expect(within('projectos/agent/src/loop/deep/x.ts', 'projectos/agent/src/loop/**')).toBe(true);
+    expect(within('projectos/agent/src/loop', 'projectos/agent/src/loop/**')).toBe(false);
+  });
+
+  it('matches on whole segments: a sibling that shares a prefix is outside', () => {
+    expect(within('projectos/agent/src/loopy/x.ts', 'projectos/agent/src/loop/**')).toBe(false);
+    expect(within('projectos/agent/src/loop-x.ts', 'projectos/agent/src/loop')).toBe(false);
+  });
+
+  it('an anchored root file and a plain one are the same file', () => {
+    expect(within('./notes.md', 'notes.md')).toBe(true);
+    expect(within('notes.md', './notes.md')).toBe(true);
+  });
+
+  it('overlaps is symmetric and glob-aware, so a directory that contains a named file overlaps it', () => {
+    expect(overlaps('projectos/agent/src/loop/**', 'projectos/agent/src/loop/runner.ts')).toBe(true);
+    expect(overlaps('projectos/agent/src/loop/runner.ts', 'projectos/agent/src/loop/**')).toBe(true);
+    expect(overlaps('projectos/agent/src/loop/**', 'projectos/agent/src/other.ts')).toBe(false);
+    expect(overlaps('projectos/agent/src/loop/**', 'projectos/agent/src/loopy.ts')).toBe(false);
+    expect(overlaps('x/**', 'x/**')).toBe(true);
+  });
+
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: string[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-1' });
+
+  it('authorises a correction to a file beneath an approved directory, and to an approved file', () => {
+    const ok = authoriseCorrection(req(['docs/a.md', 'docs/sub/b.md', 'notes.md']), ctx);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.correction.grants).toContain('Write(docs/a.md)');
+  });
+
+  it('refuses a path that only looks like it is inside an approved directory', () => {
+    const r = authoriseCorrection(req(['docsx/a.md']), ctx);
+    expect(r.ok).toBe(false);
+  });
+
+  it('refuses a glob as a requested path, since a grant over a glob is a grant over more than was named', () => {
+    expect(authoriseCorrection(req(['docs/**']), ctx).ok).toBe(false);
+    expect(authoriseCorrection(req(['docs/*.md']), ctx).ok).toBe(false);
+  });
+});
+
+describe('Card 20b: an accepted LOW is listed on the closure card one by one (closure)', () => {
+  it('lists each unresolved LOW on its own line, flagging the ones the gatekeeper accepted', () => {
+    const lines = lowFindingLines([
+      { id: 'L1', summary: 'first nit', acceptedByGatekeeper: true },
+      { id: 'L2', summary: 'second nit', acceptedByGatekeeper: false },
+    ]);
+    expect(lines[0]).toBe('- Unresolved LOW (minor, does not block closure): 2');
+    expect(lines).toContain('  - L1: first nit — accepted as residual by the gatekeeper at run time');
+    expect(lines).toContain('  - L2: second nit');
+    expect(lines).toHaveLength(3);
+  });
+
+  it('shows a zero count and nothing else when there are no LOW findings', () => {
+    expect(lowFindingLines(undefined)).toEqual(['- Unresolved LOW (minor, does not block closure): 0']);
+  });
+
+  it('drops a malformed entry rather than showing it as a finding', () => {
+    const lines = lowFindingLines([null, 'nope', { id: 'L9', summary: 's', acceptedByGatekeeper: false }]);
+    expect(lines).toEqual(['- Unresolved LOW (minor, does not block closure): 1', '  - L9: s']);
+  });
+});

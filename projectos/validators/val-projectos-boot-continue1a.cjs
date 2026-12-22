@@ -126,7 +126,7 @@ const TESTS = {
   ],
   "projectos/agent/test/closureEndToEnd.test.ts": ["waits, boundedly, for the owner commit", "projectos continue routes on recorded state"],
   "projectos/agent/test/loopToolGrants.test.ts": ["passes through a link", "differs in case", "the retired source grant", "the execution records directory", "a star glob", "a sentence as an entry", "git-ignored output", "the closure delegation", "governed files", "the list alone decides", "not a non-empty path string", "Every plan v1.9 phase carries writePaths", "an agent instruction file", "flags a hook or settings directory", "FILE grant the worker made into a directory"],
-  "projectos/agent/test/loopRunner.test.ts": ["FIRST dispatch only", "a dry run writes NOTHING — not even the brief — and starts nothing"],
+  "projectos/agent/test/loopRunner.test.ts": ["a gatekeeper-directed dispatch gets only its released subset", "a dry run writes NOTHING — not even the brief — and starts nothing"],
   // PROJECTOS-FINISH-WRITEPATHS1A.
   "projectos/agent/test/pinnedValidators.test.ts": [
     "does NOT change the check result",
@@ -451,17 +451,22 @@ function check() {
   if (!/itself\.failure !== undefined/.test(fnBody(workers, "gitDirectoryInspector") || "")) {
     E("BC-8ag: a check-ignore that timed out or never started reads as 'not ignored'");
   }
-  // BC-8n. The implementer's approved write grant reaches the FIRST dispatch, and one other: the dispatch
-  // right after an independent reviewer's rejection, inside the existing correction budget (owner,
-  // 2026-10-30, verbatim: "Claude fixes, re-review (Recommended)" and, rewording this rule, "Yes, reword
-  // it (Recommended)"; RC-1 in val-projectos-kernel-followup1a pins that branch). No other dispatch — a
-  // gatekeeper-directed correction, an ordinary retry — may carry it: the grant is named exactly three
-  // times (the first dispatch, the budget guard, the one re-grant).
-  if (!/const attemptGrants = \[\.\.\.\(writeGrantSpent \? \[\] : writeGrant\.grants\), \.\.\.correctionGrants\];\s*writeGrantSpent = true;/.test(runner) ||
+  // BC-8n, as reworded for owner Card 20a (22 Dec 2026, "a retry keeps the worker's write permission for the
+  // phase's own approved files"). The implementer's approved write grant reaches the FIRST dispatch, every
+  // ORDINARY correction retry (each one counted against the objective's budget, which is where
+  // `approvedGrantOnRetry` is set), and the one dispatch right after an independent reviewer's rejection (RC-1,
+  // owner 2026-10-30). A gatekeeper-directed correction carries only the subset `authoriseCorrection` released,
+  // and never sets the flag. The approved grant is named exactly four times in code: the composition, the budget
+  // guard, the one post-rejection re-grant, and the powerless-phase test of the consult-first block.
+  if (!/const approvedDue = !writeGrantSpent \|\| approvedGrantOnRetry;\s*const attemptGrants = \[\.\.\.\(approvedDue \? writeGrant\.grants : \[\]\), \.\.\.correctionGrants\];\s*writeGrantSpent = true;\s*approvedGrantOnRetry = false;/.test(runner) ||
       (runner.match(/writeGrantSpent = /g) || []).length !== 2 ||
-      (runner.match(/writeGrant\.grants/g) || []).length !== 3 ||
-      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner)) {
-    E("BC-8n: a correction dispatch can carry the implementer's write grant other than the one owner-approved dispatch after an independent rejection (RC-1), or the first dispatch lost it");
+      (runner.match(/approvedGrantOnRetry = true;/g) || []).length !== 1 ||
+      !/approvedGrantOnRetry = true;\s*attempts = decision\.attempt;/.test(runner) ||
+      (runner.match(/writeGrant\.grants/g) || []).length !== 4 ||
+      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner) ||
+      (runner.match(/correctionGrants = writeGrant\.grants;/g) || []).length !== 1 ||
+      !/correctionGrants = authorised\.correction\.grants;/.test(runner)) {
+    E("BC-8n: a correction dispatch can carry the implementer's write grant other than the first dispatch, an ordinary retry or the one owner-approved dispatch after an independent rejection (RC-1), or the first dispatch lost it");
   }
   if (read(RETIRED_GRANT_REL) !== null) E(`BC-8o: the retired ${RETIRED_GRANT_REL} is present again`);
   // THE WORKER ARGS ONLY: the Speed benchmark CHECK legitimately names its own script.

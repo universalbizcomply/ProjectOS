@@ -74,10 +74,15 @@ export const STOP_ROUTES: { readonly [K in LoopStopCode]: StopRoute } = {
   },
   CORRECTION_EXHAUSTED: {
     audience: 'gatekeeper',
-    applicableVerdicts: ['AMENDMENT_REQUIRED', 'DO_NOT_PROCEED', 'AWAITING_OWNER'],
+    // APPROVED_TO_PROCEED IS LISTED BUT NOT OFFERED UNLESS THE STOP IS LOW-ONLY. The table says which
+    // verdicts this stop can ever take; `applicableVerdictsFor` narrows the offer to the stop as raised,
+    // and `applyVerdictToStop` refuses the verdict when the stop carries no acceptable LOW. A failing
+    // check or a MEDIUM is never approvable here (owner Card 20b).
+    applicableVerdicts: ['AMENDMENT_REQUIRED', 'APPROVED_TO_PROCEED', 'DO_NOT_PROCEED', 'AWAITING_OWNER'],
     rationale:
       'a defect that resisted the bounded correction loop needs a different instruction, not another ' +
-      'identical attempt; it may not simply be approved past',
+      'identical attempt; it may not simply be approved past, except that a LOW-only residual with every ' +
+      'check passing may be accepted and listed on the closure card',
   },
   REVIEW_OUTSTANDING: {
     audience: 'gatekeeper',
@@ -173,6 +178,21 @@ export function routeStop(stop: LoopStop): StopRoute {
   return STOP_ROUTES[stop.code];
 }
 
+/**
+ * The verdicts that may answer THIS stop as it was raised, which is what the gatekeeper is offered.
+ *
+ * Narrower than the route's table where the table is only the ceiling: `APPROVED_TO_PROCEED` for a
+ * `CORRECTION_EXHAUSTED` is offered only when the stop carries acceptable LOW findings. Offering it
+ * otherwise would invite an approval that `applyVerdictToStop` then has to refuse.
+ */
+export function applicableVerdictsFor(stop: LoopStop): readonly GatekeeperVerdict[] {
+  const route = routeStop(stop);
+  if (stop.code === 'CORRECTION_EXHAUSTED' && (stop.acceptableLow ?? []).length === 0) {
+    return route.applicableVerdicts.filter((v) => v !== 'APPROVED_TO_PROCEED');
+  }
+  return route.applicableVerdicts;
+}
+
 /** Stops the loop can resolve without the owner — the relay this phase removes. */
 export function gatekeeperRoutableCodes(): readonly LoopStopCode[] {
   return (Object.keys(STOP_ROUTES) as LoopStopCode[]).filter((c) => STOP_ROUTES[c].audience === 'gatekeeper');
@@ -239,13 +259,13 @@ export function applyVerdictToStop(stop: LoopStop, checked: CheckedDecision): Ne
     };
   }
 
-  if (!route.applicableVerdicts.includes(verdict)) {
+  if (!applicableVerdictsFor(stop).includes(verdict)) {
     return {
       kind: 'owner',
       reasons: [
         `STOPPED (${stop.code}): ${stop.detail}`,
         `the gatekeeper returned ${verdict}, which cannot answer this stop; ` +
-          `applicable verdicts are: ${route.applicableVerdicts.join(', ')}`,
+          `applicable verdicts are: ${applicableVerdictsFor(stop).join(', ')}`,
         route.rationale,
       ],
     };

@@ -337,7 +337,7 @@ function textProblems(raw, base, tracked) {
   const writes = [...runner.matchAll(/store\.writeEvidence\(sys, root, ([^;]*)\);/g)].map((match) => match[1].trim());
   if (writes.length !== 6) E("CM-9", `the runner writes evidence in ${writes.length} places, not the six it does`);
   for (const arg of writes) {
-    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
+    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }" && arg !== "{\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
   }
   if (!runner.includes("const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context");
   if (!runner.includes("return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);")) E("CM-9", "the stored context is not a key of the evidence");
@@ -786,7 +786,7 @@ const MUTATIONS = [
   M("the-retrieval-selects-the-next-phase", "CM-14", RETRIEVAL, "export const MAX_DECISION_PHASES = 20;", "export const next = selectNextPhase;\nexport const MAX_DECISION_PHASES = 20;"),
   M("the-run-widens-a-write-grant", "CM-14", RUN_CONTEXT, "export type StepResult =", "export const grant = writePathGrants;\nexport type StepResult ="),
   M("the-ledger-closes-a-phase", "CM-14", AGENT_LEDGER, "export const CONTEXT_LEDGER_TAIL_WINDOW = 64;", "export const close = closurePrepare;\nexport const CONTEXT_LEDGER_TAIL_WINDOW = 64;"),
-  M("stored-context-picks-the-grants", "CM-14", RUNNER, "    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants];", "    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants, ...(contextRun === null ? [] : contextRun.evidence().shown.map(() => 'x'))];"),
+  M("stored-context-picks-the-grants", "CM-14", RUNNER, "    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants];", "    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants, ...(contextRun === null ? [] : contextRun.evidence().shown.map(() => 'x'))];"),
   M("stored-context-decides-the-continuation", "CM-14", RUNNER, "  let contextPlacements = 0;", "  let contextPlacements = 0;\n  const contextDecides = contextRun === null ? null : decideContinuation;"),
   M("the-context-stop-is-another-code", "CM-14", RUNNER, "stop = { code: 'SCOPE_DECISION', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };", "stop = { code: 'OWNER_GATE', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };", ["CM-8"]),
   M("the-ports-import-an-approval-store", "CM-14", PORTS, "import { documentFsOver,", "import { approvalStore } from '../approvalStore.js';\nimport { documentFsOver,"),

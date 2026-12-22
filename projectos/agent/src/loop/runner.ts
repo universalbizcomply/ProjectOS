@@ -94,7 +94,7 @@ import {
   type DegradedOperation,
   type DegradedOutcome,
 } from './degradedMode.js';
-import { authoriseCorrection, pathsNamedIn, within as withinPath } from './correctionBoundary.js';
+import { authoriseCorrection, overlaps as overlapsPath, pathsNamedIn } from './correctionBoundary.js';
 import {
   gateBlockedByReconciliation,
   type GatekeeperUnavailabilityCause,
@@ -243,14 +243,13 @@ export interface RunOptions {
      */
     readonly durable: DurableBinding;
   };
-  /**
-   * The paths this phase's APPROVED SCOPE permits a correction to write.
-   *
-   * DERIVED BY THE CALLER FROM THE APPROVED PLAN, never from a reviewer and never from here. An
-   * empty list means no correction may write anything, which is the correct default: a phase that
-   * has not authorised a writable boundary has not authorised autonomous correction.
+  /*
+   * THERE IS NO CORRECTION-MAXIMUM OPTION. The boundary a correction may write is the phase's approved
+   * writePaths, derived in this file from the same grant the first dispatch receives (Card 20b, B).
+   * It used to be a caller-supplied option that `commands/run.ts` never set, so every gatekeeper
+   * amendment was refused as outside a boundary of nothing. A caller-supplied ceiling is a second source
+   * of write authority, and the ceiling is exactly what must not be settable from outside.
    */
-  readonly correctionMaximumPaths?: readonly string[];
   /** Owner gates the approved plan names for this phase; the reviewer may never grant one. */
   readonly ownerOnlyActions?: readonly string[];
   /** Who the approved plan says reviews. Never derived from a caller flag. */
@@ -369,6 +368,17 @@ function scopeImplementationPaths(context: GovernedContext, phaseId: string): re
   );
   const scope = phase === undefined ? undefined : phase['scope'];
   return typeof scope === 'string' ? pathsNamedIn(scope) : [];
+}
+
+/**
+ * A concrete example path for the gatekeeper, drawn from one entry of the correction maximum.
+ *
+ * A file entry is shown as itself. A directory entry (`dir/**`) is not a path the gatekeeper may name, so it
+ * is described as "a file beneath dir/", which is what the amendment must actually name.
+ */
+function exampleCorrectablePath(entry: string | undefined): string {
+  if (entry === undefined) return '';
+  return /\/\*\*$/.test(entry) ? `a file beneath ${entry.replace(/\/\*\*$/, '')}/` : entry;
 }
 
 /**
@@ -555,17 +565,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // to veto it. A maximum that reaches into a path the phase scope names as implementation is refused
   // outright and the run does not start - not narrowed quietly, because a boundary that shrank on its
   // own would look like it had been honoured.
-  const correctionMaximum = options.correctionMaximumPaths ?? [];
-  const scopePaths = scopeImplementationPaths(context, phaseId);
-  const overreaching = correctionMaximum.filter((m) => scopePaths.some((impl) => withinPath(m, impl)));
-  if (overreaching.length > 0) {
-    return refused([
-      'REFUSED (CORRECTION_BOUNDARY_OVERREACHES_SCOPE): a correction boundary may not include a path the',
-      'approved phase scope names as implementation.',
-      ...overreaching.map((m) => `  - ${m}`),
-      '  the autonomous correction worker never writes the machinery that bounds it',
-    ]);
-  }
 
   // MANDATORY DOCTOR PREFLIGHT — autonomous execution.
   //
@@ -607,6 +606,25 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     return refused([
       "REFUSED (WRITE_PATHS_REFUSED): the approved phase's writePaths name a path no worker may be granted.",
       ...grantProblems.map((p) => `  - ${p}`),
+    ]);
+  }
+
+  // WHAT A CORRECTION MAY EVER WRITE: exactly the approved writePaths, as the write grant has them (Card 20b, B).
+  // A reviewer may narrow this and may never widen it; `authoriseCorrection` checks every requested path
+  // against it, so a path the phase never approved is refused before a worker exists.
+  const correctionMaximum = writeGrant.paths;
+  // A MAXIMUM THAT REACHES A PATH THE PHASE SCOPE NAMES AS IMPLEMENTATION IS REFUSED, before the run starts.
+  // Not narrowed quietly: a boundary that shrank on its own would look like it had been honoured. Checked
+  // in both directions (`overlaps`), because an approved directory entry that CONTAINS a named
+  // implementation file reaches it just as surely as a file does.
+  const scopePaths = scopeImplementationPaths(context, phaseId);
+  const overreaching = correctionMaximum.filter((m) => scopePaths.some((impl) => overlapsPath(m, impl)));
+  if (overreaching.length > 0) {
+    return refused([
+      'REFUSED (CORRECTION_BOUNDARY_OVERREACHES_SCOPE): a correction boundary may not include a path the',
+      'approved phase scope names as implementation.',
+      ...overreaching.map((m) => `  - ${m}`),
+      '  the autonomous correction worker never writes the machinery that bounds it',
     ]);
   }
 
@@ -1364,7 +1382,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     reason: LoopStop,
     parts: {
       readonly checks: EvidencePart<readonly CheckResult[]>;
-      readonly findings: EvidencePart<{ readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[] }>;
+      readonly findings: EvidencePart<{ readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly acceptedLow?: readonly string[] }>;
       readonly effects: EvidencePart<EffectsRecord | null>;
       /** D11: the loop-written reviewer record, when one was obtained for this stop. */
       readonly independentReview?: EvidencePart<ReturnType<typeof reviewerSummary>>;
@@ -1428,7 +1446,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             correctionMaximum[0] === undefined
               ? 'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'
               : 'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +
-                ` (for example ${correctionMaximum[0]}), with forward slashes, and name no other file. Only the files named there are granted; ` +
+                ` (for example ${exampleCorrectablePath(correctionMaximum[0])}), with forward slashes, and name no other file. Only the files named there are granted; ` +
                 'an amendment that names none is refused before any worker starts.',
           correctionsApplied: correctionsApplied.length,
           correctionBudgetRemaining: MAX_CORRECTION_ATTEMPTS - correctionsApplied.length,
@@ -1876,6 +1894,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   };
   // Spent at the first dispatch; see where the attempt's grants are composed.
   let writeGrantSpent = false;
+  // Set by an ORDINARY correction retry, and cleared by the one dispatch it governs. See the composition below.
+  let approvedGrantOnRetry = false;
   for (;;) {
     creditedAtLastDecision = [];
     // Rejoin whenever a handle exists. A handle from a PREVIOUS invocation only appears here when
@@ -1892,21 +1912,33 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // config: they came from `authoriseCorrection`, which already bounded them against the approved
     // maximum, and they are only ever `Edit(path)`/`Write(path)`. Raised as CODE-GRANTS-NOT-REVALIDATED
     // by the live reviewer, which judged the design correct and the silence about it not.
-    // THE FIRST DISPATCH OF AN INVOCATION IS THE IMPLEMENTER — a fresh start, or a `--resume` of an
-    // implementer that was interrupted — and carries the approved writePaths' grant, ONCE. Every later
-    // dispatch is a correction, whichever path produced it (an ordinary retry or a reviewer-directed
-    // amendment, which does not advance `attempts`), and keeps the rule it always had: it writes only what
-    // `authoriseCorrection` released, never the scope paths that rule exists to keep it out of.
-    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants];
+    // THE APPROVED GRANT REACHES THE FIRST DISPATCH, AND EVERY ORDINARY CORRECTION RETRY (owner Card 20a,
+    // 22 Dec 2026: "a retry keeps the worker's write permission for the phase's own approved files").
+    // Before this, the grant was spent at the first dispatch, so a retry carried nothing and the worker
+    // could not fix its own mistakes in its own files; three retries were burned on that.
+    //
+    // WHY THAT DOES NOT REOPEN WHAT BC-8n CLOSED. BC-8n exists to stop two things: a gatekeeper-directed
+    // correction carrying the FULL approved grant instead of the subset `authoriseCorrection` released,
+    // and a re-grant made outside the objective's correction budget. Neither is reopened here:
+    //   - what is re-issued is the approved write grant and nothing else, which is built from the approved
+    //     writePaths. Nothing beyond the approved paths is ever granted, retry or not;
+    //   - it reaches only a dispatch that `attempts` already counts against MAX_CORRECTION_ATTEMPTS
+    //     (`approvedGrantOnRetry` is set only where `attempts` advances), so it cannot be a free grant;
+    //   - a gatekeeper amendment never sets `approvedGrantOnRetry`, so its dispatch carries only the subset
+    //     `authoriseCorrection` released, exactly as before.
+    // What BC-8n protects is that write authority never exceeds the approved paths and never escapes the
+    // budget. Both still hold.
+    //
+    // Every later dispatch is a correction, whichever path produced it, and gets only what that path
+    // released, plus the approved grant when an ordinary retry or the one post-rejection re-grant governs it.
+    const approvedDue = !writeGrantSpent || approvedGrantOnRetry;
+    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants];
     writeGrantSpent = true;
+    approvedGrantOnRetry = false;
     const attemptWorker =
       attemptGrants.length === 0
         ? resolution.worker
         : { ...resolution.worker, args: withCorrectionGrants(resolution.worker.args, attemptGrants) };
-    // WHETHER THIS ATTEMPT COULD HAVE FIXED ANYTHING. The base worker's grants cover only the two
-    // records it owns; correction authority exists solely when `authoriseCorrection` produced it.
-    // The retry decision below needs to know which of the two just ran.
-    const attemptHadCorrectionAuthority = correctionGrants.length > 0;
     correctionGrants = [];
     // WHAT IS IGNORED UNDER THIS ATTEMPT'S GRANTS, BEFORE IT RUNS. Compared after it: see below.
     // EVERY write grant the worker holds this attempt — the configured records as well as the scope and
@@ -2189,6 +2221,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // iteration. TypeScript narrows `described.stop` to `null` here, so writing anything other
       // than null would be describing a case that cannot occur.
       workerRefusal: null,
+      // Empty until the gatekeeper accepts a LOW-only residual below (Card 20b).
+      acceptedLow: [] as readonly string[],
     };
 
     // DECIDE FIRST, PAY SECOND, AND ONLY FOR THE THING ACTUALLY IN THE WAY.
@@ -2200,6 +2234,36 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // a gate that has just been paid for is no longer pending. If nothing could be bought, the first
     // decision stands and the run stops on the owner, which is where it already was.
     let decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
+
+    // CARD 20b. A LOW-ONLY RESIDUAL IS PUT TO THE GATEKEEPER BEFORE THE INDEPENDENT REVIEW RUNS, WHICH
+    // IS WHERE A CORRECTION EXHAUSTED ON LOW FINDINGS BELONGS: every check passes and the findings left
+    // are LOW, so the only question is whether they may be carried as residual. `APPROVED_TO_PROCEED` here
+    // means "accept these LOW findings and carry on" and nothing more. It does not discharge the
+    // independent review, which runs next (D11), and it does not close the phase: closure stays with the
+    // owner, and the accepted findings are listed on the closure card one by one.
+    //
+    // A MEDIUM OR ABOVE, OR A FAILING CHECK, CAN NEVER REACH THIS BRANCH: `decideContinuation` attaches
+    // `acceptableLow` only to a stop that has none of them, and `applicableVerdictsFor` offers the verdict
+    // only when it is attached. Any other answer ends the run exactly as it did before.
+    if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
+      const lowStop = decision.reason;
+      const answered = applyReviewerAnswer(
+        lowStop,
+        evidenceFor(lowStop, {
+          checks: { available: true, value: checks },
+          findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
+          effects: { available: true, value: effects.value },
+        }),
+      );
+      if (answered === 'continue') continue;
+      if (answered === 'break') break;
+      const acceptedIds = lowStop.acceptableLow?.map((f) => f.id) ?? [];
+      turnFacts = { ...turnFacts, acceptedLow: acceptedIds };
+      lines.push(
+        `  gatekeeper accepted ${acceptedIds.length} LOW finding(s) as residual, each listed on the closure card: ${acceptedIds.join(', ')}`,
+      );
+      decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
+    }
 
     // D11: THE REVIEWER IS ASKED ONLY WHEN THE WORK IS OTHERWISE SOUND. `decideContinuation` raises
     // REVIEW_OUTSTANDING only after refusals, protected effects, blocking findings, failing checks and
@@ -2224,7 +2288,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         reviewerRecord = reviewed.record;
         // The runner's own record now names the reviewer record's digest; closure believes the reviewer
         // record only while it still hashes to this (D11-C1).
-        store.writeEvidence(sys, root, { ...evidence, reviewerSha256: reviewed.recordSha256 });
+        // The accepted LOW residual, if the gatekeeper accepted one, is recorded beside the review it preceded, so
+        // closure can list each finding on the owner's card. Closure reads it back against the bound findings record.
+        store.writeEvidence(sys, root, {
+          ...evidence,
+          reviewerSha256: reviewed.recordSha256,
+          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),
+        });
         lines.push(`  independent review by ${reviewed.record.reviewerWorkerId}: ${reviewed.record.verdict}`);
         turnFacts = { ...turnFacts, reviewsRecorded: creditedReviews(required, findings.value.reviews, reviewerRecord) };
         decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
@@ -2299,7 +2369,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         checks: { available: true, value: checks },
         // What the decision was taken on: credited reviews and the reviewer's findings, not the
         // implementer's own list.
-        findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
+        findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings, acceptedLow: turnFacts.acceptedLow } },
         effects: { available: true, value: effects.value },
         independentReview: reviewerRecord !== null
           ? { available: true, value: reviewerSummary(reviewerRecord) }
@@ -2346,17 +2416,25 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     //
     // NOTHING IS WIDENED HERE. No extra attempt, no extra authority, no reset budget, no new stop
     // vocabulary. The stop is the one `CORRECTION_EXHAUSTED` already means - "another identical
-    // attempt cannot change this, so it needs a different instruction" - which is exactly true the
-    // moment the worker has no authority over the failing target. The reviewer's answer still runs
-    // through the same routing table, the same bindings and the same bounded authorisation.
+    // attempt cannot change this, so it needs a different instruction".
+    //
+    // WHEN IT FIRES (Card 20a/C). Only when the NEXT retry would really have no write authority: the
+    // phase approves no write grant for the implementer at all. With the approved grant re-issued to ordinary
+    // retries, a failing check is ordinary work the worker can act on (the grant covers its own files), so
+    // it is retried, not consulted. Whether the failing check reads a file the approved grant does not
+    // cover cannot be known generically (a check does not declare its target), so a phase WITH a grant is
+    // not treated as powerless here; that residual is stated in the delta spec rather than guessed at.
+    //
+    // The reviewer's answer still runs through the same routing table, the same bindings and the same
+    // bounded authorisation.
     const failing = checks.filter((c) => !c.passed);
-    if (failing.length > 0 && !attemptHadCorrectionAuthority && options.gatekeeper !== undefined) {
+    if (failing.length > 0 && writeGrant.grants.length === 0 && options.gatekeeper !== undefined) {
       const exhausted: LoopStop = {
         code: 'CORRECTION_EXHAUSTED',
         detail:
-          `${failing.length} required check(s) failing: ${failing.map((c) => c.id).join(', ')} — the worker holds no ` +
-          'write authority over the failing target, so a further identical attempt cannot change it. ' +
-          `${decision.detail}`,
+          `${failing.length} required check(s) failing: ${failing.map((c) => c.id).join(', ')} — this phase approves ` +
+          'no write path for the implementer, so no retry can change what they read, and a further identical attempt ' +
+          `cannot change it. ${decision.detail}`,
       };
       const answered = applyReviewerAnswer(exhausted, evidenceFor(exhausted, {
         checks: { available: true, value: checks },
@@ -2364,8 +2442,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         effects: { available: true, value: effects.value },
       }));
       if (answered === 'continue') continue;
+      // A verdict here can only be a refusal: this stop carries no acceptable LOW, so `APPROVED_TO_PROCEED` is
+      // never offered for it. Should an approval ever arrive anyway, it must end the run, not fall through to a retry.
+      if (answered === 'proceed') {
+        stop = exhausted;
+        break;
+      }
       if (answered === 'break') break;
     }
+    // THE ORDINARY CORRECTION RETRY. The next dispatch re-issues the approved write grant (Card 20a); see the
+    // composition above for why that is inside BC-8n.
+    approvedGrantOnRetry = true;
     attempts = decision.attempt;
     // MANDATORY DOCTOR PREFLIGHT — the correction retry is a worker dispatch too.
     //

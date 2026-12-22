@@ -829,6 +829,14 @@ function writePreparedRecords(
   const credited = creditedReviews(required, recorded.reviews, reviewer);
   const reviews = credited.map(inert);
   const unresolved = blockingFindings(recorded.findings);
+  // CARD 20b. Every unresolved LOW is listed on the closure card one by one, never only counted, and says whether
+  // the gatekeeper accepted it as residual at run time. The run's `acceptedLowFindings` is a claim; it is shown
+  // only for ids the BOUND findings record holds as unresolved LOW, so a claim cannot invent a finding.
+  // LOW does not block closure (the closure gate refuses CRITICAL and HIGH only), so this is disclosure, not a gate.
+  const acceptedLowIds = new Set(Array.isArray(run['acceptedLowFindings']) ? (run['acceptedLowFindings'] as unknown[]).map(String) : []);
+  const unresolvedLow = recorded.findings
+    .filter((f) => !f.resolved && f.severity === 'LOW')
+    .map((f) => ({ id: inert(f.id), summary: inert(f.summary), acceptedByGatekeeper: acceptedLowIds.has(f.id) }));
   const evidence = {
     schemaVersion: '1.0.0',
     phaseId: id,
@@ -840,6 +848,7 @@ function writePreparedRecords(
     unresolvedCriticalOrHigh: unresolved.length,
     unresolvedCritical: unresolved.filter((f) => f.severity === 'CRITICAL').length,
     unresolvedHighIds: unresolved.filter((f) => f.severity === 'HIGH').map((f) => inert(f.id)),
+    unresolvedLowFindings: unresolvedLow,
     headedProofPass: null,
     generatedBy: 'projectos closure prepare',
     generatedAt: at,
@@ -859,6 +868,8 @@ function writePreparedRecords(
     ...results.map((r) => `  ${r.passed ? 'PASS' : 'FAIL'} ${r.kind} ${r.id}${r.timedOut === true ? ' (timed out)' : ''}`),
     `  reviews (credited): ${evidence.reviewsComplete ? 'complete' : `missing ${required.filter((r) => !credited.includes(r)).join(', ') || 'an independent review'}`}`,
     `  unresolved CRITICAL/HIGH: ${evidence.unresolvedCriticalOrHigh}`,
+    `  unresolved LOW (minor, listed individually): ${unresolvedLow.length}`,
+    ...unresolvedLow.map((l) => `    LOW ${l.id} — ${l.summary}${l.acceptedByGatekeeper ? ' (accepted as residual by the gatekeeper at run time)' : ''}`),
     '',
     'generated (closure-tail records; nobody was asked):',
     `  .projectops/validation/${subject}.json`,
@@ -900,12 +911,28 @@ function closureReportText(
     `- Checks pass: ${String(evidence['checksPass'])}`,
     `- Reviews required: ${required.length === 0 ? 'none' : required.join(', ')}; recorded by the worker (worker-attested): ${recorded.length === 0 ? 'none' : recorded.join(', ')}`,
     `- Unresolved CRITICAL/HIGH: ${String(evidence['unresolvedCriticalOrHigh'])}`,
+    ...lowFindingLines(evidence['unresolvedLowFindings']),
     '',
     '| Check | Kind | Result |',
     '| --- | --- | --- |',
     ...results.map((r) => `| ${r.id} | ${r.kind} | ${r.passed ? 'pass' : r.timedOut === true ? 'timed out' : 'fail'} |`),
     '',
   ].join('\n');
+}
+
+/**
+ * The unresolved LOW findings, one line each, for the closure report (owner Card 20b). Reads the list
+ * `closure prepare` just built from the bound findings record; anything that is not a well-formed entry is
+ * dropped rather than shown as a finding.
+ */
+export function lowFindingLines(value: unknown): readonly string[] {
+  const entries = (Array.isArray(value) ? value : []).filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object');
+  const lines: string[] = [`- Unresolved LOW (minor, does not block closure): ${entries.length}`];
+  for (const rec of entries) {
+    const accepted = rec['acceptedByGatekeeper'] === true ? ' — accepted as residual by the gatekeeper at run time' : '';
+    lines.push(`  - ${String(rec['id'])}: ${String(rec['summary'])}${accepted}`);
+  }
+  return lines;
 }
 
 /**

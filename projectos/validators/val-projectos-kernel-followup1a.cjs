@@ -231,7 +231,7 @@ const PIN = {
   citeNotBare: ", not its bare name. ` +",
   askNamesPaths: "'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +",
   askRefusesNone: "'an amendment that names none is refused before any worker starts.',",
-  askExample: "` (for example ${correctionMaximum[0]}), with forward slashes, and name no other file. Only the files named there are granted; ` +",
+  askExample: "` (for example ${exampleCorrectablePath(correctionMaximum[0])}), with forward slashes, and name no other file. Only the files named there are granted; ` +",
   askEmptySaid: "'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'",
   citeQuoted: "` (for example ${JSON.stringify(shown[0])})`",
   // RC-1 (owner, 2026-10-30: "Claude fixes, re-review")

@@ -73,11 +73,32 @@ function norm(p: string): string {
  * PREFIX MATCHING ON SEGMENTS, not on characters. A character prefix would make
  * `projectos/agent-secrets` look like it is inside `projectos/agent`, which is exactly the kind of
  * near-miss a boundary check exists to catch.
+ *
+ * A DIRECTORY ENTRY IS `dir/**`, the form `writePathGrants` emits for an approved directory. A
+ * boundary of that form contains every path strictly under the directory, and not the directory
+ * itself. Before this was understood, `dir/**` never matched anything, so an approved directory
+ * could not authorise a single correction.
  */
 export function within(candidate: string, boundary: string): boolean {
   const c = norm(candidate);
   const b = norm(boundary);
+  if (/\/\*\*$/.test(b)) return c.startsWith(`${b.replace(/\/\*\*$/, '')}/`);
   return c === b || c.startsWith(`${b}/`);
+}
+
+/**
+ * Do two approved entries share any path? Symmetric, and glob-aware on both sides.
+ *
+ * WHY BOTH DIRECTIONS. The scope guard asks whether a correction boundary reaches a path the phase
+ * names as implementation. A boundary `dir/**` that CONTAINS an implementation file overlaps it, and a
+ * one-directional check (the boundary inside the scope path) misses that entirely, which would let a
+ * directory approval hand the correction worker the loop's own machinery.
+ */
+export function overlaps(a: string, b: string): boolean {
+  const x = norm(a).replace(/\/\*\*$/, '');
+  const y = norm(b).replace(/\/\*\*$/, '');
+  if (x === y) return true;
+  return within(x, b) || within(y, a);
 }
 
 /**
@@ -131,7 +152,9 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
   const approved: string[] = [];
   for (const requested of request.requestedPaths) {
     const clean = requested.trim();
-    if (clean === '' || clean.includes('..') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean)) {
+    // A GLOB IS NOT A PATH. `pathsNamedIn` cannot produce one, but this function takes its input as
+    // given, and a `dir/**` requested here would become a grant over the whole directory.
+    if (clean === '' || clean.includes('..') || clean.startsWith('/') || /^[A-Za-z]:/.test(clean) || /[*?[\]{}]/.test(clean)) {
       reasons.push(`requested path ${JSON.stringify(requested)} is not a repository-relative path`);
       continue;
     }

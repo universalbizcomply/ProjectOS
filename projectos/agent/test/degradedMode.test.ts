@@ -1176,7 +1176,7 @@ describe('ENTRY PROOF C — authority cannot be asserted by CLI or config', () =
     const runner = runnerSource();
     const block = runner.slice(
       runner.indexOf('readonly degradedMode?: {'),
-      runner.indexOf('readonly correctionMaximumPaths'),
+      runner.indexOf('readonly ownerOnlyActions?'),
     );
     expect(block).toContain('readonly grantId: string;');
     expect(block).toContain('readonly operation: DegradedOperation;');

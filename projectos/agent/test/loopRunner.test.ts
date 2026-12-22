@@ -1557,42 +1557,70 @@ describe('runLoop with an unattended gatekeeper', () => {
    */
   const FIXTURE = 'projectos/agent/test/fixtures/correction-proof-fixture.json';
 
-  it('asks the reviewer on the FIRST failing check when the worker cannot write the target', () => {
+  /**
+   * Card 20a and C. The first version of this test asserted that the reviewer was asked on the FIRST failing
+   * check. That was the workaround for a phase whose grant was spent: with the approved grant re-issued to
+   * ordinary retries, a phase that holds a grant retries its own failing check FIRST, and the reviewer is asked
+   * only once the budget is spent. The reviewer-first path now belongs to a phase with no approved grant
+   * (see the next test).
+   */
+  it('with an approved write grant, a failing check is retried under that grant before the reviewer is asked', () => {
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE] });
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // The ordinary retries came first, each one a counted attempt, and the reviewer was asked after the last.
+    const firstRetry = r.lines.findIndex((l) => l.includes('correcting (attempt 1 of 3)'));
+    const lastRetry = r.lines.findIndex((l) => l.includes('correcting (attempt 3 of 3)'));
+    const asked = r.lines.findIndex((l) => l.includes('gatekeeper requires an amendment'));
+    expect(firstRetry).toBeGreaterThanOrEqual(0);
+    expect(lastRetry).toBeGreaterThan(firstRetry);
+    expect(asked).toBeGreaterThan(lastRetry);
+    expect(sent.length).toBeGreaterThan(0);
+    // A correction was then authorised for exactly the approved path.
+    expect(r.lines.join(String.fromCharCode(10))).toContain(`authorised to write: ${FIXTURE}`);
+    // The worker was started once, and every later dispatch was a rejoin.
+    expect(calls[0]).toBe('start');
+    expect(calls.slice(1).every((c) => c === 'rejoin')).toBe(true);
+  });
+
+  it('asks the reviewer on the FIRST failing check when the phase approves no write path for the worker', () => {
     const sys = world({ validatorExit: 1, files: cleanFindings(SESSION) });
     const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    // It was asked, and a correction was authorised for exactly the permitted path.
+    // Powerless: consulted at once, with the honest reason that no write path is approved.
     expect(sent.length).toBeGreaterThan(0);
-    expect(text).toContain(`authorised to write: ${FIXTURE}`);
-    // BEFORE any unguided retry. The guided line comes first, or the budget was wasted again.
-    const guided = r.lines.findIndex((l) => l.includes('correcting under gatekeeper direction'));
-    const unguided = r.lines.findIndex((l) => l.includes('correcting (attempt'));
-    expect(guided).toBeGreaterThanOrEqual(0);
-    if (unguided >= 0) expect(guided).toBeLessThan(unguided);
-    // The worker was started once and rejoined for the correction - not three times first.
-    expect(calls.slice(0, 2)).toEqual(['start', 'rejoin']);
+    expect(text).toContain('this phase approves no write path for the implementer');
+    expect(text).not.toContain('correcting (attempt');
+    // The worker was started once and not re-run before the reviewer was asked.
+    expect(calls).toEqual(['start']);
   });
 
   it('tells the gatekeeper to name every file to correct by its repository-relative path, with an example from the maximum', () => {
     // EXIT-PROOF1A, third run: the evidence said only "Edit(path) and Write(path) only"; the gatekeeper
     // answered with the literal allowedActions "Edit(path)" and an instruction naming no file, so no
     // correction could be authorised.
-    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION) });
+    // The correction boundary is the phase's approved writePaths (Card 20b, B): the fixture is approved here.
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE] });
     const { registry } = fakeAdapter();
     const sent: string[] = [];
     runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
     });
     const request = sent[0] ?? '';
@@ -1642,8 +1670,15 @@ describe('runLoop with an unattended gatekeeper', () => {
    * keyed on `attempts === 0` reached the correction worker and voided the correction boundary. The
    * grant is spent at the first dispatch; every later dispatch holds only what the correction released.
    */
-  it('the approved scope reaches the FIRST dispatch only — never a reviewer-directed correction', () => {
-    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+  /**
+   * Card 20a and BC-8n, both at once. The first dispatch and every ORDINARY retry carry the approved grant, and
+   * nothing else: every `Write(...)` token in every dispatch is one of the approved entries. A dispatch that
+   * a gatekeeper directed carries only what `authoriseCorrection` released, so it never names the rest of the
+   * approved grant. (Before Card 20a this test asserted that the approved grant reached the first dispatch only.)
+   */
+  it('the approved grant reaches the first dispatch and each ordinary retry; a gatekeeper-directed dispatch gets only its released subset', () => {
+    const SCOPED = 'src/scoped.ts';
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [SCOPED, FIXTURE] });
     const argsSeen: string[][] = [];
     const { registry } = fakeAdapter();
     const inner = registry[WORKER_KIND] as WorkerAdapter;
@@ -1663,16 +1698,139 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: recording,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
     });
     expect(r.ok).toBe(true);
-    expect(argsSeen.length).toBeGreaterThanOrEqual(2);
-    expect(argsSeen[0]?.join(' ')).toContain('Write(src/scoped.ts)');
-    for (const later of argsSeen.slice(1)) {
-      expect(later.join(' ')).not.toContain('src/scoped.ts');
+    expect(argsSeen.length).toBeGreaterThanOrEqual(4);
+    // The first dispatch, and the first ordinary retry after it, both hold the approved scope.
+    expect(argsSeen[0]?.join(' ')).toContain(`Write(${SCOPED})`);
+    expect(argsSeen[1]?.join(' ')).toContain(`Write(${SCOPED})`);
+    // Nothing beyond the approved entries is ever granted, in any dispatch.
+    const approved = new Set([`Write(${SCOPED})`, `Write(${FIXTURE})`]);
+    for (const args of argsSeen) {
+      for (const token of args.join(' ').match(/Write\([^)]*\)/g) ?? []) expect(approved.has(token)).toBe(true);
     }
-    expect(argsSeen[1]?.join(' ')).toContain(`Write(${FIXTURE})`);
+    // The gatekeeper-directed dispatch names the correction's file and no other approved file.
+    const directed = argsSeen.filter((a) => a.join(' ').includes(`Write(${FIXTURE})`) && !a.join(' ').includes(`Write(${SCOPED})`));
+    expect(directed.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refuses a gatekeeper amendment that names a file outside the approved writePaths', () => {
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('outside what this phase authorises');
+    expect(text).not.toContain('authorised to write:');
+  });
+
+  it('a directory approval authorises a correction to a file beneath it (dir/**)', () => {
+    const DIR = 'projectos/agent/test/fixtures';
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [DIR] });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  /** Unresolved findings of one severity, every check passing by default, and effects attested. */
+  const unresolvedFindings = (sessionId: string, ids: readonly string[], severity: 'LOW' | 'MEDIUM') => ({
+    [`${ROOT}/.projectops/execution/${sessionId}.findings.json`]: JSON.stringify({
+      reviews: ['code-review', 'security-review'],
+      findings: ids.map((id) => ({ id, severity, category: 'style', summary: `${severity.toLowerCase()} finding ${id}`, resolved: false })),
+    }),
+    [`${ROOT}/.projectops/execution/${sessionId}.effects.json`]: JSON.stringify(attestation()),
+  });
+
+  /**
+   * Card 20b. A correction exhausted on LOW findings alone, with every check passing, may be accepted as residual
+   * by the gatekeeper. The acceptance is the proceed; the independent review still runs after it (D11).
+   */
+  it('a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // The first question was the exhausted LOW residual, and each finding is named.
+    expect(sent[0]).toContain('CORRECTION_EXHAUSTED');
+    expect(text).toContain('gatekeeper accepted 2 LOW finding(s) as residual, each listed on the closure card: L1, L2');
+    // The independent review ran AFTER the acceptance: the proceed did not discharge it.
+    const accepted = r.lines.findIndex((l) => l.includes('gatekeeper accepted 2 LOW'));
+    const reviewed = r.lines.findIndex((l) => l.includes('independent review by'));
+    expect(accepted).toBeGreaterThanOrEqual(0);
+    expect(reviewed).toBeGreaterThan(accepted);
+    expect(text).not.toContain('outside what this phase authorises');
+  });
+
+  it('a MEDIUM residual is never accepted: an approval of the exhausted stop is refused and the run ends on the owner', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['M1'], 'MEDIUM') });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(text).not.toContain('accepted 1 LOW');
+    expect(text).toContain('cannot answer this stop');
+    expect(text).not.toContain('independent review by');
+  });
+
+  it('a failing check is never accepted, even when the only other residual is LOW', () => {
+    // No write path is approved, so this is the consult-first case: the exhausted stop is consulted at once.
+    const sys = world({ validatorExit: 1, files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).toContain('cannot answer this stop');
+  });
+
+  it('an accepted LOW residual still needs the independent review: a rejected review stops the run, not the continuation', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { adapters, reviews } = rejectingThen(['REJECT']);
+    const r = runLoop(sys, ROOT, {
+      adapters,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('gatekeeper accepted 1 LOW finding(s) as residual');
+    // The review was run and rejected it, so the run did not reach the continuation.
+    expect(reviews.length).toBeGreaterThanOrEqual(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(text).not.toContain('CONTINUATION_READY');
   });
 
   it('does NOT consult when the reviewer would only be asked to widen the boundary', () => {

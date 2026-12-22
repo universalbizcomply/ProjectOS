@@ -40,7 +40,7 @@ import {
   type GatekeeperVerdict,
   type LedgerEntry,
 } from '@projectos/core';
-import { applyVerdictToStop, routeStop, type NextLoopAction } from './gatekeeperRouting.js';
+import { applyVerdictToStop, applicableVerdictsFor, routeStop, type NextLoopAction } from './gatekeeperRouting.js';
 import { formGatekeeperRequest, type GatekeeperTurnInput, type GatekeeperTurnResult } from './gatekeeperTurn.js';
 
 export const INTERACTIVE_HANDOFF_SCHEMA_VERSION = '1.0.0';
@@ -122,7 +122,7 @@ function result(
 function handoffFor(input: GatekeeperTurnInput, request: GatekeeperRequest, requestDigest: string): InteractiveHandoff {
   return gatekeeperHandoff({
     stop: { code: input.stop.code, detail: input.stop.detail },
-    applicableVerdicts: routeStop(input.stop).applicableVerdicts,
+    applicableVerdicts: applicableVerdictsFor(input.stop),
     request,
     requestDigest,
     expectedDecider: input.expectedDecider,
