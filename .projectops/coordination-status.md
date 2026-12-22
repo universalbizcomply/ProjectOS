@@ -1,6 +1,7 @@
 # Coordination status
 
-Last updated: 22 December 2026, by Claude Code (A9G), in the Codex reviewer read-events PR (#31), merging under Instruction 6.
+Last updated: 22 December 2026, by Claude Code (A9G), in the Antigravity adapter PR (#36), merging on Murad's approval of
+Cards 4 to 10 (issue #14, comment 7943371226, 08:29 GMT: "Tell him all approved").
 Channel: https://github.com/universalbizcomply/ProjectOS/issues/14
 Protocol: `docs/coordination-protocol.md`
 
@@ -49,37 +50,32 @@ Protocol: `docs/coordination-protocol.md`
 - PR #31 **merged** (`f87868a4`, 22 Dec): Codex reviews that only read are no longer flagged (Instruction 6). Validated
   184/184 at its head `2f8ad27c`, the same tree as the merge.
 
-## Blockers
+- PR #32 **merged** (`fc17c976`, 22 Dec): speed benchmark fix (Card 5). Validated 184/184 at `986288a8` before `8b789ed2`.
+- PRs #34, #33 and #35 **merged** (`253713bf`, `a076cb75`, `f63f54d3`, 22 Dec): Atlas decode (reference only, Card 7),
+  validator tiering proposal (Card 6), smart harness design and usage baseline (Card 8). Documents plus one standalone script.
+- PR #36 (Antigravity adapter, Card 9): merging on Murad's approval. Validated 184/184 at `5384d826`.
 
-- Governed check `speed-benchmark` fails on the A9G (see Final state). Murad approved the fix on 21 Dec: PR #32
-  (open, held). The warm-up now has its own bound and the cache answers for more of the suite, but data-only (5 s) and
-  targeted (60 s) cannot be met with today's suite: the 30 always-run validators alone take about 900 s. No target was
-  changed; options are in `docs/evidence/SPEED-BENCHMARK-20261221/` for a decision card.
+## Approved and still to build (Murad, 22 Dec 08:29 GMT)
+
+- **Gatekeeper, Card 4 option A:** forbid the metered label, withdraw the plan-authoring permission, remove the metered
+  gatekeeper role, keep the interactive relay. Its own governed phase, Codex review, card before merge. Until it lands, no
+  governed phase is dispatched through the metered route.
+- **Speed, Card 5:** keep the 2 s and 10 s targets (met); 5 s and 60 s stay goals not yet met; interim target under 1 minute
+  for the fast critical checks; take the benchmark out of the per-phase governed checks until the follow-up lands.
+- **Tiering, Card 6:** option B (60 fast critical validators every change; 32 heavy on touch and nightly), then option C.
+- **Harness, Card 8:** targets 1.0M input, 150k uncached, 6 reviewer turns per governed PR; review rounds soft stop 6, hard
+  stop 8; usage records local. No local-model trial.
+- **Inbox, Card 10:** PR #37 merges as-is; wiring `observe` into the loop is the next inbox phase.
 
 ## Next actions
 
-1. Antigravity CLI adapter (Instruction 5): governed phase, subscription only, no metered API, evidence and Codex review,
-   merge held for Murad's card. Owner: Claude Code (A9G).
-2. Gatekeeper to the subscription `codex-reviewer` seat, forbidding `use-openai-gatekeeper-api` (Instruction 6): governed
-   phase, merge held for Murad's card. Owner: Claude Code (A9G).
-3. Speed benchmark fix, PR #32 (branch `a9g/speed-benchmark-fix`): after-fix benchmark recorded in its evidence pack; decision
-   card to follow with proposed speed targets. Owner: Claude Code (A9G).
-4. Decision inbox Phase 3 (producers, internal first).
+1. Merge PR #37 (inbox Phase 3) after PR #36, re-validating after each. Owner: Claude Code (A9G).
+2. Gatekeeper phase (Card 4 option A). Owner: Claude Code (A9G).
+3. Tiering option B runner and dropping the benchmark from per-phase checks (Cards 5 and 6).
+4. Harness Phase 2: adapters record usage per call (Card 8).
+5. Inbox: wire `observe` into the loop (Card 10).
 
 ## Protected actions awaiting Murad
 
-- Decision inbox Phase 2: PR #30 merged 22 Dec (`46cc4409`) on Murad's approval, relayed as Instruction 6 on issue #14,
-  knowing its final Codex verdict was REJECT with the round 15 fix not re-reviewed.
-- PRs #26 and #27: Murad decided to keep them (22 Dec), after the Codex reviews done afterwards (#26 APPROVE, #27 APPROVE).
-  PR #29 merged 21 Dec on Murad's own words to Claude Code in chat; the record is on PR #29, not on issue #14.
-- Reviewer seat fix (PR #31): Codex reviews that only read are no longer flagged. Missing-file reads, empty exec wrappers
-  covered by a surplus command, and bare `wait` calls are matched exactly. Replay of 24 real streams: 32 beyond-reading
-  entries before, 4 after (all genuine: reads outside the repository). Merge approved by Murad (Instruction 6), as-is, final
-  Codex verdict REJECT with the round 6 fix not re-reviewed.
-- Speed benchmark fix PR #32: merge held for Murad's approval card (Instruction 4). Decision card also needed on the
-  data-only and targeted standards (re-scope, speed up the heavy validators, or a git-index-aware key) and on
-  `gatekeeperReplay` (2,246 ms against 2,000 ms on main). The fix also changes one validator's parser,
-  `validate-speed-validation-cache.cjs` (comment stripping only).
-- Gatekeeper to the subscription seat (Instruction 6): its own governed phase, merge held for Murad's card. Until it lands,
-  no governed phase is dispatched through the metered `use-openai-gatekeeper-api` route.
-- Antigravity adapter (Instruction 5, PROJECTOS-ANTIGRAVITY-ADAPTER1A): research worker for the Gemini seat plus the `researcher` role and `projectos research`; routed job proven at head 6fcb3fdc (1 turn, 13,512 tokens; 4 live seat calls); Codex rounds 1-3 REJECT and fixed, round 4 not run (Murad's proportionality instruction); PR held for Murad's card, not merged.
+- None open. Money, client-facing sends, production deploys, secrets and any merge not approved above stay with Murad.
+  Subscription seats only; no metered dispatch.
