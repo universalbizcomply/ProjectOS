@@ -93,6 +93,7 @@ const TESTS = {
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
     "SEC-01: a grant whose directory became a link, or a file, no longer holds; an unchanged one does",
+    "SEC-01: a hard-linked file is refused for correction and fails the approved-grant re-judge, file or beneath a directory",
   ],
   "projectos/agent/test/codexCliAdapter.test.ts": [
     "runs codex exec in the read-only sandbox, in the candidate checkout, with the instruction as the prompt",
@@ -262,6 +263,10 @@ const PIN = {
   regrantGuard: "if (attemptGrants.length > 0) {\n      const drift",
   regrantStops: "if (drift !== null) {",
   regrantSame: "if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {",
+  ruleHardLinkFile: "const linked = hardLinkProblem(root, path);",
+  ruleHardLinkGrant: "const linked = hardLinkProblem(root, granted.replace(",
+  ruleHardLinkCount: "else if (st.isFile() && st.nlink > 1) return",
+  ruleDirSpelling: "} else if (prior !== exact) {",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -372,6 +377,10 @@ const MUTATIONS = [
   { name: "retry-grant-rejudged-first-only", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantGuard, to: "if (approvedDue) {\n      const drift" },
   { name: "retry-grant-drift-ignored", rule: "CB-3", rel: RUNNER_REL, from: PIN.regrantStops, to: "if (false) {" },
   { name: "retry-grant-shape-unchecked", rule: "CB-3", rel: WORKERS_REL, from: PIN.regrantSame, to: "if (false) {" },
+  { name: "hard-link-request-accepted", rule: "CB-1", rel: WORKERS_REL, from: PIN.ruleHardLinkFile, to: "const linked = null;" },
+  { name: "hard-link-grant-accepted", rule: "CB-3", rel: WORKERS_REL, from: PIN.ruleHardLinkGrant, to: "const linked = null && (" },
+  { name: "hard-link-in-directory-accepted", rule: "CB-3", rel: WORKERS_REL, from: PIN.ruleHardLinkCount, to: "else if (false) return" },
+  { name: "directory-two-spellings-accepted", rule: "CB-1", rel: BOUNDARY_REL, from: PIN.ruleDirSpelling, to: "} else if (false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -528,11 +537,11 @@ function check(raw) {
   if (![PIN.askNamesPaths, PIN.askRefusesNone, PIN.askExample, PIN.askEmptySaid].every((p) => runner.includes(p)) || /Edit\(path\)/.test(runner)) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
   }
-  if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName].every((p) => src[BOUNDARY_REL].includes(p)) ||
-      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile].every((p) => src[WORKERS_REL].includes(p))) {
+  if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName, PIN.ruleDirSpelling].every((p) => src[BOUNDARY_REL].includes(p)) ||
+      ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile, PIN.ruleHardLinkFile].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
   }
-  if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || !src[WORKERS_REL].includes(PIN.regrantSame)) {
+  if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {

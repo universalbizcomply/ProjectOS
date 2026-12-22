@@ -624,6 +624,56 @@ export function writePathGrants(
   return { grants, paths, problems };
 }
 
+/** The most entries a granted directory may hold for the hard-link check; beyond it the grant fails closed. */
+export const HARD_LINK_WALK_LIMIT = 20000;
+
+/**
+ * Why a granted path, or anything beneath a granted directory, could carry a write somewhere the grant never named:
+ * a regular file with more than one hard link (writing it in place changes every alias, which may be a protected or
+ * excluded file), or a link inside a granted directory (structured review round 8, SEC-01). Bounded: a directory
+ * holding more than HARD_LINK_WALK_LIMIT entries is refused rather than half-checked. A path that does not exist
+ * yet has nothing to check. Returns the first problem, or null.
+ */
+export function hardLinkProblem(root: string, rel: string): string | null {
+  const start = resolvePath(root, ...rel.split('/'));
+  let top;
+  try {
+    top = lstatSync(start);
+  } catch {
+    return null;
+  }
+  if (top.isFile()) return top.nlink > 1 ? `'${rel}' is a file with ${top.nlink} hard links, so writing it would change another path too` : null;
+  if (!top.isDirectory()) return null;
+  const pending = [start];
+  let seen = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop() as string;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return `'${rel}' could not be listed to check it for hard links`;
+    }
+    for (const name of names) {
+      seen += 1;
+      if (seen > HARD_LINK_WALK_LIMIT) {
+        return `'${rel}' holds more than ${HARD_LINK_WALK_LIMIT} entries, too many to check for hard links; name the files instead`;
+      }
+      const here = resolvePath(dir, name);
+      let st;
+      try {
+        st = lstatSync(here);
+      } catch {
+        return `a path beneath '${rel}' could not be inspected for hard links`;
+      }
+      if (st.isSymbolicLink()) return `'${rel}' holds a link, which would carry a write somewhere the grant never named`;
+      if (st.isDirectory()) pending.push(here);
+      else if (st.isFile() && st.nlink > 1) return `'${rel}' holds a file with ${st.nlink} hard links, so writing it would change another path too`;
+    }
+  }
+  return null;
+}
+
 /**
  * One concrete FILE a correction names, judged exactly as the implementer's own grant judges a path, and
  * required to stay one file. An existing directory would become a `dir/**` grant, so it is refused before any
@@ -661,6 +711,8 @@ export function correctionFileProblem(
   }
   const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
   if (judged.problems[0] !== undefined) return judged.problems[0];
+  const linked = hardLinkProblem(root, path);
+  if (linked !== null) return linked;
   if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {
     return `'${path}' is a directory on disk, not a file; a correction names each file to correct`;
   }
@@ -684,6 +736,10 @@ export function approvedGrantProblem(
   if (issued.length === 0) return null;
   const now = writePathGrants(root, entries, inspectDirectory, governed);
   if (now.problems[0] !== undefined) return now.problems[0];
+  for (const granted of now.paths) {
+    const linked = hardLinkProblem(root, granted.replace(/\/\*\*$/, '').replace(/^\.\//, ''));
+    if (linked !== null) return linked;
+  }
   if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {
     return 'the grant built from the approved writePaths is no longer the grant issued at the start of the run';
   }

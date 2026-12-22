@@ -8,7 +8,7 @@
  * prose changes nothing, and that every malformed spelling from the eleven review rounds is refused as a
  * structured entry. The runner-level behaviour lives in loopRunner.test.ts.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -643,5 +643,41 @@ describe('Structured review round 6: the approved grant is re-judged before ever
       rmSync(root, { recursive: true, force: true });
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Structured review round 8: hard links and directory spellings', () => {
+  it('SEC-01: a hard-linked file is refused for correction and fails the approved-grant re-judge, file or beneath a directory', async () => {
+    const { approvedGrantProblem, correctionFileProblem, writePathGrants } = await import('../src/loop/workers.js');
+    const root = mkdtempSync(join(tmpdir(), 'projectos-hardlink-'));
+    try {
+      mkdirSync(join(root, 'docs', 'a'), { recursive: true });
+      mkdirSync(join(root, 'secret'), { recursive: true });
+      writeFileSync(join(root, 'secret', 'key.txt'), 'x');
+      writeFileSync(join(root, 'docs', 'a', 'plain.md'), 'x');
+      const inspect = () => ({ ignored: false, packageRoot: false });
+      const dirGrant = writePathGrants(root, ['docs/a/'], inspect);
+      const fileGrant = writePathGrants(root, ['docs/a/alias.md'], inspect);
+      expect(approvedGrantProblem(root, ['docs/a/'], inspect, [], dirGrant)).toBeNull();
+      expect(correctionFileProblem(root, 'docs/a/plain.md', inspect)).toBeNull();
+      linkSync(join(root, 'secret', 'key.txt'), join(root, 'docs', 'a', 'alias.md'));
+      expect(correctionFileProblem(root, 'docs/a/alias.md', inspect)).toContain('hard links');
+      expect(approvedGrantProblem(root, ['docs/a/'], inspect, [], dirGrant)).toContain('hard links');
+      expect(approvedGrantProblem(root, ['docs/a/alias.md'], inspect, [], fileGrant)).toContain('hard links');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('COR-01: one directory spelled two ways across entries is [conflicting]; one spelling is fine', () => {
+    const ctx = {
+      maximumPaths: ['src/**'], withheldPaths: [] as string[], excludedPaths: [] as string[],
+      projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), consumedDecisionIds: [] as string[], attemptsRemaining: 3,
+    };
+    const req = (requestedPaths: unknown[]) => ({ requestedPaths, projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-S8' });
+    const r = authoriseCorrection(req(['src/New/a.ts', 'src/new/b.ts']), ctx);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reasons.join(' ')).toContain('[conflicting]');
+    expect(authoriseCorrection(req(['src/New/a.ts', 'src/New/b.ts']), ctx).ok).toBe(true);
   });
 });

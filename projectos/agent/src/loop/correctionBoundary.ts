@@ -373,6 +373,23 @@ export function authoriseCorrection(request: CorrectionRequest, context: Correct
     }
   }
 
+  // ONE SPELLING PER DIRECTORY (round 8, COR-01). `src/New/a.ts` and `src/new/b.ts` name one directory two ways,
+  // which cannot both exist on a case-insensitive checkout.
+  const directorySpelling = new Map<string, string>();
+  for (const entry of named) {
+    const segments = entry.split('/');
+    for (let k = 1; k < segments.length; k += 1) {
+      const exact = segments.slice(0, k).join('/');
+      const prior = directorySpelling.get(exact.toLowerCase());
+      if (prior === undefined) {
+        directorySpelling.set(exact.toLowerCase(), exact);
+      } else if (prior !== exact) {
+        reasons.push(`correctionPaths spells one directory as '${prior}' and as '${exact}': [conflicting]`);
+        break;
+      }
+    }
+  }
+
   if (reasons.length > 0) return { ok: false, reasons };
 
   return {
