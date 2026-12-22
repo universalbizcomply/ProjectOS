@@ -1997,6 +1997,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       subjectCommit: verification.observed.head ?? null,
       lastCompletedStep: `${rejoining ? 'rejoined' : 'dispatched'} ${resolution.worker.workerId}`,
     });
+    // EVERY ATTEMPT ATTESTS ITS OWN EFFECTS (owner Card 26, 22 Dec 2026: "B: fix it now"; structured review rounds 16 and 17).
+    // The attestation record is per session, so the one an earlier attempt wrote would otherwise still be on disk after a later
+    // attempt that changed files and attested nothing, and would stand in for it (for a continuation, or a LOW-only acceptance).
+    // It is set aside before this dispatch: whatever attestation is on disk afterwards was written by this attempt, or there is
+    // none and the run says so (EFFECTS_NOT_ATTESTED: re-asked once, free, then the owner). The earlier attempt's evidence keeps
+    // the digest of what it attested. One that cannot be set aside ends the run before the worker starts.
+    const attemptEffectsPath = store.effectsPath(root, sessionId);
+    if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
+      stop = {
+        code: 'SCOPE_DECISION',
+        detail: "the previous attempt's effects attestation could not be set aside, so no worker was dispatched: this attempt's attestation could not be told apart from it",
+      };
+      break;
+    }
     // THE STORED CONTEXT IS PLACED FOR THIS DISPATCH, AND TAKEN AWAY WHEN IT RETURNS (PROJECTOS-CONTEXT-MANAGER1A). The file is
     // written from the loop's own copy each time, so what an earlier attempt did to it is gone, and it is recorded in the ledger
     // before the worker can read it. A file that cannot be placed or recorded ends the run: no record, no stored text. The memory

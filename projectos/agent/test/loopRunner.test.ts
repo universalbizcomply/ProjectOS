@@ -60,6 +60,11 @@ interface WorldOpts {
    */
   readonly correctionExcludedPaths?: readonly string[];
   readonly legacy?: boolean;
+  /**
+   * Owner Card 26: the runner sets the previous attestation aside before every dispatch. By default the fake worker writes its
+   * seeded attestation again on every attempt, as a real worker is told to. `true`: it attests on its first dispatch only.
+   */
+  readonly workerAttestsOnce?: boolean;
 }
 
 /**
@@ -101,10 +106,19 @@ function world(opts: WorldOpts = {}) {
     ...(opts.files ?? {}),
   };
   const writes: string[] = [];
+  // THE ATTESTATIONS THE RUNNER SET ASIDE (Card 26), so the fake worker can write its own again on its next attempt.
+  const setAside: Record<string, string> = {};
+  let reattested = 0;
   const branch = opts.branch ?? 'projectos-recovery-phase4-prep';
   const remote = opts.remote ?? `https://github.com/${String(realConfig()['repo'])}.git`;
-  const sys: System & { writes: string[]; read: (p: string) => string | null } = {
+  const sys: System & { writes: string[]; read: (p: string) => string | null; reattest: (p: string) => void } = {
     writes,
+    reattest: (p) => {
+      if (p in files || !(p in setAside)) return;
+      if (opts.workerAttestsOnce === true && reattested > 0) return;
+      reattested += 1;
+      files[p] = setAside[p] as string;
+    },
     read: (p) => files[p] ?? null,
     cwd: () => ROOT,
     now: () => '2026-08-11T19:00:00Z',
@@ -116,7 +130,13 @@ function world(opts: WorldOpts = {}) {
     exists: (p) => p in files,
     listDir: () => [],
     createExclusive: () => true,
-    removeFile: () => true,
+    removeFile: (p) => {
+      if (p.endsWith('.effects.json') && p in files) {
+        setAside[p] = files[p] as string;
+        delete files[p];
+      }
+      return true;
+    },
     renameFile: () => true,
     exec: (cmd, args): ExecResult => {
       if (cmd !== 'git') return { code: opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
@@ -257,8 +277,36 @@ const SESSION = `${PHASE}-${HEAD.slice(0, 12)}-${RUN_ID}`;
 const RESUMED_SESSION = `${PHASE}-${HEAD.slice(0, 12)}`;
 
 /** Every run in this file carries the same deterministic invocation unless it overrides it. */
+/**
+ * Every fake worker, as a real one is told to: after each dispatch it has written its effects attestation (Card 26). A worker
+ * that wrote none itself writes again the one it was seeded with, through the world's `reattest`; a world without one is left alone.
+ */
+function attesting(adapters: AdapterRegistry | undefined): AdapterRegistry | undefined {
+  if (adapters === undefined) return undefined;
+  const again = (s: System, effectsPath: string) => (s as { reattest?: (p: string) => void }).reattest?.(effectsPath);
+  return Object.fromEntries(
+    Object.entries(adapters).map(([kind, a]) => [
+      kind,
+      {
+        ...a,
+        start: (s, w, b, p) => {
+          const out = a.start(s, w, b, p);
+          again(s, b.records.effectsPath);
+          return out;
+        },
+        rejoin: (s, w, session, b) => {
+          const out = a.rejoin(s, w, session, b);
+          again(s, b.records.effectsPath);
+          return out;
+        },
+      } satisfies WorkerAdapter,
+    ]),
+  );
+}
+
 function runLoop(sys: Parameters<typeof runLoopRaw>[0], root: string, options: Parameters<typeof runLoopRaw>[2] = {}) {
-  return runLoopRaw(sys, root, { invocation: FACTS, ...options });
+  const adapters = attesting(options.adapters);
+  return runLoopRaw(sys, root, { invocation: FACTS, ...options, ...(adapters === undefined ? {} : { adapters }) });
 }
 
 describe('runLoop', () => {
@@ -1386,7 +1434,8 @@ describe('runLoop with an unattended gatekeeper', () => {
     return {
       ...(base as unknown as object),
       createExclusive: () => true,
-      removeFile: () => true,
+      // The world sets an attestation aside for real (Card 26); delegating keeps that.
+      removeFile: (p: string) => base.removeFile(p),
       renameFile: () => true,
       exec: (cmd: string, args: readonly string[]): ExecResult => {
         const key = args.join(' ');
@@ -2082,6 +2131,40 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(accepted).toBeGreaterThanOrEqual(0);
     expect(reviewed).toBeGreaterThan(accepted);
     expect(text).not.toContain('outside what this phase authorises');
+  });
+
+  /**
+   * Owner Card 26 (structured review rounds 16 and 17). Every attempt attests its own effects: the runner sets the previous
+   * attestation aside before each dispatch, so an earlier attempt's attestation cannot stand in for a later attempt's work.
+   */
+  it('an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), workerAttestsOnce: true });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // The first attempt attested; the second did not, and the first one's attestation was not on disk to be read for it.
+    expect(calls.length).toBeGreaterThan(1);
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).toBeNull();
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(r.stop?.code).not.toBe('CONTINUATION_READY');
+  });
+
+  it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
+    const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const sys = { ...base, removeFile: () => false };
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.lines.join(String.fromCharCode(10))).toContain("the previous attempt's effects attestation could not be set aside");
   });
 
   /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */

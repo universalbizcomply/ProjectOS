@@ -90,6 +90,8 @@ const TESTS = {
     "a separately approved file stays correctable when its withheld parent directory is also approved",
     "a root file is shown and requested by its canonical path, and following the example is authorised",
     "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
+    "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
+    "an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -283,6 +285,9 @@ const PIN = {
   snapshotHashed: "...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot })",
   snapshotFindings: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));",
   snapshotEffects: "const effects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));",
+  // CB-5 (owner Card 26): every attempt attests its own effects
+  attestSetAside: "if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {",
+  attestPath: "const attemptEffectsPath = store.effectsPath(root, sessionId);",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -407,6 +412,8 @@ const MUTATIONS = [
   { name: "evidence-hashes-another-read", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotHashed, to: "...collectEvidence(sys, root, { sessionId, brief, checks })" },
   { name: "runner-rereads-findings", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotFindings, to: "const findings = store.readFindings(sys, root, sessionId);" },
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
+  { name: "stale-attestation-kept", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (false) {" },
+  { name: "set-aside-failure-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (sys.exists(attemptEffectsPath) && !sys.removeFile(attemptEffectsPath) && false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -573,6 +580,9 @@ function check(raw) {
   if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait");
+  }
+  if (![PIN.attestSetAside, PIN.attestPath].every((p) => runner.includes(p))) {
+    E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch)");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
     E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");

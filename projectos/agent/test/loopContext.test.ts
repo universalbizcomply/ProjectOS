@@ -162,6 +162,9 @@ function worker(w: World, act: (attempt: number) => void = () => undefined, kind
     seenAtDispatch.push(w.files[CONTEXT_PATH] ?? null);
     w.markDispatched();
     act(calls.length);
+    // Every attempt attests its own effects (owner Card 26): the runner set the previous attestation aside before this dispatch.
+    const effects = `${EXECUTION}/${SESSION}.effects.json`;
+    if (!(effects in w.files)) w.files[effects] = cleanFindings()[effects] as string;
     return { kind: 'completed' as const, exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
   };
   const adapter: WorkerAdapter = { kind, ...reviewing(), start: () => dispatch('start'), rejoin: () => dispatch('rejoin') };
