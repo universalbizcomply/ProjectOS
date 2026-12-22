@@ -129,8 +129,7 @@
     "inspect-repository",
     "create-local-files",
     "run-local-validation",
-    "produce-evidence-report",
-    "use-openai-gatekeeper-api"
+    "produce-evidence-report"
   ],
   "forbiddenActions": [
     "production-deploy",
@@ -143,7 +142,8 @@
     "store-real-secret",
     "modify-projectos-v2-core",
     "modify-v2-closure-records",
-    "modify-polygo"
+    "modify-polygo",
+    "use-openai-gatekeeper-api"
   ],
   "approvalGates": [
     "commit",
