@@ -902,6 +902,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * longer any answer that could carry a run past a missing attestation.
    */
   let attestationReasks = 0;
+  // THE FIRST ATTEMPT SENT BACK FOR CORRECTION WITHOUT ITS OWN ATTESTATION (owner Card 26, structured review round 18).
+  let unattestedAttempt: number | null = null;
+  // The label of the last attempt dispatched in this run, and whether the next dispatch is the free re-ask for a missing attestation.
+  let lastAttemptLabel: number | null = null;
+  let reaskDispatch = false;
   const MAX_ATTESTATION_REASKS = 1;
   let stop: LoopStop | null = null;
   /** D11: the reviews the most recent decision credited; the completion guard reads it. */
@@ -2004,6 +2009,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // none and the run says so (EFFECTS_NOT_ATTESTED: re-asked once, free, then the owner). The earlier attempt's evidence keeps
     // the digest of what it attested. One that cannot be set aside ends the run before the worker starts.
     const attemptEffectsPath = store.effectsPath(root, sessionId);
+    // AN ATTEMPT THAT WROTE NONE IS REMEMBERED (structured review round 18). Every attempt after the first in this run starts
+    // with no record, so finding none here means the previous attempt was sent back (to correct a check, a finding, a rejection
+    // or a gatekeeper's correction) without attesting. A later attestation does not cover it: nothing is certified and no LOW-only
+    // residual is offered (`decideContinuation`), and it ends on the owner. The free re-ask exists to write it, so it is exempt.
+    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;
+    reaskDispatch = false;
     if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
       stop = {
         code: 'SCOPE_DECISION',
@@ -2033,6 +2044,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     const described = describeWorkerOutcome(outcome);
     lines.push(`attempt ${attempts + 1}: ${rejoining ? 'rejoined' : 'started'} ${resolution.worker.workerId}; ${described.line}`);
+    lastAttemptLabel = attempts + 1;
     // A worker is really running. Reported only here, after the start actually happened — a state
     // written before the attempt would claim execution the loop had not yet begun.
     options.onWorkState?.({
@@ -2223,6 +2235,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const answerUnattested = (why: string): 'continue' | 'break' => {
       if (attestationReasks < MAX_ATTESTATION_REASKS) {
         attestationReasks += 1;
+        reaskDispatch = true;
         lines.push(
           `  ${why}; asking ${resolution.worker.workerId} again ` +
             `(${attestationReasks} of ${MAX_ATTESTATION_REASKS}, no cost)`,
@@ -2261,6 +2274,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       checks,
       findings: findings.value.findings,
       effects: effects.value,
+      unattestedAttempt,
       reviewsRecorded: creditedReviews(required, findings.value.reviews, null),
       attemptsSpent: attempts,
       // NULL, AND THE COMPILER AGREES. Every outcome that ends an attempt — a refusal, a non-zero
@@ -2440,6 +2454,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // overnight runs paid ~$0.23 each for a strong-tier model to reply, in prose, that the file
       // was missing — 63% of that night's spend on the one question with a mechanical answer.
       if (decision.reason.code === 'EFFECTS_NOT_ATTESTED') {
+        // A re-ask cannot attest an attempt a later one has already superseded: that ends on the owner.
+        if (unattestedAttempt !== null) {
+          stop ??= { code: 'EFFECTS_NOT_ATTESTED', detail: decision.reason.detail };
+          break;
+        }
         if (answerUnattested(`no effects attestation was written to ${brief.records.effectsPath}`) === 'continue') continue;
         break;
       }

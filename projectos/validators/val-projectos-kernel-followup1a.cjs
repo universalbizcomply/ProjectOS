@@ -82,7 +82,8 @@ const WAIT_REL = "projectos/agent/src/closureWait.ts";
 const RUNNER_REL = "projectos/agent/src/loop/runner.ts";
 const BOUNDARY_REL = "projectos/agent/src/loop/correctionBoundary.ts";
 const WORKERS_REL = "projectos/agent/src/loop/workers.ts";
-const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL];
+const OUTCOME_REL = "projectos/agent/src/loop/outcome.ts";
+const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL];
 
 const TESTS = {
   "projectos/agent/test/loopRunner.test.ts": [
@@ -93,6 +94,7 @@ const TESTS = {
     "a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)",
     "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
     "an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)",
+    "an attempt sent back for a failing check without attesting is not covered by a later attestation (round 18)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -291,6 +293,11 @@ const PIN = {
   // CB-5 (owner Card 26): every attempt attests its own effects
   attestSetAside: "if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {",
   attestPath: "const attemptEffectsPath = store.effectsPath(root, sessionId);",
+  attestMissingSeen: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;",
+  attestMissingPassed: "      unattestedAttempt,\n",
+  attestMissingOwner: "        if (unattestedAttempt !== null) {",
+  attestMissingStops: "  if (unattested !== null) {",
+  attestMissingNoLow: "&& input.effects !== null && (input.unattestedAttempt ?? null) === null;",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -418,6 +425,11 @@ const MUTATIONS = [
   { name: "runner-rereads-findings", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotFindings, to: "const findings = store.readFindings(sys, root, sessionId);" },
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
   { name: "stale-attestation-kept", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (false) {" },
+  { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
+  { name: "unattested-attempt-not-decided", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingPassed, to: "\n" },
+  { name: "unattested-attempt-reasked", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingOwner, to: "        if (false) {" },
+  { name: "unattested-attempt-certified", rule: "CB-5", rel: OUTCOME_REL, from: PIN.attestMissingStops, to: "  if (false) {" },
+  { name: "unattested-attempt-low-offered", rule: "CB-5", rel: OUTCOME_REL, from: PIN.attestMissingNoLow, to: "&& input.effects !== null;" },
   { name: "set-aside-failure-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (sys.exists(attemptEffectsPath) && !sys.removeFile(attemptEffectsPath) && false) {" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
@@ -586,8 +598,9 @@ function check(raw) {
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath].every((p) => runner.includes(p))) {
-    E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch)");
+  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+      ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p))) {
+    E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch, or an attempt sent back without attesting is covered by a later one)");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
     E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");

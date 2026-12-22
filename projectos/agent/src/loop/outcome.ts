@@ -204,6 +204,12 @@ export interface DecisionInput {
    */
   readonly effects: EffectsRecord | null;
   /**
+   * An earlier attempt of this run that was sent back for correction without writing its own effects
+   * attestation (owner Card 26, structured review round 18). Every attempt attests its own effects, so
+   * a later attestation does not cover it: nothing is certified, and no LOW-only residual is offered.
+   */
+  readonly unattestedAttempt?: number | null;
+  /**
    * Which of the plan's required reviews this run has SATISFIED, as `creditedReviews` judged them:
    * a self-review from the implementer's own record, an independent review only from the reviewer
    * record the loop wrote (D11). Never the implementer's `reviews` list passed straight through.
@@ -308,7 +314,7 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
       // else is wrong: every check passes, and the effects were attested (an unattested run is
       // answered by EFFECTS_NOT_ATTESTED, which is checked below and must still be reached).
       const lowOnly =
-        failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW') && input.effects !== null;
+        failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW') && input.effects !== null && (input.unattestedAttempt ?? null) === null;
       if (lowOnly) {
         return {
           kind: 'stop',
@@ -338,6 +344,18 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
   // every real run, since nothing had written the record yet. It is checked HERE, at the point of
   // certification, rather than at the top: a failing check does not need an attestation to be sent
   // back for correction, but nothing may be CERTIFIED by a run that never said what it did.
+  const unattested = input.unattestedAttempt ?? null;
+  if (unattested !== null) {
+    return {
+      kind: 'stop',
+      reason: {
+        code: 'EFFECTS_NOT_ATTESTED',
+        detail:
+          `attempt ${unattested} of this run was sent back for correction without writing its own effects attestation, ` +
+          'so whether it touched anything protected is unknown; a later attempt\'s attestation does not cover it',
+      },
+    };
+  }
   if (input.effects === null) {
     return {
       kind: 'stop',

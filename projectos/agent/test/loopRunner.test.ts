@@ -65,6 +65,10 @@ interface WorldOpts {
    * seeded attestation again on every attempt, as a real worker is told to. `true`: it attests on its first dispatch only.
    */
   readonly workerAttestsOnce?: boolean;
+  /** Whether the fake worker attests on its Nth dispatch (1-based); attests on every one by default. */
+  readonly workerAttests?: (dispatch: number) => boolean;
+  /** The validators' exit code, read on every run; `validatorExit` when absent. */
+  readonly validatorExits?: () => number;
   /** What `git status --porcelain` reports, read on every call; clean by default. */
   readonly status?: () => string;
 }
@@ -111,11 +115,14 @@ function world(opts: WorldOpts = {}) {
   // THE ATTESTATIONS THE RUNNER SET ASIDE (Card 26), so the fake worker can write its own again on its next attempt.
   const setAside: Record<string, string> = {};
   let reattested = 0;
+  let dispatched = 0;
   const branch = opts.branch ?? 'projectos-recovery-phase4-prep';
   const remote = opts.remote ?? `https://github.com/${String(realConfig()['repo'])}.git`;
   const sys: System & { writes: string[]; read: (p: string) => string | null; reattest: (p: string) => void } = {
     writes,
     reattest: (p) => {
+      dispatched += 1;
+      if (opts.workerAttests !== undefined && !opts.workerAttests(dispatched)) return;
       if (p in files || !(p in setAside)) return;
       if (opts.workerAttestsOnce === true && reattested > 0) return;
       reattested += 1;
@@ -141,7 +148,7 @@ function world(opts: WorldOpts = {}) {
     },
     renameFile: () => true,
     exec: (cmd, args): ExecResult => {
-      if (cmd !== 'git') return { code: opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
+      if (cmd !== 'git') return { code: opts.validatorExits?.() ?? opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
       const key = args.join(' ');
       if (key.includes('rev-parse --abbrev-ref HEAD')) return { code: 0, stdout: `${branch}\n`, stderr: '' };
       if (key.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true', stderr: '' };
@@ -2155,6 +2162,29 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).toBeNull();
     expect(text).not.toContain('gatekeeper accepted');
     expect(r.stop?.code).not.toBe('CONTINUATION_READY');
+  });
+
+  /** Structured review round 18: an attempt sent back for correction without attesting is not covered by a later attestation. */
+  it('an attempt sent back for a failing check without attesting is not covered by a later attestation (round 18)', () => {
+    let dispatch = 0;
+    const sys = world({
+      workerAttests: (n) => {
+        dispatch = n;
+        return n !== 1;
+      },
+      // The first attempt fails its check, so it is sent back before any attestation is asked for.
+      validatorExits: () => (dispatch === 1 ? 1 : 0),
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(calls.length).toBe(2);
+    expect(text).toContain('required check(s) failing');
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(text).toContain('attempt 1 of this run was sent back for correction without writing its own effects attestation');
+    expect(text).not.toContain('asking test again');
   });
 
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
