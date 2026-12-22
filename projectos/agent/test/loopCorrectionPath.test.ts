@@ -672,3 +672,29 @@ describe('Codex round 9: whole-text rules, nothing left to spell around', () => 
     expect(authoriseCorrection(req(named), ctx).ok).toBe(true);
   });
 });
+
+describe('Codex round 10: sentence-ending directories are excluded; any traversal or absolute path refuses the amendment', () => {
+  const ctx = {
+    maximumPaths: ['docs/**', 'notes.md', 'src/**'],
+    projectId: 'p',
+    phaseId: 'PH',
+    subjectCommit: 'c'.repeat(40),
+    consumedDecisionIds: [] as string[],
+    attemptsRemaining: 3,
+  };
+  const req = (requestedPaths: readonly string[]) => ({ requestedPaths: [...requestedPaths], projectId: 'p', phaseId: 'PH', subjectCommit: 'c'.repeat(40), decisionId: 'GKDEC-R10' });
+  const excluded = (entry: string, scope: string) => excludedByScope(entry, scope, implementationPathsNamedIn(scope));
+
+  it('SEC-01: a directory at the end of a sentence still excludes the approved entry', () => {
+    for (const scope of ['Implement src/.', 'Implement src/...', 'Implement ./src.', 'Work in src/, then stop.']) {
+      expect(excluded('src/**', scope), scope).toBe(true);
+    }
+  });
+
+  it('COR-01: a traversal or absolute path anywhere refuses the amendment, with or without an extension', () => {
+    for (const asked of ['Fix docs/notes.md and ../private/config', 'Fix notes.md and /etc/hosts', 'Fix notes.md and ~/x', 'Fix notes.md and C:/x', 'Fix notes.md and ..\\x', 'Fix notes.md and docs/../../x']) {
+      expect(authoriseCorrection(req(pathsNamedIn(asked)), ctx).ok, asked).toBe(false);
+    }
+    expect(authoriseCorrection(req(pathsNamedIn('Fix docs/notes.md, and/or notes.md.')), ctx).ok).toBe(true);
+  });
+});

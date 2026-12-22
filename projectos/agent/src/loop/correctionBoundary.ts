@@ -281,6 +281,10 @@ export function pathsNamedIn(instruction: string): readonly string[] {
     }
   };
   for (const raw of instruction.split(/[\s,;<>"'`=\u2018\u2019\u201C\u201D]+/)) {
+    // A TRAVERSAL OR ABSOLUTE PATH anywhere refuses the whole amendment, extension or not (Codex round 10,
+    // COR-01): `../private/config`, `/etc/x`, `~/x`, `C:/x`, `\\\\server\\x`. Returned whole, refused by the allow-list.
+    const unified = raw.split(String.fromCharCode(92)).join('/');
+    if (/(^|\/)\.\.(\/|$)/.test(unified) || /^\/\S/.test(unified) || /^~/.test(unified) || /^[A-Za-z]:/.test(unified)) out.add(raw);
     let t = trimEnd(raw);
     t = trimEnd(t.replace(/:\d+(?::\d+)?$/, '')).replace(/^\(+/, '').replace(/^\.\//, '');
     if (t !== '' && /\.(ts|tsx|js|cjs|mjs|json|md)$/.test(t)) out.add(t);
@@ -309,9 +313,11 @@ export function implementationPathsNamedIn(scope: string): readonly string[] {
   for (const m of text.matchAll(/[A-Za-z0-9._\-/]+/g)) {
     const run = m[0];
     const relative = /^(\.\/|\/)/.test(run);
-    let p = run.replace(/^\.\//, '').replace(/^\/+/, '');
+    // Sentence-ending dots are removed BEFORE the directory mark is read, so `Implement src/.` still
+    // names the directory `src` (Codex round 10, SEC-01).
+    let p = run.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\.+$/, '');
     const directoryMarked = /\/$/.test(p);
-    p = p.replace(/\.+$/, '').replace(/\/+$/, '');
+    p = p.replace(/\/+$/, '');
     if (p === '') continue;
     if (!relative && !directoryMarked && !p.includes('/') && !/\.[A-Za-z0-9]+$/.test(p)) continue;
     out.add(p);
