@@ -121,6 +121,8 @@ Murad, 22 Dec, in the implementer session: *"say I've given a project to you, an
 
 **Approved shape (Murad, 22 Dec, 16:29 GMT, issue #14 comment `7958843841`).** There are six steps: a visible, time-boxed brainstorm room; a spec card in the decision inbox; a plan with routing; test-first work with a fresh subagent per task and cross-model review; systematic debugging; and verification before completion. Gates are proportional to risk. Superpowers (MIT) supplies patterns only. The full text is in [docs/adoption-map.md](adoption-map.md), entries 35 to 37.
 
+**Reference catalogues (22 Dec 2026, reference only).** awesome-llm-apps and n8n-workflows are recorded as reference-only in [docs/adoption-map.md](adoption-map.md), entries 38 and 39. No code is taken, each template is carded before use, and any metered-API template is re-targeted to subscription seats.
+
 ## 6. Decision inbox (Murad's spec, 21 Dec 2026)
 
 Simple language, easy to read, user-friendly. Only actions: **Approve / Not approve / Give feedback** (voice or text).
