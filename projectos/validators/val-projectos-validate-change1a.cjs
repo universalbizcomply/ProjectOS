@@ -5,7 +5,7 @@
 // back to the full suite; an empty change runs only the always-run set. It selects; it never runs a validator.
 const fs = require("fs");
 const path = require("path");
-const sel = require("./validate-change.cjs");
+const sel = require("./change-validation.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 
