@@ -15,11 +15,66 @@ The approved change, verbatim:
 The metered gatekeeper is the paid API route. It names the transport `openai-primary` and the model `gpt-5.6-terra`. Option A takes it out of the live project in four places.
 
 1. **Forbidden label.** `use-openai-gatekeeper-api` left `allowedActions` in `.projectops/project-config.json` and was added to `forbiddenActions`.
-2. **Authored drafting refused.** The plan-authoring permission record was deleted from `.projectops/authority/plan-authoring-permission.json`. The code already refuses when that record is absent in committed `HEAD`. The trusted broker and the untrusted composer both check this. So no new refusal was written.
+2. **Authored drafting refused.** The plan-authoring permission record was deleted from `.projectops/authority/plan-authoring-permission.json`. The code already refuses when that record is absent in committed `HEAD`. The trusted broker and the untrusted composer both check this.
 3. **Metered gatekeeper role removed.** The `gatekeeper` role was removed from `.projectops/provider-roles.json`. The implementer, reviewer and researcher roles are unchanged.
 4. **Interactive relay kept.** `.projectops/gatekeeper.json` still says `"mode": "interactive"`. Nothing in it changed. `closure-delegation.json` was not touched. `projectos/security/installation-project-allowlist.json` was not touched.
 
-No source code under `projectos/core/src` or `projectos/agent/src` changed. No plan, current-state, or approval record changed.
+Round 1 added one trusted check in the broker. See the next section.
+
+No plan, current-state, or approval record changed.
+
+## Round 1 review: Codex REJECT, two findings
+
+### GK-01 (HIGH, security): the label was only a word
+
+The trusted broker checked the withdrawn permission only for plan-authoring. The gatekeeper branch still paid for a call from an existing committed receipt (`.projectops/gates/PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A.secrets-handling.json`, `ownerChoice: APPROVE`). It never read the label. So forbidding the label did nothing on the spending side.
+
+Fix, in the trusted broker `projectos/security/gatekeeper-transport-broker.cjs`:
+
+- `meteredRouteProblem(governedRoot)` reads the governed project's committed `.projectops/project-config.json` with the broker's own committed read.
+- It is called from `firstFactor()`, after the installation allowlist and the tenant binding. So it runs for both kinds, gatekeeper and plan-authoring, before any spend reservation or credential use.
+- It refuses when the record is absent, uncommitted, dirty, not JSON, or not a record.
+- It refuses when `forbiddenActions` is present but is not a list. That is fail closed.
+- It refuses when `forbiddenActions` contains `use-openai-gatekeeper-api`.
+- It refuses when `allowedActions` does not contain `use-openai-gatekeeper-api`.
+- The refusal text is: "this project's committed configuration does not allow the metered gatekeeper route (use-openai-gatekeeper-api), so no credential is used", followed by the specific reason in brackets.
+
+Fixture changes. Fixtures that must reach the credential stage now commit a configuration that allows the label. The shared fixture is `projectos/agent/test/support/projectConfigFixture.ts`. These sites were updated:
+
+| File | Sites updated |
+|---|---|
+| `projectos/agent/test/brokeredAuthoringBoundary.test.ts` | 1 |
+| `projectos/agent/test/brokeredTransport.test.ts` | 4 |
+| `projectos/agent/test/hostProviderRequestBroker.test.ts` | 1 |
+| `projectos/agent/test/tenantCredentials.test.ts` | 1 |
+| `projectos/agent/test/tenantCredentialsReview.test.ts` | 1 (positive world only) |
+
+Two deliberate negative fixtures in `tenantCredentialsReview.test.ts` were not changed: the empty-allowlist case and the forge case. No assertion was changed or weakened.
+
+Tests. `projectos/agent/test/meteredRouteBroker.test.ts` has 12 tests. They cover the five cases asked for:
+
+1. The real repository configuration, with the label forbidden, refuses a gatekeeper request with a valid receipt. No spend row is written and the credential stage is not reached.
+2. The same holds for a plan-authoring request with a committed permission.
+3. The label in both lists refuses.
+4. An absent, unreadable, dirty, non-record, or non-list `forbiddenActions` configuration refuses.
+5. A label that is allowed and not forbidden proceeds past this check. Both kinds reach the credential stage.
+
+A label that is not mentioned at all also refuses. The label must be allowed, not merely not forbidden.
+
+Check that the tests bite: with the new check disabled in a temporary copy of the broker, 9 of the 12 tests fail. The 3 that still pass are the positive and control cases. The broker file was restored afterwards.
+
+### GK-02 (MEDIUM, accuracy): what switching to `unattended` would take
+
+Round 0 of this README said that switching `gatekeeper.json` to `unattended` restores brokered routing. That was too simple. The exact requirements, from `projectos/agent/src/commands/run.ts`:
+
+1. `gatekeeper.json` must say `"mode": "unattended"`, committed, and the working copy must agree.
+2. `gatekeeper.json` must also say `"route": "installation-broker"`, both in the committed copy and in the working copy. Without this, `brokerRouteOptedIn()` is false, and no broker is composed.
+3. The project must not also have a committed Host review route. Having both is refused as `GATEKEEPER_ROUTE_AMBIGUOUS`.
+4. The gatekeeper configuration must load: transport, rate cards and budget.
+
+Without items 1 and 2, an unattended project has no route. The turn refuses before any spend is admitted, unless a Host route is configured.
+
+Even with all four in place, the broker now refuses while the label is forbidden. This is true for both kinds of call. So nothing is paid until the owner commits the label as allowed and not forbidden. That commit is an owner decision.
 
 ## Why the registry role could go
 
@@ -42,28 +97,45 @@ Decision for the owner: correct the note in `.projectops/gatekeeper.json` and th
 
 ## Files changed
 
-Line counts are from `git diff --numstat` against `f3d48cf8`, and from `wc -l` for new files.
+Line counts are from `git diff --numstat` against `f3d48cf8`. The evidence README line count is from `wc -l`.
 
 | File | Change | Lines |
 |---|---|---|
-| `.projectops/project-config.json` | label moved from allowed to forbidden | 267 total, 3 added, 3 removed |
-| `.projectops/provider-roles.json` | gatekeeper role removed | 29 to 23, 6 removed |
+| `.projectops/project-config.json` | label moved from allowed to forbidden | 3 added, 3 removed |
+| `.projectops/provider-roles.json` | gatekeeper role removed | 6 removed |
 | `.projectops/authority/plan-authoring-permission.json` | deleted | 20 removed |
-| `projectos/validators/val-projectos-provider-roles1a.cjs` | three mutations amended (see below) | 3 added, 3 removed |
-| `projectos/agent/test/brokeredAuthoringBoundary.test.ts` | one test added | 9 added |
+| `projectos/security/gatekeeper-transport-broker.cjs` | GK-01 check added to the first factor | 42 added, 1 removed |
+| `projectos/validators/val-projectos-provider-roles1a.cjs` | three mutations amended | 3 added, 3 removed |
+| `projectos/validators/val-projectos-tenant-credentials1a.cjs` | three pins and three mutations added | 7 added |
+| `projectos/agent/test/brokeredAuthoringBoundary.test.ts` | one withdrawal test, one fixture config write | 11 added |
+| `projectos/agent/test/brokeredTransport.test.ts` | four fixture config writes, one import | 5 added |
+| `projectos/agent/test/hostProviderRequestBroker.test.ts` | fixture config write, one import | 2 added |
+| `projectos/agent/test/tenantCredentials.test.ts` | fixture config write, one import | 2 added |
+| `projectos/agent/test/tenantCredentialsReview.test.ts` | fixture config write, one import | 2 added |
 | `projectos/agent/test/gatekeeperOptionA.test.ts` | new test file | 235 added |
-| `docs/evidence/GATEKEEPER-OPTION-A-20261222/README.md` | this file | new |
+| `projectos/agent/test/meteredRouteBroker.test.ts` | new test file (GK-01) | 257 added |
+| `projectos/agent/test/support/projectConfigFixture.ts` | new shared fixture | 19 added |
+| `docs/evidence/GATEKEEPER-OPTION-A-20261222/README.md` | this file | new, about 260 lines |
+
+Totals against `f3d48cf8`, before this README commit: 15 files, 796 lines added, 33 removed.
 
 ## Commits
 
 - `c5063769` removes the metered gatekeeper role and amends three validator mutations.
 - `1567468e` forbids the label and withdraws the permission.
-- `e9f9949c` adds the tests.
-- The evidence commit follows these three.
+- `e9f9949c` adds the Option A tests.
+- `c9e6b0d2` adds the first evidence README.
+- `eb3c1f05` (round 1, GK-01) adds the trusted broker check, the fixture config writes, and `meteredRouteBroker.test.ts`.
+- `6541b1fc` (round 1, GK-01) adds the validator pins and mutations.
+- The round-1 evidence commit follows these two.
 
 ## Validator amendments
 
-Only one validator changed: `projectos/validators/val-projectos-provider-roles1a.cjs`. Three named mutations used to edit text that only the removed gatekeeper role contained. Each now injects a gatekeeper role into the record in memory. Each still must fire only rule PR-10.
+Two validators changed in total.
+
+### `projectos/validators/val-projectos-provider-roles1a.cjs` (round 0)
+
+Three named mutations used to edit text that only the removed gatekeeper role contained. Each now injects a gatekeeper role into the record in memory. Each still must fire only rule PR-10.
 
 | Mutation | Rule | Before | After |
 |---|---|---|---|
@@ -71,30 +143,51 @@ Only one validator changed: `projectos/validators/val-projectos-provider-roles1a
 | `record-prices-an-unpriced-model` | PR-10 | replaced `"model": "gpt-5.6-terra"` | injects a metered gatekeeper naming `gpt-unpriced` |
 | `record-gatekeeper-lacks-its-capability` | PR-10 | removed `gatekeeper-review` from the gatekeeper's capabilities | injects a gatekeeper without `gatekeeper-review` |
 
-No check was removed. No mutation was removed or renamed. No mutation was added. The validator's self-test still reports all 144 mutations killed, each by its own rule alone.
+No check was removed. No mutation was removed or renamed. The self-test reports 144 mutations killed, each by its own rule alone.
+
+### `projectos/validators/val-projectos-tenant-credentials1a.cjs` (round 1, GK-01)
+
+Additions only. No existing pin or mutation changed.
+
+Pins, rule TCR-17, whole-file text checks, added after the existing TCR-17 pin on `if (bound.problem !== undefined) return bound.problem;`:
+
+1. `return meteredRouteProblem(governedRoot);` (the call inside the first factor).
+2. `if (Array.isArray(config.forbiddenActions) && config.forbiddenActions.indexOf(METERED_LABEL) !== -1) {`
+3. `if (!Array.isArray(config.allowedActions) || config.allowedActions.indexOf(METERED_LABEL) === -1) {`
+
+Named mutations, each must fire TCR-17 alone:
+
+1. `broker-metered-route-unchecked` replaces the call with `return null;`.
+2. `broker-forbidden-label-allowed` disables the forbidden clause.
+3. `broker-allowed-label-not-required` disables the allowed clause.
+
+The mutation count is now 282, up from 279.
+
+No change to `val-projectos-trust-boundary1a.cjs` or `val-projectos-closure-transport1a.cjs`. Both reference the broker. Both pass with the new check. Neither has a mutation list, so no mutation was added there.
 
 ## Test results
 
-Full suites, run on the final code:
+Final results on the round-1 code (commit `6541b1fc`):
 
-| Suite | Result | Time |
+| Check | Result | Time |
 |---|---|---|
-| `projectos/core`, `npm test` | 118 files passed. 5136 tests passed. | 9 s |
-| `projectos/agent`, `npm test` | 144 files passed, 1 failed to load. 4943 tests passed, 10 skipped. | 418 s |
+| `npm run typecheck:all` in `projectos/agent` | exit 0 | 16 s |
+| `projectos/core`, `npm test` | 118 files passed. 5136 tests passed. | 14 s |
+| `projectos/agent`, `npm test` | 145 files passed, 1 failed to load. 4955 tests passed, 10 skipped. | 375 s |
 
 The one file that failed to load is `test/tenantSidecar.test.ts`. It is an environment problem, not a test failure. Its setup compiles `projectos/control-center`, which has no `node_modules`. The same failure happens on the baseline.
 
-Baseline before any change: core 5136 passed. Agent 4929 passed, 10 skipped, the same one file failed to load. The agent count rose by 14. Those are the 13 tests in the new file and the one added to `brokeredAuthoringBoundary.test.ts`.
+Counts. Baseline before any change: core 5136, agent 4929 passed with 10 skipped. Round 0 added 14 agent tests, giving 4943. Round 1 added 12 more, giving 4955. The 12 are the `meteredRouteBroker.test.ts` tests.
 
 Targeted runs:
 
-- `test/gatekeeperOptionA.test.ts` and `test/brokeredAuthoringBoundary.test.ts`: 35 tests, all passed, 35 s.
-- `npm run typecheck:all` in `projectos/agent`: exit 0, 7 s.
-- The pinned-validator test passed in the full run. It did not flake.
+- The seven broker-related agent test files passed after the fixture updates: 264 tests.
+- `test/meteredRouteBroker.test.ts`: 12 tests passed.
+- With the GK-01 check disabled, 9 of those 12 fail.
 
 ## New tests
 
-In `projectos/agent/test/gatekeeperOptionA.test.ts`:
+In `projectos/agent/test/gatekeeperOptionA.test.ts` (13 tests):
 
 - A permission committed and then withdrawn is refused. The reason is plain. Only `git` is run.
 - A working-tree copy of the withdrawn permission is still refused.
@@ -109,9 +202,11 @@ In `projectos/agent/test/brokeredAuthoringBoundary.test.ts`:
 
 - The trusted broker refuses a permission that was committed and then withdrawn. The refusal happens before any credential is reached.
 
+In `projectos/agent/test/meteredRouteBroker.test.ts` (round 1, 12 tests): see GK-01 above.
+
 ## Validator runs
 
-Each validator was run with `node` from the `projectos/validators` folder. Wall-clock times are from the run itself. The list is every validator whose source mentions `provider-roles`, `plan-authoring`, `allowedActions`, `forbiddenActions`, `gatekeeper`, `project-config`, `plan-staleness` or `fingerprint`. It also includes `val-projectos-port-providers1a.cjs`, `val-projectos-provider-roles1a.cjs` and `validate-no-secrets.cjs`. `validate-all.cjs` was excluded because the owner runs it.
+Round 1: each validator was run with `node` from the `projectos/validators` folder, on the round-1 code. Wall-clock times are from the run itself. The list is every validator whose source mentions `provider-roles`, `plan-authoring`, `allowedActions`, `forbiddenActions`, `gatekeeper`, `project-config`, `plan-staleness` or `fingerprint`. It also includes `val-projectos-port-providers1a.cjs`, `val-projectos-provider-roles1a.cjs` and `validate-no-secrets.cjs`. `validate-all.cjs` was excluded because the owner runs it.
 
 No validator spawns a model CLI or reaches the network. The ones that spawn processes spawn only `git` or `node`.
 
@@ -119,90 +214,94 @@ No validator spawns a model CLI or reaches the network. The ones that spawn proc
 |---|---|---|
 | plan-discovery-engine.cjs | 0 | 0.1 s |
 | plan-governance-engine.cjs | 0 | 0.1 s |
-| val-cd-b4-effect-grant-integration1a.cjs | 0 | 33.9 s |
-| val-cd-b4-elevation-integration1a.cjs | 0 | 24.7 s |
-| val-cd-b4-operation-phase-binding1a.cjs | 0 | 20.5 s |
-| val-cd-b4-owner-presence-integration1a.cjs | 0 | 29.2 s |
+| val-cd-b4-effect-grant-integration1a.cjs | 0 | 42.6 s |
+| val-cd-b4-elevation-integration1a.cjs | 0 | 41.1 s |
+| val-cd-b4-operation-phase-binding1a.cjs | 0 | 24.5 s |
+| val-cd-b4-owner-presence-integration1a.cjs | 0 | 29.5 s |
 | val-cd-b4-protected-plan-reducer-permit1a.cjs | 0 | 0.1 s |
 | val-cd-b4-record-file-acl-correction1a.cjs | 0 | 0.1 s |
-| val-cd-b4-release-currentness1a.cjs | 0 | 0.1 s |
-| val-cd-b4-repository-authority-integration1a.cjs | 0 | 23.7 s |
+| val-cd-b4-release-currentness1a.cjs | 0 | 0.3 s |
+| val-cd-b4-repository-authority-integration1a.cjs | 0 | 21.9 s |
 | val-projectos-agent-workforce1a.cjs | 0 | 0.1 s |
-| val-projectos-boot-continue1a.cjs | 0 | 0.5 s |
+| val-projectos-boot-continue1a.cjs | 0 | 0.4 s |
 | val-projectos-closure-transport1a.cjs | 0 | 0.1 s |
-| val-projectos-context-manager1a.cjs | 0 | 2.1 s |
-| val-projectos-credential-vault1a.cjs | 0 | 3.1 s |
+| val-projectos-context-manager1a.cjs | 0 | 1.8 s |
+| val-projectos-credential-vault1a.cjs | 0 | 3.3 s |
 | val-projectos-file-inbox-inert1a.cjs | 0 | 0.1 s |
 | val-projectos-gate-decision-evidence1a.cjs | 0 | 0.1 s |
 | val-projectos-gatekeeper-contract1a.cjs | 0 | 0.1 s |
-| val-projectos-host-review-path1a.cjs | 0 | 0.1 s |
+| val-projectos-host-review-path1a.cjs | 0 | 0.2 s |
 | val-projectos-kernel-cost-cap1a.cjs | 0 | 0.1 s |
 | val-projectos-kernel-followup1a.cjs | 0 | 0.3 s |
-| val-projectos-kernel-platform-stop1a.cjs | 0 | 0.7 s |
-| val-projectos-kernel-role-review1a.cjs | 0 | 0.3 s |
-| val-projectos-live-gate-owner-floor1a.cjs | 0 | 0.1 s |
-| val-projectos-memory-exit-proof1a.cjs | 0 | 1.7 s |
-| val-projectos-memory-provenance1a.cjs | 0 | 49.2 s |
-| val-projectos-memory-stores1a.cjs | 0 | 51.5 s |
-| val-projectos-port-context1a.cjs | 0 | 234.7 s |
-| val-projectos-port-memory1a.cjs | 0 | 10.1 s |
-| val-projectos-port-providers1a.cjs | 0 | 19.4 s |
-| val-projectos-port-skills1a.cjs | 0 | 41.4 s |
-| val-projectos-proposal-door-wiring1a.cjs | 0 | 0.4 s |
-| val-projectos-provider-roles1a.cjs | 0 | 8.4 s |
-| val-projectos-resume1a.cjs | 0 | 0.9 s |
-| val-projectos-stage4-exit-proof1a.cjs | 0 | 1.3 s |
-| val-projectos-technical-continuation1a.cjs | 0 | 0.1 s |
-| val-projectos-tenant-contract1a.cjs | 0 | 1.4 s |
-| val-projectos-tenant-credentials1a.cjs | 0 | 8.3 s |
-| val-projectos-tenant-principal1a.cjs | 0 | 1.2 s |
-| val-projectos-trust-boundary1a.cjs | 0 | 0.1 s |
-| val-projectos-v3-active-phase-consistency1a.cjs | 0 | 0.1 s |
-| val-projectos-v3-zero-relay-failure-matrix1a.cjs | 0 | 2.4 s |
-| val-projectos-work-record-not-authority1a.cjs | 0 | 0.1 s |
-| val-projectos-worker-codex-implementer1a.cjs | 0 | 1.9 s |
-| val-projectos-worker-lifecycle-bounded1a.cjs | 0 | 0.1 s |
+| val-projectos-kernel-platform-stop1a.cjs | 0 | 0.6 s |
+| val-projectos-kernel-role-review1a.cjs | 0 | 0.2 s |
+| val-projectos-live-gate-owner-floor1a.cjs | 0 | 0.2 s |
+| val-projectos-memory-exit-proof1a.cjs | 0 | 1.5 s |
+| val-projectos-memory-provenance1a.cjs | 0 | 47.8 s |
+| val-projectos-memory-stores1a.cjs | 0 | 50.5 s |
+| val-projectos-port-context1a.cjs | 0 | 252.7 s |
+| val-projectos-port-memory1a.cjs | 0 | 14.1 s |
+| val-projectos-port-providers1a.cjs | 0 | 28.1 s |
+| val-projectos-port-skills1a.cjs | 0 | 146.8 s |
+| val-projectos-proposal-door-wiring1a.cjs | 0 | 1.3 s |
+| val-projectos-provider-roles1a.cjs | 0 | 23.3 s |
+| val-projectos-resume1a.cjs | 0 | 2.7 s |
+| val-projectos-stage4-exit-proof1a.cjs | 0 | 4.7 s |
+| val-projectos-technical-continuation1a.cjs | 0 | 0.4 s |
+| val-projectos-tenant-contract1a.cjs | 0 | 3.7 s |
+| val-projectos-tenant-credentials1a.cjs | 0 | 22.5 s |
+| val-projectos-tenant-principal1a.cjs | 0 | 2.7 s |
+| val-projectos-trust-boundary1a.cjs | 0 | 0.2 s |
+| val-projectos-v3-active-phase-consistency1a.cjs | 0 | 0.3 s |
+| val-projectos-v3-zero-relay-failure-matrix1a.cjs | 0 | 5.8 s |
+| val-projectos-work-record-not-authority1a.cjs | 0 | 0.3 s |
+| val-projectos-worker-codex-implementer1a.cjs | 0 | 4.0 s |
+| val-projectos-worker-lifecycle-bounded1a.cjs | 0 | 0.3 s |
 | val-projectoshost-ipc-kernel-peer-capture1a.cjs | 0 | 0.1 s |
-| val-projectoshost-ipc-operation-contract1a.cjs | 0 | 0.4 s |
+| val-projectoshost-ipc-operation-contract1a.cjs | 0 | 0.6 s |
 | val-projectoshost-ipc-peer-authentication1a.cjs | 0 | 0.1 s |
 | val-projectoshost-ipc-peer-contract-reconciliation1a.cjs | 0 | 0.1 s |
 | val-watchdog-conformance.cjs | 1 | 0.1 s |
-| val-windows-local-ipc-capability-b3.cjs | 0 | 0.2 s |
-| val-windows-service-identity-proof-3kideb.cjs | 0 | 0.2 s |
-| validate-forbidden-actions.cjs | 0 | 0.1 s |
-| validate-no-secrets.cjs | 0 | 0.3 s |
+| val-windows-local-ipc-capability-b3.cjs | 0 | 0.5 s |
+| val-windows-service-identity-proof-3kideb.cjs | 0 | 0.4 s |
+| validate-forbidden-actions.cjs | 0 | 0.2 s |
+| validate-no-secrets.cjs | 0 | 1.8 s |
 | validate-phase-manifest.cjs | 0 | 0.1 s |
-| validate-plan-discovery-import.cjs | 0 | 0.1 s |
+| validate-plan-discovery-import.cjs | 0 | 0.2 s |
 | validate-plan-staleness.cjs | 0 | 0.1 s |
 | validate-project-config.cjs | 0 | 0.1 s |
-| validate-project-plan.cjs | 0 | 1.0 s |
-| validate-projectos-recovery-plan-authority1a.cjs | 0 | 0.1 s |
+| validate-project-plan.cjs | 0 | 2.3 s |
+| validate-projectos-recovery-plan-authority1a.cjs | 0 | 0.2 s |
 | validate-review-agents.cjs | 0 | 0.1 s |
-| validate-secret-operation-broker.cjs | 0 | 1.4 s |
-| validate-speed-validation-cache.cjs | 0 | 0.1 s |
+| validate-secret-operation-broker.cjs | 0 | 2.7 s |
+| validate-speed-validation-cache.cjs | 0 | 0.2 s |
 | validate-v2-closure-evidence.cjs | 0 | 0.1 s |
 | validate-v3.1-crosswalk.cjs | 0 | 0.1 s |
 | validate-v3.2-ai-provider-independence.cjs | 0 | 0.1 s |
-| validate-zero-relay-continuity.cjs | 0 | 0.2 s |
+| validate-zero-relay-continuity.cjs | 0 | 0.1 s |
 
 `val-watchdog-conformance.cjs` exits 1 by design. It needs `--target <product checkout>`. `validate-all.cjs` retires it for that reason, so the exit is expected and not a regression.
 
 ## Limits
 
-- No command-level test runs `projectos plan draft --authored` in a governed fixture. Building a full governed fixture was not practical here. The refusal is proven at three points: the permission check, the brokered author port, and the trusted broker. The composer calls the same permission check.
-- The forbidden label has no runtime check. No code compares `allowedActions` with `forbiddenActions`. So "cannot be re-allowed silently" is only checked on the committed data, by a test. If someone edits the file, nothing in code stops it except review.
-- The registry does not refuse a metered gatekeeper role on its own. If someone re-adds the role with a committed route and a rate card, the registry accepts it. The protection is the committed record and review.
-- The metered route still exists in code. The committed gatekeeper mode is `interactive`. Changing the committed mode to `unattended` would bring the brokered metered route back. That change needs a committed owner decision. Option A does not remove that path.
+- No command-level test runs `projectos plan draft --authored` in a governed fixture. The refusal is proven at three points: the permission check, the brokered author port, and the trusted broker. The composer calls the same permission check.
+- The forbidden label is checked in the broker, not in the agent's own code. No agent code compares `allowedActions` with `forbiddenActions`. The broker check covers both kinds, but nothing stops someone editing the file except review.
+- The registry does not refuse a metered gatekeeper role on its own. If someone re-adds the role with a committed route and a rate card, the registry accepts it. The protection is the committed record, the broker label check, and review.
+- The Host review route is a separate path. It goes through the Host IPC client in `projectos/agent/src/loop/hostReviewClient.ts`, not through the broker. The broker's label check does not cover it. I did not verify from this repository which provider the Host dispatches to. This is an open item.
+- The broker route can be reached again by the committed opt-in described under GK-02. It refuses while the label is forbidden.
 - The interactive relay is proven by the committed-mode resolution and the existing interactive test files. There was no live ChatGPT relay run.
 - No live run of `projectos roles` against the real repository. The test uses a fixture repository that holds the real bytes.
+- No live run of the broker against the real repository and a real credential. Every broker test uses a fixture with no credential adapter.
 - Other documents still describe the metered route, for example `.projectops/coordination-status.md`. They were not edited.
-- The evidence commit was made after the validator runs. The validators were not run again after that commit.
+- The round-1 validator run covers the code commits `eb3c1f05` and `6541b1fc`. This README was written after that run. Its own commit was not validated.
 - No model call was made. No CLI seat was used. No network was used beyond `npm ci`.
 
 ## Decisions for the owner
 
-1. Add a fail-closed check that refuses any label listed in both `allowedActions` and `forbiddenActions`. This would need a new refusal and a named mutation.
-2. Add a registry refusal for a metered gatekeeper role. This would also need a named mutation.
-3. Decide whether `unattended` mode should stay possible at all, given Option A.
-4. Correct the plan-fingerprint note in `.projectops/gatekeeper.json` and in `projectos/agent/src/loop/gatekeeperConfig.ts`.
-5. Update the other documents that still describe the metered route.
+1. Commit the label as allowed and not forbidden, only if the metered route should be usable again. Today the broker refuses both kinds.
+2. Decide whether `unattended` mode should stay possible at all, given Option A.
+3. Decide whether the Host review route may dispatch to a metered provider. If it may, the broker's label check does not cover it, and a Host-side check is needed.
+4. Add a fail-closed check that refuses any label listed in both `allowedActions` and `forbiddenActions` in agent code. This would need a new refusal and a named mutation.
+5. Add a registry refusal for a metered gatekeeper role. This would also need a named mutation.
+6. Correct the plan-fingerprint note in `.projectops/gatekeeper.json` and in `projectos/agent/src/loop/gatekeeperConfig.ts`.
+7. Update the other documents that still describe the metered route.
