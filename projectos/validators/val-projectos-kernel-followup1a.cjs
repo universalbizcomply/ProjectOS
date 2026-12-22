@@ -97,6 +97,7 @@ const TESTS = {
     "SEC-01: a grant whose directory became a link, or a file, no longer holds; an unchanged one does",
     "SEC-01: ENOENT and ENOTDIR confirm absence; any other error does not",
     "SEC-01 (round 14): findings are parsed from the text given, so closure parses the bytes it verified",
+    "SEC-01 (round 15): collectEvidence hashes the records it is given, not a second read",
     "SEC-01: a hard-linked file is refused for correction and fails the approved-grant re-judge, file or beneath a directory",
   ],
   "projectos/agent/test/codexCliAdapter.test.ts": [
@@ -279,6 +280,9 @@ const PIN = {
   lowNotOnHostRoute: "if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {",
   lowGuidanceDropped: "/ Only LOW findings remain\\. The gatekeeper may accept them as residual[\\s\\S]*$/,",
   closureParsesVerified: "const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));",
+  snapshotHashed: "...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot })",
+  snapshotFindings: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));",
+  snapshotEffects: "const effects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
   // CB-2 (structured review round 3, COR-02): the gatekeeper is shown the spelling it must request
   shownAsRequested: "workerWritableMaximum: correctionMaximum.map(requestSpelling),",
@@ -400,6 +404,9 @@ const MUTATIONS = [
   { name: "low-offered-on-host-route", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowNotOnHostRoute, to: "if (false) {" },
   { name: "low-guidance-kept-when-withheld", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowGuidanceDropped, to: "/$^/," },
   { name: "closure-rereads-findings", rule: "CB-4", rel: CLOSURE_REL, from: PIN.closureParsesVerified, to: "const findings = readFindings(sys, root, sessionId);" },
+  { name: "evidence-hashes-another-read", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotHashed, to: "...collectEvidence(sys, root, { sessionId, brief, checks })" },
+  { name: "runner-rereads-findings", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotFindings, to: "const findings = store.readFindings(sys, root, sessionId);" },
+  { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -563,7 +570,8 @@ function check(raw) {
   if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
   }
-  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified)) {
+  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
+      ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {

@@ -2154,10 +2154,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lastCompletedStep: `checks ran for attempt ${attempts + 1}`,
     });
 
-    const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
+    // ONE SNAPSHOT OF EACH WORKER RECORD (structured review round 15, SEC-01). Read once, hashed into the evidence from these
+    // bytes, and parsed from the same bytes, so a record replaced in between cannot make the loop judge (or a LOW-only
+    // acceptance evaluate) different facts from those the evidence binds and the closure card later shows.
+    const recordSnapshot = {
+      findingsText: sys.readText(store.findingsPath(root, sessionId)),
+      effectsText: sys.readText(store.effectsPath(root, sessionId)),
+    };
+    const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
-    const findings = store.readFindings(sys, root, sessionId);
+    const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));
     if (!findings.ok) {
       const outstanding: LoopStop = { code: 'REVIEW_OUTSTANDING', detail: findings.problem };
       // THE ATTESTATION IS READ EVEN THOUGH THE REVIEW IS NOT. An unreadable findings record used to
@@ -2165,7 +2172,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // for correction while an attestation on disk said production had been touched — nobody had
       // looked. The two records are independent; one being corrupt is no reason to withhold the
       // other from the reviewer, and this is the one it must not be denied.
-      const outstandingEffects = store.readEffects(sys, root, sessionId);
+      const outstandingEffects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
       const answered = applyReviewerAnswer(outstanding, evidenceFor(outstanding, {
         checks: { available: true, value: checks },
         findings: unavailable(findings.problem),
@@ -2180,7 +2187,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // An attestation that is unreadable or incomplete is NOT an attestation. It is reported as the
     // absence it is, rather than as a protected effect that was never claimed — `PROTECTED_EFFECT`
     // means the run said it did something, and this run said nothing usable.
-    const effects = store.readEffects(sys, root, sessionId);
+    const effects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
 
     /**
      * A MISSING ATTESTATION, ANSWERED LOCALLY: re-ask once, free, then stop on the owner.

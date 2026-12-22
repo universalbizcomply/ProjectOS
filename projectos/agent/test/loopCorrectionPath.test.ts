@@ -708,3 +708,22 @@ describe('Structured review round 14: closure parses the findings it verified', 
     expect(closure).not.toContain('readFindings(sys, root, sessionId)');
   });
 });
+
+describe('Structured review round 15: the evidence digests the bytes the loop parses', () => {
+  it('SEC-01 (round 15): collectEvidence hashes the records it is given, not a second read', async () => {
+    const { collectEvidence } = await import('../src/loop/verification.js');
+    const { createHash } = await import('node:crypto');
+    const reads: string[] = [];
+    const sys = {
+      exec: () => ({ code: 0, stdout: '', stderr: '' }),
+      readText: (p: string) => { reads.push(p); return 'ON DISK, DIFFERENT'; },
+      now: () => '2026-12-22T00:00:00Z',
+    } as unknown as Parameters<typeof collectEvidence>[0];
+    const brief = { briefId: 'b', repository: { head: 'a'.repeat(40) }, phase: { phaseId: 'PH', requiredReviews: [] } } as unknown as Parameters<typeof collectEvidence>[2]['brief'];
+    const findingsText = '{"reviews":[],"findings":[]}';
+    const e = collectEvidence(sys, '/r', { sessionId: 's', brief, checks: [], records: { findingsText, effectsText: null } });
+    expect(e.findingsSha256).toBe(createHash('sha256').update(findingsText, 'utf8').digest('hex'));
+    expect(e.effectsSha256).toBeNull();
+    expect(reads).toEqual([]);
+  });
+});

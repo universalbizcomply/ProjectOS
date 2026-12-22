@@ -208,7 +208,11 @@ export function parseFindingsText(text: string | null, p: string): ReadResult<Fi
  */
 export function readEffects(sys: System, root: string, sessionId: string): ReadResult<EffectsRecord | null> {
   const p = effectsPath(root, sessionId);
-  const text = sys.readText(p);
+  return parseEffectsText(sys.readText(p), p);
+}
+
+/** The effects attestation parsed from text the caller already holds (see `parseFindingsText`). `null` is no attestation. */
+export function parseEffectsText(text: string | null, p: string): ReadResult<EffectsRecord | null> {
   if (text === null) return { ok: true, value: null };
   let parsed: unknown;
   try {
