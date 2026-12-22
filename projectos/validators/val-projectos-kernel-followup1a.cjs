@@ -95,6 +95,8 @@ const TESTS = {
     "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
     "an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)",
     "an attempt sent back for a failing check without attesting is not covered by a later attestation (round 18)",
+    "a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)",
+    "an attestation that appears after an attempt was judged does not cover it (round 19)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -282,7 +284,8 @@ const PIN = {
   // CB-4 (structured review round 10): the independent review sees all the work; a LOW acceptance is for the candidate shown
   reviewHeadIsBase: "if (head.code !== 0 || head.stdout.trim() !== baseHead) {",
   lowSameCandidate: "if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {",
-  lowCheckedCandidate: "if (!checkedCandidate.ok || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {",
+  lowCheckedCandidate: "if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {",
+  lowPrecheckTaken: "const precheckCandidate = computeCandidateIdentity(sys, root);\n    const checks: readonly CheckResult[] = withPinnedValidators(",
   lowCheckedTaken: "const checkedCandidate = computeCandidateIdentity(sys, root);",
   lowNotOnHostRoute: "if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {",
   lowGuidanceDropped: "/ Only LOW findings remain\\. The gatekeeper may accept them as residual[\\s\\S]*$/,",
@@ -293,7 +296,9 @@ const PIN = {
   // CB-5 (owner Card 26): every attempt attests its own effects
   attestSetAside: "if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {",
   attestPath: "const attemptEffectsPath = store.effectsPath(root, sessionId);",
-  attestMissingSeen: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;",
+  attestMissingSeen: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) unattestedAttempt = lastAttemptLabel;",
+  attestFromSnapshot: "lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;",
+  attestResetAtDispatch: "lastAttemptLabel = attempts + 1;\n    lastAttemptAttested = false;",
   attestMissingPassed: "      unattestedAttempt,\n",
   attestMissingOwner: "        if (unattestedAttempt !== null) {",
   attestMissingStops: "  if (unattested !== null) {",
@@ -417,6 +422,8 @@ const MUTATIONS = [
   { name: "review-ignores-moved-head", rule: "CB-4", rel: REVIEW_REL, from: PIN.reviewHeadIsBase, to: "if (false) {" },
   { name: "low-acceptance-carries-to-changed-candidate", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowSameCandidate, to: "if (false) {" },
   { name: "low-acceptance-carries-past-checks", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowCheckedCandidate, to: "if (false) {" },
+  { name: "low-checks-not-bracketed", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowCheckedCandidate, to: "if (!checkedCandidate.ok || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {" },
+  { name: "low-precheck-untaken", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowPrecheckTaken, to: "const precheckCandidate = computeCandidateIdentity(sys, root);\n    const later = 0;\n    const checks: readonly CheckResult[] = withPinnedValidators(" },
   { name: "low-checked-candidate-untaken", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowCheckedTaken, to: "const checkedCandidate = { ok: false } as const;" },
   { name: "low-offered-on-host-route", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowNotOnHostRoute, to: "if (false) {" },
   { name: "low-guidance-kept-when-withheld", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowGuidanceDropped, to: "/$^/," },
@@ -426,6 +433,9 @@ const MUTATIONS = [
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
   { name: "stale-attestation-kept", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (false) {" },
   { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
+  { name: "attestation-judged-on-disk", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;" },
+  { name: "attestation-not-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestFromSnapshot, to: "lastAttemptAttested = true;" },
+  { name: "attestation-carried-across-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestResetAtDispatch, to: "lastAttemptLabel = attempts + 1;" },
   { name: "unattested-attempt-not-decided", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingPassed, to: "\n" },
   { name: "unattested-attempt-reasked", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingOwner, to: "        if (false) {" },
   { name: "unattested-attempt-certified", rule: "CB-5", rel: OUTCOME_REL, from: PIN.attestMissingStops, to: "  if (false) {" },
@@ -594,11 +604,11 @@ function check(raw) {
   if (![PIN.regrantJudged, PIN.regrantGuard, PIN.regrantStops].every((p) => runner.includes(p)) || ![PIN.regrantSame, PIN.ruleHardLinkGrant, PIN.ruleHardLinkCount].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-3", "a dispatch carries the approved write grant without re-judging it against the checkout as it is now");
   }
-  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowCheckedCandidate) || !runner.includes(PIN.lowCheckedTaken) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
+  if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowCheckedCandidate) || !runner.includes(PIN.lowCheckedTaken) || !runner.includes(PIN.lowPrecheckTaken) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p))) {
     E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch, or an attempt sent back without attesting is covered by a later one)");
   }

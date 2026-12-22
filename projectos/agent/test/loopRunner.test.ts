@@ -2187,6 +2187,61 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(text).not.toContain('asking test again');
   });
 
+  /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */
+  it('a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)', () => {
+    let changed = false;
+    let runs = 0;
+    const sys = world({
+      files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
+      status: () => (changed ? ' D src/late.ts\n' : ''),
+      // The check itself is where the change happens, on the last attempt (the fourth check run): the tree is clean when those
+      // checks start and dirty when they finish.
+      validatorExits: () => {
+        runs += 1;
+        if (runs === 4) changed = true;
+        return 0;
+      },
+    });
+    const r = runLoop(sys, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('the candidate changed while its checks ran or after them');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).not.toContain('independent review by');
+  });
+
+  /** Structured review round 19: the attempt is judged on the record the loop read for it, not on what is on disk later. */
+  it('an attestation that appears after an attempt was judged does not cover it (round 19)', () => {
+    let dispatch = 0;
+    const effectsPath = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const sys = world({
+      workerAttests: (n) => {
+        dispatch = n;
+        return n !== 1;
+      },
+      validatorExits: () => (dispatch === 1 ? 1 : 0),
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      // After attempt 1 was judged and before attempt 2 is dispatched, a record appears.
+      onWorkState: (p: { readonly state: string }) => {
+        if (p.state === 'WAITING_AI' && dispatch === 1) sys.writeText(effectsPath, JSON.stringify(attestation()));
+      },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls.length).toBe(2);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.lines.join(String.fromCharCode(10))).toContain('attempt 1 of this run was sent back for correction without writing its own effects attestation');
+  });
+
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {
     const base = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
     const sys = { ...base, removeFile: () => false };
@@ -2215,7 +2270,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('the candidate changed after its checks ran');
+    expect(text).toContain('the candidate changed while its checks ran or after them');
     expect(text).not.toContain('gatekeeper accepted');
     expect(text).not.toContain('independent review by');
     expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');

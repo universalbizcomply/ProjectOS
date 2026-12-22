@@ -906,6 +906,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let unattestedAttempt: number | null = null;
   // The label of the last attempt dispatched in this run, and whether the next dispatch is the free re-ask for a missing attestation.
   let lastAttemptLabel: number | null = null;
+  // Whether the last attempt's own record, as the loop read it when judging that attempt, was a usable attestation (round 19).
+  // False from its dispatch until then, so an attempt sent back before it was judged counts as unattested.
+  let lastAttemptAttested = false;
   let reaskDispatch = false;
   const MAX_ATTESTATION_REASKS = 1;
   let stop: LoopStop | null = null;
@@ -2009,11 +2012,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // none and the run says so (EFFECTS_NOT_ATTESTED: re-asked once, free, then the owner). The earlier attempt's evidence keeps
     // the digest of what it attested. One that cannot be set aside ends the run before the worker starts.
     const attemptEffectsPath = store.effectsPath(root, sessionId);
-    // AN ATTEMPT THAT WROTE NONE IS REMEMBERED (structured review round 18). Every attempt after the first in this run starts
-    // with no record, so finding none here means the previous attempt was sent back (to correct a check, a finding, a rejection
+    // AN ATTEMPT THAT WROTE NONE IS REMEMBERED (structured review rounds 18 and 19). Every attempt after the first in this run
+    // starts with no record, and is judged on the snapshot taken when the loop read its records (not on what is on disk now, which
+    // a later write could fill): no usable attestation there means it was sent back (to correct a check, a finding, a rejection
     // or a gatekeeper's correction) without attesting. A later attestation does not cover it: nothing is certified and no LOW-only
     // residual is offered (`decideContinuation`), and it ends on the owner. The free re-ask exists to write it, so it is exempt.
-    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;
+    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) unattestedAttempt = lastAttemptLabel;
     reaskDispatch = false;
     if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
       stop = {
@@ -2045,6 +2049,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const described = describeWorkerOutcome(outcome);
     lines.push(`attempt ${attempts + 1}: ${rejoining ? 'rejoined' : 'started'} ${resolution.worker.workerId}; ${described.line}`);
     lastAttemptLabel = attempts + 1;
+    lastAttemptAttested = false;
     // A worker is really running. Reported only here, after the start actually happened — a state
     // written before the attempt would claim execution the loop had not yet begun.
     options.onWorkState?.({
@@ -2127,6 +2132,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // checks are genuinely absent here, because this branch demonstrably runs none.
       const refusedFindings = store.readFindings(sys, root, sessionId);
       const refusedEffects = store.readEffects(sys, root, sessionId);
+      lastAttemptAttested = refusedEffects.ok && refusedEffects.value !== null;
       const answered = applyReviewerAnswer(refused, evidenceFor(refused, {
         checks: unavailable(
           refused.code === 'WORKER_TIMED_OUT'
@@ -2147,6 +2153,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
 
     // THE VALIDATORS JUDGE FROM THE BASE COMMIT the brief was bound to — and, for a required validator the
     // phase was granted, from the phase's own copy as well, both required to pass (`phaseCopyChecks`).
+    // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
+    // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
+    const precheckCandidate = computeCandidateIdentity(sys, root);
     const checks: readonly CheckResult[] = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => [
       ...runChecks(sys, root, requiredChecks(sys, root, brief, suites.checks, pin)),
       ...runPhaseCopyChecks(sys, root, phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths)),
@@ -2192,6 +2201,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       findingsText: sys.readText(store.findingsPath(root, sessionId)),
       effectsText: sys.readText(store.effectsPath(root, sessionId)),
     };
+    const attestedInSnapshot = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
+    lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;
     const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
@@ -2355,8 +2366,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
       const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
       const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
-      if (!checkedCandidate.ok || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
-        lines.push('  the candidate changed after its checks ran, or could not be named when they finished; the LOW-only acceptance does not apply to it');
+      if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
+        lines.push('  the candidate changed while its checks ran or after them, or could not be named around them; the LOW-only acceptance does not apply to it');
         stop = lowStop;
         break;
       }
