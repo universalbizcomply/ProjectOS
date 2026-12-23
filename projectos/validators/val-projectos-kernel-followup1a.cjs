@@ -344,8 +344,10 @@ const PIN = {
   legacyNeverAttested: "attested: attestable && isAttestation(text),",
   gateSessionRecords: "for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {",
   gateStrayProtected: "for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);",
-  gateStrayClaimRead: "if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || hasLedger(sys, root, sessionId)) continue;",
-  gateRecordOnlyUnestablished: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);",
+  gateStrayClaimRead: "if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || ledgerOf(sys, root, sessionId)) continue;",
+  gateStrayExactName: "if (m === null || /\\.attempt-\\d{3,6}\\.effects\\.json$/.test(name) || !isSafeSessionId(m[1] as string)) continue;",
+  gateInfixNoLedger: "return !sessionId.includes('.attempt-') && hasLedger(sys, root, sessionId);",
+  gateRecordOnlyUnestablished: "judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);",
   legacyClaimRead: "if (namedProtected(text).length > 0) return false;",
   recordDurable: "return sys.syncFile === undefined || sys.syncFile(path);",
   recoveryChangeUnattested: "judged = judgeAttempt(sys, root, sessionId, n, text, true, recoveryChanged === null && recoveryFinished);",
@@ -382,7 +384,7 @@ const PIN = {
   ledgerOwnerProtected: "const nowNamed = [...new Set([...namedProtected(text), ...namedProtected(ownerText)])];",
   ledgerOwnerName: "`${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.json`",
   ledgerEstablished: "return state.attempts > 0 && state.protected.length === 0 && state.unattested.length === 0 && state.integrity.length === 0;",
-  gateLedger: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));",
+  gateLedger: "judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));",
   gateFindsUnevidenced: "for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {",
   gateEvery: "return !sessions.every((s) => s.established);",
   attestMissingStops: "  if (unattested !== null) {",
@@ -526,8 +528,10 @@ const MUTATIONS = [
   { name: "attestable-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyNeverAttested, to: "attested: isAttestation(text)," },
   { name: "closure-misses-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateSessionRecords, to: "for (const sessionId of [] as string[]) {" },
   { name: "closure-misses-stray-protected-account", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayProtected, to: "for (const sessionId of [] as string[]) judged.set(sessionId, false);" },
+  { name: "stray-exclusion-by-infix", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayExactName, to: "if (m === null || name.includes('.attempt-') || !isSafeSessionId(m[1] as string)) continue;" },
+  { name: "infix-session-read-as-ledger", rule: "CB-5", rel: GATE_REL, from: PIN.gateInfixNoLedger, to: "return hasLedger(sys, root, sessionId);" },
   { name: "stray-protected-claim-unread", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayClaimRead, to: "if (true) continue;" },
-  { name: "closure-trusts-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateRecordOnlyUnestablished, to: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : true);" },
+  { name: "closure-trusts-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateRecordOnlyUnestablished, to: "judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : true);" },
   { name: "legacy-closure-drops-duplicate-claim", rule: "CB-5", rel: GATE_REL, from: PIN.legacyClaimRead, to: "" },
   { name: "runner-record-not-durable", rule: "CB-5", rel: LEDGER_REL, from: PIN.recordDurable, to: "return true;" },
   { name: "failed-recovery-recorded-attested", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryChangeUnattested, to: "judged = judgeAttempt(sys, root, sessionId, n, text, true, recoveryFinished);" },
@@ -745,7 +749,7 @@ function check(raw) {
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
       ![PIN.grantAccountOnly, PIN.grantAccountNarrowed].every((p) => src[WORKERS_REL].includes(p)) ||
-      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.legacyClaimRead, PIN.gateSessionRecords, PIN.gateStrayProtected, PIN.gateStrayClaimRead, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
+      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.legacyClaimRead, PIN.gateSessionRecords, PIN.gateStrayProtected, PIN.gateStrayClaimRead, PIN.gateStrayExactName, PIN.gateInfixNoLedger, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.
       !(runner.indexOf(PIN.judgedBeforeChecks) >= 0 && runner.indexOf(PIN.judgedBeforeChecks) < runner.indexOf(PIN.recordsSnapshotEffects) && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken)) ||

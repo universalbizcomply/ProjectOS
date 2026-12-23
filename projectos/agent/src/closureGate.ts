@@ -303,6 +303,11 @@ function sessionRecordsOf(sys: System, root: string, phaseId: string): readonly 
   return found.sort();
 }
 
+/** Whether the session has a ledger. An id carrying the attempt infix never has one: the ledger refuses to name records for it. */
+function ledgerOf(sys: System, root: string, sessionId: string): boolean {
+  return !sessionId.includes('.attempt-') && hasLedger(sys, root, sessionId);
+}
+
 /**
  * The sessions known only by a session-level effects account that states a protected claim (structured review round 34). Before the
  * ledger, the runner started the worker before it wrote the session record, so a run killed between the two left the worker's
@@ -313,10 +318,11 @@ function sessionRecordsOf(sys: System, root: string, phaseId: string): readonly 
 function strayProtectedAccountsOf(sys: System, root: string, phaseId: string): readonly string[] {
   const found: string[] = [];
   for (const name of sys.listDir(join(projectopsDir(root), 'execution'))) {
+    // An attempt account, by its exact name, is the ledger's to judge; a session id that merely contains the infix is not one (round 35).
     const m = /^(.+)\.effects\.json$/.exec(name);
-    if (m === null || !isSafeSessionId(m[1] as string) || (m[1] as string).includes('.attempt-')) continue;
+    if (m === null || /\.attempt-\d{3,6}\.effects\.json$/.test(name) || !isSafeSessionId(m[1] as string)) continue;
     const sessionId = m[1] as string;
-    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || hasLedger(sys, root, sessionId)) continue;
+    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || ledgerOf(sys, root, sessionId)) continue;
     const r = readJson(sys, sessionPath(root, sessionId));
     const anotherPhases = r !== null && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === sessionId;
     if (!anotherPhases) found.push(sessionId);
@@ -332,14 +338,14 @@ function phaseSessionsJudged(sys: System, root: string, phaseId: string): readon
   const judged = new Map<string, boolean>();
   for (const run of phaseRunEvidence(sys, root, phaseId)) {
     const sessionId = String(run['sessionId']);
-    judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));
+    judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));
   }
   for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {
     if (!judged.has(sessionId)) judged.set(sessionId, ledgerEstablished(sessionId));
   }
   // A session with a record and no evidence: established only by its ledger; one with neither was never verifiably attested.
   for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {
-    if (!judged.has(sessionId)) judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);
+    if (!judged.has(sessionId)) judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);
   }
   for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);
   return [...judged.entries()].map(([sessionId, established]) => ({ sessionId, established }));

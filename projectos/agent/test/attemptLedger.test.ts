@@ -394,6 +394,16 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     const attemptShaped = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
     attempt(attemptShaped, 1, CLEAN, 'done-s');
     expect(protectedEffectOccurred(attemptShaped, ROOT, PHASE)).toBe(false);
+    // Only the attempt-account name is excluded: a session id that merely contains the infix is a session's (round 35, SEC-01).
+    const infix = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(infix, 1, CLEAN, 'done-s');
+    infix.writeText(`${EXEC}/p-123456789abc-run.attempt-old.effects.json`, DIRTY);
+    expect(unattestedRuns(infix, ROOT, PHASE)).toEqual(['p-123456789abc-run.attempt-old']);
+    // A protected attempt account is the ledger's to judge, as an orphan here, never a session-level account of its own.
+    const orphan = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(orphan, 1, CLEAN, 'done-s');
+    orphan.writeText(attemptEffectsPath(ROOT, 'done-s', 2), DIRTY);
+    expect(unattestedRuns(orphan, ROOT, PHASE)).toEqual(['done-s']);
   });
 
   it('a session run before the ledger keeps the rule it was run under', () => {
