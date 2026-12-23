@@ -388,6 +388,7 @@ Both are design phases. Each needs a design doc and a card to Murad before build
   - Card 20b (LOW findings listed at closure) is being built in the loop correction fix.
 - **Phase:** `TEAM-BUILD-DESIGN`, after the demo and `LOOP-SPEED`. Card before build and before merge.
 - **Provenance:** comments `7958843841` and the 16:00 GMT team-working note on issue #14.
+- **Standing rule now in use (23 Dec 2026, comment `7984200215`).** Before more fix-review rounds on a phase, the three seats discuss, agree the design, numbered acceptance invariants and an explicit stopping rule, then split work by expertise with cross-review. A finding outside the contract blocks only with a four-part counterexample and a failing reproduction; anything else is a follow-up. Full text: blueprint §5.2.
 
 ### 37. Loop speed (`LOOP-SPEED`)
 - **Status:** planned. Murad said "yes" at about 15:53 GMT to carding it once the demo finishes.
