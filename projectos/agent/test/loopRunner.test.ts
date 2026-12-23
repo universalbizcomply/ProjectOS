@@ -2279,6 +2279,39 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.code).not.toBe('EFFECTS_NOT_ATTESTED');
   });
 
+  it.each([
+    ['timed out', { kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' }],
+    ['was refused', { kind: 'refused', detail: 'no' }],
+    ['exited non-zero', { kind: 'completed', exitCode: 1, stdout: '', stderr: '', providerRef: null }],
+  ])('a records-only recovery that writes a valid account but %s leaves the attempt unsettled (three-seat confirmation, invariant 9)', (_label, ending) => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const { registry } = fakeAdapter();
+    const ended = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+            return ending as unknown as ReturnType<WorkerAdapter['start']>;
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: ended, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(sys.read(accountOf(1))).not.toBeNull();
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, recovered: true });
+    expect(r.stop).not.toBeNull();
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(againCalls).toEqual([]);
+    expect(next.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+  });
+
   it('a records-only recovery that changes the findings record ends the run (Card 28b)', () => {
     const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
     const { registry } = fakeAdapter();

@@ -517,19 +517,25 @@ export const nodeSystem: System = {
     } catch {
       return false;
     }
-    // The directory entry too, where the platform lets a directory be opened (POSIX). On Windows a directory cannot be opened this
-    // way; NTFS journals the entry with the file's metadata, which the flush above covers.
+    // The directory entry too. On Windows a directory cannot be opened for a flush; NTFS journals the entry with the file's
+    // metadata, which the flush above covers. Elsewhere a directory that cannot be opened, or a flush that fails for any reason but
+    // "not supported by this filesystem", is a failure, not a pass (three-seat confirmation round).
+    if (process.platform === 'win32') return true;
+    let dir: number;
     try {
-      const dir = openSync(dirname(path), 'r');
-      try {
-        fsyncSync(dir);
-      } finally {
-        closeSync(dir);
-      }
+      dir = openSync(dirname(path), 'r');
     } catch {
-      // not supported here; the file's own flush stands
+      return false;
     }
-    return true;
+    try {
+      fsyncSync(dir);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === 'EINVAL' || code === 'ENOTSUP' || code === 'EOPNOTSUPP';
+    } finally {
+      closeSync(dir);
+    }
   },
   appendText(path, content) {
     try {
