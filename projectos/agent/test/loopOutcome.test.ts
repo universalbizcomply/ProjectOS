@@ -254,6 +254,21 @@ describe('runChecks', () => {
     expect(results[0].output.length).toBeLessThan(MAX_OUTPUT_CHARS + 200);
     expect(results[0].output).toContain('truncated');
   });
+
+  it('keeps the start AND the end of long output, so a failure a test runner prints last is not lost (demo run 5)', () => {
+    const passing = Array.from({ length: 200 }, (_, i) => `\u001b[32m✓\u001b[39m test/file${i}.test.ts (10 tests)`).join('\n');
+    const failure = ' FAIL  test/inboxExecutor.test.ts > reads a bundle header\nAssertionError: expected { …(2) } to be null\n Tests  1 failed | 238 passed (239)';
+    const sys = fakeSystem({ files: [script], exec: () => ({ code: 1, stdout: `RUN v2.1.9\n${passing}\n${failure}`, stderr: '' }) });
+    const output = runChecks(sys, ROOT, requiredChecks(sys, ROOT, brief(), [], PIN))[0].output;
+    expect(output.length).toBeLessThan(MAX_OUTPUT_CHARS + 200);
+    expect(output.startsWith('RUN v2.1.9')).toBe(true);
+    expect(output).toContain('AssertionError: expected { …(2) } to be null');
+    expect(output).toContain('Tests  1 failed | 238 passed (239)');
+    expect(output).toMatch(/characters omitted here/);
+    // Colour codes are dropped; the text they coloured is kept.
+    expect(output).not.toContain('\u001b[');
+    expect(output).toContain('✓ test/file0.test.ts');
+  });
 });
 
 describe('collectEvidence', () => {

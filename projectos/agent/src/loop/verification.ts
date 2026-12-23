@@ -339,11 +339,24 @@ export function redact(text: string): string {
   return text.replace(CREDENTIAL_IN_OUTPUT, (_m, prefix: string) => `${prefix}<redacted>`);
 }
 
+/** Terminal colour and cursor codes: they carry nothing a reader of the evidence needs, and cost a third of its room. */
+const TERMINAL_CODES = /\u001b\[[0-9;?]*[A-Za-z]/g;
+
+/** Of output too long to keep whole, the part kept from its start; the rest of the room goes to its end. */
+export const OUTPUT_HEAD_CHARS = 1_000;
+
+/**
+ * Bound a check's output, keeping its START and its END (demo run 5, 23 Dec 2026). A test runner prints the failure, and its
+ * summary, last: keeping only the start left the correction worker, which has no shell to run the check itself, and the
+ * gatekeeper, a list of passing files and no word of what failed. A compiler prints its first errors first, so the start is kept
+ * too, and what was left out between them is said, with its size.
+ */
 function trimOutput(stdout: string, stderr: string): string {
-  const combined = redact(`${stdout}${stderr === '' ? '' : `\n${stderr}`}`.trim());
-  return combined.length <= MAX_OUTPUT_CHARS
-    ? combined
-    : `${combined.slice(0, MAX_OUTPUT_CHARS)}\n… output truncated at ${MAX_OUTPUT_CHARS} characters`;
+  const combined = redact(`${stdout}${stderr === '' ? '' : `\n${stderr}`}`.replace(TERMINAL_CODES, '').trim());
+  if (combined.length <= MAX_OUTPUT_CHARS) return combined;
+  const tail = MAX_OUTPUT_CHARS - OUTPUT_HEAD_CHARS;
+  const omitted = combined.length - MAX_OUTPUT_CHARS;
+  return `${combined.slice(0, OUTPUT_HEAD_CHARS)}\n… output truncated: ${omitted} characters omitted here, the end follows …\n${combined.slice(-tail)}`;
 }
 
 /** Run one check. Never throws; a check that cannot run is a failure with the reason in its output. */
