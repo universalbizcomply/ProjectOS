@@ -2234,6 +2234,31 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(text).not.toContain('outside what this phase authorises');
   });
 
+  it('[Card 54, RRO-05] a LOW residual is not offered past a review that passed with a MEDIUM of its own', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => reviewerReply(i, 'CONCERNS', [{ id: 'RM1', severity: 'MEDIUM', category: 'x', summary: 'src/a.ts could be tighter' }]) },
+    };
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue', sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('independent review by');
+    expect(text).toContain('1 LOW finding(s) are not offered for acceptance: the independent review passed with findings of its own above LOW (reviewer:RM1)');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.acceptableLow).toBeUndefined();
+    const evidence = JSON.parse(sys.readText(`${ROOT}/.projectops/execution/${SESSION}.evidence.json`) ?? '{}') as Record<string, unknown>;
+    expect(evidence['acceptedLowFindings']).toBeUndefined();
+  });
+
   /**
    * Owner Card 26 (structured review rounds 16 and 17). Every attempt attests its own effects: the runner sets the previous
    * attestation aside before each dispatch, so an earlier attempt's attestation cannot stand in for a later attempt's work.
@@ -3376,6 +3401,30 @@ describe('D11: role-separated independent review inside the loop', () => {
       expect(asked).toHaveLength(1);
       expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
       expect(r.stop?.detail).toContain(`its discarded reply carried a ${verdict} verdict, so the review is not asked for again`);
+    }
+  });
+
+  it('[Card 54, RRO-04] an objection refused for an over-long finding is not asked again, with or without a denial; an over-long LOW under APPROVE is', () => {
+    const long = 'z'.repeat(1201);
+    const deny = (reply: WorkerOutcome): WorkerOutcome => {
+      if (reply.kind !== 'completed') return reply;
+      const body = JSON.parse(reply.stdout) as Record<string, unknown>;
+      return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: [{ tool_name: 'Bash' }] }) };
+    };
+    const cases: ReadonlyArray<readonly [(i: string) => WorkerOutcome, number]> = [
+      [(i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: long }]), 1],
+      [(i) => reviewerReply(i, 'CONCERNS', [{ id: 'R1', severity: 'LOW', category: 'x', summary: long }]), 1],
+      [(i) => reviewerReply(i, 'APPROVE', [{ id: 'R1', severity: 'MEDIUM', category: 'x', summary: long }]), 1],
+      [(i) => deny(reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: long }])), 1],
+      [(i) => reviewerReply(i, 'APPROVE', [{ id: 'R1', severity: 'LOW', category: 'x', summary: long }]), 2],
+    ];
+    for (const [first, dispatches] of cases) {
+      const { adapters, asked } = reviewerSequence([first, (i) => reviewerReply(i)]);
+      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(asked).toHaveLength(dispatches);
+      if (dispatches === 1) expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
     }
   });
 

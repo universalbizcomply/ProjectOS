@@ -20,6 +20,7 @@ import type { CandidateEntry } from '@projectos/core';
 import {
   REVIEW_PATHS_SHOWN,
   inert,
+  objects,
   parseReviewerVerdict,
   reviewerConfigPaths,
   reviewInstruction,
@@ -224,18 +225,18 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     // CONCERNS under this dispatch's nonce. If it did, it is still not credited (nothing of it is recorded), but the review
     // is not repeated, so a denied-once rejection cannot be replaced by a later approval.
     const peek = denials === 1 ? parseReviewerVerdict(reviewerText(outcome.stdout), nonce) : null;
-    const objected = peek !== null && peek.ok && peek.verdict !== 'APPROVE';
+    const objected = peek !== null && (peek.ok ? objects(peek.verdict, peek.findings) : peek.objected === true);
     return {
       ok: false,
       problems: [
         `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate` +
-          (objected ? `; its discarded reply carried a ${peek.verdict} verdict, so the review is not asked for again` : ''),
+          (objected ? `; its discarded reply carried ${peek !== null && peek.ok ? `a ${peek.verdict} verdict` : 'an objection'}, so the review is not asked for again` : ''),
       ],
       ...(denials === 1 && !objected ? again : {}),
     };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true ? again : {}) };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true && parsed.objected !== true ? again : {}) };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',

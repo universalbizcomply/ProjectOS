@@ -7,6 +7,7 @@ import {
   creditedReviews,
   independentReviews,
   isSelfReview,
+  objects,
   parseReviewerVerdict,
   REVIEW_SUMMARY_MAX,
   REVIEW_INCOMPLETE,
@@ -203,9 +204,34 @@ describe('R4 — the verdict and the record are bound', () => {
     // 401 characters used to be cut to 400, so an objection reached the implementer ending mid-word.
     const past400 = parseReviewerVerdict(line(NONCE, { verdict: 'REJECT', findings: [{ id: 'A', severity: 'HIGH', summary: 'y'.repeat(401) }] }), NONCE);
     expect(past400.ok && past400.findings[0]?.summary).toHaveLength(401);
-    const over = parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'HIGH', summary: `${exact}z` }] }), NONCE);
+    const over = parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'LOW', summary: `${exact}z` }] }), NONCE);
     expect(over).toMatchObject({ ok: false, incomplete: true });
+    expect(!over.ok && over.objected).toBeUndefined();
     expect(!over.ok && over.problem).toContain('refused, not cut short');
+  });
+  it('[Card 54, RRO-04] a refused reply that objected says so, and is never marked unfinished', () => {
+    const long = 'z'.repeat(REVIEW_SUMMARY_MAX + 1);
+    const refused = [
+      // An over-long finding under a REJECT, under a CONCERNS, and under an APPROVE that rates it above LOW.
+      { verdict: 'REJECT', findings: [{ id: 'A', severity: 'LOW', summary: long }] },
+      { verdict: 'CONCERNS', findings: [{ id: 'A', severity: 'LOW', summary: long }] },
+      { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'MEDIUM', summary: long }] },
+      { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'LOW', summary: long }, { id: 'B', severity: 'HIGH', summary: 'short' }] },
+      // Refused for another reason of form, with an objection in it.
+      { verdict: 'REJECT', findings: ['not an object'] },
+      { verdict: 'REJECT', findings: [{ id: 'A', severity: 'SEVERE', summary: 's' }] },
+      { verdict: 'REJECT', findings: Array.from({ length: 51 }, (_, i) => ({ id: `F${i}`, severity: 'LOW', summary: 's' })) },
+    ];
+    for (const body of refused) {
+      const r = parseReviewerVerdict(line(NONCE, body), NONCE);
+      expect(r).toMatchObject({ ok: false, objected: true });
+      expect(!r.ok && r.incomplete).toBeUndefined();
+    }
+    expect(objects('APPROVE', [])).toBe(false);
+    expect(objects('APPROVE', [{ severity: 'LOW' }])).toBe(false);
+    expect(objects('APPROVE', [{ severity: 'MEDIUM' }])).toBe(true);
+    expect(objects('APPROVE', ['x'])).toBe(true);
+    expect(objects('CONCERNS', [])).toBe(true);
   });
   it('[Card 54] REVIEW_INCOMPLETE and a missing verdict line are unfinished reviews; a wrong verdict is not', () => {
     expect(parseReviewerVerdict(line(NONCE, { verdict: REVIEW_INCOMPLETE }), NONCE)).toMatchObject({ ok: false, incomplete: true });

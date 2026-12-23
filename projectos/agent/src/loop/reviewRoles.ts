@@ -136,7 +136,27 @@ export function inert(value: unknown, max: number): string {
 
 export type VerdictParse =
   | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[] }
-  | { readonly ok: false; readonly problem: string; /** The review never finished; a fresh one may be asked for once. Never set for a verdict that was read. */ readonly incomplete?: true };
+  | {
+      readonly ok: false;
+      readonly problem: string;
+      /** The review never finished; a fresh one may be asked for once. Never set for a verdict that was read, or with `objected`. */
+      readonly incomplete?: true;
+      /** The refused reply nevertheless carried an objection (see `objects`). It is not credited, and it is never asked again. */
+      readonly objected?: true;
+    };
+
+/**
+ * Does a reply OBJECT to the work: a verdict other than APPROVE, or any finding rated above LOW. An objection is never asked
+ * again in the hope of a different answer, whether or not the reply that carried it could be used (Card 54, RRO-02 and RRO-04).
+ * Read from the raw reply, so a reply refused for its form is still seen for what it said.
+ */
+export function objects(verdict: string, findings: readonly unknown[]): boolean {
+  if (verdict !== 'APPROVE') return true;
+  return findings.some((f) => {
+    const severity = f !== null && typeof f === 'object' ? String((f as Record<string, unknown>)['severity']) : '';
+    return severity !== 'LOW';
+  });
+}
 
 /**
  * How long one finding's summary may be. The limit is stated in the instruction. A summary over it is
@@ -178,21 +198,24 @@ export function parseReviewerVerdict(text: string, nonce: string): VerdictParse 
     : [];
   const rawFindings = Array.isArray(obj['findings']) ? obj['findings'] : [];
   // Truncating could drop a HIGH at position 51 and turn a rejection into a pass (ECC SECURITY N6).
+  // From here the reply has a verdict, so every refusal says whether it objected: an objection is never asked for again.
+  const objected = objects(verdict, rawFindings) ? { objected: true as const } : {};
   if (rawFindings.length > MAX_REVIEWER_FINDINGS) {
-    return { ok: false, problem: `the reviewer reported ${rawFindings.length} findings, more than the ${MAX_REVIEWER_FINDINGS} one verdict may carry` };
+    return { ok: false, problem: `the reviewer reported ${rawFindings.length} findings, more than the ${MAX_REVIEWER_FINDINGS} one verdict may carry`, ...objected };
   }
   const findings: ReviewFinding[] = [];
   for (const [i, f] of rawFindings.entries()) {
-    if (f === null || typeof f !== 'object' || Array.isArray(f)) return { ok: false, problem: `reviewer findings[${i}] is not an object` };
+    if (f === null || typeof f !== 'object' || Array.isArray(f)) return { ok: false, problem: `reviewer findings[${i}] is not an object`, ...objected };
     const rec = f as Record<string, unknown>;
     const severity = String(rec['severity']);
-    if (!SEVERITIES.has(severity)) return { ok: false, problem: `reviewer findings[${i}] has severity '${severity}'` };
+    if (!SEVERITIES.has(severity)) return { ok: false, problem: `reviewer findings[${i}] has severity '${severity}'`, ...objected };
     // REFUSED, NOT CUT. The whole verdict is refused, so a long finding can neither be half-delivered nor dropped.
     if (typeof rec['summary'] === 'string' && rec['summary'].length > REVIEW_SUMMARY_MAX) {
       return {
         ok: false,
         problem: `reviewer findings[${i}] has a summary of ${rec['summary'].length} characters, over the ${REVIEW_SUMMARY_MAX} one finding may carry; it is refused, not cut short`,
-        incomplete: true,
+        // Only an APPROVE whose every finding is LOW is "unfinished" here. An over-long objection is refused and NOT asked again.
+        ...('objected' in objected ? objected : { incomplete: true as const }),
       };
     }
     findings.push({

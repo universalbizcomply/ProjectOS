@@ -2476,6 +2476,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           ),
         };
       }
+      // NOT PAST THE REVIEWER'S OWN MEDIUM (Card 54, RRO-05). A review that passed with CONCERNS may carry MEDIUM findings of
+      // its own. Those are not the worker's LOW findings and a LOW-only acceptance says nothing about them, so with any standing
+      // the option is withheld and the run stops where it is, for the gatekeeper and the owner to see both.
+      const reviewerMedium = passedReview === null ? [] : passedReview.findings.filter((f) => f.severity !== 'LOW').map((f) => f.id);
+      if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && reviewerMedium.length > 0) {
+        decision = {
+          ...decision,
+          reason: withholdLow(
+            decision.reason,
+            `the independent review passed with findings of its own above LOW (${reviewerMedium.slice(0, 5).join(', ')})`,
+            'They cannot be accepted as residual while the independent review has findings of its own above LOW.',
+          ),
+        };
+      }
       // THE CANDIDATE IS ESTABLISHED BEFORE THE OPTION IS OFFERED (structured review round 21, AC4-01). The work must be the same as
       // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
       // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
