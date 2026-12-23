@@ -33,6 +33,7 @@ import type { AdapterRegistry, WorkerAdapter } from '../src/loop/workers.js';
 import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
+import type { InteractiveHandoff, InteractiveQuestion } from '../src/loop/interactiveGatekeeper.js';
 
 const ROOT = '/proj';
 const HEAD = 'f'.repeat(40);
@@ -1957,7 +1958,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     const request = JSON.parse(body) as { input: { content: { text: string }[] }[] };
     const text = request.input[0]?.content[0]?.text ?? '';
     return JSON.parse(text.slice(text.indexOf('{'))) as {
-      correctionMechanism: { workerWritableMaximum: string[]; workerMayNeverWrite: string[]; howToAskForACorrection: string };
+      correctionMechanism: { correctionExclusionState?: string; workerWritableMaximum: string[]; workerMayNeverWrite: string[]; howToAskForACorrection: string };
     };
   };
 
@@ -2173,7 +2174,9 @@ describe('runLoop with an unattended gatekeeper', () => {
       consumedDecisionIds: [] as string[],
       interactive: {
         locations: (id: string) => ({ request: `q/${id}.request.json`, decision: `q/${id}.decision.json` }),
-        publishRequest: (h: { readonly requestId: string; readonly evidenceText: string; readonly decisionTemplate: Readonly<Record<string, unknown>> }) => {
+        publishRequest: (question: InteractiveQuestion) => {
+          // The runner publishes a full handoff; the port's type names only what every question shares.
+          const h = question as InteractiveHandoff;
           published.push(h);
           sent.push(`${JSON.stringify(h.decisionTemplate)} ${h.evidenceText}`);
           return 'written' as const;

@@ -341,6 +341,10 @@ describe('the Claude Code CLI adapter', () => {
     // A path that is not an attempt account, or climbs out of the execution directory, gets no instruction and no call.
     expect(recoveryInstruction('C:/dev/ProjectOS/src/x.ts')).toBeNull();
     expect(recoveryInstruction('C:/dev/ProjectOS/.projectops/execution/../x.attempt-001.effects.json')).toBeNull();
+    // The path the runner passes on Windows: the root spelled with backslashes, the rest with slashes (demo run 4, 23 Dec 2026).
+    const windows = 'C:\\dev\\ProjectOS/.projectops/execution/S-1.attempt-002.effects.json';
+    expect(String(recoveryInstruction(windows))).toContain('C:/dev/ProjectOS/.projectops/execution/S-1.attempt-002.effects.json');
+    expect(recoveryInstruction('C:\\dev\\ProjectOS\\.projectops\\execution\\..\\x.attempt-001.effects.json')).toBeNull();
     const none = recordingSystem();
     expect(claudeCodeCliAdapter.recoverAttestation?.(none, worker, session, brief(), 'C:/dev/ProjectOS/src/x.ts').kind).toBe('refused');
     expect(claudeCodeCliAdapter.recoverAttestation?.(none, worker, { ...session, providerRef: null }, brief(), account).kind).toBe('refused');
