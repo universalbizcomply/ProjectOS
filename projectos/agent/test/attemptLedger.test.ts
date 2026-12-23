@@ -294,6 +294,21 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
   });
 
+  it('a session with a record and neither evidence nor a ledger blocks closure beside a clean session (round 31, AC4-01)', () => {
+    const sys = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(sys, 1, CLEAN, 'done-s');
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
+    // A run of the code before the ledger, killed after its session record was written and before its evidence.
+    Object.assign(sys.files, sessionRecord('cut-s'));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s']);
+    // Another phase's readable session record is that phase's alone; an unreadable one is counted for every phase.
+    sys.writeText(`${EXEC}/other-s.session.json`, JSON.stringify({ sessionId: 'other-s', phaseId: 'OTHER1A' }));
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s']);
+    sys.writeText(`${EXEC}/torn-s.session.json`, '{ "sessionId": "tor');
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s', 'torn-s']);
+  });
+
   it('a session run before the ledger keeps the rule it was run under', () => {
     const legacy = memory({ ...sessionRecord('old-s'), ...evidence('old-s', sha(CLEAN)), [`${EXEC}/old-s.effects.json`]: CLEAN });
     expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(false);

@@ -245,6 +245,7 @@ export function judgeAttempt(
   attempt: number,
   text: string | null,
   recovered: boolean,
+  attestable = true,
 ): { readonly ok: true; readonly judgement: AttemptJudgement } | { readonly ok: false; readonly problem: string } {
   const path = attemptRecordPath(root, sessionId, attempt);
   const effectsPath = attemptEffectsPath(root, sessionId, attempt);
@@ -253,7 +254,7 @@ export function judgeAttempt(
   const earlier = current.judged?.protectedEffects ?? [];
   const judgement: AttemptJudgement = {
     effectsSha256: text === null ? null : sha256(text),
-    attested: isAttestation(text),
+    attested: attestable && isAttestation(text),
     protectedEffects: [...new Set([...earlier, ...namedProtected(text)])],
     recovered,
   };
@@ -313,12 +314,14 @@ export function effectsEstablished(state: LedgerState): boolean {
 }
 
 /**
- * A SESSION DISPATCHED BEFORE THE LEDGER EXISTED, CARRIED INTO IT (structured review round 30). Such a session has a session record
- * (written only after a worker returns) and no attempt record. Its earlier attempts' one account is the session-level effects record.
- * Before this run dispatches anything, that history becomes attempt 1: recorded, its account copied from the session-level record
- * (when there is one) and judged on it, so the same rule decides it. No usable account means attempt 1 is unattested and the
- * session waits for the owner, as any attempt without an account does; a protected effect it names is kept. Returns the problem
- * met, or null. Never throws; anything it cannot do leaves the ledger in a state the rule refuses.
+ * A SESSION DISPATCHED BEFORE THE LEDGER EXISTED, CARRIED INTO IT (structured review rounds 30 and 31). Such a session has a session
+ * record (written only after a worker returns) and no attempt record. Its earlier attempts' only account is the session-level effects
+ * record, and that record cannot say which attempt wrote it: a retry that wrote nothing leaves the first attempt's account in place.
+ * So before this run dispatches anything, that history becomes attempt 1, its account copied from the session-level record (when
+ * there is one) so any protected effect it names is kept, and it is judged NEVER ATTESTED, whatever that record says. The session
+ * then waits for the owner, who reviews those attempts and settles them with the owner's account of attempt 1, as for any attempt
+ * without an account of its own. Returns the problem met, or null. Never throws; anything it cannot do leaves the ledger in a state
+ * the rule refuses.
  */
 export function carryLegacyIntoLedger(sys: System, root: string, phaseId: string, sessionId: string, legacyText: string | null): string | null {
   const begun = beginAttempt(sys, root, phaseId, sessionId, 1);
@@ -330,7 +333,7 @@ export function carryLegacyIntoLedger(sys: System, root: string, phaseId: string
       return 'the earlier account could not be carried into attempt 1';
     }
   }
-  const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false);
+  const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false, false);
   return judged.ok ? null : judged.problem;
 }
 

@@ -2435,14 +2435,17 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(sys.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
   });
 
-  it('a session dispatched before the ledger is carried in on its own account: clean goes on, protected stops (round 30)', () => {
+  it('a session dispatched before the ledger is never carried in as attested: a clean account still waits for the owner, a protected one stops (round 31)', () => {
+    // The session-level account cannot say which attempt wrote it: a retry that wrote nothing leaves the first attempt's in place.
     const clean = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()) }, effectsOnDiskAtStart: true });
     const { registry, calls } = fakeAdapter();
     const r = runLoop(clean, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
     expect(r.ok).toBe(true);
-    expect(calls[0]).toBe('rejoin');
-    expect(recordOf(clean, 1).judged).toMatchObject({ attested: true });
-    expect(clean.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(recordOf(clean, 1).judged).toMatchObject({ attested: false });
+    expect(clean.read(attemptRecordPath(ROOT, SESSION, 2))).toBeNull();
 
     const claimed = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ paymentOccurred: true })) }, effectsOnDiskAtStart: true });
     const { registry: other, calls: otherCalls } = fakeAdapter();
