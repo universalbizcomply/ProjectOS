@@ -32,6 +32,7 @@ import {
 } from './reviewRoles.js';
 import { writeReviewerRecord } from './session.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
+import type { ReviewFinding } from './outcome.js';
 
 export interface IndependentReviewInput {
   readonly sessionId: string;
@@ -44,11 +45,25 @@ export interface IndependentReviewInput {
   readonly now: string;
   /** Injected so a test can pin the nonce; production uses 16 random bytes. */
   readonly nonce?: string;
+  /** Findings of this run's earlier, rejected reviews, so the reviewer says what became of each. */
+  readonly earlierFindings?: readonly ReviewFinding[];
 }
 
 export type IndependentReviewResult =
   | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string }
-  | { readonly ok: false; readonly problems: readonly string[] };
+  | {
+      readonly ok: false;
+      readonly problems: readonly string[];
+      /**
+       * NO REVIEW WAS OBTAINED, AND NOTHING ABOUT THE ATTEMPT IS SUSPICIOUS: the reviewer ran out of time, made exactly one
+       * tool attempt that was denied, or did not finish (no verdict line, `REVIEW_INCOMPLETE`, an over-long finding). The
+       * caller may ask ONCE more, of the same candidate, at no cost to the correction budget.
+       *
+       * NEVER SET WHEN A VERDICT WAS READ, so a valid rejection cannot be retried into an approval; never when the candidate
+       * changed, the reviewer was refused or exited non-zero (a withheld reply is one of those), or it was denied more than once.
+       */
+      readonly retryable?: true;
+    };
 
 /** A field of the CLI's structured output, or undefined when the output is not structured. */
 function structuredField(stdout: string, field: string): unknown {
@@ -169,7 +184,7 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       problems: [`the candidate changes files the reviewer would load as its own configuration (${armed.join(', ')}); it is not reviewed in-loop`],
     };
   }
-  const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce));
+  const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, input.earlierFindings ?? []));
 
   const after = computeCandidateIdentity(sys, root);
   if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
@@ -177,19 +192,28 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   }
   if (outcome.kind !== 'completed') {
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`] };
+    // A time-out is an unfinished review. A refusal is the adapter's own judgement (a withheld reply is one) and is not retried.
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? { retryable: true as const } : {}) };
   }
   if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
   const turns = reviewerTurns(outcome.stdout);
   if (turns === null || turns < 2) {
     return { ok: false, problems: [`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`] };
   }
-  if (reviewerDenials(outcome.stdout) > 0) {
+  const denials = reviewerDenials(outcome.stdout);
+  if (denials > 0) {
     const denied = deniedNames(reviewerDenialNames(outcome.stdout));
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`] };
+    // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
+    // ONE denied attempt is also the commonest way an honest review is lost (RBT demo run 8), so that case alone may be asked
+    // again; a reviewer denied twice or more in one review is not.
+    return {
+      ok: false,
+      problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
+      ...(denials === 1 ? { retryable: true as const } : {}),
+    };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem] };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true ? { retryable: true as const } : {}) };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',

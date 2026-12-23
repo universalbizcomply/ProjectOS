@@ -627,3 +627,73 @@ describe('D11: a phase nobody independent reviews cannot be certified', () => {
     expect(d.kind === 'stop' && d.reason.code).toBe('CONTINUATION_READY');
   });
 });
+
+/**
+ * Owner Card 54 (RUNNER-REVIEW-ORDER1A). RBT demo run 10 spent two of its three corrections on one LOW finding the worker
+ * could not fix, before the independent review had seen the work. With `lowFindings: 'defer'` the worker's own LOW findings
+ * cost no correction: the review goes first, and they are then put to the gatekeeper. They are never dropped.
+ */
+describe("Card 54: the implementer's own LOW findings are deferred, not corrected and not forgiven", () => {
+  const phases = (realPlan()['phases'] as Record<string, unknown>[]).map((p) =>
+    p['phaseId'] === PHASE ? { ...p, requiredOwnerGates: [], requiredReviews: ['independent review'] } : p,
+  );
+  const b = brief(PHASE, { phases });
+  const low = (id: string) => ({ id, severity: 'LOW' as const, category: 'style', summary: `low ${id}`, resolved: false });
+  const medium = { id: 'M1', severity: 'MEDIUM' as const, category: 'logic', summary: 'medium M1', resolved: false };
+  const base = { brief: b, checks: [PASS], effects: attested(), attemptsSpent: 0, lowFindings: 'defer' as const };
+
+  it('steps over them while the independent review is owed, so the review runs first and no correction is spent', () => {
+    const d = decideContinuation({ ...base, findings: [low('L1')], reviewsRecorded: [] });
+    expect(d.kind).toBe('stop');
+    expect(d.kind === 'stop' && d.reason.code).toBe('REVIEW_OUTSTANDING');
+    expect(d.kind === 'stop' && d.reason.acceptableLow).toBeUndefined();
+  });
+
+  it('puts them to the gatekeeper at once when no independent review is owed, whatever budget remains', () => {
+    for (const attemptsSpent of [0, 1, MAX_CORRECTION_ATTEMPTS]) {
+      const d = decideContinuation({ ...base, attemptsSpent, findings: [low('L1'), low('L2')], reviewsRecorded: ['independent review'] });
+      expect(d.kind === 'stop' && d.reason.code).toBe('CORRECTION_EXHAUSTED');
+      expect(d.kind === 'stop' && d.reason.acceptableLow?.map((f) => f.id)).toEqual(['L1', 'L2']);
+      // The words the runner's withholding and the gatekeeper's routing rely on.
+      expect(d.kind === 'stop' && d.reason.detail).toContain(' Only LOW findings remain. The gatekeeper may accept them as residual');
+    }
+  });
+
+  it('never certifies past one: with the review recorded and nothing accepted, the answer is the LOW stop, not the continuation', () => {
+    const d = decideContinuation({ ...base, findings: [low('L1')], reviewsRecorded: ['independent review'] });
+    expect(d.kind === 'stop' && d.reason.code).not.toBe('CONTINUATION_READY');
+    const accepted = decideContinuation({ ...base, findings: [low('L1')], reviewsRecorded: ['independent review'], acceptedLow: ['L1'] });
+    expect(accepted.kind === 'stop' && accepted.reason.code).toBe('CONTINUATION_READY');
+  });
+
+  it('still sends a MEDIUM, or a failing check, back to the worker first, and the LOW findings go with it', () => {
+    const withMedium = decideContinuation({ ...base, findings: [low('L1'), medium], reviewsRecorded: [] });
+    expect(withMedium).toMatchObject({ kind: 'retry', attempt: 1 });
+    const failing = decideContinuation({ ...base, checks: [FAIL], findings: [low('L1')], reviewsRecorded: [] });
+    expect(failing).toMatchObject({ kind: 'retry', attempt: 1 });
+    const spent = decideContinuation({ ...base, attemptsSpent: MAX_CORRECTION_ATTEMPTS, findings: [medium], reviewsRecorded: ['independent review'] });
+    expect(spent.kind === 'stop' && spent.reason.code).toBe('CORRECTION_EXHAUSTED');
+    expect(spent.kind === 'stop' && spent.reason.acceptableLow).toBeUndefined();
+  });
+
+  it('does not offer them from a run that attested nothing, or whose earlier attempt did not: that stop comes first', () => {
+    const none = decideContinuation({ ...base, effects: null, findings: [low('L1')], reviewsRecorded: ['independent review'] });
+    expect(none.kind === 'stop' && none.reason.code).toBe('EFFECTS_NOT_ATTESTED');
+    const earlier = decideContinuation({ ...base, unattestedAttempt: 1, findings: [low('L1')], reviewsRecorded: ['independent review'] });
+    expect(earlier.kind === 'stop' && earlier.reason.code).toBe('EFFECTS_NOT_ATTESTED');
+  });
+
+  it('leaves a CRITICAL or HIGH where it was: a stop ahead of everything deferred', () => {
+    const high = { id: 'H1', severity: 'HIGH' as const, category: 'security', summary: 'high H1', resolved: false };
+    const d = decideContinuation({ ...base, findings: [low('L1'), high], reviewsRecorded: [] });
+    expect(d.kind === 'stop' && d.reason.code).toBe('UNRESOLVED_CRITICAL_OR_HIGH');
+  });
+
+  it("changes nothing when it is not asked for: the default still corrects a LOW finding under the budget", () => {
+    const { lowFindings: _unused, ...asBefore } = base;
+    expect(decideContinuation({ ...asBefore, findings: [low('L1')], reviewsRecorded: [] })).toMatchObject({ kind: 'retry', attempt: 1 });
+    expect(decideContinuation({ ...asBefore, lowFindings: 'correct', findings: [low('L1')], reviewsRecorded: [] })).toMatchObject({ kind: 'retry', attempt: 1 });
+    const spent = decideContinuation({ ...asBefore, attemptsSpent: MAX_CORRECTION_ATTEMPTS, findings: [low('L1')], reviewsRecorded: [] });
+    expect(spent.kind === 'stop' && spent.reason.acceptableLow?.map((f) => f.id)).toEqual(['L1']);
+  });
+});

@@ -925,6 +925,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let creditedAtLastDecision: readonly string[] = [];
   /** Grants for the NEXT attempt only. Cleared after use so authority never outlives its amendment. */
   let correctionGrants: readonly string[] = [];
+  // Findings of this run's rejected reviews, shown to the next reviewer so it says what became of each (Card 54).
+  const earlierReviewFindings: ReviewFinding[] = [];
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -2413,6 +2415,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       workerRefusal: null,
       // Empty until the gatekeeper accepts a LOW-only residual below (Card 20b).
       acceptedLow: [] as readonly string[],
+      // CARD 54. On the interactive route the worker's own LOW findings cost no correction: the independent review runs
+      // first, and they are put to the gatekeeper once it has passed. Every other route keeps the old order, because LOW
+      // acceptance is withheld there (Card 25) and a deferred finding would have nowhere to go but a stop.
+      lowFindings: (options.gatekeeper?.mode === 'interactive' ? 'defer' : 'correct') as 'defer' | 'correct',
     };
 
     // DECIDE FIRST, PAY SECOND, AND ONLY FOR THE THING ACTUALLY IN THE WAY.
@@ -2453,71 +2459,87 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         ),
       };
     };
-    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {
-      decision = {
-        ...decision,
-        reason: withholdLow(
-          decision.reason,
-          'the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)',
-          'On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
-        ),
-      };
-    }
-    // THE CANDIDATE IS ESTABLISHED BEFORE THE OPTION IS OFFERED (structured review round 21, AC4-01). The work must be the same as
-    // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
-    // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
-    // allowed, because the lifecycle writes them on purpose. The checks after the answer below still stand.
-    const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
-    const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
-    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined) {
-      const offeredOn = computeCandidateIdentity(sys, root);
-      if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {
+    // ONE PLACE FOR THE LOW-ONLY RESIDUAL, REACHED TWICE (Card 54). Before the review, as it always was: on a route where the
+    // worker's LOW findings are still corrected first, a budget exhausted on them is put here. And after the review, on the
+    // interactive route, where they were stepped over so the review could run first. `passedReview` is the record of that
+    // review, or null before one. The answer tells the loop what to do: 'continue' and 'break' are the loop's own; 'accepted'
+    // means the gatekeeper accepted the findings and the decision was taken again; 'none' means there was nothing to settle.
+    const settleLowResidual = (passedReview: ReviewerRecord | null): 'continue' | 'break' | 'accepted' | 'none' => {
+      const acceptedBefore = turnFacts.acceptedLow.length;
+      if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {
         decision = {
           ...decision,
           reason: withholdLow(
             decision.reason,
-            'the candidate changed while its checks ran or after them, or could not be named around them',
-            'They cannot be accepted as residual: the candidate is not the one the checks ran on.',
+            'the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)',
+            'On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
           ),
         };
       }
-    }
-    if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
-      const lowStop = decision.reason;
-      const answered = applyReviewerAnswer(
-        lowStop,
-        evidenceFor(lowStop, {
-          checks: { available: true, value: checks },
-          findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
-          effects: { available: true, value: effects.value },
-        }),
-      );
-      if (answered === 'continue') continue;
-      if (answered === 'break') break;
-      // THE ACCEPTANCE IS FOR THE CANDIDATE THAT WAS SHOWN (structured review round 10, COR-01). The interactive wait can be
-      // long; a candidate that changed meanwhile, or can no longer be named, is not the one whose checks passed and whose
-      // findings were LOW, so the acceptance does not carry to it and the run stops where it was.
-      const afterWait = computeCandidateIdentity(sys, root);
-      // Assigned inside `candidateEvidence`, a closure, so the compiler cannot see it here; widened explicitly.
-      const shownCandidate = reviewedCandidate as CandidateIdentity | null;
-      if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {
-        lines.push('  the candidate changed, or could not be named, while the gatekeeper was asked; the LOW-only acceptance does not apply to it');
-        stop = lowStop;
-        break;
+      // THE CANDIDATE IS ESTABLISHED BEFORE THE OPTION IS OFFERED (structured review round 21, AC4-01). The work must be the same as
+      // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
+      // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
+      // allowed, because the lifecycle writes them on purpose. The checks after the answer below still stand.
+      const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
+      const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
+      if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined) {
+        const offeredOn = computeCandidateIdentity(sys, root);
+        if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {
+          decision = {
+            ...decision,
+            reason: withholdLow(
+              decision.reason,
+              'the candidate changed while its checks ran or after them, or could not be named around them',
+              'They cannot be accepted as residual: the candidate is not the one the checks ran on.',
+            ),
+          };
+        }
       }
-      // AND THE CANDIDATE SHOWN IS THE ONE THE CHECKS RAN ON (structured review round 18): its work, every path but the loop's
-      // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
-      if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
-        lines.push('  the candidate changed while its checks ran or after them, or could not be named around them; the LOW-only acceptance does not apply to it');
-        stop = lowStop;
-        break;
+      if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
+        const lowStop = decision.reason;
+        const answered = applyReviewerAnswer(
+          lowStop,
+          evidenceFor(lowStop, {
+            checks: { available: true, value: checks },
+            findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
+            effects: { available: true, value: effects.value },
+            // After the review (Card 54) the gatekeeper is shown that it ran and what it said; before it, there is none to show.
+            ...(passedReview === null ? {} : { independentReview: { available: true as const, value: reviewerSummary(passedReview) } }),
+          }),
+        );
+        if (answered === 'continue') return 'continue';
+        if (answered === 'break') return 'break';
+        // THE ACCEPTANCE IS FOR THE CANDIDATE THAT WAS SHOWN (structured review round 10, COR-01). The interactive wait can be
+        // long; a candidate that changed meanwhile, or can no longer be named, is not the one whose checks passed and whose
+        // findings were LOW, so the acceptance does not carry to it and the run stops where it was.
+        const afterWait = computeCandidateIdentity(sys, root);
+        // Assigned inside `candidateEvidence`, a closure, so the compiler cannot see it here; widened explicitly.
+        const shownCandidate = reviewedCandidate as CandidateIdentity | null;
+        if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {
+          lines.push('  the candidate changed, or could not be named, while the gatekeeper was asked; the LOW-only acceptance does not apply to it');
+          stop = lowStop;
+          return 'break';
+        }
+        // AND THE CANDIDATE SHOWN IS THE ONE THE CHECKS RAN ON (structured review round 18): its work, every path but the loop's
+        // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
+        if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
+          lines.push('  the candidate changed while its checks ran or after them, or could not be named around them; the LOW-only acceptance does not apply to it');
+          stop = lowStop;
+          return 'break';
+        }
+        const acceptedIds = lowStop.acceptableLow?.map((f) => f.id) ?? [];
+        turnFacts = { ...turnFacts, acceptedLow: acceptedIds };
+        lines.push(
+          `  gatekeeper accepted ${acceptedIds.length} LOW finding(s) as residual, each listed on the closure card: ${acceptedIds.join(', ')}`,
+        );
+        decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
       }
-      const acceptedIds = lowStop.acceptableLow?.map((f) => f.id) ?? [];
-      turnFacts = { ...turnFacts, acceptedLow: acceptedIds };
-      lines.push(
-        `  gatekeeper accepted ${acceptedIds.length} LOW finding(s) as residual, each listed on the closure card: ${acceptedIds.join(', ')}`,
-      );
-      decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
+      return turnFacts.acceptedLow.length > acceptedBefore ? 'accepted' : 'none';
+    };
+    {
+      const low = settleLowResidual(null);
+      if (low === 'continue') continue;
+      if (low === 'break') break;
     }
 
     // D11: THE REVIEWER IS ASKED ONLY WHEN THE WORK IS OTHERWISE SOUND. `decideContinuation` raises
@@ -2525,22 +2547,38 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // the attestation have had their say, so the reviewer is never paid to look at broken work. Its
     // record exists before the gatekeeper is asked, because the gatekeeper is asked further down.
     let reviewerRecord: ReviewerRecord | null = null;
+    let reviewerRecordSha256: string | null = null;
     let reviewerProblems: readonly string[] = [];
     const outstandingIndependent = independentReviews(required).filter((r) => !turnFacts.reviewsRecorded.includes(r));
     // NO INDEPENDENT REVIEWER IS STARTED UNDER A STOP: it is a worker dispatch like any other.
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
     if (decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING' && outstandingIndependent.length > 0) {
-      const reviewed = runIndependentReview(sys, root, {
-        sessionId,
-        brief,
-        implementer: resolution.worker,
-        reviewer: resolveReviewer(context, options.adapters ?? BUILT_IN_ADAPTERS),
-        outstanding: outstandingIndependent,
-        now: sys.now(),
-      });
+      const dispatchReview = () =>
+        runIndependentReview(sys, root, {
+          sessionId,
+          brief,
+          implementer: resolution.worker,
+          reviewer: resolveReviewer(context, options.adapters ?? BUILT_IN_ADAPTERS),
+          outstanding: outstandingIndependent,
+          now: sys.now(),
+          earlierFindings: earlierReviewFindings,
+        });
+      let reviewed = dispatchReview();
+      // ONE MORE, AND ONLY FOR A REVIEW THAT NEVER HAPPENED (Card 54). `retryable` is set by `runIndependentReview` only when
+      // no verdict was read and nothing about the attempt was suspicious, so a rejection is never asked again. The second
+      // dispatch is a fresh reviewer with a fresh nonce on the same candidate (it refuses a candidate that changed), it costs
+      // no correction, and whatever it returns stands. Both attempts are in the run log.
+      if (!reviewed.ok && reviewed.retryable === true) {
+        for (const p of reviewed.problems) lines.push(`  independent review not obtained (first attempt): ${p}`);
+        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
+        if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);
+        lines.push('  asking for the independent review once more, of the same candidate; no correction is spent');
+        reviewed = dispatchReview();
+      }
       if (reviewed.ok) {
         reviewerRecord = reviewed.record;
+        reviewerRecordSha256 = reviewed.recordSha256;
         // The runner's own record now names the reviewer record's digest; closure believes the reviewer
         // record only while it still hashes to this (D11-C1).
         // The accepted LOW residual, if the gatekeeper accepted one, is recorded beside the review it preceded, so
@@ -2575,6 +2613,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             // The rejected record is overwritten by the next review; its digest and findings stay in the log
             // (ECC SECURITY recheck: a final APPROVE must not erase that earlier rounds rejected).
             const rejected = reviewed.record.findings.map((f) => `${f.severity} ${f.id}`).join(', ');
+            earlierReviewFindings.push(...reviewed.record.findings);
             lines.push(
               `  rejected review ${reviewed.recordSha256}: ${reviewed.record.verdict}${rejected === '' ? '' : ` (${rejected})`}`,
               `  correcting after the independent review rejected the work (correction ${attempts} of ${MAX_CORRECTION_ATTEMPTS}); ` +
@@ -2590,6 +2629,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           kind: 'stop',
           reason: { code: 'REVIEW_OUTSTANDING', detail: `${decision.reason.detail}. ${reviewed.problems.join('; ')}` },
         };
+      }
+    }
+    // CARD 54. THE REVIEW HAS RUN AND PASSED; NOW THE LOW FINDINGS IT WAS ALLOWED TO GO AHEAD OF. Only a record that passed
+    // reaches here with them still open (a rejection is corrected or stands above), and `decideContinuation` offers them only
+    // when no independent review is outstanding. An acceptance is written beside the review, as it is when it comes first.
+    if (reviewerRecord !== null && reviewerRecordSha256 !== null && reviewPassed(reviewerRecord)) {
+      const low = settleLowResidual(reviewerRecord);
+      if (low === 'continue') continue;
+      if (low === 'break') break;
+      if (low === 'accepted') {
+        store.writeEvidence(sys, root, {
+          ...evidence,
+          reviewerSha256: reviewerRecordSha256,
+          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),
+        });
       }
     }
     if (decision.kind === 'stop' && decision.reason.code === 'OWNER_GATE' && payForPendingOwnerGates()) {

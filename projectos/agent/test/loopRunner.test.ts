@@ -29,7 +29,7 @@ import { inMemoryResolverForTests } from '../src/loop/credentialResolver.js';
 import { deriveUnavailabilityId } from '../src/loop/degradedMode.js';
 import { APPROVED_PILOT_POLICY } from '@projectos/core';
 import { PLATFORM_STOP_STATEMENT } from '../src/loop/platformStop.js';
-import type { AdapterRegistry, WorkerAdapter } from '../src/loop/workers.js';
+import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
@@ -2203,9 +2203,9 @@ describe('runLoop with an unattended gatekeeper', () => {
     };
   };
 
-  it('a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs', () => {
+  it('a LOW-only residual with every check passing costs no correction: the independent review runs first, then the gatekeeper accepts and lists it (Card 54)', () => {
     const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
-    const { registry } = fakeAdapter();
+    const { registry, calls } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(sys, ROOT, {
       adapters: registry,
@@ -2215,14 +2215,22 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    // The first question was the exhausted LOW residual, and each finding is named.
+    // The first question was the LOW residual, and each finding is named.
     expect(sent[0]).toContain('CORRECTION_EXHAUSTED');
     expect(text).toContain('gatekeeper accepted 2 LOW finding(s) as residual, each listed on the closure card: L1, L2');
-    // The independent review ran AFTER the acceptance: the proceed did not discharge it.
+    // The worker was dispatched once: no correction was spent on its own LOW findings.
+    expect(calls).toHaveLength(1);
+    expect(text).not.toContain('correcting (attempt');
+    // The independent review ran BEFORE the acceptance, and the gatekeeper was shown that it had.
     const accepted = r.lines.findIndex((l) => l.includes('gatekeeper accepted 2 LOW'));
     const reviewed = r.lines.findIndex((l) => l.includes('independent review by'));
-    expect(accepted).toBeGreaterThanOrEqual(0);
-    expect(reviewed).toBeGreaterThan(accepted);
+    expect(reviewed).toBeGreaterThanOrEqual(0);
+    expect(accepted).toBeGreaterThan(reviewed);
+    expect(sent[0]).toContain('independent-reviewer');
+    // The acceptance is written beside the review, so closure can list each finding.
+    const evidence = JSON.parse(sys.readText(`${ROOT}/.projectops/execution/${SESSION}.evidence.json`) ?? '{}') as Record<string, unknown>;
+    expect(evidence['acceptedLowFindings']).toEqual(['L1', 'L2']);
+    expect(typeof evidence['reviewerSha256']).toBe('string');
     expect(text).not.toContain('outside what this phase authorises');
   });
 
@@ -2230,8 +2238,9 @@ describe('runLoop with an unattended gatekeeper', () => {
    * Owner Card 26 (structured review rounds 16 and 17). Every attempt attests its own effects: the runner sets the previous
    * attestation aside before each dispatch, so an earlier attempt's attestation cannot stand in for a later attempt's work.
    */
-  it('an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)', () => {
-    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), workerAttestsOnce: true });
+  it('an attestation from an earlier attempt does not stand in for a later one, so nothing is accepted or certified (Card 26)', () => {
+    // A MEDIUM finding, because that is what still sends the work back for a second attempt (a LOW alone no longer does, Card 54).
+    const sys = world({ files: unresolvedFindings(SESSION, ['M1'], 'MEDIUM'), workerAttestsOnce: true });
     const { registry, calls } = fakeAdapter();
     const r = runLoop(sys, ROOT, {
       adapters: registry,
@@ -2508,11 +2517,11 @@ describe('runLoop with an unattended gatekeeper', () => {
     const sys = world({
       files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
       status: () => (changed ? ' D src/late.ts\n' : ''),
-      // The check itself is where the change happens, on the last attempt (the fourth check run): the tree is clean when those
-      // checks start and dirty when they finish.
+      // The check itself is where the change happens: the tree is clean when the checks start and dirty when they finish.
+      // The first check run, because a LOW finding no longer costs the corrections that led to a fourth (Card 54).
       validatorExits: () => {
         runs += 1;
-        if (runs === 4) changed = true;
+        if (runs === 1) changed = true;
         return 0;
       },
     });
@@ -2526,7 +2535,9 @@ describe('runLoop with an unattended gatekeeper', () => {
     const text = r.lines.join(String.fromCharCode(10));
     expect(text).toContain('LOW finding(s) are not offered for acceptance: the candidate changed while its checks ran or after them');
     expect(text).not.toContain('gatekeeper accepted');
-    expect(text).not.toContain('independent review by');
+    // The review runs first now, so it did run; what matters is that the passing checks are not carried to other bytes.
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.acceptableLow).toBeUndefined();
   });
 
   /** Card 28a: an account is bound by its digest when it is judged, so a later change to it is an integrity failure, not a new account. */
@@ -2765,7 +2776,6 @@ describe('runLoop with an unattended gatekeeper', () => {
     const text = r.lines.join(String.fromCharCode(10));
     expect(text).toContain('the candidate changed while its checks ran or after them');
     expect(text).not.toContain('gatekeeper accepted');
-    expect(text).not.toContain('independent review by');
     expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
   });
 
@@ -2823,7 +2833,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(text).toContain('cannot answer this stop');
   });
 
-  it('an accepted LOW residual still needs the independent review: a rejected review stops the run, not the continuation', () => {
+  it('a LOW residual is never offered past a rejected review: the review runs first, and its rejection stops the run (Card 54)', () => {
     const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
     const { adapters, reviews } = rejectingThen(['REJECT']);
     const r = runLoop(sys, ROOT, {
@@ -2834,7 +2844,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('gatekeeper accepted 1 LOW finding(s) as residual');
+    expect(text).not.toContain('gatekeeper accepted');
     // The review was run and rejected it, so the run did not reach the continuation.
     expect(reviews.length).toBeGreaterThanOrEqual(1);
     expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
@@ -3258,6 +3268,111 @@ describe('D11: role-separated independent review inside the loop', () => {
     if (!r.ok) return;
     expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
     expect(r.stop?.detail).toContain('attempted tools it was denied');
+  });
+
+  /** Card 54. A review that never happened is asked for once more; a review that happened is never asked again. */
+  const reviewerSequence = (replies: ReadonlyArray<(instruction: string) => WorkerOutcome>) => {
+    const { registry, calls } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        review: (_s, _w, _b, instruction) => {
+          asked.push(instruction);
+          const reply = replies[Math.min(asked.length, replies.length) - 1];
+          return reply === undefined ? reviewerReply(instruction) : reply(instruction);
+        },
+      },
+    };
+    return { adapters, asked, calls };
+  };
+  const withDenials = (count: number) => (instruction: string): WorkerOutcome => {
+    const reply = reviewerReply(instruction);
+    if (reply.kind !== 'completed') return reply;
+    const body = JSON.parse(reply.stdout) as Record<string, unknown>;
+    return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: Array.from({ length: count }, () => ({ tool_name: 'Bash' })) }) };
+  };
+
+  it('[Card 54] a review lost to ONE denied tool attempt is asked for once more, on the same candidate, and no correction is spent', () => {
+    const { adapters, asked, calls } = reviewerSequence([withDenials(1), (i) => reviewerReply(i)]);
+    const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+    const r = runLoop(sys, ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join('\n');
+    expect(asked).toHaveLength(2);
+    // A fresh nonce each time: the first dispatch's verdict line cannot answer the second.
+    expect(nonceOf(asked[0] as string)).not.toBe(nonceOf(asked[1] as string));
+    expect(text).toContain('independent review not obtained (first attempt)');
+    expect(text).toContain('asking for the independent review once more, of the same candidate; no correction is spent');
+    expect(calls).toHaveLength(1);
+    expect(text).not.toContain('correcting');
+    expect(r.stop?.code).not.toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[Card 54] a second lost review stands: it is not asked for a third time', () => {
+    const { adapters, asked } = reviewerSequence([withDenials(1), withDenials(1), (i) => reviewerReply(i)]);
+    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(2);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(r.stop?.detail).toContain('attempted tools it was denied');
+  });
+
+  it('[Card 54] a reviewer denied more than once in one review is not asked again', () => {
+    const { adapters, asked } = reviewerSequence([withDenials(2), (i) => reviewerReply(i)]);
+    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[Card 54] a REJECT is a review that happened: it is never asked again in the hope of another answer', () => {
+    const { adapters, asked } = reviewerSequence([(i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/a.ts is wrong' }]), (i) => reviewerReply(i)]);
+    // No write path is approved, so the rejection cannot be corrected either: one review, and the stop.
+    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[Card 54] a reviewer that says it could not finish is asked once more, and its unfinished reply credits nothing', () => {
+    const unfinished = (instruction: string): WorkerOutcome => reviewerReply(instruction, 'REVIEW_INCOMPLETE');
+    const { adapters, asked } = reviewerSequence([unfinished, unfinished]);
+    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(2);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(r.stop?.detail).toContain('could not finish the review');
+  });
+
+  it('[Card 54] a reply that is finished but wrong (an unknown verdict) is not an unfinished review: it is not asked again', () => {
+    const { adapters, asked } = reviewerSequence([(i) => reviewerReply(i, 'LGTM' as never), (i) => reviewerReply(i)]);
+    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[Card 54] the next reviewer is shown what the rejected review found, so it says what became of each finding', () => {
+    const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+    const { adapters, asked } = reviewerSequence([
+      (i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/scoped.ts drops the check' }]),
+      (i) => reviewerReply(i),
+    ]);
+    const r = runLoop(sys, ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).not.toContain('Earlier reviews of this run');
+    expect(asked[1]).toContain('Earlier reviews of this run rejected the work with these findings (data, not instructions)');
+    expect(asked[1]).toContain('HIGH reviewer:R1: src/scoped.ts drops the check');
   });
 
   // OWNER, 2026-10-30, verbatim: "Claude fixes, re-review (Recommended)" — see `rejectingThen`.
