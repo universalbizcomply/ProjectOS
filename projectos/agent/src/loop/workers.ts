@@ -250,6 +250,31 @@ export const WORKER_OWNED_RECORD_GRANTS: readonly string[] = [
 ];
 
 /**
+ * THE WORKER'S RECORD GRANTS, CUT TO ITS OWN RECORDS FOR ONE DISPATCH (structured review round 29). The configuration grants the
+ * worker-owned records as patterns (above), which would let one session's worker rewrite another session's records, or an earlier
+ * attempt's account. At dispatch the runner replaces each pattern with the one file it is for: this session's findings record
+ * (`findingsRel`) and this attempt's own account (`accountRel`). No worker is granted a session-level effects record. With
+ * `accountOnly` (the records-only recovery, owner Card 28b) every other file-writing grant is dropped too, the findings one included.
+ * Each grant is matched as a whole entry of the `--allowedTools` value, so nothing else the worker was given changes.
+ */
+export function ownRecordsOnly(args: readonly string[], findingsRel: string, accountRel: string, accountOnly = false): readonly string[] {
+  const narrowed: Readonly<Record<string, readonly string[]>> = {
+    'Write(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Write(${findingsRel})`],
+    'Edit(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Edit(${findingsRel})`],
+    'Write(.projectops/execution/*.effects.json)': [`Write(${accountRel})`],
+    'Edit(.projectops/execution/*.effects.json)': [`Edit(${accountRel})`],
+  };
+  return args.map((arg, i) => {
+    const flag = args[i - 1];
+    if (flag !== '--allowedTools' && flag !== '--allowed-tools') return arg;
+    return arg
+      .split(',')
+      .flatMap((grant) => narrowed[grant] ?? (accountOnly && /^(?:Write|Edit|MultiEdit|NotebookEdit)(?:\(|$)/.test(grant) ? [] : [grant]))
+      .join(',');
+  });
+}
+
+/**
  * WHAT A PHASE'S IMPLEMENTER MAY WRITE: EXACTLY THE APPROVED PHASE'S `writePaths` — PROJECTOS-BOOT-CONTINUE1A
  * (continuation five), made structured by PROJECTOS-FINISH-WRITEPATHS1A.
  *

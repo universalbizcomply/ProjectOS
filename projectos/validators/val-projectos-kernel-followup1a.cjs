@@ -88,27 +88,6 @@ const GATE_REL = "projectos/agent/src/closureGate.ts";
 const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL, LEDGER_REL, GATE_REL];
 
 const TESTS = {
-  "projectos/agent/test/loopRunner.test.ts": [
-    "a correction beneath an approved directory is still refused when the worker path rules refuse the file",
-    "a separately approved file stays correctable when its withheld parent directory is also approved",
-    "a root file is shown and requested by its canonical path, and following the example is authorised",
-    "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
-    "a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)",
-    "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
-    "an account already on disk for an attempt not yet dispatched ends the run before that worker starts (Card 28)",
-    "an attempt that writes no account, even when asked once for that record only, ends on the owner before its checks run (Card 28)",
-    "a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)",
-    "an earlier attempt's account changed after it was judged ends the run before the next dispatch (Card 28)",
-    "an account rewritten by a check does not stand in for the worker (round 20)",
-    "a protected effect stated by an attempt ends the run at once, before any amendment is asked for (round 21)",
-    "a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)",
-    "a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)",
-    "an attempt dispatched and never judged blocks every later run of the session until its account exists (Card 28)",
-    "a protected effect stated in %s ends the run at once, with no recovery asked for (round 24)",
-    "an attempt that only forgot its account and writes it when asked, records only, is judged on it and the run goes on (Card 28b)",
-    "a records-only recovery that changes the findings record ends the run (Card 28b)",
-    "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
-  ],
   "projectos/agent/test/attemptLedger.test.ts": [
     "a later clean account never covers an earlier attempt that wrote none",
     "a protected effect is never taken back: a later judgement of the same attempt keeps it",
@@ -116,6 +95,15 @@ const TESTS = {
     "a gap in the numbering, an unreadable runner record, and an account for an undispatched attempt are integrity failures",
     "an earlier attempt that stated a protected effect is not hidden by the last attempt the evidence binds",
     "a dispatch interrupted before any evidence or session record was written is still found, and blocks closure",
+    "settles an attempt that left no usable account only on the owner",
+    "keeps a protected claim that a duplicate key states false after it",
+    "keeps a protected claim whose key is spelled with JSON escapes",
+    "a runner record cut short while it was rewritten still blocks closure",
+    "a protected effect the session-level record states blocks closure of a ledger session",
+  ],
+  "projectos/agent/test/loopToolGrants.test.ts": [
+    "replaces each worker-owned record pattern with the one file it is for, and leaves every other argument alone",
+    "for the records-only recovery, keeps the attempt account as the only thing it may write",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
@@ -160,6 +148,28 @@ const TESTS = {
     "an error ITEM is a failure (the conservative choice), so the review is refused before any reply is read",
   ],
   "projectos/agent/test/loopRunner.test.ts": [
+    "a correction beneath an approved directory is still refused when the worker path rules refuse the file",
+    "a separately approved file stays correctable when its withheld parent directory is also approved",
+    "a root file is shown and requested by its canonical path, and following the example is authorised",
+    "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
+    "a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)",
+    "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
+    "an account already on disk for an attempt not yet dispatched ends the run before that worker starts (Card 28)",
+    "an attempt that writes no account, even when asked once for that record only, ends on the owner before its checks run (Card 28)",
+    "a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)",
+    "an earlier attempt's account changed after it was judged ends the run before the next dispatch (Card 28)",
+    "an account rewritten by a check does not stand in for the worker (round 20)",
+    "a protected effect stated by an attempt ends the run at once, before any amendment is asked for (round 21)",
+    "a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)",
+    "a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)",
+    "an attempt dispatched and never judged blocks every later run of the session until the owner settles it (Card 28)",
+    "a protected effect stated in the session-level record ends the run before any recovery is asked for (round 28)",
+    "a records-only recovery that changes the session's own effects record ends the run (round 28)",
+    "each dispatch grants the worker its own records only, and the records-only recovery that attempt's account only (round 29)",
+    "a protected effect stated in %s ends the run at once, with no recovery asked for (round 24)",
+    "an attempt that only forgot its account and writes it when asked, records only, is judged on it and the run goes on (Card 28b)",
+    "a records-only recovery that changes the findings record ends the run (Card 28b)",
+    "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
     "[CX] a Codex reviewer that read nothing reports one turn, which the loop refuses as no review",
     "[CX] a Codex reviewer whose command reached outside the checkout is refused as possibly steered",
     "[CX] a Codex reply carrying credential-shaped content is withheld and the review refused",
@@ -313,13 +323,16 @@ const PIN = {
   snapshotEffects: "const effects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);",
   // CB-5 (owner Cards 26 and 28): every attempt attests its own effects, in an account of its own, judged in a ledger the runner keeps
   ledgerBeforeDispatch: "const verdict = ledgerVerdict('before');\n      if (verdict !== null) {",
-  ledgerBegun: "const begun = beginAttempt(sys, root, phaseId, sessionId, next);\n      if (!begun.ok) {",
+  ledgerBegun: "const begun = next === grantedAttempt ? beginAttempt(sys, root, phaseId, sessionId, next) :",
   briefNamesAttempt: "brief = { ...brief, records: { ...brief.records, effectsPath: begun.effectsPath } };",
   judgedBeforeChecks: "const settled = settleAttempt();\n    if (!settled.ok) {",
   refusalJudged: "const settledRefusal = settleAttempt();\n      if (!settledRefusal.ok) {",
   protectedNoRecovery: "judged.judgement.protectedEffects.length === 0 &&\n      !judged.judgement.attested &&",
   recoveryOnce: "attestationRecoveries < MAX_ATTESTATION_RECOVERIES &&",
-  recoveryNoGrant: "recover.call(resolution.adapter, sys, resolution.worker, session, brief, accountPath)",
+  recoveryNoGrant: "recover.call(resolution.adapter, sys, { ...resolution.worker, args: ownRecordsOnly(resolution.worker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, n), true) }, session, brief, accountPath)",
+  dispatchOwnRecords: "const attemptWorker = { ...composedWorker, args: ownRecordsOnly(composedWorker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, grantedAttempt)) };",
+  grantAccountOnly: "'Write(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Write(${findingsRel})`],",
+  grantAccountNarrowed: "'Write(.projectops/execution/*.effects.json)': [`Write(${accountRel})`],",
   recoveryChangeStops: "if (recoveryChanged !== null) {",
   recoveryFindingsCompared: "if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';",
   recoveryWorkCompared: "else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged =",
@@ -483,11 +496,14 @@ const MUTATIONS = [
   { name: "runner-rereads-findings", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotFindings, to: "const findings = store.readFindings(sys, root, sessionId);" },
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
   { name: "ledger-not-reconciled-before-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerBeforeDispatch, to: "const verdict = null as LoopStop | null;\n      if (verdict !== null) {" },
-  { name: "attempt-not-recorded-before-worker", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerBegun, to: "const begun = { ok: true, effectsPath: store.effectsPath(root, sessionId) } as const;\n      if (!begun.ok) {" },
+  { name: "attempt-not-recorded-before-worker", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerBegun, to: "const begun = next === grantedAttempt ? ({ ok: true, effectsPath: store.effectsPath(root, sessionId) } as const) :" },
   { name: "brief-names-session-account", rule: "CB-5", rel: RUNNER_REL, from: PIN.briefNamesAttempt, to: "" },
   { name: "attempt-judged-after-checks", rule: "CB-5", rel: RUNNER_REL, from: PIN.judgedBeforeChecks, to: "const settled = { ok: true, text: sys.readText(brief.records.effectsPath) as string } as const;\n    if (!settled.ok) {" },
   { name: "refused-attempt-unjudged", rule: "CB-5", rel: RUNNER_REL, from: PIN.refusalJudged, to: "const settledRefusal = { ok: true, text: sys.readText(brief.records.effectsPath) as string } as const;\n      if (!settledRefusal.ok) {" },
   { name: "recovery-asked-after-protected", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedNoRecovery, to: "!judged.judgement.attested &&" },
+  { name: "dispatch-holds-pattern-grants", rule: "CB-5", rel: RUNNER_REL, from: PIN.dispatchOwnRecords, to: "const attemptWorker = composedWorker;" },
+  { name: "recovery-keeps-findings-grant", rule: "CB-5", rel: WORKERS_REL, from: PIN.grantAccountOnly, to: "'Write(.projectops/execution/*.findings.json)': [`Write(${findingsRel})`]," },
+  { name: "account-grant-stays-a-pattern", rule: "CB-5", rel: WORKERS_REL, from: PIN.grantAccountNarrowed, to: "'Write(.projectops/execution/*.effects.json)': ['Write(.projectops/execution/*.effects.json)']," },
   { name: "recovery-unbounded", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryOnce, to: "true &&" },
   { name: "recovery-holds-the-grant", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryNoGrant, to: "recover.call(resolution.adapter, sys, { ...resolution.worker, args: withCorrectionGrants(resolution.worker.args, writeGrant.grants) }, session, brief, accountPath)" },
   { name: "recovery-change-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryChangeStops, to: "if (false) {" },
@@ -692,10 +708,11 @@ function check(raw) {
   }
   const ledger = src[LEDGER_REL];
   const gate = src[GATE_REL];
-  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoverySessionLevelFirst, PIN.recoverySessionLevelCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
+  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.dispatchOwnRecords, PIN.recoverySessionLevelFirst, PIN.recoverySessionLevelCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
       ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerEscapedKeys, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
+      ![PIN.grantAccountOnly, PIN.grantAccountNarrowed].every((p) => src[WORKERS_REL].includes(p)) ||
       ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.

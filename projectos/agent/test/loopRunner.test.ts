@@ -2343,6 +2343,49 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.detail).toContain("the records-only recovery for attempt 1 changed the session's own effects record");
   });
 
+  /** Structured review round 29: a worker is granted its own session's findings and its own attempt's account, never a pattern. */
+  it("each dispatch grants the worker its own records only, and the records-only recovery that attempt's account only (round 29)", () => {
+    const configured = [
+      '--allowedTools',
+      'Read,Write(.projectops/execution/*.findings.json),Edit(.projectops/execution/*.findings.json),Write(.projectops/execution/*.effects.json),Edit(.projectops/execution/*.effects.json),Write(.projectops/proof/*.json),Edit(.projectops/proof/*.json)',
+    ];
+    const sys = world({
+      files: cleanFindings(SESSION),
+      workerAttests: (n) => n !== 1,
+      execution: withReviewer({ workers: [{ workerId: 'test', kind: WORKER_KIND, command: '/usr/local/bin/test-worker', args: configured }] }, WORKER_KIND),
+    });
+    const seen: { readonly call: string; readonly grants: string }[] = [];
+    const { registry } = fakeAdapter();
+    const inner = registry[WORKER_KIND] as WorkerAdapter;
+    const grantsOf = (args: readonly string[]): string => args[args.indexOf('--allowedTools') + 1] ?? '';
+    const recording: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...inner,
+        start: (s, worker, brief, path) => {
+          seen.push({ call: 'start', grants: grantsOf(worker.args) });
+          return inner.start(s, worker, brief, path);
+        },
+        rejoin: (s, worker, session, brief) => {
+          seen.push({ call: 'rejoin', grants: grantsOf(worker.args) });
+          return inner.rejoin(s, worker, session, brief);
+        },
+        recoverAttestation: (s, worker, session, brief, effectsPath) => {
+          seen.push({ call: 'recover', grants: grantsOf(worker.args) });
+          return (inner.recoverAttestation as NonNullable<WorkerAdapter['recoverAttestation']>)(s, worker, session, brief, effectsPath);
+        },
+      },
+    };
+    const r = runLoop(sys, ROOT, { adapters: recording, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    const exec = '.projectops/execution';
+    expect(seen[0]).toEqual({
+      call: 'start',
+      grants: `Read,Write(${exec}/${SESSION}.findings.json),Edit(${exec}/${SESSION}.findings.json),Write(${exec}/${SESSION}.attempt-001.effects.json),Edit(${exec}/${SESSION}.attempt-001.effects.json),Write(.projectops/proof/*.json),Edit(.projectops/proof/*.json)`,
+    });
+    expect(seen[1]).toEqual({ call: 'recover', grants: `Read,Write(${exec}/${SESSION}.attempt-001.effects.json),Edit(${exec}/${SESSION}.attempt-001.effects.json)` });
+    for (const { grants } of seen) expect(grants).not.toContain('execution/*');
+  });
+
   /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */
   it('a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)', () => {
     let changed = false;

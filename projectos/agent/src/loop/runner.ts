@@ -50,6 +50,7 @@ import {
   type AdapterRegistry,
   type WorkerOutcome,
   type WorkerSession,
+  ownRecordsOnly,
 } from './workers.js';
 import { BUILT_IN_ADAPTERS, CONTEXT_POINTABLE_KINDS, contextPointerPathOf } from './adapters/claudeCodeCli.js';
 import { collectEvidence, configuredChecks, phaseCopyChecks, requiredChecks, runChecks, runPhaseCopyChecks, type CheckResult, type ExecutionEvidence } from './verification.js';
@@ -105,7 +106,7 @@ import {
   type LedgerEntry,
 } from '@projectos/core';
 import * as store from './session.js';
-import { attemptEffectsPath, attemptOwnerPath, beginAttempt, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
+import { attemptEffectsPath, attemptEffectsRel, attemptOwnerPath, beginAttempt, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
 import {
   creditedReviews,
   independentReviews,
@@ -1994,7 +1995,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         `  attempt ${n} left no usable effects attestation; asking ${resolution.worker.workerId} for that record only ` +
           `(${attestationRecoveries} of ${MAX_ATTESTATION_RECOVERIES}, no cost, no project-file grant)`,
       );
-      const recovered = recover.call(resolution.adapter, sys, resolution.worker, session, brief, accountPath);
+      const recovered = recover.call(resolution.adapter, sys, { ...resolution.worker, args: ownRecordsOnly(resolution.worker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, n), true) }, session, brief, accountPath);
       lines.push(`  records-only recovery: ${describeWorkerOutcome(recovered).line}`);
       const workAfter = workOutside(computeCandidateIdentity(sys, root));
       if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';
@@ -2069,10 +2070,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         break;
       }
     }
-    const attemptWorker =
+    // The attempt this dispatch will be, so its grants can name its own account (`ownRecordsOnly`); confirmed when it is recorded.
+    const grantedAttempt = reconcileAttempts(sys, root, sessionId).attempts + 1;
+    const composedWorker =
       attemptGrants.length === 0
         ? resolution.worker
         : { ...resolution.worker, args: withCorrectionGrants(resolution.worker.args, attemptGrants) };
+    const attemptWorker = { ...composedWorker, args: ownRecordsOnly(composedWorker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, grantedAttempt)) };
     correctionGrants = [];
     // WHAT IS IGNORED UNDER THIS ATTEMPT'S GRANTS, BEFORE IT RUNS. Compared after it: see below.
     // EVERY write grant the worker holds this attempt — the configured records as well as the scope and
@@ -2134,7 +2138,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // that never happened leaves no attempt without an account. The brief names the attempt's own account file.
     {
       const next = reconcileAttempts(sys, root, sessionId).attempts + 1;
-      const begun = beginAttempt(sys, root, phaseId, sessionId, next);
+      const begun = next === grantedAttempt ? beginAttempt(sys, root, phaseId, sessionId, next) : ({ ok: false, problem: `the worker's grants name attempt ${grantedAttempt}'s account, not attempt ${next}'s` } as const);
       if (!begun.ok) {
         if (contextRun !== null) contextRun.retire();
         stop = { code: 'SCOPE_DECISION', detail: `attempt ${next} could not be recorded before its worker started, so no worker was dispatched: ${begun.problem}` };

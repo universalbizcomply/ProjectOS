@@ -76,6 +76,10 @@ export const attemptRecordPath = (root: string, sessionId: string, attempt: numb
 export const attemptEffectsPath = (root: string, sessionId: string, attempt: number): string =>
   join(executionDir(root), `${checkedSession(sessionId)}.attempt-${pad(attempt)}.effects.json`);
 
+/** The same account, as a path relative to the governed root: the form a worker's tool grant names. */
+export const attemptEffectsRel = (sessionId: string, attempt: number): string =>
+  `.projectops/execution/${checkedSession(sessionId)}.attempt-${pad(attempt)}.effects.json`;
+
 /** The owner's account of attempt N, for an attempt that left none of its own. No worker grant covers this name. */
 export const attemptOwnerPath = (root: string, sessionId: string, attempt: number): string =>
   join(executionDir(root), `${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.json`);
