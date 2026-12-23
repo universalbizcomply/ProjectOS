@@ -84,8 +84,9 @@ const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8
 
 /**
  * The protected effects a record states as true, HOWEVER MALFORMED THE RECORD AROUND THEM (structured review round 24). A record that
- * fails the attestation schema is no attestation, but a protected field it states as true is still a claim: read as JSON when it
- * parses, and by field name when it does not, so a formatting mistake can never hide one.
+ * fails the attestation schema is no attestation, but a protected field it states as true is still a claim. The record is read as
+ * JSON when it parses, AND by field name in its raw text either way (round 26, SEC-01): JSON keeps the last of two duplicate keys,
+ * so a record stating a field true and then false would otherwise lose the claim. A formatting mistake can never hide one.
  */
 export function namedProtected(text: string | null): readonly string[] {
   if (text === null) return [];
@@ -95,11 +96,8 @@ export function namedProtected(text: string | null): readonly string[] {
   } catch {
     parsed = undefined;
   }
-  if (parsed !== null && typeof parsed === 'object') {
-    const rec = parsed as Record<string, unknown>;
-    return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true);
-  }
-  return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(`"${field}"\\s*:\\s*true`).test(text));
+  const rec = parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || new RegExp(`"${field}"\\s*:\\s*true`).test(text));
 }
 
 /** Whether a record's text is a complete attestation. */
@@ -161,7 +159,9 @@ export function hasLedger(sys: System, root: string, sessionId: string): boolean
 
 /**
  * The sessions whose attempt records name this phase, from the records themselves. A session the runner dispatched a worker for
- * has one even when the run was interrupted before any evidence or session record was written. Never throws.
+ * has one even when the run was interrupted before any evidence or session record was written. A record that cannot be read as a
+ * runner record of SOME phase (one cut short while it was rewritten, round 26 AC4-01) is counted for every phase: whose it was is
+ * unknown, and the ledger rule then finds it unreadable, an integrity failure the owner resolves. Never throws.
  */
 export function ledgerSessionsOf(sys: System, root: string, phaseId: string): readonly string[] {
   const found = new Set<string>();
@@ -174,12 +174,15 @@ export function ledgerSessionsOf(sys: System, root: string, phaseId: string): re
   for (const name of names) {
     const m = /^([A-Za-z0-9_.-]{1,64})\.attempt-(\d{3,6})\.json$/.exec(name);
     if (m === null || (m[1] as string).includes('.attempt-')) continue;
+    let r: Record<string, unknown> | null = null;
     try {
-      const r = JSON.parse(sys.readText(join(executionDir(root), name)) ?? '') as Record<string, unknown>;
-      if (r['kind'] === RECORD_KIND && r['phaseId'] === phaseId && r['sessionId'] === m[1]) found.add(m[1] as string);
+      const v: unknown = JSON.parse(sys.readText(join(executionDir(root), name)) ?? '');
+      if (v !== null && typeof v === 'object') r = v as Record<string, unknown>;
     } catch {
-      continue;
+      r = null;
     }
+    const anotherPhases = r !== null && r['kind'] === RECORD_KIND && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === m[1];
+    if (!anotherPhases) found.add(m[1] as string);
   }
   return [...found].sort();
 }

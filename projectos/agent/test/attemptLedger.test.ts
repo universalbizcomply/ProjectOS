@@ -191,6 +191,16 @@ describe('the attempt ledger (Card 28a)', () => {
     expect(namedProtected(null)).toEqual([]);
   });
 
+  it('keeps a protected claim that a duplicate key states false after it, in an otherwise complete account (round 26, SEC-01)', () => {
+    const duplicate = `${CLEAN.slice(0, -1)}, "paymentOccurred": true, "paymentOccurred": false }`;
+    expect(JSON.parse(duplicate).paymentOccurred).toBe(false);
+    expect(namedProtected(duplicate)).toEqual(['paymentOccurred']);
+    const sys = memory();
+    attempt(sys, 1, duplicate);
+    expect(reconcileAttempts(sys, ROOT, SID).protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+    expect(effectsEstablished(reconcileAttempts(sys, ROOT, SID))).toBe(false);
+  });
+
   it('refuses a session id that carries the attempt infix, so one session cannot read as another\'s attempts', () => {
     expect(() => attemptRecordPath(ROOT, 'x.attempt-001', 1)).toThrow();
     expect(() => attemptRecordPath(ROOT, '../x', 1)).toThrow();
@@ -245,6 +255,22 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     expect(beginAttempt(sys, ROOT, PHASE, 'cut-s', 1).ok).toBe(true);
     expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
     expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s']);
+  });
+
+  it('a runner record cut short while it was rewritten still blocks closure, with no evidence and a clean session beside it (round 26, AC4-01)', () => {
+    const sys = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(sys, 1, CLEAN, 'done-s');
+    expect(beginAttempt(sys, ROOT, PHASE, 'cut-s', 1).ok).toBe(true);
+    sys.writeText(attemptEffectsPath(ROOT, 'cut-s', 1), DIRTY);
+    // The run is killed as the judgement is written: the record is truncated, and no evidence or session record exists.
+    sys.writeText(attemptRecordPath(ROOT, 'cut-s', 1), '');
+    expect(ledgerSessionsOf(sys, ROOT, PHASE)).toEqual(['cut-s', 'done-s']);
+    expect(reconcileAttempts(sys, ROOT, 'cut-s').integrity).toEqual(['the runner record for attempt 1 is not valid JSON']);
+    expect(reconcileAttempts(sys, ROOT, 'cut-s').protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toContain('cut-s');
+    // A readable record of another phase is still that phase's alone.
+    expect(ledgerSessionsOf(sys, ROOT, 'OTHER1A')).toEqual(['cut-s']);
   });
 
   it('a session run before the ledger keeps the rule it was run under', () => {
