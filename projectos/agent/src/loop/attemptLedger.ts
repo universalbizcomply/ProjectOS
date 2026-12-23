@@ -97,7 +97,25 @@ export function namedProtected(text: string | null): readonly string[] {
     parsed = undefined;
   }
   const rec = parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-  return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || new RegExp(`"${field}"\\s*:\\s*true`).test(text));
+  const claimed = rawTrueKeys(text);
+  return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || claimed.has(field) || new RegExp(`"${field}"\\s*:\\s*true`).test(text));
+}
+
+/**
+ * Every key the raw text gives the value `true`, with its JSON escapes decoded (round 27, SEC-01): a key spelled with `\\u` escapes
+ * is the same key to a JSON reader, so it is the same claim here. Read anywhere in the text, so it can only add a claim.
+ */
+function rawTrueKeys(text: string): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"\s*:\s*true/g)) {
+    const spelled = m[1] as string;
+    try {
+      keys.add(JSON.parse(`"${spelled}"`) as string);
+    } catch {
+      keys.add(spelled);
+    }
+  }
+  return keys;
 }
 
 /** Whether a record's text is a complete attestation. */

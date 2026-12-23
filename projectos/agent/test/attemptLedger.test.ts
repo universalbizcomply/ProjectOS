@@ -201,6 +201,14 @@ describe('the attempt ledger (Card 28a)', () => {
     expect(effectsEstablished(reconcileAttempts(sys, ROOT, SID))).toBe(false);
   });
 
+  it('keeps a protected claim whose key is spelled with JSON escapes, before a duplicate that says false (round 27, SEC-01)', () => {
+    const escaped = `${CLEAN.slice(0, -1)}, "payment\\u004fccurred": true, "paymentOccurred": false }`;
+    expect(JSON.parse(escaped).paymentOccurred).toBe(false);
+    expect(namedProtected(escaped)).toEqual(['paymentOccurred']);
+    expect(namedProtected('{ "deploy\\u006dentOccurred" : true')).toEqual(['deploymentOccurred']);
+    expect(namedProtected('{ "note": "x\\" ", "paymentOccurred": false }')).toEqual([]);
+  });
+
   it('refuses a session id that carries the attempt infix, so one session cannot read as another\'s attempts', () => {
     expect(() => attemptRecordPath(ROOT, 'x.attempt-001', 1)).toThrow();
     expect(() => attemptRecordPath(ROOT, '../x', 1)).toThrow();
@@ -271,6 +279,19 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     expect(unattestedRuns(sys, ROOT, PHASE)).toContain('cut-s');
     // A readable record of another phase is still that phase's alone.
     expect(ledgerSessionsOf(sys, ROOT, 'OTHER1A')).toEqual(['cut-s']);
+  });
+
+  it('a protected effect the session-level record states blocks closure of a ledger session whose attempts were clean (round 27, AC4-01)', () => {
+    const sys = memory({ ...sessionRecord(SID) });
+    attempt(sys, 1, CLEAN);
+    // Interrupted after the clean judgement was recorded, before the runner read the session-level record: no evidence either.
+    sys.writeText(`${EXEC}/${SID}.effects.json`, DIRTY);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual([SID]);
+    Object.assign(sys.files, evidence(SID, sha(CLEAN)));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    sys.writeText(`${EXEC}/${SID}.effects.json`, CLEAN);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
   });
 
   it('a session run before the ledger keeps the rule it was run under', () => {

@@ -331,7 +331,9 @@ const PIN = {
   recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(brief.records.effectsPath) !== recordSnapshot.effectsText) {",
   attestMissingPassed: "unattestedAttempt: reconcileAttempts(sys, root, sessionId).unattested[0] ?? null,",
   ledgerUnionKept: "protectedEffects: [...new Set([...earlier, ...namedProtected(text)])],",
-  ledgerRawFallback: "return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || new RegExp(",
+  ledgerRawFallback: "return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || claimed.has(field) || new RegExp(",
+  ledgerEscapedKeys: "keys.add(JSON.parse(`\"${spelled}\"`) as string);",
+  gateSessionLevel: "effectsEstablished(reconcileAttempts(sys, root, sessionId)) && namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0;",
   ledgerUnreadableCounted: "if (!anotherPhases) found.add(m[1] as string);",
   ledgerHashBound: "if (text === null || sha256(text) !== record.judged.effectsSha256) {",
   ledgerPendingUnattested: "if (record.judged === null || !record.judged.attested || record.judged.effectsSha256 === null) {",
@@ -345,7 +347,7 @@ const PIN = {
   ledgerOwnerProtected: "const nowNamed = [...new Set([...namedProtected(text), ...namedProtected(ownerText)])];",
   ledgerOwnerName: "`${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.json`",
   ledgerEstablished: "return state.attempts > 0 && state.protected.length === 0 && state.unattested.length === 0 && state.integrity.length === 0;",
-  gateLedger: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? effectsEstablished(reconcileAttempts(sys, root, sessionId)) : runAttestedNoEffect(sys, root, run));",
+  gateLedger: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));",
   gateFindsUnevidenced: "for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {",
   gateEvery: "return !sessions.every((s) => s.established);",
   attestMissingStops: "  if (unattested !== null) {",
@@ -496,8 +498,10 @@ const MUTATIONS = [
   { name: "check-written-records-accepted", rule: "CB-5", rel: RUNNER_REL, from: PIN.recordsUnchangedByChecks, to: "if (false) {" },
   { name: "unattested-attempt-not-decided", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingPassed, to: "unattestedAttempt: null," },
   { name: "protected-effect-taken-back", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerUnionKept, to: "protectedEffects: [...namedProtected(text)]," },
-  { name: "protected-effect-unparsed-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerRawFallback, to: "return [].filter((field) => rec[field] === true || new RegExp(" },
-  { name: "duplicate-key-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerRawFallback, to: "return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || parsed === undefined && new RegExp(" },
+  { name: "protected-effect-unparsed-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerRawFallback, to: "return [].filter((field) => rec[field] === true || claimed.has(field) || new RegExp(" },
+  { name: "escaped-key-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerEscapedKeys, to: "keys.add(spelled);" },
+  { name: "closure-ignores-session-level-claim", rule: "CB-5", rel: GATE_REL, from: PIN.gateSessionLevel, to: "effectsEstablished(reconcileAttempts(sys, root, sessionId));" },
+  { name: "duplicate-key-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerRawFallback, to: "return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true || parsed === undefined && claimed.has(field) || parsed === undefined && new RegExp(" },
   { name: "unreadable-record-skipped-at-closure", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerUnreadableCounted, to: "if (!anotherPhases && r !== null) found.add(m[1] as string);" },
   { name: "judged-account-unbound", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerHashBound, to: "if (false) {" },
   { name: "unjudged-attempt-established", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerPendingUnattested, to: "if (false) {" },
@@ -685,10 +689,10 @@ function check(raw) {
   const ledger = src[LEDGER_REL];
   const gate = src[GATE_REL];
   if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
-      ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
+      ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerEscapedKeys, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
-      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery].every((p) => gate.includes(p)) ||
+      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.
       !(runner.indexOf(PIN.judgedBeforeChecks) >= 0 && runner.indexOf(PIN.judgedBeforeChecks) < runner.indexOf(PIN.recordsSnapshotEffects) && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken)) ||

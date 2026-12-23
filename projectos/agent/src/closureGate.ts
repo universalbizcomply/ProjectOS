@@ -17,7 +17,7 @@ import type { System } from './system.js';
 import { join, projectopsDir } from './context.js';
 import { PROTECTED_EFFECT_FIELDS } from './loop/outcome.js';
 import { effectsPath, isSafeSessionId, sessionPath } from './loop/session.js';
-import { effectsEstablished, hasLedger, ledgerSessionsOf, reconcileAttempts } from './loop/attemptLedger.js';
+import { effectsEstablished, hasLedger, ledgerSessionsOf, namedProtected, reconcileAttempts } from './loop/attemptLedger.js';
 import { DEFAULT_PLAN_RELPATH, type GovernedContext } from './governedContext.js';
 import type { G4Facts, G4Verdict, ClosureDecisionRecord } from '@projectos/core';
 import {
@@ -284,13 +284,17 @@ function runAttestedNoEffect(sys: System, root: string, run: Record<string, unkn
  * A session run before the ledger existed keeps the rule it was run under (`runAttestedNoEffect`).
  */
 function phaseSessionsJudged(sys: System, root: string, phaseId: string): readonly { readonly sessionId: string; readonly established: boolean }[] {
+  // A ledger session is judged by the ledger rule, and a protected effect its session-level effects record states (the shape before
+  // Card 28, which a worker's grant still covers) is a claim too, as it is for the runner before every dispatch (round 27, AC4-01).
+  const ledgerEstablished = (sessionId: string): boolean =>
+    effectsEstablished(reconcileAttempts(sys, root, sessionId)) && namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0;
   const judged = new Map<string, boolean>();
   for (const run of phaseRunEvidence(sys, root, phaseId)) {
     const sessionId = String(run['sessionId']);
-    judged.set(sessionId, hasLedger(sys, root, sessionId) ? effectsEstablished(reconcileAttempts(sys, root, sessionId)) : runAttestedNoEffect(sys, root, run));
+    judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));
   }
   for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {
-    if (!judged.has(sessionId)) judged.set(sessionId, effectsEstablished(reconcileAttempts(sys, root, sessionId)));
+    if (!judged.has(sessionId)) judged.set(sessionId, ledgerEstablished(sessionId));
   }
   return [...judged.entries()].map(([sessionId, established]) => ({ sessionId, established }));
 }
