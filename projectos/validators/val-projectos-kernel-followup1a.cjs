@@ -102,6 +102,7 @@ const TESTS = {
     "a runner record cut short while it was rewritten still blocks closure",
     "a protected effect the session-level record states blocks closure of a ledger session",
     "a session with a record and neither evidence nor a ledger blocks closure beside a clean session",
+    "a protected claim left alone by a run before the ledger, killed before its session record, blocks closure beside a clean session",
     "a session run before the ledger is not established by an account whose protected claim JSON would drop",
     "makes the runner record durable before the attempt is begun or judged",
     "the real system flushes a file it can open, and says so",
@@ -342,6 +343,8 @@ const PIN = {
   legacyJudged: "const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false, false);",
   legacyNeverAttested: "attested: attestable && isAttestation(text),",
   gateSessionRecords: "for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {",
+  gateStrayProtected: "for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);",
+  gateStrayClaimRead: "if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || hasLedger(sys, root, sessionId)) continue;",
   gateRecordOnlyUnestablished: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);",
   legacyClaimRead: "if (namedProtected(text).length > 0) return false;",
   recordDurable: "return sys.syncFile === undefined || sys.syncFile(path);",
@@ -522,6 +525,8 @@ const MUTATIONS = [
   { name: "pre-ledger-account-trusted", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyJudged, to: "const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false, true);" },
   { name: "attestable-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyNeverAttested, to: "attested: isAttestation(text)," },
   { name: "closure-misses-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateSessionRecords, to: "for (const sessionId of [] as string[]) {" },
+  { name: "closure-misses-stray-protected-account", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayProtected, to: "for (const sessionId of [] as string[]) judged.set(sessionId, false);" },
+  { name: "stray-protected-claim-unread", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayClaimRead, to: "if (true) continue;" },
   { name: "closure-trusts-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateRecordOnlyUnestablished, to: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : true);" },
   { name: "legacy-closure-drops-duplicate-claim", rule: "CB-5", rel: GATE_REL, from: PIN.legacyClaimRead, to: "" },
   { name: "runner-record-not-durable", rule: "CB-5", rel: LEDGER_REL, from: PIN.recordDurable, to: "return true;" },
@@ -740,7 +745,7 @@ function check(raw) {
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
       ![PIN.grantAccountOnly, PIN.grantAccountNarrowed].every((p) => src[WORKERS_REL].includes(p)) ||
-      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.legacyClaimRead, PIN.gateSessionRecords, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
+      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.legacyClaimRead, PIN.gateSessionRecords, PIN.gateStrayProtected, PIN.gateStrayClaimRead, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.
       !(runner.indexOf(PIN.judgedBeforeChecks) >= 0 && runner.indexOf(PIN.judgedBeforeChecks) < runner.indexOf(PIN.recordsSnapshotEffects) && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken)) ||

@@ -303,6 +303,27 @@ function sessionRecordsOf(sys: System, root: string, phaseId: string): readonly 
   return found.sort();
 }
 
+/**
+ * The sessions known only by a session-level effects account that states a protected claim (structured review round 34). Before the
+ * ledger, the runner started the worker before it wrote the session record, so a run killed between the two left the worker's
+ * account and nothing else. A protected claim is never lost (invariant 7): such an account is counted for every phase whose it is
+ * not shown to be, by a readable session record naming another phase or by a ledger of its own (judged as that ledger's session).
+ * Never throws.
+ */
+function strayProtectedAccountsOf(sys: System, root: string, phaseId: string): readonly string[] {
+  const found: string[] = [];
+  for (const name of sys.listDir(join(projectopsDir(root), 'execution'))) {
+    const m = /^(.+)\.effects\.json$/.exec(name);
+    if (m === null || !isSafeSessionId(m[1] as string) || (m[1] as string).includes('.attempt-')) continue;
+    const sessionId = m[1] as string;
+    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || hasLedger(sys, root, sessionId)) continue;
+    const r = readJson(sys, sessionPath(root, sessionId));
+    const anotherPhases = r !== null && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === sessionId;
+    if (!anotherPhases) found.push(sessionId);
+  }
+  return found.sort();
+}
+
 function phaseSessionsJudged(sys: System, root: string, phaseId: string): readonly { readonly sessionId: string; readonly established: boolean }[] {
   // A ledger session is judged by the ledger rule, and a protected effect its session-level effects record states (the shape before
   // Card 28, which a worker's grant still covers) is a claim too, as it is for the runner before every dispatch (round 27, AC4-01).
@@ -320,6 +341,7 @@ function phaseSessionsJudged(sys: System, root: string, phaseId: string): readon
   for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {
     if (!judged.has(sessionId)) judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);
   }
+  for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);
   return [...judged.entries()].map(([sessionId, established]) => ({ sessionId, established }));
 }
 

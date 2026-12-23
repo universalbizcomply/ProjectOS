@@ -379,6 +379,23 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     }
   });
 
+  it('a protected claim left alone by a run before the ledger, killed before its session record, blocks closure beside a clean session (round 34, SEC-01)', () => {
+    const sys = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(sys, 1, CLEAN, 'done-s');
+    // The old runner started its worker before writing the session record; the worker's account was all it left.
+    sys.writeText(`${EXEC}/stray-s.effects.json`, CLEAN);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
+    sys.writeText(`${EXEC}/stray-s.effects.json`, DIRTY);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['stray-s']);
+    // One whose session record names another phase is that phase's; an attempt account is never read as a session's.
+    sys.writeText(`${EXEC}/stray-s.session.json`, JSON.stringify({ sessionId: 'stray-s', phaseId: 'OTHER1A' }));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
+    const attemptShaped = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(attemptShaped, 1, CLEAN, 'done-s');
+    expect(protectedEffectOccurred(attemptShaped, ROOT, PHASE)).toBe(false);
+  });
+
   it('a session run before the ledger keeps the rule it was run under', () => {
     const legacy = memory({ ...sessionRecord('old-s'), ...evidence('old-s', sha(CLEAN)), [`${EXEC}/old-s.effects.json`]: CLEAN });
     expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(false);
