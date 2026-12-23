@@ -260,6 +260,14 @@ There are three options for Murad:
 
 The design's default is (A), because it removes the 66-minute wait soonest while the ceiling stays narrow.
 
+**Murad's decision (Card 42b, 23 Dec 2026):** "Gatekeeper shouldn't be constant, each project may have a different gatekeeper".
+
+What that means for the build:
+- The gatekeeper is chosen **per project**, not fixed for the installation.
+- `.projectops/gatekeeper.json`, the seat list and `gatekeeperSeatDelegation` are already committed per project repository, so each project can name its own primary seat and its own order.
+- None of options (A), (B) or (C) is adopted as a global rule. Each project's committed config says which seat decides, and the overlap with that project's reviewer is recorded on each decision.
+- **Not yet designed or reviewed:** how a project's choice is made and changed (an owner card per project is the starting assumption), and whether a project may name a seat that has not qualified on this machine (the starting assumption is no). SEATGK1A's own design step must settle both before it builds, on its own card.
+
 ### 4.8 What is recorded, and where
 
 **In the repository, public:** `.projectops/gatekeeper-decisions/GKDEC-<id>.json`.
@@ -494,7 +502,7 @@ Acceptance: S1–S11 and S13 for `codex-gatekeeper`.
 ## 8. Murad's open decisions (for the card)
 
 1. Approve this design for merge (design only).
-2. Reviewer and gatekeeper overlap (§4.7): (A) Codex first and Gemini primary once qualified, (B) Gemini only, or (C) always different from the reviewer.
+2. Reviewer and gatekeeper overlap (§4.7): **decided on Card 42b.** The gatekeeper is chosen per project, not fixed.
 3. Build order: SEATGK0A first, then SEATGK1A, then SEATGK2A (Gemini) and SEATGK3A (Muse Code). Each still gets its own card before it starts.
 4. Muse Code (§4.12): Murad installs it in a dedicated WSL distro and signs in on his own plan. That is a money and sign-in step, so it is his alone and nothing here does it.
 
