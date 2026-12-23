@@ -170,16 +170,32 @@ describe('validators run from the base commit, whatever the worker wrote', () =>
 
   it('a pin whose blob git cannot show fails, and leaves no directory behind', () => {
     const { root, base } = repository();
-    const before = readdirSync(tmpdir()).filter((n) => n.startsWith('projectos-pinned-')).length;
-    const failingShow: System = {
-      ...nodeSystem,
-      exec: (cmd, args, options) =>
-        args.includes('show') ? { code: 128, stdout: '', stderr: 'fatal' } : nodeSystem.exec(cmd, args, options),
-    };
-    const pin = pinValidators(failingShow, root, base);
-    expect(pin.ok).toBe(false);
-    if (!pin.ok) expect(pin.problem).toContain('git could not show');
-    expect(readdirSync(tmpdir()).filter((n) => n.startsWith('projectos-pinned-')).length).toBe(before);
+    // The pin's folder is made in a temp folder of this test's own. Counting folders in the SHARED temp
+    // folder raced with every other test file and every governed run pinning validators at that moment
+    // (demo run 7: "expected 3 to be 4", twice, costing two of three corrections).
+    const ownTemp = mkdtempSync(join(tmpdir(), 'projectos-pinned-test-'));
+    made.push(ownTemp);
+    const saved = { TEMP: process.env['TEMP'], TMP: process.env['TMP'], TMPDIR: process.env['TMPDIR'] };
+    process.env['TEMP'] = ownTemp;
+    process.env['TMP'] = ownTemp;
+    process.env['TMPDIR'] = ownTemp;
+    try {
+      expect(tmpdir()).toBe(ownTemp);
+      const failingShow: System = {
+        ...nodeSystem,
+        exec: (cmd, args, options) =>
+          args.includes('show') ? { code: 128, stdout: '', stderr: 'fatal' } : nodeSystem.exec(cmd, args, options),
+      };
+      const pin = pinValidators(failingShow, root, base);
+      expect(pin.ok).toBe(false);
+      if (!pin.ok) expect(pin.problem).toContain('git could not show');
+      expect(readdirSync(ownTemp)).toEqual([]);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 
   it('withPinnedValidators removes the pin even when the work it wraps throws', () => {
