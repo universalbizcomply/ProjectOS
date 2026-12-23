@@ -2259,6 +2259,41 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(evidence['acceptedLowFindings']).toBeUndefined();
   });
 
+  it('[Card 54, RRO-10] a review whose findings are not a list is not credited, so no LOW residual is accepted behind it', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        review: (_s, _w, _b, i): WorkerOutcome => {
+          asked.push(i);
+          const body = JSON.stringify({ verdict: 'CONCERNS', reviews: requestedReviews(i), findings: { severity: 'HIGH', summary: 'Blocking defect' } });
+          return { kind: 'completed', exitCode: 0, stdout: JSON.stringify({ result: `Reviewed.\nPROJECTOS-REVIEW ${nonceOf(i)} ${body}`, num_turns: 5, permission_denials: [] }), stderr: '', providerRef: null };
+        },
+      },
+    };
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue', sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // An answer, so it is not asked again; refused, so it credits nothing; and nothing is accepted behind it.
+    expect(asked).toHaveLength(1);
+    expect(text).not.toContain('independent review by');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(r.stop?.detail).toContain('findings that are not a list');
+    const evidence = JSON.parse(sys.readText(`${ROOT}/.projectops/execution/${SESSION}.evidence.json`) ?? '{}') as Record<string, unknown>;
+    expect(evidence['acceptedLowFindings']).toBeUndefined();
+    expect(evidence['reviewerSha256']).toBeUndefined();
+  });
+
   /**
    * Owner Card 26 (structured review rounds 16 and 17). Every attempt attests its own effects: the runner sets the previous
    * attestation aside before each dispatch, so an earlier attempt's attestation cannot stand in for a later attempt's work.

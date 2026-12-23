@@ -253,6 +253,16 @@ describe('R4 — the verdict and the record are bound', () => {
       expect(elsewhere.ok).toBe(true);
       expect(elsewhere.ok && elsewhere.findings[0]).toMatchObject({ id: 'reviewer:findings[0]', category: 'unspecified', summary: '' });
     }
+    // RRO-10: findings (or reviews) in the wrong shape are refused, never read as "none".
+    for (const findings of [{ severity: 'HIGH', summary: 'Blocking defect' }, 'HIGH: blocking', 1, null, true, {}]) {
+      for (const verdict of ['APPROVE', 'CONCERNS', 'REJECT']) {
+        const r = parseReviewerVerdict(line(NONCE, { verdict, reviews: ['ECC CODE review'], findings }), NONCE);
+        expect(r.ok).toBe(false);
+        expect(!r.ok && r.problem).toContain('findings that are not a list');
+      }
+    }
+    expect(parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', reviews: 'ECC CODE review', findings: [] }), NONCE).ok).toBe(false);
+    expect(parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', reviews: ['ECC CODE review'] }), NONCE)).toMatchObject({ ok: true, findings: [] });
     for (const body of ['null', '7', '"APPROVE"', '[]', '{"verdict":"APPROVE","findings":[null]}', '{"verdict":"APPROVE","findings":["x"]}', '{not json']) {
       expect(parseReviewerVerdict(`${verdictMarker(NONCE)}${body}`, NONCE).ok).toBe(false);
     }

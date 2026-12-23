@@ -208,7 +208,12 @@ export function parseReviewerVerdict(text: string, nonce: string): VerdictParse 
   const reviews = Array.isArray(obj['reviews'])
     ? obj['reviews'].filter((r): r is string => typeof r === 'string').slice(0, MAX_REVIEWER_FINDINGS).map((r) => inert(r, 200))
     : [];
-  const rawFindings = Array.isArray(obj['findings']) ? obj['findings'] : [];
+  // A FINDINGS VALUE THAT IS NOT A LIST IS REFUSED, NOT READ AS "NONE" (structured review RRO-10). `"findings":{"severity":"HIGH",...}`
+  // used to become no findings at all, so a CONCERNS carrying a blocking finding in the wrong shape was credited clean. Only an
+  // absent `findings` means none; `reviews` is held to the same rule.
+  if (obj['findings'] !== undefined && !Array.isArray(obj['findings'])) return { ok: false, problem: 'the reviewer verdict has findings that are not a list' };
+  if (obj['reviews'] !== undefined && !Array.isArray(obj['reviews'])) return { ok: false, problem: 'the reviewer verdict has reviews that are not a list' };
+  const rawFindings = obj['findings'] ?? [];
   // Truncating could drop a HIGH at position 51 and turn a rejection into a pass (ECC SECURITY N6).
   if (rawFindings.length > MAX_REVIEWER_FINDINGS) {
     return { ok: false, problem: `the reviewer reported ${rawFindings.length} findings, more than the ${MAX_REVIEWER_FINDINGS} one verdict may carry` };
