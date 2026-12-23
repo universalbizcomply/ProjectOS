@@ -149,7 +149,16 @@ export type VerdictParse =
  * never asked again either, which errs on the side of not repeating.
  */
 export function answered(rawOutput: string, nonce: string): boolean {
-  return rawOutput.includes(verdictMarker(nonce).trimEnd());
+  return markerCount(rawOutput, nonce) > 0;
+}
+
+/**
+ * THE ONE WAY A DISPATCH'S MARKER IS RECOGNISED, for asking again and for crediting alike (structured review RRO-09): how
+ * many times `PROJECTOS-REVIEW <nonce>` occurs in the text, wherever it is and whatever follows it (a space, a tab, nothing).
+ * `verdictMarker` adds the separating space a well-formed verdict line has; that is a matter of form, checked after counting.
+ */
+export function markerCount(text: string, nonce: string): number {
+  return text.split(verdictMarker(nonce).trimEnd()).length - 1;
 }
 
 /**
@@ -165,15 +174,18 @@ export const REVIEW_INCOMPLETE = 'REVIEW_INCOMPLETE';
 /**
  * Read the reviewer's verdict from the text it returned.
  *
- * EXACTLY ONE line may carry this dispatch's marker (Card 55). Two or more is an ambiguous answer and is refused: taking the
- * last would let a later line replace an earlier objection inside one reply. Anything unparseable is a problem, never an approval.
+ * THE MARKER MAY OCCUR EXACTLY ONCE in the reply (Card 55), counted by `markerCount` before anything about its form is
+ * looked at. Twice or more is an ambiguous answer and is refused, however the other occurrence is written: taking the last
+ * would let a later line replace an earlier objection inside one reply. Anything unparseable is a problem, never an approval.
  */
 export function parseReviewerVerdict(text: string, nonce: string): VerdictParse {
   const marker = verdictMarker(nonce);
-  const marked = text.split(/\r?\n/).filter((l) => l.trimStart().startsWith(marker));
-  if (marked.length > 1) return { ok: false, problem: `the reviewer returned ${marked.length} verdict lines for one dispatch, which is ambiguous; none is used` };
-  const line = marked[0];
-  if (line === undefined) return { ok: false, problem: `the reviewer returned no verdict line for nonce ${nonce}` };
+  const occurrences = markerCount(text, nonce);
+  if (occurrences === 0) return { ok: false, problem: `the reviewer returned no verdict line for nonce ${nonce}` };
+  if (occurrences > 1) return { ok: false, problem: `the reviewer's reply carries this dispatch's marker ${occurrences} times, which is ambiguous; none is used` };
+  // Form, after counting: the one occurrence must open its line and be followed by the separating space.
+  const line = text.split(/\r?\n/).find((l) => l.trimStart().startsWith(marker));
+  if (line === undefined) return { ok: false, problem: 'the reviewer verdict line is malformed: the marker does not open a line followed by a space and the verdict' };
   let parsed: unknown;
   try {
     parsed = JSON.parse(line.trimStart().slice(marker.length));

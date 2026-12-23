@@ -8,6 +8,7 @@ import {
   independentReviews,
   isSelfReview,
   answered,
+  markerCount,
   parseReviewerVerdict,
   REVIEW_SUMMARY_MAX,
   REVIEW_INCOMPLETE,
@@ -219,7 +220,23 @@ describe('R4 — the verdict and the record are bound', () => {
     for (const text of [`${reject}\n${approve}`, `${approve}\n${reject}`, `${approve}\n${approve}`]) {
       const r = parseReviewerVerdict(text, NONCE);
       expect(r.ok).toBe(false);
-      expect(!r.ok && r.problem).toContain('2 verdict lines for one dispatch, which is ambiguous');
+      expect(!r.ok && r.problem).toContain('2 times, which is ambiguous');
+    }
+    // RRO-09: the other occurrence need not be well formed. A tab instead of the space, nothing after the nonce, mid-line,
+    // or twice on one line: each still makes two, and the well-formed approval beside it is not credited.
+    const core = verdictMarker(NONCE).trimEnd();
+    const others = [`${core}\t{"verdict":"REJECT"}`, core, `I say ${core} {"verdict":"REJECT"}`, `${core}{"verdict":"REJECT"}`];
+    for (const other of others) {
+      for (const text of [`${other}\n${approve}`, `${approve}\n${other}`, `${approve} ${other}`]) {
+        const r = parseReviewerVerdict(text, NONCE);
+        expect(r.ok).toBe(false);
+        expect(!r.ok && r.problem).toContain('2 times, which is ambiguous');
+      }
+      // Alone, a malformed marker line is one occurrence, and is refused for its form.
+      const alone = parseReviewerVerdict(other, NONCE);
+      expect(alone.ok).toBe(false);
+      expect(markerCount(other, NONCE)).toBe(1);
+      expect(answered(other, NONCE)).toBe(true);
     }
     // Another dispatch's marker is not this dispatch's line.
     expect(parseReviewerVerdict(`${line('f'.repeat(32), { verdict: 'REJECT' })}\n${approve}`, NONCE).ok).toBe(true);

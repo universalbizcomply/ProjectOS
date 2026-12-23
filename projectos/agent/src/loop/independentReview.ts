@@ -185,10 +185,6 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
   }
   const nonce = input.nonce ?? randomBytes(16).toString('hex');
-  // THE ONE DECISION ABOUT ASKING AGAIN. `lost(raw)` is the repeat offer when the reviewer's raw output carries no answer to
-  // this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the caller can hold the repeat to it.
-  const lost = (rawOutput: string): { readonly retryable?: true; readonly candidateDigest?: string } =>
-    answered(rawOutput, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
     return {
@@ -205,6 +201,13 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   }
   const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, input.earlierFindings ?? []));
 
+  // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
+  // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
+  // caller can hold the repeat to it. Both streams, always: an answer on the error stream is still an answer (RRO-08).
+  const everything = outcome.kind === 'refused' ? '' : `${outcome.stdout}\n${outcome.stderr}`;
+  const lost = (): { readonly retryable?: true; readonly candidateDigest?: string } =>
+    answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
+
   const after = computeCandidateIdentity(sys, root);
   if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
     return { ok: false, problems: [`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`] };
@@ -213,7 +216,7 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
     // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
     // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? lost(`${outcome.stdout}\n${outcome.stderr}`) : {}) };
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? lost() : {}) };
   }
   if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
   const turns = reviewerTurns(outcome.stdout);
@@ -229,11 +232,11 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     return {
       ok: false,
       problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
-      ...(denials === 1 ? lost(outcome.stdout) : {}),
+      ...(denials === 1 ? lost() : {}),
     };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...lost(outcome.stdout) };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...lost() };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',
