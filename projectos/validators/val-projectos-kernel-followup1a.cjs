@@ -343,6 +343,8 @@ const PIN = {
   ledgerGap: "if (n !== i + 1) integrity.push(",
   ledgerOrphan: "if (sys.exists(attemptEffectsPath(root, sessionId, next))) {",
   ledgerMalformedRecordProtected: "if (nowNamed.length > 0) protectedList.push({ attempt: n, fields: nowNamed });",
+  recoverySessionLevelFirst: "      namedProtected(sessionLevelBefore).length === 0 &&",
+  recoverySessionLevelCompared: "else if (sys.readText(store.effectsPath(root, sessionId)) !== sessionLevelBefore) recoveryChanged =",
   ledgerOwnerSettles: "if (!isAttestation(ownerText)) unattested.push(n);",
   ledgerOwnerProtected: "const nowNamed = [...new Set([...namedProtected(text), ...namedProtected(ownerText)])];",
   ledgerOwnerName: "`${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.json`",
@@ -511,6 +513,8 @@ const MUTATIONS = [
   { name: "ledger-gap-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerGap, to: "if (false) integrity.push(" },
   { name: "orphan-account-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOrphan, to: "if (false) {" },
   { name: "malformed-record-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerMalformedRecordProtected, to: "" },
+  { name: "recovery-overwrites-session-level-claim", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoverySessionLevelFirst, to: "" },
+  { name: "recovery-session-level-change-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoverySessionLevelCompared, to: "else if (false) recoveryChanged =" },
   { name: "owner-account-never-settles", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerSettles, to: "unattested.push(n);" },
   { name: "owner-account-any-text-settles", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerSettles, to: "if (ownerText === null) unattested.push(n);" },
   { name: "owner-account-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerProtected, to: "const nowNamed = [...new Set([...namedProtected(text)])];" },
@@ -688,7 +692,7 @@ function check(raw) {
   }
   const ledger = src[LEDGER_REL];
   const gate = src[GATE_REL];
-  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
+  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoverySessionLevelFirst, PIN.recoverySessionLevelCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
       ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerEscapedKeys, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||

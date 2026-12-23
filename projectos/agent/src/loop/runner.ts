@@ -1971,9 +1971,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     let recoveryChanged: string | null = null;
     let asked = false;
     const recover = resolution.adapter.recoverAttestation;
+    // A protected effect the session-level effects record states is a claim too (round 28, SEC-01): it is honoured before any
+    // recovery is asked for, because the recovered worker could rewrite that record.
+    const sessionLevelBefore = sys.readText(store.effectsPath(root, sessionId));
     if (
       judged.judgement.protectedEffects.length === 0 &&
       !judged.judgement.attested &&
+      namedProtected(sessionLevelBefore).length === 0 &&
       recover !== undefined &&
       attestationRecoveries < MAX_ATTESTATION_RECOVERIES &&
       session.providerRef !== null &&
@@ -1994,6 +1998,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lines.push(`  records-only recovery: ${describeWorkerOutcome(recovered).line}`);
       const workAfter = workOutside(computeCandidateIdentity(sys, root));
       if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';
+      else if (sys.readText(store.effectsPath(root, sessionId)) !== sessionLevelBefore) recoveryChanged = "the session's own effects record";
       else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged = 'the work in the checkout (or it could not be compared)';
       text = sys.readText(accountPath);
       judged = judgeAttempt(sys, root, sessionId, n, text, true);

@@ -2290,6 +2290,59 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.detail).toContain('the records-only recovery for attempt 1 changed the findings record');
   });
 
+  /** Structured review round 28, SEC-01: a session-level protected claim is honoured before any recovery, which could rewrite it. */
+  it('a protected effect stated in the session-level record ends the run before any recovery is asked for (round 28)', () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: () => false });
+    const sessionLevel = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const { registry, calls } = fakeAdapter();
+    const claiming = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          start: (s: System, ...rest: unknown[]) => {
+            const out = (adapter.start as (...x: unknown[]) => unknown)(s, ...rest);
+            s.writeText(sessionLevel, JSON.stringify({ ...attestation(), paymentOccurred: true }));
+            return out;
+          },
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            s.writeText(sessionLevel, JSON.stringify(attestation()));
+            return (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: claiming, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).not.toContain('recover');
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain("the session's own effects record (paymentOccurred)");
+  });
+
+  it("a records-only recovery that changes the session's own effects record ends the run (round 28)", () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const sessionLevel = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const { registry } = fakeAdapter();
+    const meddling = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            s.writeText(sessionLevel, JSON.stringify(attestation()));
+            return (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: meddling, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain("the records-only recovery for attempt 1 changed the session's own effects record");
+  });
+
   /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */
   it('a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)', () => {
     let changed = false;
