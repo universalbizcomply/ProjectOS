@@ -349,6 +349,97 @@ export function reviewerConfigPaths(paths: readonly string[]): readonly string[]
 /** How many changed paths the instruction names. The argv is bounded (~32 KB on Windows). */
 export const REVIEW_PATHS_SHOWN = 100;
 
+/**
+ * WHAT AN ADAPTER MAY SAY ABOUT A REVIEW'S EVENT STREAM (Card 62). Counts and fixed words only, never anything the
+ * reviewer or the candidate wrote: a discarded review used to leave nothing to diagnose it by (RBT demo run 12), and
+ * the raw stream is not kept because it can hold whatever the reviewer read. NOTHING DECIDES ON THIS: not the
+ * verdict, not the read credit, not the denial count, not whether a review is asked for again.
+ *
+ * WHAT EACH COUNT IS. A number of EVENTS, so that no id or type text an item supplies can move it:
+ *   - `itemsStarted`, `itemsCompleted`: item start and completion events of every kind (a gap between them shows items
+ *     that started and never completed);
+ *   - `execStarted`, `execCompleted`: exec wrapper start and completion events;
+ *   - `commands`: command completion events, with or without an id; `commandProblems`: those the adapter refused;
+ *   - `waits`, `fileChanges`, `mcpToolCalls`, `webSearches`, `otherToolCalls`, `otherItems`: completion events of that kind;
+ *   - `unmatchedWrappers`: the times the adapter found a wrapper unmatched (a completion with no start, or an empty
+ *     wrapper left after the surplus);
+ *   - `reads`, `surplus`, `emptyWrappers`: the adapter's own accounting, reported as it stands: commands credited as
+ *     reads, commands beyond the open wrappers, and wrappers that reported no command before the surplus is applied.
+ */
+export const REVIEW_DIAGNOSTIC_COUNTS = [
+  'itemsStarted',
+  'itemsCompleted',
+  'execStarted',
+  'execCompleted',
+  'commands',
+  'reads',
+  'commandProblems',
+  'surplus',
+  'emptyWrappers',
+  'unmatchedWrappers',
+  'waits',
+  'fileChanges',
+  'mcpToolCalls',
+  'webSearches',
+  'otherToolCalls',
+  'otherItems',
+  'withheldDetail',
+] as const;
+export type ReviewDiagnosticCount = (typeof REVIEW_DIAGNOSTIC_COUNTS)[number];
+export const REVIEW_WITHHELD_RULES = ['none', 'named', 'long-run'] as const;
+export type ReviewDiagnostics = { readonly [K in ReviewDiagnosticCount]: number } & {
+  readonly turnCompleted: boolean;
+  /** Which rule withheld the reply: a named credential pattern (`withheldDetail` is its index) or a long run (its length). */
+  readonly withheld: (typeof REVIEW_WITHHELD_RULES)[number];
+};
+const DIAGNOSTIC_KEYS: ReadonlySet<string> = new Set([...REVIEW_DIAGNOSTIC_COUNTS, 'turnCompleted', 'withheld']);
+/**
+ * The largest value any count may hold, and the value an adapter caps its counts at (`boundedDiagnostics`). It is
+ * the most output a worker run may produce (16 MiB, the adapters' own bound), so no count or run length taken from
+ * a stream can exceed it: a diagnostic an adapter builds through `boundedDiagnostics` is valid by construction.
+ */
+export const DIAGNOSTIC_COUNT_MAX = 16 * 1024 * 1024;
+
+/** An adapter's counts, each a whole number from 0 to the bound. What it hands the loop always validates. */
+export function boundedDiagnostics(d: ReviewDiagnostics): ReviewDiagnostics {
+  const bounded = { ...d } as { -readonly [K in keyof ReviewDiagnostics]: ReviewDiagnostics[K] };
+  for (const k of REVIEW_DIAGNOSTIC_COUNTS) {
+    const x = d[k];
+    bounded[k] = Number.isFinite(x) ? Math.min(DIAGNOSTIC_COUNT_MAX, Math.max(0, Math.trunc(x))) : DIAGNOSTIC_COUNT_MAX;
+  }
+  return bounded;
+}
+
+/**
+ * The one line a refusal carries, REBUILT from validated values: every count a whole number in range, the two
+ * words from their closed lists, and no key this list does not name. Anything else is no diagnostic (null), so
+ * text can never ride through this field into a stop detail.
+ */
+export function reviewDiagnosticsLine(value: unknown): string | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const keys = Object.keys(v);
+  if (keys.length !== DIAGNOSTIC_KEYS.size || !keys.every((k) => DIAGNOSTIC_KEYS.has(k))) return null;
+  const n = {} as Record<ReviewDiagnosticCount, number>;
+  for (const k of REVIEW_DIAGNOSTIC_COUNTS) {
+    const x = v[k];
+    if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x > DIAGNOSTIC_COUNT_MAX) return null;
+    n[k] = x;
+  }
+  const turn = v['turnCompleted'];
+  const rule = REVIEW_WITHHELD_RULES.find((r) => r === v['withheld']);
+  if (typeof turn !== 'boolean' || rule === undefined) return null;
+  const withheld = rule === 'none' ? 'no' : rule === 'named' ? `named pattern ${n.withheldDetail}` : `long run of ${n.withheldDetail} characters`;
+  return (
+    `reviewer stream (counts of events only): items ${n.itemsStarted} started, ${n.itemsCompleted} completed; ` +
+    `exec wrappers ${n.execStarted} started, ${n.execCompleted} completed; ` +
+    `commands ${n.commands} completed, ${n.reads} read, ${n.commandProblems} refused; ` +
+    `empty wrappers ${n.emptyWrappers}, surplus commands ${n.surplus}, unmatched wrappers ${n.unmatchedWrappers}; waits ${n.waits}; ` +
+    `file changes ${n.fileChanges}, MCP calls ${n.mcpToolCalls}, web searches ${n.webSearches}, other tool calls ${n.otherToolCalls}, other items ${n.otherItems}; ` +
+    `turn completed ${turn ? 'yes' : 'no'}; reply withheld: ${withheld}`
+  );
+}
+
 /** How many earlier findings the instruction names, and how much of each. The argv is bounded. */
 export const EARLIER_FINDINGS_SHOWN = 12;
 export const EARLIER_SUMMARY_SHOWN = 300;

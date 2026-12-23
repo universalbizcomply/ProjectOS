@@ -102,6 +102,8 @@ export type WorkerOutcome =
       readonly afterMs: number;
       readonly stdout: string;
       readonly stderr: string;
+      /** As on a completed run: counts of what the stream held when it was ended. Nothing decides on them. */
+      readonly reviewDiagnostics?: unknown;
     }
   | {
       readonly kind: 'completed';
@@ -109,13 +111,24 @@ export type WorkerOutcome =
       readonly stdout: string;
       readonly stderr: string;
       /**
+       * Counts a reviewer adapter took from the run's event stream, on whichever outcome it reports (Card 62). ONE
+       * channel: the loop validates them, rebuilds one line (`reviewDiagnosticsLine`) and adds it to whatever refusal
+       * it gives. Nothing decides on them.
+       */
+      readonly reviewDiagnostics?: unknown;
+      /**
        * The worker's own handle on the run, when it reported one. Null means this run cannot be
        * rejoined — which is a fact to record, not a detail to paper over: a later "reconnect" that
        * silently started a fresh worker would lose the first one's work without saying so.
        */
       readonly providerRef: string | null;
     }
-  | { readonly kind: 'refused'; readonly detail: string };
+  | {
+      readonly kind: 'refused';
+      readonly detail: string;
+      /** As on a completed run, when the adapter refused after reading a stream. Nothing decides on them. */
+      readonly reviewDiagnostics?: unknown;
+    };
 
 /**
  * How a kind of worker is started and rejoined.
