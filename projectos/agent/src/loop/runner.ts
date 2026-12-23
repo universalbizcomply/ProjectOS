@@ -2580,10 +2580,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),
         });
       let reviewed = dispatchReview();
-      // ONE MORE, AND ONLY FOR A REVIEW THAT NEVER HAPPENED (Card 54). `retryable` is set by `runIndependentReview` only when
-      // no verdict was read and nothing about the attempt was suspicious, so a rejection is never asked again. The second
-      // dispatch is a fresh reviewer with a fresh nonce, held to the first dispatch's candidate digest (a changed candidate is refused, not reviewed); it costs
-      // no correction, and whatever it returns stands. Both attempts are in the run log.
+      // ONE MORE, AND ONLY WHEN THE REVIEWER GAVE NO ANSWER (Cards 54 and 55). `retryable` is set by `runIndependentReview` only
+      // when the reviewer's output carries no answer to its dispatch at all (it ran out of time, or finished without a verdict
+      // line). Any answer is final, so an objection is never asked again. The second dispatch is a fresh reviewer with a fresh
+      // nonce, held to the first dispatch's candidate digest (a changed candidate is refused, not reviewed); it costs no
+      // correction, and whatever it returns stands: there is no third. Both attempts are in the run log.
       if (!reviewed.ok && reviewed.retryable === true && reviewed.candidateDigest !== undefined) {
         for (const p of reviewed.problems) lines.push(`  independent review not obtained (first attempt): ${p}`);
         const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);

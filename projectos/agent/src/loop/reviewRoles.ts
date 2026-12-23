@@ -136,26 +136,20 @@ export function inert(value: unknown, max: number): string {
 
 export type VerdictParse =
   | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[] }
-  | {
-      readonly ok: false;
-      readonly problem: string;
-      /** The review never finished; a fresh one may be asked for once. Never set for a verdict that was read, or with `objected`. */
-      readonly incomplete?: true;
-      /** The refused reply nevertheless carried an objection (see `objects`). It is not credited, and it is never asked again. */
-      readonly objected?: true;
-    };
+  | { readonly ok: false; readonly problem: string };
 
 /**
- * Does a reply OBJECT to the work: a verdict other than APPROVE, or any finding rated above LOW. An objection is never asked
- * again in the hope of a different answer, whether or not the reply that carried it could be used (Card 54, RRO-02 and RRO-04).
- * Read from the raw reply, so a reply refused for its form is still seen for what it said.
+ * HAS THE REVIEWER ANSWERED THIS DISPATCH AT ALL (Card 55). True when its output carries this dispatch's marker anywhere:
+ * as a line of its reply, inside a structured output, in output cut off by a time-out, valid or malformed, once or many times.
+ *
+ * This is the ONE question the loop asks before it may ask for a review again, and it is deliberately not a judgement of what
+ * the answer said: an answer that cannot be counted (malformed, over a limit, given beside a denied tool attempt, or saying it
+ * could not finish) is still an answer, and an answer is never replaced by asking again. Searched in the raw output, so
+ * nothing about how the reply is unwrapped or parsed can hide one. A reviewer that echoes the instruction back is therefore
+ * never asked again either, which errs on the side of not repeating.
  */
-export function objects(verdict: string, findings: readonly unknown[]): boolean {
-  if (verdict !== 'APPROVE') return true;
-  return findings.some((f) => {
-    const severity = f !== null && typeof f === 'object' ? String((f as Record<string, unknown>)['severity']) : '';
-    return severity !== 'LOW';
-  });
+export function answered(rawOutput: string, nonce: string): boolean {
+  return rawOutput.includes(verdictMarker(nonce).trimEnd());
 }
 
 /**
@@ -171,13 +165,15 @@ export const REVIEW_INCOMPLETE = 'REVIEW_INCOMPLETE';
 /**
  * Read the reviewer's verdict from the text it returned.
  *
- * The LAST line carrying this dispatch's marker is used, so a reviewer quoting the instruction back
- * does not count as answering it. Anything unparseable is a problem, never an approval.
+ * EXACTLY ONE line may carry this dispatch's marker (Card 55). Two or more is an ambiguous answer and is refused: taking the
+ * last would let a later line replace an earlier objection inside one reply. Anything unparseable is a problem, never an approval.
  */
 export function parseReviewerVerdict(text: string, nonce: string): VerdictParse {
   const marker = verdictMarker(nonce);
-  const line = text.split(/\r?\n/).filter((l) => l.trimStart().startsWith(marker)).pop();
-  if (line === undefined) return { ok: false, problem: `the reviewer returned no verdict line for nonce ${nonce}`, incomplete: true };
+  const marked = text.split(/\r?\n/).filter((l) => l.trimStart().startsWith(marker));
+  if (marked.length > 1) return { ok: false, problem: `the reviewer returned ${marked.length} verdict lines for one dispatch, which is ambiguous; none is used` };
+  const line = marked[0];
+  if (line === undefined) return { ok: false, problem: `the reviewer returned no verdict line for nonce ${nonce}` };
   let parsed: unknown;
   try {
     parsed = JSON.parse(line.trimStart().slice(marker.length));
@@ -188,34 +184,36 @@ export function parseReviewerVerdict(text: string, nonce: string): VerdictParse 
     return { ok: false, problem: 'the reviewer verdict is not an object' };
   }
   const obj = parsed as Record<string, unknown>;
-  const verdict = String(obj['verdict']);
+  // NOTHING THE REVIEWER WROTE IS COERCED. A verdict, severity, id, category or summary that is not a primitive string is
+  // refused or replaced by a fixed word; `String()` of a parsed value can throw (an object whose `toString` is null) or turn
+  // `["LOW"]` into "LOW".
+  const verdict = obj['verdict'];
+  if (typeof verdict !== 'string') return { ok: false, problem: 'the reviewer verdict is not a string' };
   if (verdict === REVIEW_INCOMPLETE) {
-    return { ok: false, problem: 'the reviewer reported that it could not finish the review (REVIEW_INCOMPLETE), which is not a verdict', incomplete: true };
+    return { ok: false, problem: 'the reviewer reported that it could not finish the review (REVIEW_INCOMPLETE), which is not a verdict' };
   }
-  if (!VERDICTS.has(verdict)) return { ok: false, problem: `the reviewer verdict '${verdict}' is not APPROVE, CONCERNS or REJECT` };
+  if (!VERDICTS.has(verdict)) return { ok: false, problem: `the reviewer verdict '${inert(verdict, 40)}' is not APPROVE, CONCERNS or REJECT` };
   const reviews = Array.isArray(obj['reviews'])
     ? obj['reviews'].filter((r): r is string => typeof r === 'string').slice(0, MAX_REVIEWER_FINDINGS).map((r) => inert(r, 200))
     : [];
   const rawFindings = Array.isArray(obj['findings']) ? obj['findings'] : [];
   // Truncating could drop a HIGH at position 51 and turn a rejection into a pass (ECC SECURITY N6).
-  // From here the reply has a verdict, so every refusal says whether it objected: an objection is never asked for again.
-  const objected = objects(verdict, rawFindings) ? { objected: true as const } : {};
   if (rawFindings.length > MAX_REVIEWER_FINDINGS) {
-    return { ok: false, problem: `the reviewer reported ${rawFindings.length} findings, more than the ${MAX_REVIEWER_FINDINGS} one verdict may carry`, ...objected };
+    return { ok: false, problem: `the reviewer reported ${rawFindings.length} findings, more than the ${MAX_REVIEWER_FINDINGS} one verdict may carry` };
   }
   const findings: ReviewFinding[] = [];
   for (const [i, f] of rawFindings.entries()) {
-    if (f === null || typeof f !== 'object' || Array.isArray(f)) return { ok: false, problem: `reviewer findings[${i}] is not an object`, ...objected };
+    if (f === null || typeof f !== 'object' || Array.isArray(f)) return { ok: false, problem: `reviewer findings[${i}] is not an object` };
     const rec = f as Record<string, unknown>;
-    const severity = String(rec['severity']);
-    if (!SEVERITIES.has(severity)) return { ok: false, problem: `reviewer findings[${i}] has severity '${severity}'`, ...objected };
+    const severity = rec['severity'];
+    if (typeof severity !== 'string' || !SEVERITIES.has(severity)) {
+      return { ok: false, problem: `reviewer findings[${i}] has ${typeof severity === 'string' ? `severity '${inert(severity, 40)}'` : 'a severity that is not a string'}` };
+    }
     // REFUSED, NOT CUT. The whole verdict is refused, so a long finding can neither be half-delivered nor dropped.
     if (typeof rec['summary'] === 'string' && rec['summary'].length > REVIEW_SUMMARY_MAX) {
       return {
         ok: false,
         problem: `reviewer findings[${i}] has a summary of ${rec['summary'].length} characters, over the ${REVIEW_SUMMARY_MAX} one finding may carry; it is refused, not cut short`,
-        // Only an APPROVE whose every finding is LOW is "unfinished" here. An over-long objection is refused and NOT asked again.
-        ...('objected' in objected ? objected : { incomplete: true as const }),
       };
     }
     findings.push({
@@ -384,6 +382,7 @@ export function reviewInstruction(
         'Check each against the files yourself and say whether it is now resolved; one that is not is a finding of this review. ') +
     `Keep each finding summary complete and under ${REVIEW_SUMMARY_MAX} characters; a longer one is refused whole. ` +
     `If you cannot finish the review, do not guess: give the verdict "${REVIEW_INCOMPLETE}" and say what you did not cover. ` +
+    'Write that line once only, when the review is finished: a reply with more than one such line is refused, and so is any change of answer after it. ' +
     // A correction is granted only the files its instruction names by path (EXIT-PROOF1A, third run).
     // The example is a changed path, which the implementer controls: quoted, as the list above is (ECC SECURITY F3).
     `In each summary, cite every file by its repository-relative path${shown[0] === undefined ? '' : ` (for example ${JSON.stringify(shown[0])})`}, not its bare name. ` +

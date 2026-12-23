@@ -3312,119 +3312,116 @@ describe('D11: role-separated independent review inside the loop', () => {
     };
     return { adapters, asked, calls };
   };
-  const withDenials = (count: number) => (instruction: string): WorkerOutcome => {
-    const reply = reviewerReply(instruction);
+  /** The reviewer read things and stopped WITHOUT answering: no verdict line for this dispatch anywhere in its output. */
+  const silent = (denials = 0) => (): WorkerOutcome => ({
+    kind: 'completed',
+    exitCode: 0,
+    stdout: JSON.stringify({ result: 'I read the files.', num_turns: 5, permission_denials: Array.from({ length: denials }, () => ({ tool_name: 'Bash' })) }),
+    stderr: '',
+    providerRef: null,
+  });
+  const withDenials = (count: number, reply: WorkerOutcome): WorkerOutcome => {
     if (reply.kind !== 'completed') return reply;
     const body = JSON.parse(reply.stdout) as Record<string, unknown>;
     return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: Array.from({ length: count }, () => ({ tool_name: 'Bash' })) }) };
   };
-
-  it('[Card 54] a review lost to ONE denied tool attempt is asked for once more, on the same candidate, and no correction is spent', () => {
-    const { adapters, asked, calls } = reviewerSequence([withDenials(1), (i) => reviewerReply(i)]);
-    const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
-    const r = runLoop(sys, ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    const text = r.lines.join('\n');
-    expect(asked).toHaveLength(2);
-    // A fresh nonce each time: the first dispatch's verdict line cannot answer the second.
-    expect(nonceOf(asked[0] as string)).not.toBe(nonceOf(asked[1] as string));
-    expect(text).toContain('independent review not obtained (first attempt)');
-    expect(text).toContain('asking for the independent review once more, of the same candidate; no correction is spent');
-    expect(calls).toHaveLength(1);
-    expect(text).not.toContain('correcting');
-    expect(r.stop?.code).not.toBe('REVIEW_OUTSTANDING');
+  /** A reply whose verdict line carries `payload` verbatim, valid or not. */
+  const answering = (instruction: string, payload: string, prefix = 'Reviewed.\n'): WorkerOutcome => ({
+    kind: 'completed',
+    exitCode: 0,
+    stdout: JSON.stringify({ result: `${prefix}PROJECTOS-REVIEW ${nonceOf(instruction)} ${payload}`, num_turns: 5, permission_denials: [] }),
+    stderr: '',
+    providerRef: null,
   });
 
-  it('[Card 54] a second lost review stands: it is not asked for a third time', () => {
-    const { adapters, asked } = reviewerSequence([withDenials(1), withDenials(1), (i) => reviewerReply(i)]);
-    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(asked).toHaveLength(2);
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-    expect(r.stop?.detail).toContain('attempted tools it was denied');
-  });
-
-  it('[Card 54] a reviewer denied more than once in one review is not asked again', () => {
-    const { adapters, asked } = reviewerSequence([withDenials(2), (i) => reviewerReply(i)]);
-    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(asked).toHaveLength(1);
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-  });
-
-  it('[Card 54] a REJECT is a review that happened: it is never asked again in the hope of another answer', () => {
-    const { adapters, asked } = reviewerSequence([(i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/a.ts is wrong' }]), (i) => reviewerReply(i)]);
-    // No write path is approved, so the rejection cannot be corrected either: one review, and the stop.
-    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(asked).toHaveLength(1);
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-  });
-
-  it('[Card 54] a reviewer that says it could not finish is asked once more, and its unfinished reply credits nothing', () => {
-    const unfinished = (instruction: string): WorkerOutcome => reviewerReply(instruction, 'REVIEW_INCOMPLETE');
-    const { adapters, asked } = reviewerSequence([unfinished, unfinished]);
-    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(asked).toHaveLength(2);
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-    expect(r.stop?.detail).toContain('could not finish the review');
-  });
-
-  it('[Card 54] a reply that is finished but wrong (an unknown verdict) is not an unfinished review: it is not asked again', () => {
-    const { adapters, asked } = reviewerSequence([(i) => reviewerReply(i, 'LGTM' as never), (i) => reviewerReply(i)]);
-    const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(asked).toHaveLength(1);
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-  });
-
-  it('[Card 54] a REJECT or CONCERNS in a reply discarded for one denial is not credited, and is not asked again either', () => {
-    for (const verdict of ['REJECT', 'CONCERNS'] as const) {
-      const objecting = (instruction: string): WorkerOutcome => {
-        const reply = reviewerReply(instruction, verdict, [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/a.ts is wrong' }]);
-        if (reply.kind !== 'completed') return reply;
-        const body = JSON.parse(reply.stdout) as Record<string, unknown>;
-        return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: [{ tool_name: 'Bash' }] }) };
-      };
-      const { adapters, asked } = reviewerSequence([objecting, (i) => reviewerReply(i)]);
-      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+  it('[Card 55] a reviewer that gave NO answer is asked once more, on the same candidate, and no correction is spent', () => {
+    const lostWays: ReadonlyArray<readonly [string, (i: string) => WorkerOutcome]> = [
+      ['finished without a verdict line', silent(0)],
+      ['finished without a verdict line after one denied tool attempt', silent(1)],
+      ['ran out of time having written nothing', () => ({ kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' })],
+      ['ran out of time part-way through reading', () => ({ kind: 'timedOut', afterMs: 1000, stdout: '{"type":"item.completed","item":{"type":"command_execution"}}', stderr: 'slow' })],
+    ];
+    for (const [, first] of lostWays) {
+      const { adapters, asked, calls } = reviewerSequence([first, (i) => reviewerReply(i)]);
+      const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+      const r = runLoop(sys, ROOT, { adapters });
       expect(r.ok).toBe(true);
       if (!r.ok) return;
-      // The approval waiting second in line is never reached.
-      expect(asked).toHaveLength(1);
-      expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-      expect(r.stop?.detail).toContain(`its discarded reply carried a ${verdict} verdict, so the review is not asked for again`);
+      const text = r.lines.join('\n');
+      expect(asked).toHaveLength(2);
+      // A fresh nonce each time: the first dispatch's verdict line cannot answer the second.
+      expect(nonceOf(asked[0] as string)).not.toBe(nonceOf(asked[1] as string));
+      expect(text).toContain('independent review not obtained (first attempt)');
+      expect(text).toContain('asking for the independent review once more, of the same candidate; no correction is spent');
+      expect(calls).toHaveLength(1);
+      expect(text).not.toContain('correcting');
+      expect(r.stop?.code).not.toBe('REVIEW_OUTSTANDING');
     }
   });
 
-  it('[Card 54, RRO-04] an objection refused for an over-long finding is not asked again, with or without a denial; an over-long LOW under APPROVE is', () => {
-    const long = 'z'.repeat(1201);
-    const deny = (reply: WorkerOutcome): WorkerOutcome => {
-      if (reply.kind !== 'completed') return reply;
-      const body = JSON.parse(reply.stdout) as Record<string, unknown>;
-      return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: [{ tool_name: 'Bash' }] }) };
-    };
-    const cases: ReadonlyArray<readonly [(i: string) => WorkerOutcome, number]> = [
-      [(i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: long }]), 1],
-      [(i) => reviewerReply(i, 'CONCERNS', [{ id: 'R1', severity: 'LOW', category: 'x', summary: long }]), 1],
-      [(i) => reviewerReply(i, 'APPROVE', [{ id: 'R1', severity: 'MEDIUM', category: 'x', summary: long }]), 1],
-      [(i) => deny(reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: long }])), 1],
-      [(i) => reviewerReply(i, 'APPROVE', [{ id: 'R1', severity: 'LOW', category: 'x', summary: long }]), 2],
+  it('[Card 55] a second lost review stands: no sequence of failures makes a third dispatch', () => {
+    for (const second of [silent(0), silent(1), (): WorkerOutcome => ({ kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' })]) {
+      const { adapters, asked } = reviewerSequence([silent(1), second, (i) => reviewerReply(i)]);
+      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(asked).toHaveLength(2);
+      expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    }
+  });
+
+  it('[Card 55] a silent reviewer is not asked again when it was denied twice, exited non-zero, was refused, or read nothing', () => {
+    const notLost: ReadonlyArray<(i: string) => WorkerOutcome> = [
+      silent(2),
+      () => ({ ...(silent(0)() as WorkerOutcome & { kind: 'completed' }), exitCode: 1 }),
+      () => ({ kind: 'refused', detail: 'the adapter withheld the reply' }),
+      () => ({ kind: 'completed', exitCode: 0, stdout: JSON.stringify({ result: 'Nothing.', num_turns: 1, permission_denials: [] }), stderr: '', providerRef: null }),
     ];
-    for (const [first, dispatches] of cases) {
+    for (const first of notLost) {
       const { adapters, asked } = reviewerSequence([first, (i) => reviewerReply(i)]);
       const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
       expect(r.ok).toBe(true);
       if (!r.ok) return;
-      expect(asked).toHaveLength(dispatches);
-      if (dispatches === 1) expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+      expect(asked).toHaveLength(1);
+      expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    }
+  });
+
+  /**
+   * THE PROPERTY, NOT THE SHAPES (Card 55). Three review rounds each found one more shape of objection that the retry could
+   * discard. The rule now is: once this dispatch's marker is in the reviewer's output, the dispatch is final. Every row below
+   * is a reply that cannot be counted as a passing review; in every one the approval waiting second in line is never reached.
+   */
+  it('[Card 55] ANY answer is final: a reply carrying the marker is never asked again, whatever it says and however it failed', () => {
+    const long = 'z'.repeat(1201);
+    const high = [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/a.ts is wrong' }];
+    const finals: ReadonlyArray<readonly [string, (i: string) => WorkerOutcome]> = [
+      ['a REJECT', (i) => reviewerReply(i, 'REJECT', high)],
+      ['a REJECT beside one denied tool attempt', (i) => withDenials(1, reviewerReply(i, 'REJECT', high))],
+      ['a CONCERNS beside one denied tool attempt', (i) => withDenials(1, reviewerReply(i, 'CONCERNS', high))],
+      ['a clean APPROVE beside one denied tool attempt', (i) => withDenials(1, reviewerReply(i))],
+      ['REVIEW_INCOMPLETE with nothing found', (i) => reviewerReply(i, 'REVIEW_INCOMPLETE')],
+      ['REVIEW_INCOMPLETE carrying a HIGH finding (RRO-06)', (i) => reviewerReply(i, 'REVIEW_INCOMPLETE', high)],
+      ['an unknown verdict', (i) => reviewerReply(i, 'LGTM')],
+      ['a REJECT with an over-long finding (RRO-04)', (i) => reviewerReply(i, 'REJECT', [{ id: 'R1', severity: 'HIGH', category: 'x', summary: long }])],
+      ['an APPROVE with an over-long LOW finding', (i) => reviewerReply(i, 'APPROVE', [{ id: 'R1', severity: 'LOW', category: 'x', summary: long }])],
+      ['a verdict line that is not JSON', (i) => answering(i, '{"verdict":"REJECT", oops')],
+      ['a verdict line with nothing after the marker', (i) => answering(i, '')],
+      ['a verdict that is not a string (RRO-07)', (i) => answering(i, '{"verdict":{"toString":null},"findings":[]}')],
+      ['a severity that is not a string (RRO-07)', (i) => answering(i, '{"verdict":"APPROVE","findings":[{"id":"A","severity":["LOW"],"summary":"s"}]}')],
+      ['a REJECT line followed by an APPROVE line', (i) => answering(i, `{"verdict":"APPROVE","reviews":${JSON.stringify(requestedReviews(i))},"findings":[]}`, `PROJECTOS-REVIEW ${nonceOf(i)} {"verdict":"REJECT","findings":[]}\n`)],
+      ['a marker that is not at the start of a line', (i) => answering(i, '{"verdict":"REJECT","findings":[]}', 'My answer is: ')],
+      ['a time-out after the answer was written', (i) => ({ kind: 'timedOut', afterMs: 1000, stdout: `PROJECTOS-REVIEW ${nonceOf(i)} {"verdict":"REJECT","findings":[]}`, stderr: '' })],
+      ['a time-out with the answer cut off mid-line', (i) => ({ kind: 'timedOut', afterMs: 1000, stdout: `{"result":"Reviewed.\\nPROJECTOS-REVIEW ${nonceOf(i)} {\\"verd`, stderr: '' })],
+      ['a time-out with the answer on the error stream', (i) => ({ kind: 'timedOut', afterMs: 1000, stdout: '', stderr: `PROJECTOS-REVIEW ${nonceOf(i)} {"verdict":"REJECT"}` })],
+    ];
+    for (const [name, first] of finals) {
+      const { adapters, asked } = reviewerSequence([first, (i) => reviewerReply(i)]);
+      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+      expect(r.ok, name).toBe(true);
+      if (!r.ok) return;
+      expect(asked, name).toHaveLength(1);
+      expect(r.stop?.code, name).toBe('REVIEW_OUTSTANDING');
     }
   });
 
@@ -3435,7 +3432,7 @@ describe('D11: role-separated independent review inside the loop', () => {
     const { registry } = fakeAdapter();
     const base = registry[WORKER_KIND] as WorkerAdapter;
     const adapters: AdapterRegistry = {
-      [WORKER_KIND]: { ...base, review: (_s, _w, _b, instruction) => { asked.push(instruction); return asked.length === 1 ? withDenials(1)(instruction) : reviewerReply(instruction); } },
+      [WORKER_KIND]: { ...base, review: (_s, _w, _b, instruction) => { asked.push(instruction); return asked.length === 1 ? silent(1)() : reviewerReply(instruction); } },
     };
     const sys = world({
       files: cleanFindings(SESSION),

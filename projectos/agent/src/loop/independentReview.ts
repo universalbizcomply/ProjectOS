@@ -20,7 +20,7 @@ import type { CandidateEntry } from '@projectos/core';
 import {
   REVIEW_PATHS_SHOWN,
   inert,
-  objects,
+  answered,
   parseReviewerVerdict,
   reviewerConfigPaths,
   reviewInstruction,
@@ -61,14 +61,16 @@ export type IndependentReviewResult =
       readonly ok: false;
       readonly problems: readonly string[];
       /**
-       * NO REVIEW WAS OBTAINED, AND NOTHING ABOUT THE ATTEMPT IS SUSPICIOUS: the reviewer ran out of time, made exactly one
-       * tool attempt that was denied, or did not finish (no verdict line, `REVIEW_INCOMPLETE`, an over-long finding). The
-       * caller may ask ONCE more, of the same candidate, at no cost to the correction budget.
+       * THE REVIEWER GAVE NO ANSWER (Card 55), so the caller may ask ONCE more, of the same candidate, at no cost to the
+       * correction budget. Set in exactly two cases, and decided in one place (`lost` below):
+       *  - the reviewer ran out of time and its output carries no answer to this dispatch; or
+       *  - it finished (exit 0, having read something, denied a tool at most once) and its output carries no answer.
+       * "No answer" is `answered(...) === false`: this dispatch's marker appears nowhere in the raw output.
        *
-       * NEVER SET WHEN A VERDICT WAS READ, so a valid rejection cannot be retried into an approval; never when the candidate
-       * changed, the reviewer was refused or exited non-zero (a withheld reply is one of those), or it was denied more than once.
-       * A reply discarded for one denied attempt that nevertheless carried a REJECT or CONCERNS verdict is NOT retryable either:
-       * it is still not credited, but an objection is never asked again in the hope of a different answer.
+       * ANY ANSWER IS FINAL. A verdict that was read, a malformed one, an over-long one, REVIEW_INCOMPLETE, a verdict given
+       * beside a denied tool attempt: none is ever asked again, so an objection cannot be replaced by a later approval
+       * whatever shape it took. Never set when the candidate changed, the reviewer was refused, exited non-zero, showed no
+       * reading, or was denied more than once.
        */
       readonly retryable?: true;
       /** With `retryable`: the candidate this attempt was shown. The repeat dispatch must be handed it back. */
@@ -183,8 +185,10 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
   }
   const nonce = input.nonce ?? randomBytes(16).toString('hex');
-  // Every `retryable` answer names the candidate it was about, so the caller can hold the repeat to it.
-  const again = { retryable: true as const, candidateDigest: subject.candidateDigest };
+  // THE ONE DECISION ABOUT ASKING AGAIN. `lost(raw)` is the repeat offer when the reviewer's raw output carries no answer to
+  // this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the caller can hold the repeat to it.
+  const lost = (rawOutput: string): { readonly retryable?: true; readonly candidateDigest?: string } =>
+    answered(rawOutput, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
     return {
@@ -207,8 +211,9 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   }
   if (outcome.kind !== 'completed') {
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
-    // A time-out is an unfinished review. A refusal is the adapter's own judgement (a withheld reply is one) and is not retried.
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? again : {}) };
+    // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
+    // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? lost(`${outcome.stdout}\n${outcome.stderr}`) : {}) };
   }
   if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
   const turns = reviewerTurns(outcome.stdout);
@@ -219,24 +224,16 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   if (denials > 0) {
     const denied = deniedNames(reviewerDenialNames(outcome.stdout));
     // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
-    // ONE denied attempt is also the commonest way an honest review is lost (RBT demo run 8), so that case alone may be asked
-    // again; a reviewer denied twice or more in one review is not.
-    // AN OBJECTION IS NEVER ASKED AGAIN. The discarded reply is read for one thing only: whether it carried a REJECT or
-    // CONCERNS under this dispatch's nonce. If it did, it is still not credited (nothing of it is recorded), but the review
-    // is not repeated, so a denied-once rejection cannot be replaced by a later approval.
-    const peek = denials === 1 ? parseReviewerVerdict(reviewerText(outcome.stdout), nonce) : null;
-    const objected = peek !== null && (peek.ok ? objects(peek.verdict, peek.findings) : peek.objected === true);
+    // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
+    // discarded). A reviewer denied twice or more in one review is never asked again.
     return {
       ok: false,
-      problems: [
-        `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate` +
-          (objected ? `; its discarded reply carried ${peek !== null && peek.ok ? `a ${peek.verdict} verdict` : 'an objection'}, so the review is not asked for again` : ''),
-      ],
-      ...(denials === 1 && !objected ? again : {}),
+      problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
+      ...(denials === 1 ? lost(outcome.stdout) : {}),
     };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true && parsed.objected !== true ? again : {}) };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...lost(outcome.stdout) };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',

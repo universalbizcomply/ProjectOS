@@ -7,7 +7,7 @@ import {
   creditedReviews,
   independentReviews,
   isSelfReview,
-  objects,
+  answered,
   parseReviewerVerdict,
   REVIEW_SUMMARY_MAX,
   REVIEW_INCOMPLETE,
@@ -187,9 +187,11 @@ describe('a rejection says what it objected to', () => {
 
 describe('R4 — the verdict and the record are bound', () => {
   const line = (n: string, body: object) => `${verdictMarker(n)}${JSON.stringify(body)}`;
-  it('reads the LAST marked line for this nonce and nothing else', () => {
+  it('reads the ONE marked line for this nonce and nothing else; a second marked line is not read past the first (Card 55)', () => {
+    // This used to be read as APPROVE: the last line won, so a reply could take back its own rejection.
     const text = [line(NONCE, { verdict: 'REJECT' }), 'thinking', line(NONCE, { verdict: 'APPROVE', reviews: ['ECC CODE review'] })].join('\n');
-    const v = parseReviewerVerdict(text, NONCE);
+    expect(parseReviewerVerdict(text, NONCE).ok).toBe(false);
+    const v = parseReviewerVerdict(['thinking', line(NONCE, { verdict: 'APPROVE', reviews: ['ECC CODE review'] })].join('\n'), NONCE);
     expect(v.ok && v.verdict).toBe('APPROVE');
     expect(parseReviewerVerdict(line('ff'.repeat(16), { verdict: 'APPROVE' }), NONCE).ok).toBe(false);
   });
@@ -205,42 +207,54 @@ describe('R4 — the verdict and the record are bound', () => {
     const past400 = parseReviewerVerdict(line(NONCE, { verdict: 'REJECT', findings: [{ id: 'A', severity: 'HIGH', summary: 'y'.repeat(401) }] }), NONCE);
     expect(past400.ok && past400.findings[0]?.summary).toHaveLength(401);
     const over = parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'LOW', summary: `${exact}z` }] }), NONCE);
-    expect(over).toMatchObject({ ok: false, incomplete: true });
-    expect(!over.ok && over.objected).toBeUndefined();
+    expect(over.ok).toBe(false);
     expect(!over.ok && over.problem).toContain('refused, not cut short');
   });
-  it('[Card 54, RRO-04] a refused reply that objected says so, and is never marked unfinished', () => {
-    const long = 'z'.repeat(REVIEW_SUMMARY_MAX + 1);
-    const refused = [
-      // An over-long finding under a REJECT, under a CONCERNS, and under an APPROVE that rates it above LOW.
-      { verdict: 'REJECT', findings: [{ id: 'A', severity: 'LOW', summary: long }] },
-      { verdict: 'CONCERNS', findings: [{ id: 'A', severity: 'LOW', summary: long }] },
-      { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'MEDIUM', summary: long }] },
-      { verdict: 'APPROVE', findings: [{ id: 'A', severity: 'LOW', summary: long }, { id: 'B', severity: 'HIGH', summary: 'short' }] },
-      // Refused for another reason of form, with an objection in it.
-      { verdict: 'REJECT', findings: ['not an object'] },
-      { verdict: 'REJECT', findings: [{ id: 'A', severity: 'SEVERE', summary: 's' }] },
-      { verdict: 'REJECT', findings: Array.from({ length: 51 }, (_, i) => ({ id: `F${i}`, severity: 'LOW', summary: 's' })) },
-    ];
-    for (const body of refused) {
-      const r = parseReviewerVerdict(line(NONCE, body), NONCE);
-      expect(r).toMatchObject({ ok: false, objected: true });
-      expect(!r.ok && r.incomplete).toBeUndefined();
+  it('[Card 55] REVIEW_INCOMPLETE is refused as no verdict, and two verdict lines in one reply are refused as ambiguous', () => {
+    const unfinished = parseReviewerVerdict(line(NONCE, { verdict: REVIEW_INCOMPLETE }), NONCE);
+    expect(!unfinished.ok && unfinished.problem).toContain('could not finish the review');
+    // A later line can no longer replace an earlier one: neither order is read.
+    const reject = line(NONCE, { verdict: 'REJECT', findings: [{ id: 'A', severity: 'HIGH', summary: 's' }] });
+    const approve = line(NONCE, { verdict: 'APPROVE', findings: [] });
+    for (const text of [`${reject}\n${approve}`, `${approve}\n${reject}`, `${approve}\n${approve}`]) {
+      const r = parseReviewerVerdict(text, NONCE);
+      expect(r.ok).toBe(false);
+      expect(!r.ok && r.problem).toContain('2 verdict lines for one dispatch, which is ambiguous');
     }
-    expect(objects('APPROVE', [])).toBe(false);
-    expect(objects('APPROVE', [{ severity: 'LOW' }])).toBe(false);
-    expect(objects('APPROVE', [{ severity: 'MEDIUM' }])).toBe(true);
-    expect(objects('APPROVE', ['x'])).toBe(true);
-    expect(objects('CONCERNS', [])).toBe(true);
+    // Another dispatch's marker is not this dispatch's line.
+    expect(parseReviewerVerdict(`${line('f'.repeat(32), { verdict: 'REJECT' })}\n${approve}`, NONCE).ok).toBe(true);
   });
-  it('[Card 54] REVIEW_INCOMPLETE and a missing verdict line are unfinished reviews; a wrong verdict is not', () => {
-    expect(parseReviewerVerdict(line(NONCE, { verdict: REVIEW_INCOMPLETE }), NONCE)).toMatchObject({ ok: false, incomplete: true });
-    expect(parseReviewerVerdict('I read the files.', NONCE)).toMatchObject({ ok: false, incomplete: true });
-    const wrong = parseReviewerVerdict(line(NONCE, { verdict: 'LGTM' }), NONCE);
-    expect(wrong.ok).toBe(false);
-    expect(!wrong.ok && wrong.incomplete).toBeUndefined();
-    const bad = parseReviewerVerdict(`${verdictMarker(NONCE)}{not json`, NONCE);
-    expect(!bad.ok && bad.incomplete).toBeUndefined();
+  it('[Card 55, RRO-07] nothing the reviewer wrote is coerced: every odd value is refused, and none throws', () => {
+    const odd: unknown[] = [{ toString: null }, ['APPROVE'], ['LOW'], 7, null, true, {}, [], { valueOf: null, toString: null }];
+    for (const value of odd) {
+      const asVerdict = parseReviewerVerdict(line(NONCE, { verdict: value, findings: [] }), NONCE);
+      expect(asVerdict.ok).toBe(false);
+      const asSeverity = parseReviewerVerdict(line(NONCE, { verdict: 'APPROVE', findings: [{ id: 'A', severity: value, summary: 's' }] }), NONCE);
+      expect(asSeverity.ok).toBe(false);
+      // An odd id, category or summary is replaced by a fixed word or an empty string, never coerced.
+      const elsewhere = parseReviewerVerdict(line(NONCE, { verdict: 'REJECT', reviews: [value], findings: [{ id: value, severity: 'HIGH', category: value, summary: value }] }), NONCE);
+      expect(elsewhere.ok).toBe(true);
+      expect(elsewhere.ok && elsewhere.findings[0]).toMatchObject({ id: 'reviewer:findings[0]', category: 'unspecified', summary: '' });
+    }
+    for (const body of ['null', '7', '"APPROVE"', '[]', '{"verdict":"APPROVE","findings":[null]}', '{"verdict":"APPROVE","findings":["x"]}', '{not json']) {
+      expect(parseReviewerVerdict(`${verdictMarker(NONCE)}${body}`, NONCE).ok).toBe(false);
+    }
+  });
+  it('[Card 55] answered: this dispatch\'s marker anywhere in the raw output is an answer, whatever follows it', () => {
+    expect(answered('', NONCE)).toBe(false);
+    expect(answered('I read the files and found nothing to say.', NONCE)).toBe(false);
+    expect(answered(line('f'.repeat(32), { verdict: 'REJECT' }), NONCE)).toBe(false);
+    const payloads = ['{"verdict":"REJECT"}', '{"verdict":"APPROVE","findings":[]}', `{"verdict":"${REVIEW_INCOMPLETE}"}`, '{not json', '', 'null'];
+    for (const payload of payloads) {
+      const reply = `${verdictMarker(NONCE)}${payload}`;
+      expect(answered(reply, NONCE)).toBe(true);
+      // Wrapped in the CLI's structured output, indented, mid-line, or left in output a time-out cut off.
+      expect(answered(JSON.stringify({ result: `Reviewed.\n${reply}`, num_turns: 5 }), NONCE)).toBe(true);
+      expect(answered(`   > ${reply}`, NONCE)).toBe(true);
+      expect(answered(JSON.stringify({ result: `Reviewed.\n${reply}` }).slice(0, -2), NONCE)).toBe(true);
+    }
+    // The marker with nothing after it at all (cut off right there) is still an answer.
+    expect(answered(verdictMarker(NONCE).trimEnd(), NONCE)).toBe(true);
   });
   it('[Card 54] the instruction asks for the whole review once, names the limit and the way out, and bounds what it quotes back', () => {
     const text = reviewInstruction('b.json', SUBJECT, ['a.ts'], ['ECC CODE review'], NONCE);
@@ -249,6 +263,7 @@ describe('R4 — the verdict and the record are bound', () => {
     expect(text).toContain('Judge the severity of each yourself');
     expect(text).toContain(`under ${REVIEW_SUMMARY_MAX} characters`);
     expect(text).toContain(`give the verdict "${REVIEW_INCOMPLETE}"`);
+    expect(text).toContain('Write that line once only');
     expect(text).not.toContain('Earlier reviews of this run');
     const earlier = Array.from({ length: EARLIER_FINDINGS_SHOWN + 3 }, (_, i) => ({ id: `reviewer:E${i}`, severity: 'HIGH' as const, category: 'x', summary: 's'.repeat(900), resolved: false }));
     const withEarlier = reviewInstruction('b.json', SUBJECT, ['a.ts'], ['ECC CODE review'], NONCE, earlier);
