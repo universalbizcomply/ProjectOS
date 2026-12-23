@@ -259,6 +259,23 @@ describe('nodeInteractivePort — the question and the answer on disk', () => {
     expect(port.awaitDecision(ID).kind).toBe('unreadable');
   });
 
+  it('refuses a decision that names a key twice in one object, so no list is checked while another is kept (round 37, AC2)', () => {
+    const root = tempDir('projectos-hybrid-port-');
+    const port = nodeInteractivePort(nodeSystem, root);
+    mkdirSync(join(root, '.projectops', 'gatekeeper-interactive'), { recursive: true });
+    const path = join(root, port.locations(ID).decision);
+    writeFileSync(path, '{"decision":"AMENDMENT_REQUIRED","correctionPaths":["forbidden.ts"],"correctionPaths":["approved.ts"]}');
+    expect(port.awaitDecision(ID)).toEqual({ kind: 'unreadable', detail: 'the decision file names "correctionPaths" more than once in one object' });
+    // Escaped spellings of one key are one key; a nested object repeating it counts too.
+    writeFileSync(path, '{"correction\\u0050aths":["a.ts"],"correctionPaths":["b.ts"]}');
+    expect(port.awaitDecision(ID).kind).toBe('unreadable');
+    writeFileSync(path, '{"decision":"PROCEED","inner":{"k":1,"k":2}}');
+    expect(port.awaitDecision(ID).kind).toBe('unreadable');
+    // The same key in sibling objects, in arrays, or as a string value is not a repeat.
+    writeFileSync(path, '{"decision":"PROCEED","a":{"k":1},"b":{"k":2},"c":[{"k":1},{"k":"decision"}],"d":"decision, \\"decision\\""}');
+    expect(port.awaitDecision(ID).kind).toBe('present');
+  });
+
   it('spends a decision exactly once', () => {
     const port = nodeInteractivePort(nodeSystem, tempDir('projectos-hybrid-port-'));
     expect(port.consumeDecision(ID)).toBe('consumed');

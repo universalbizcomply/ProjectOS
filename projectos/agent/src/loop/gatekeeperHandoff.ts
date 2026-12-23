@@ -123,6 +123,41 @@ function blockFor(ms: number): void {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * The first key that one object of this JSON text names twice, as JSON decodes it (so escaped spellings of one key count as one),
+ * or null. Only called on text JSON.parse accepted, so the scan can trust the grammar.
+ */
+export function repeatedKeyIn(text: string): string | null {
+  const objects: { keys: Set<string>; expectKey: boolean }[] = [];
+  const stack: ('object' | 'array')[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      const top = objects[objects.length - 1];
+      if (stack[stack.length - 1] === 'object' && top !== undefined && top.expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1)) as string;
+        if (top.keys.has(key)) return key;
+        top.keys.add(key);
+        top.expectKey = false;
+      }
+      i = j;
+    } else if (c === '{') {
+      stack.push('object');
+      objects.push({ keys: new Set(), expectKey: true });
+    } else if (c === '[') {
+      stack.push('array');
+    } else if (c === '}' || c === ']') {
+      if (stack.pop() === 'object') objects.pop();
+    } else if (c === ',' && stack[stack.length - 1] === 'object') {
+      const top = objects[objects.length - 1];
+      if (top !== undefined) top.expectKey = true;
+    }
+  }
+  return null;
+}
+
 function readDecision(sys: System, path: string): InteractiveDecisionRead {
   const text = sys.readText(path);
   if (text === null) {
@@ -136,6 +171,12 @@ function readDecision(sys: System, path: string): InteractiveDecisionRead {
     const parsed: unknown = JSON.parse(text.replace(/^﻿/, ''));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { kind: 'unreadable', detail: 'the decision file is not a JSON object' };
+    }
+    // JSON.parse keeps only the last of a repeated key, so a decision naming correctionPaths twice would be checked on one list and
+    // not the other. A decision whose meaning the parser would choose is refused whole (structured review round 37, AC2).
+    const repeated = repeatedKeyIn(text.replace(/^\uFEFF/, ''));
+    if (repeated !== null) {
+      return { kind: 'unreadable', detail: `the decision file names ${JSON.stringify(repeated)} more than once in one object` };
     }
     return { kind: 'present', record: parsed as GatekeeperDecisionRecord };
   } catch {

@@ -85,9 +85,13 @@ const WORKERS_REL = "projectos/agent/src/loop/workers.ts";
 const OUTCOME_REL = "projectos/agent/src/loop/outcome.ts";
 const LEDGER_REL = "projectos/agent/src/loop/attemptLedger.ts";
 const GATE_REL = "projectos/agent/src/closureGate.ts";
-const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL, LEDGER_REL, GATE_REL];
+const HANDOFF_REL = "projectos/agent/src/loop/gatekeeperHandoff.ts";
+const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL, LEDGER_REL, GATE_REL, HANDOFF_REL];
 
 const TESTS = {
+  "projectos/agent/test/hybridGatekeeper.test.ts": [
+    "refuses a decision that names a key twice in one object",
+  ],
   "projectos/agent/test/attemptLedger.test.ts": [
     "a later clean account never covers an earlier attempt that wrote none",
     "a protected effect is never taken back: a later judgement of the same attempt keeps it",
@@ -343,6 +347,9 @@ const PIN = {
   legacyJudged: "const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false, false);",
   legacyNeverAttested: "attested: attestable && isAttestation(text),",
   gateSessionRecords: "for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {",
+  decisionRepeatRefused: "if (repeated !== null) {",
+  decisionRepeatScanned: "if (top.keys.has(key)) return key;",
+  decisionRepeatDecoded: "const key = JSON.parse(text.slice(i, j + 1)) as string;",
   gateStrayProtected: "for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);",
   gateStrayClaimRead: "if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0) continue;",
   gateStrayLedgerRecorded: "if (recordedAttempts(sessionId) > 0) continue;",
@@ -529,6 +536,9 @@ const MUTATIONS = [
   { name: "pre-ledger-account-trusted", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyJudged, to: "const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false, true);" },
   { name: "attestable-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyNeverAttested, to: "attested: isAttestation(text)," },
   { name: "closure-misses-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateSessionRecords, to: "for (const sessionId of [] as string[]) {" },
+  { name: "repeated-decision-key-accepted", rule: "GK-2", rel: HANDOFF_REL, from: PIN.decisionRepeatRefused, to: "if (false) {" },
+  { name: "repeated-key-never-found", rule: "GK-2", rel: HANDOFF_REL, from: PIN.decisionRepeatScanned, to: "if (false) return key;" },
+  { name: "escaped-key-spelling-distinct", rule: "GK-2", rel: HANDOFF_REL, from: PIN.decisionRepeatDecoded, to: "const key = text.slice(i, j + 1);" },
   { name: "closure-misses-stray-protected-account", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayProtected, to: "for (const sessionId of [] as string[]) judged.set(sessionId, false);" },
   { name: "stray-exclusion-by-infix", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayExactName, to: "if (true) continue;" },
   { name: "stray-attempt-beyond-ledger-skipped", rule: "CB-5", rel: GATE_REL, from: PIN.gateStrayExactName, to: "if (recorded > 0) continue;" },
@@ -735,7 +745,10 @@ function check(raw) {
   const runner = src[RUNNER_REL];
   if (![PIN.askNamesPaths, PIN.askRefusesNone, PIN.askExample, PIN.askEmptySaid].every((p) => runner.includes(p)) || /Edit\(path\)/.test(runner)) {
     E("GK-1", "the gatekeeper is no longer told to name every file to correct by its repository-relative path (or that none is correctable), or is offered the placeholder Edit(path) again");
+  }  if (![PIN.decisionRepeatRefused, PIN.decisionRepeatScanned, PIN.decisionRepeatDecoded].every((p) => src[HANDOFF_REL].includes(p))) {
+    E("GK-2", "an interactive decision that names a key twice in one object is no longer refused whole (JSON.parse keeps only the last, so a correctionPaths list could go unchecked)");
   }
+
   if (!runner.includes(PIN.ruleWired) || !runner.includes(PIN.ruleRunnerCalls) || ![PIN.ruleCalled, PIN.ruleRefuses, PIN.ruleOneSet, PIN.ruleNoDotEnd, PIN.ruleSameName, PIN.ruleDirSpelling].every((p) => src[BOUNDARY_REL].includes(p)) ||
       ![PIN.ruleSameGrant, PIN.ruleOneFile, PIN.ruleBeneathFile, PIN.ruleSpecialFile, PIN.ruleHardLinkFile, PIN.absentOnly, PIN.walkFailsClosed].every((p) => src[WORKERS_REL].includes(p))) {
     E("CB-1", "a path an amendment names is no longer judged by the worker's own path rules, as exactly one file, before it is granted");
