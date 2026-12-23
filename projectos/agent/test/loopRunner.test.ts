@@ -3360,6 +3360,52 @@ describe('D11: role-separated independent review inside the loop', () => {
     expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
   });
 
+  it('[Card 54] a REJECT or CONCERNS in a reply discarded for one denial is not credited, and is not asked again either', () => {
+    for (const verdict of ['REJECT', 'CONCERNS'] as const) {
+      const objecting = (instruction: string): WorkerOutcome => {
+        const reply = reviewerReply(instruction, verdict, [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'src/a.ts is wrong' }]);
+        if (reply.kind !== 'completed') return reply;
+        const body = JSON.parse(reply.stdout) as Record<string, unknown>;
+        return { ...reply, stdout: JSON.stringify({ ...body, permission_denials: [{ tool_name: 'Bash' }] }) };
+      };
+      const { adapters, asked } = reviewerSequence([objecting, (i) => reviewerReply(i)]);
+      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      // The approval waiting second in line is never reached.
+      expect(asked).toHaveLength(1);
+      expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+      expect(r.stop?.detail).toContain(`its discarded reply carried a ${verdict} verdict, so the review is not asked for again`);
+    }
+  });
+
+  it('[Card 54] the repeat is held to the first attempt\'s candidate: a candidate that changed in between is not reviewed', () => {
+    // The checkout changes after the first dispatch has finished (its own before-and-after check passes) and before the repeat.
+    let statusReadsAfterFirstAsk = 0;
+    const asked: string[] = [];
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: { ...base, review: (_s, _w, _b, instruction) => { asked.push(instruction); return asked.length === 1 ? withDenials(1)(instruction) : reviewerReply(instruction); } },
+    };
+    const sys = world({
+      files: cleanFindings(SESSION),
+      writePaths: ['src/scoped.ts'],
+      status: () => {
+        if (asked.length === 0) return '';
+        statusReadsAfterFirstAsk += 1;
+        return statusReadsAfterFirstAsk === 1 ? '' : ' M src/scoped.ts\n';
+      },
+    });
+    const r = runLoop(sys, ROOT, { adapters });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).toContain('asking for the independent review once more');
+    expect(asked).toHaveLength(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(r.stop?.detail).toContain('the candidate changed between the first review attempt and the repeat');
+  });
+
   it('[Card 54] the next reviewer is shown what the rejected review found, so it says what became of each finding', () => {
     const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
     const { adapters, asked } = reviewerSequence([

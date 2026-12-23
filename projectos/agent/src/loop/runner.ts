@@ -2554,7 +2554,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
     if (decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING' && outstandingIndependent.length > 0) {
-      const dispatchReview = () =>
+      const dispatchReview = (expectedCandidateDigest?: string) =>
         runIndependentReview(sys, root, {
           sessionId,
           brief,
@@ -2563,18 +2563,19 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           outstanding: outstandingIndependent,
           now: sys.now(),
           earlierFindings: earlierReviewFindings,
+          ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),
         });
       let reviewed = dispatchReview();
       // ONE MORE, AND ONLY FOR A REVIEW THAT NEVER HAPPENED (Card 54). `retryable` is set by `runIndependentReview` only when
       // no verdict was read and nothing about the attempt was suspicious, so a rejection is never asked again. The second
-      // dispatch is a fresh reviewer with a fresh nonce on the same candidate (it refuses a candidate that changed), it costs
+      // dispatch is a fresh reviewer with a fresh nonce, held to the first dispatch's candidate digest (a changed candidate is refused, not reviewed); it costs
       // no correction, and whatever it returns stands. Both attempts are in the run log.
-      if (!reviewed.ok && reviewed.retryable === true) {
+      if (!reviewed.ok && reviewed.retryable === true && reviewed.candidateDigest !== undefined) {
         for (const p of reviewed.problems) lines.push(`  independent review not obtained (first attempt): ${p}`);
         const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
         if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);
         lines.push('  asking for the independent review once more, of the same candidate; no correction is spent');
-        reviewed = dispatchReview();
+        reviewed = dispatchReview(reviewed.candidateDigest);
       }
       if (reviewed.ok) {
         reviewerRecord = reviewed.record;

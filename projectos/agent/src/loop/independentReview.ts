@@ -47,6 +47,11 @@ export interface IndependentReviewInput {
   readonly nonce?: string;
   /** Findings of this run's earlier, rejected reviews, so the reviewer says what became of each. */
   readonly earlierFindings?: readonly ReviewFinding[];
+  /**
+   * Set on the ONE repeat dispatch: the candidate digest the first dispatch reviewed. The repeat is refused unless the
+   * candidate is still exactly that, so "the same candidate" is checked and not assumed.
+   */
+  readonly expectedCandidateDigest?: string;
 }
 
 export type IndependentReviewResult =
@@ -61,8 +66,12 @@ export type IndependentReviewResult =
        *
        * NEVER SET WHEN A VERDICT WAS READ, so a valid rejection cannot be retried into an approval; never when the candidate
        * changed, the reviewer was refused or exited non-zero (a withheld reply is one of those), or it was denied more than once.
+       * A reply discarded for one denied attempt that nevertheless carried a REJECT or CONCERNS verdict is NOT retryable either:
+       * it is still not credited, but an objection is never asked again in the hope of a different answer.
        */
       readonly retryable?: true;
+      /** With `retryable`: the candidate this attempt was shown. The repeat dispatch must be handed it back. */
+      readonly candidateDigest?: string;
     };
 
 /** A field of the CLI's structured output, or undefined when the output is not structured. */
@@ -169,7 +178,12 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     candidateDigest: reviewedDigest(before.identity.entries, input.sessionId),
     implementerWorkerId: input.implementer.workerId,
   };
+  if (input.expectedCandidateDigest !== undefined && input.expectedCandidateDigest !== subject.candidateDigest) {
+    return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
+  }
   const nonce = input.nonce ?? randomBytes(16).toString('hex');
+  // Every `retryable` answer names the candidate it was about, so the caller can hold the repeat to it.
+  const again = { retryable: true as const, candidateDigest: subject.candidateDigest };
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
     return {
@@ -193,7 +207,7 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   if (outcome.kind !== 'completed') {
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
     // A time-out is an unfinished review. A refusal is the adapter's own judgement (a withheld reply is one) and is not retried.
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? { retryable: true as const } : {}) };
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? again : {}) };
   }
   if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
   const turns = reviewerTurns(outcome.stdout);
@@ -206,14 +220,22 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
     // ONE denied attempt is also the commonest way an honest review is lost (RBT demo run 8), so that case alone may be asked
     // again; a reviewer denied twice or more in one review is not.
+    // AN OBJECTION IS NEVER ASKED AGAIN. The discarded reply is read for one thing only: whether it carried a REJECT or
+    // CONCERNS under this dispatch's nonce. If it did, it is still not credited (nothing of it is recorded), but the review
+    // is not repeated, so a denied-once rejection cannot be replaced by a later approval.
+    const peek = denials === 1 ? parseReviewerVerdict(reviewerText(outcome.stdout), nonce) : null;
+    const objected = peek !== null && peek.ok && peek.verdict !== 'APPROVE';
     return {
       ok: false,
-      problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
-      ...(denials === 1 ? { retryable: true as const } : {}),
+      problems: [
+        `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate` +
+          (objected ? `; its discarded reply carried a ${peek.verdict} verdict, so the review is not asked for again` : ''),
+      ],
+      ...(denials === 1 && !objected ? again : {}),
     };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true ? { retryable: true as const } : {}) };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...(parsed.incomplete === true ? again : {}) };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',
