@@ -223,6 +223,13 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   if (turns === null || turns < 2) {
     return { ok: false, problems: [`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`] };
   }
+  // DENIAL METADATA THAT CANNOT BE READ IS NOT "NO DENIALS" (structured review RRO-11). A CLI that reports no list denied
+  // none; one that reports something other than a list has said something this loop cannot count, so the review is neither
+  // credited nor asked for again.
+  const denialField = structuredField(outcome.stdout, 'permission_denials');
+  if (denialField !== undefined && !Array.isArray(denialField)) {
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`] };
+  }
   const denials = reviewerDenials(outcome.stdout);
   if (denials > 0) {
     const denied = deniedNames(reviewerDenialNames(outcome.stdout));

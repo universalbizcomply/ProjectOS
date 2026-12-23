@@ -3412,6 +3412,28 @@ describe('D11: role-separated independent review inside the loop', () => {
       () => ({ kind: 'refused', detail: 'the adapter withheld the reply' }),
       () => ({ kind: 'completed', exitCode: 0, stdout: JSON.stringify({ result: 'Nothing.', num_turns: 1, permission_denials: [] }), stderr: '', providerRef: null }),
     ];
+    // RRO-11: denial metadata that is present but is not a list is not "no denials", with or without an answer beside it.
+    const oddDenials = (reply: WorkerOutcome, value: unknown): WorkerOutcome => {
+      if (reply.kind !== 'completed') return reply;
+      return { ...reply, stdout: JSON.stringify({ ...(JSON.parse(reply.stdout) as Record<string, unknown>), permission_denials: value }) };
+    };
+    for (const value of [2, 'two', { length: 2 }, null, true]) {
+      const { adapters, asked } = reviewerSequence([() => oddDenials(silent(0)(), value), (i) => reviewerReply(i)]);
+      const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(asked).toHaveLength(1);
+      expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+      expect(r.stop?.detail).toContain('in a form that cannot be read');
+      // And a clean approval beside the same metadata is not credited.
+      const approving = reviewerSequence([(i) => oddDenials(reviewerReply(i), value), (i) => reviewerReply(i)]);
+      const credited = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters: approving.adapters });
+      expect(credited.ok).toBe(true);
+      if (!credited.ok) return;
+      expect(approving.asked).toHaveLength(1);
+      expect(credited.stop?.code).toBe('REVIEW_OUTSTANDING');
+      expect(credited.lines.join('\n')).not.toContain('independent review by');
+    }
     for (const first of notLost) {
       const { adapters, asked } = reviewerSequence([first, (i) => reviewerReply(i)]);
       const r = runLoop(world({ files: cleanFindings(SESSION) }), ROOT, { adapters });
