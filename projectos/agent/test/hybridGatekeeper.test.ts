@@ -259,6 +259,23 @@ describe('nodeInteractivePort — the question and the answer on disk', () => {
     expect(port.awaitDecision(ID).kind).toBe('unreadable');
   });
 
+  it('refuses a decision that names a key twice in one object, so no list is checked while another is kept (round 37, AC2)', () => {
+    const root = tempDir('projectos-hybrid-port-');
+    const port = nodeInteractivePort(nodeSystem, root);
+    mkdirSync(join(root, '.projectops', 'gatekeeper-interactive'), { recursive: true });
+    const path = join(root, port.locations(ID).decision);
+    writeFileSync(path, '{"decision":"AMENDMENT_REQUIRED","correctionPaths":["forbidden.ts"],"correctionPaths":["approved.ts"]}');
+    expect(port.awaitDecision(ID)).toEqual({ kind: 'unreadable', detail: 'the decision file names "correctionPaths" more than once in one object' });
+    // Escaped spellings of one key are one key; a nested object repeating it counts too.
+    writeFileSync(path, '{"correction\\u0050aths":["a.ts"],"correctionPaths":["b.ts"]}');
+    expect(port.awaitDecision(ID).kind).toBe('unreadable');
+    writeFileSync(path, '{"decision":"PROCEED","inner":{"k":1,"k":2}}');
+    expect(port.awaitDecision(ID).kind).toBe('unreadable');
+    // The same key in sibling objects, in arrays, or as a string value is not a repeat.
+    writeFileSync(path, '{"decision":"PROCEED","a":{"k":1},"b":{"k":2},"c":[{"k":1},{"k":"decision"}],"d":"decision, \\"decision\\""}');
+    expect(port.awaitDecision(ID).kind).toBe('present');
+  });
+
   it('spends a decision exactly once', () => {
     const port = nodeInteractivePort(nodeSystem, tempDir('projectos-hybrid-port-'));
     expect(port.consumeDecision(ID)).toBe('consumed');
@@ -330,10 +347,50 @@ describe('takeInteractiveTurn', () => {
     expect(r.checkedDecision?.problems).toEqual([]);
   });
 
-  it('turns AMENDMENT_REQUIRED into a bounded retry instruction', () => {
-    const { port, calls } = fakePort({ reply: (h) => answer(h, { decision: 'AMENDMENT_REQUIRED', nextClaudeInstruction: 'fix the test' }) });
+  it('turns AMENDMENT_REQUIRED into a bounded retry instruction, carrying the decision correctionPaths list', () => {
+    const { port, calls } = fakePort({
+      reply: (h) => answer(h, { decision: 'AMENDMENT_REQUIRED', nextClaudeInstruction: 'fix the test', correctionPaths: ['src/a.ts'] }),
+    });
     const r = takeInteractiveTurn(input(), interactiveDeps(port, calls).deps);
-    expect(r.action).toEqual({ kind: 'retry', instruction: 'fix the test' });
+    expect(r.action).toEqual({ kind: 'retry', instruction: 'fix the test', correctionPaths: ['src/a.ts'] });
+  });
+
+  // CARD 23 ROUND TRIP. The template ChatGPT fills in is the record ProjectOS checks, so the field must be in it.
+  it('the decision template shows correctionPaths as an empty list, and the handoff says what goes in it', () => {
+    const { port, calls, published } = fakePort({ reply: (h) => answer(h) });
+    takeInteractiveTurn(input(), interactiveDeps(port, calls).deps);
+    const h = published[0] as InteractiveHandoff;
+    expect(h.decisionTemplate).toHaveProperty('correctionPaths', []);
+    expect(h.instructions.join(' ')).toContain('correctionPaths is a non-empty JSON array of exact repository-relative file paths');
+  });
+
+  it('a correctionPaths that is not an array of strings refuses the whole decision, and nothing is recorded or spent', () => {
+    for (const bad of ['src/a.ts', ['src/a.ts', 7]]) {
+      const { port, calls } = fakePort({
+        reply: (h) => answer(h, { decision: 'AMENDMENT_REQUIRED', nextClaudeInstruction: 'fix', correctionPaths: bad }),
+      });
+      const r = takeInteractiveTurn(input(), interactiveDeps(port, calls).deps);
+      expect(r.action.kind).toBe('owner');
+      expect(JSON.stringify(r.action)).toContain('correctionPaths is not an array of strings');
+      expect(calls).not.toContain('record');
+      expect(calls).not.toContain('consume');
+    }
+  });
+
+  it('a decision id already spent for this phase is refused as a replay, and the amendment is not authorised', () => {
+    const { port, calls, published } = fakePort({
+      reply: (h) => answer(h, { decision: 'AMENDMENT_REQUIRED', nextClaudeInstruction: 'fix', correctionPaths: ['src/a.ts'] }),
+    });
+    const spent = interactiveDeps(port, calls).deps;
+    // The id this question's decision carries, read from the handoff ProjectOS published for it.
+    takeInteractiveTurn(input(), spent);
+    const decisionId = (published[0] as InteractiveHandoff).decisionTemplate.decisionId;
+    const deps = { ...spent, consumedDecisionIds: [decisionId] };
+    calls.length = 0;
+    const r = takeInteractiveTurn(input(), deps);
+    expect(r.action.kind).toBe('owner');
+    expect(JSON.stringify(r.action)).toContain('cannot be replayed');
+    expect(calls).not.toContain('consume');
   });
 
   it.each([

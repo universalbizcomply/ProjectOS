@@ -29,6 +29,7 @@ import { normaliseRemote } from '../../src/loop/observation.js';
 import type { AdapterRegistry, WorkerAdapter } from '../../src/loop/workers.js';
 import type { System } from '../../src/system.js';
 import { reviewing, withReviewer } from './fakeReviewer.js';
+import { ownAccount } from './ownAccount.js';
 
 export const GIT = resolveBoundGit(process.env) as string;
 export const PHASE = 'HYBRID-VERTICAL-SLICE1A';
@@ -218,7 +219,7 @@ export function worker(root: string, sessionOf: () => string): AdapterRegistry {
     return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
   };
   const adapter: WorkerAdapter = { kind: WORKER_KIND, ...reviewing(), start: work, rejoin: work };
-  return { [WORKER_KIND]: adapter } as unknown as AdapterRegistry;
+  return ownAccount({ [WORKER_KIND]: adapter } as unknown as AdapterRegistry);
 }
 
 /** ProjectOSHost and its independent provider, as a deterministic fake behind the real port. */

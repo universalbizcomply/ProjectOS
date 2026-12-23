@@ -83,6 +83,13 @@ export type LoopStopCode =
 export interface LoopStop {
   readonly code: LoopStopCode;
   readonly detail: string;
+  /**
+   * Set ONLY on a `CORRECTION_EXHAUSTED` stop whose sole remainder is unresolved LOW findings while
+   * every required check passes (owner Card 20b). It is what makes `APPROVED_TO_PROCEED` applicable to
+   * that stop: `applyVerdictToStop` refuses the verdict when this is absent, so a text-only exhausted
+   * stop (a failing check, a MEDIUM, the consult-first shortcut) can never be approved past.
+   */
+  readonly acceptableLow?: readonly ReviewFinding[];
 }
 
 export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
@@ -197,6 +204,12 @@ export interface DecisionInput {
    */
   readonly effects: EffectsRecord | null;
   /**
+   * An earlier attempt of this run that was sent back for correction without writing its own effects
+   * attestation (owner Card 26, structured review round 18). Every attempt attests its own effects, so
+   * a later attestation does not cover it: nothing is certified, and no LOW-only residual is offered.
+   */
+  readonly unattestedAttempt?: number | null;
+  /**
    * Which of the plan's required reviews this run has SATISFIED, as `creditedReviews` judged them:
    * a self-review from the implementer's own record, an independent review only from the reviewer
    * record the loop wrote (D11). Never the implementer's `reviews` list passed straight through.
@@ -204,6 +217,12 @@ export interface DecisionInput {
   readonly reviewsRecorded: readonly string[];
   /** Correction attempts already spent on this phase. */
   readonly attemptsSpent: number;
+  /**
+   * Ids of LOW findings the gatekeeper has accepted as residual (owner Card 20b), once it has said
+   * `APPROVED_TO_PROCEED` to a LOW-only `CORRECTION_EXHAUSTED`. Only LOW findings are ever removed by
+   * this; a MEDIUM or above, or any failing check, is unaffected by what is listed here.
+   */
+  readonly acceptedLow?: readonly string[];
   /** A scope question the worker raised, when it raised one. */
   readonly scopeQuestion?: string | null;
   /** Set when the worker itself refused to run. */
@@ -274,8 +293,11 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
 
   // ORDINARY WORK: a failing check and an unresolved LOW/MEDIUM finding are the same kind of thing,
   // and both go back to the worker under the same bound.
+  // A LOW the gatekeeper has accepted as residual is no longer work. Only LOW is ever removable here:
+  // a MEDIUM stays correctable whatever the gatekeeper said, and a failing check is handled above.
+  const accepted = new Set(input.acceptedLow ?? []);
   const failed = input.checks.filter((c) => !c.passed);
-  const correctable = correctableFindings(input.findings);
+  const correctable = correctableFindings(input.findings).filter((f) => !(f.severity === 'LOW' && accepted.has(f.id)));
   if (failed.length > 0 || correctable.length > 0) {
     const parts: string[] = [];
     if (failed.length > 0) parts.push(`${failed.length} required check(s) failing: ${failed.map((c) => c.id).join(', ')}`);
@@ -288,6 +310,24 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
     }
     const what = parts.join('; ');
     if (input.attemptsSpent >= MAX_CORRECTION_ATTEMPTS) {
+      // CARD 20b. Offered to the gatekeeper as a proceed only when the remainder is LOW and nothing
+      // else is wrong: every check passes, and the effects were attested (an unattested run is
+      // answered by EFFECTS_NOT_ATTESTED, which is checked below and must still be reached).
+      const lowOnly =
+        failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW') && input.effects !== null && (input.unattestedAttempt ?? null) === null;
+      if (lowOnly) {
+        return {
+          kind: 'stop',
+          reason: {
+            code: 'CORRECTION_EXHAUSTED',
+            detail:
+              `${what} — still outstanding after ${input.attemptsSpent} correction attempt(s), and every required check passes. ` +
+              'Only LOW findings remain. The gatekeeper may accept them as residual, each one listed on the closure card, ' +
+              'and the independent review still runs; it may not accept anything at MEDIUM or above.',
+            acceptableLow: correctable,
+          },
+        };
+      }
       return {
         kind: 'stop',
         reason: {
@@ -304,6 +344,18 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
   // every real run, since nothing had written the record yet. It is checked HERE, at the point of
   // certification, rather than at the top: a failing check does not need an attestation to be sent
   // back for correction, but nothing may be CERTIFIED by a run that never said what it did.
+  const unattested = input.unattestedAttempt ?? null;
+  if (unattested !== null) {
+    return {
+      kind: 'stop',
+      reason: {
+        code: 'EFFECTS_NOT_ATTESTED',
+        detail:
+          `${unattested > 0 ? `attempt ${unattested}` : 'an earlier attempt'} of this session was sent back for correction without writing its own effects attestation, ` +
+          'so whether it touched anything protected is unknown; a later attempt\'s attestation does not cover it',
+      },
+    };
+  }
   if (input.effects === null) {
     return {
       kind: 'stop',

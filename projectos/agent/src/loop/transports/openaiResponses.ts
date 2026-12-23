@@ -132,6 +132,7 @@ export const GATEKEEPER_DECISION_JSON_SCHEMA = {
     'decision',
     'reason',
     'nextClaudeInstruction',
+    'correctionPaths',
     'allowedActions',
     'forbiddenActions',
     'ownerApprovalRequired',
@@ -144,6 +145,10 @@ export const GATEKEEPER_DECISION_JSON_SCHEMA = {
     // Nullable rather than optional: a strict schema requires every property, so "no instruction" has
     // to be sayable. `null` says it; an absent field would just fail.
     nextClaudeInstruction: { type: ['string', 'null'] },
+    // Required by a strict schema, so "no correction" is sayable as an empty list. Each entry is an exact
+    // repository-relative file path; `authoriseCorrection` judges every one, and the runtime never reads
+    // a path out of the reply's prose.
+    correctionPaths: { type: 'array', items: { type: 'string' } },
     allowedActions: { type: 'array', items: { type: 'string' } },
     forbiddenActions: { type: 'array', items: { type: 'string' } },
     ownerApprovalRequired: { type: 'boolean' },
@@ -176,6 +181,9 @@ export function systemInstruction(request: GatekeeperRequest): string {
     'listing one in allowedActions causes your whole decision to be refused:',
     ...request.ownerOnlyActions.map((a) => `  - ${a}`),
     '',
+    'For AMENDMENT_REQUIRED, correctionPaths must be a non-empty list of exact repository-relative file paths',
+    'in forward slashes, each inside the workerWritableMaximum shown to you. Directory patterns cannot be',
+    'requested, and any invalid path refuses the whole amendment. For every other verdict use [].',
     'If a verdict continues the work, nextClaudeInstruction must say what to do next. If you are not',
     'able to decide, return AWAITING_OWNER rather than guessing.',
   ].join('\n');
@@ -542,6 +550,7 @@ function interpretHttpResponse(
     ownerApprovalRequired: decisionJson['ownerApprovalRequired'],
     reason: decisionJson['reason'],
     nextClaudeInstruction: decisionJson['nextClaudeInstruction'],
+    correctionPaths: decisionJson['correctionPaths'],
     risks: decisionJson['risks'],
     carryForward: decisionJson['carryForward'],
     decidedBy: config.decidedBy,

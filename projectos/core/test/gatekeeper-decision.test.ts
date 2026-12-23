@@ -348,3 +348,44 @@ describe('the request digest', () => {
     );
   });
 });
+
+/**
+ * Card 23: the correction list is DATA. It is optional at this level, and when present it is an array of
+ * strings, taken exactly as written. A malformed list fails the whole decision, with no filtering that would
+ * narrow a list nobody decided. Whether each path may be granted is decided later, by `authoriseCorrection`.
+ */
+describe('correctionPaths: optional, and exactly an array of strings when present', () => {
+  it('is accepted when absent: the decision then names no file, and the runtime refuses the amendment as missing', () => {
+    expect(checkGatekeeperDecision(validDecision(), expectations())).toEqual([]);
+  });
+
+  it('is accepted as an array of strings, including an empty one', () => {
+    expect(checkGatekeeperDecision(validDecision({ correctionPaths: ['src/a.ts', 'docs/b.md'] }), expectations())).toEqual([]);
+    expect(checkGatekeeperDecision(validDecision({ correctionPaths: [] }), expectations())).toEqual([]);
+  });
+
+  it.each([
+    ['a string, not a list', 'src/a.ts'],
+    ['a number', 7],
+    ['null', null],
+    ['an object', { path: 'src/a.ts' }],
+    ['a list holding a non-string', ['src/a.ts', 7]],
+    ['a list holding null', ['src/a.ts', null]],
+  ])('refuses the WHOLE decision when correctionPaths is %s, and filters nothing', (_label, value) => {
+    const problems = checkGatekeeperDecision(validDecision({ correctionPaths: value }), expectations());
+    expect(problems.join(' ')).toContain('decision correctionPaths is not an array of strings');
+  });
+
+  it('does not filter a list down to its strings: a mixed list is refused, not narrowed', () => {
+    const record = validDecision({ correctionPaths: ['src/a.ts', 7] });
+    expect(checkGatekeeperDecision(record, expectations()).length).toBeGreaterThan(0);
+    // The record is untouched: the check reads it, and never rewrites it.
+    expect((record as { correctionPaths: unknown[] }).correctionPaths).toEqual(['src/a.ts', 7]);
+  });
+
+  it('is checked on every verdict, not only amendments, so a malformed list cannot ride along on another verdict', () => {
+    expect(
+      checkGatekeeperDecision(validDecision({ decision: 'APPROVED_TO_PROCEED', correctionPaths: 'nope' }), expectations()).length,
+    ).toBeGreaterThan(0);
+  });
+});

@@ -155,7 +155,15 @@ export type ReadResult<T> =
 /** Findings for this run. Absent is `{reviews:[],findings:[]}`; unreadable is a problem. */
 export function readFindings(sys: System, root: string, sessionId: string): ReadResult<FindingsRecord> {
   const p = findingsPath(root, sessionId);
-  const text = sys.readText(p);
+  return parseFindingsText(sys.readText(p), p);
+}
+
+/**
+ * Findings parsed from text the caller already holds. A caller that has checked the bytes (closure checks them against
+ * the digest the runner recorded) parses THOSE bytes, never a second read that could differ (structured review round 14).
+ * `null` text is an absent record: `{reviews:[],findings:[]}`.
+ */
+export function parseFindingsText(text: string | null, p: string): ReadResult<FindingsRecord> {
   if (text === null) return { ok: true, value: { reviews: [], findings: [] } };
   let parsed: unknown;
   try {
@@ -200,7 +208,11 @@ export function readFindings(sys: System, root: string, sessionId: string): Read
  */
 export function readEffects(sys: System, root: string, sessionId: string): ReadResult<EffectsRecord | null> {
   const p = effectsPath(root, sessionId);
-  const text = sys.readText(p);
+  return parseEffectsText(sys.readText(p), p);
+}
+
+/** The effects attestation parsed from text the caller already holds (see `parseFindingsText`). `null` is no attestation. */
+export function parseEffectsText(text: string | null, p: string): ReadResult<EffectsRecord | null> {
   if (text === null) return { ok: true, value: null };
   let parsed: unknown;
   try {

@@ -335,11 +335,12 @@ function textProblems(raw, base, tracked) {
 
   // CM-9: the evidence names every stored item shown.
   const writes = [...runner.matchAll(/store\.writeEvidence\(sys, root, ([^;]*)\);/g)].map((match) => match[1].trim());
-  if (writes.length !== 6) E("CM-9", `the runner writes evidence in ${writes.length} places, not the six it does`);
+  // Eight since owner Card 28a: an attempt that cannot be judged on its own account ends the run, with its evidence, before any check.
+  if (writes.length !== 8) E("CM-9", `the runner writes evidence in ${writes.length} places, not the eight it does`);
   for (const arg of writes) {
-    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
+    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }" && arg !== "{\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
   }
-  if (!runner.includes("const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context");
+  if (!runner.includes("const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context");
   if (!runner.includes("return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);")) E("CM-9", "the stored context is not a key of the evidence");
   for (const field of ["shown: base.shown,", "withheld: base.withheld,", "omitted: base.omitted,", "decisions: base.decisions,", "fileHash: base.fileHash,", "placedAttempts: [...placed],", "ledger: recorded,", "ledgerNewest: newest,", "taintsRun: base.taintsRun,"]) {
     if (!runContext.includes(field)) E("CM-9", `the evidence does not carry ${field}`);
@@ -710,7 +711,7 @@ const MUTATIONS = [
   M("a-removal-is-not-checked", "CM-8", RUN_CONTEXT, "return sys.exists(contextPath) ? { ok: false, detail: 'the context file is still there after it was removed' } : { ok: true };", "return { ok: true };"),
   // CM-9
   M("a-stop-writes-evidence-without-the-context", "CM-9", RUNNER, "      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));\n      break;\n    }\n\n    // A worker that refused produces nothing to verify.", "      store.writeEvidence(sys, root, { ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId });\n      break;\n    }\n\n    // A worker that refused produces nothing to verify."),
-  M("the-checked-evidence-does-not-name-the-context", "CM-9", RUNNER, "const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);", "const evidence = { ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId };"),
+  M("the-checked-evidence-does-not-name-the-context", "CM-9", RUNNER, "const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);", "const evidence = { ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId };"),
   M("the-stored-context-key-is-renamed", "CM-9", RUNNER, "({ ...evidence, storedContext: stored } as ExecutionEvidence)", "({ ...evidence, stored } as ExecutionEvidence)"),
   M("the-stored-context-is-not-a-key", "CM-9", RUNNER, "return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);", "return evidence;"),
   M("the-evidence-names-no-items", "CM-9", RUN_CONTEXT, "        shown: base.shown,\n", GONE),
@@ -786,7 +787,7 @@ const MUTATIONS = [
   M("the-retrieval-selects-the-next-phase", "CM-14", RETRIEVAL, "export const MAX_DECISION_PHASES = 20;", "export const next = selectNextPhase;\nexport const MAX_DECISION_PHASES = 20;"),
   M("the-run-widens-a-write-grant", "CM-14", RUN_CONTEXT, "export type StepResult =", "export const grant = writePathGrants;\nexport type StepResult ="),
   M("the-ledger-closes-a-phase", "CM-14", AGENT_LEDGER, "export const CONTEXT_LEDGER_TAIL_WINDOW = 64;", "export const close = closurePrepare;\nexport const CONTEXT_LEDGER_TAIL_WINDOW = 64;"),
-  M("stored-context-picks-the-grants", "CM-14", RUNNER, "    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants];", "    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants, ...(contextRun === null ? [] : contextRun.evidence().shown.map(() => 'x'))];"),
+  M("stored-context-picks-the-grants", "CM-14", RUNNER, "    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants];", "    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants, ...(contextRun === null ? [] : contextRun.evidence().shown.map(() => 'x'))];"),
   M("stored-context-decides-the-continuation", "CM-14", RUNNER, "  let contextPlacements = 0;", "  let contextPlacements = 0;\n  const contextDecides = contextRun === null ? null : decideContinuation;"),
   M("the-context-stop-is-another-code", "CM-14", RUNNER, "stop = { code: 'SCOPE_DECISION', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };", "stop = { code: 'OWNER_GATE', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };", ["CM-8"]),
   M("the-ports-import-an-approval-store", "CM-14", PORTS, "import { documentFsOver,", "import { approvalStore } from '../approvalStore.js';\nimport { documentFsOver,"),

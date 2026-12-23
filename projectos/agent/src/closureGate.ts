@@ -17,6 +17,7 @@ import type { System } from './system.js';
 import { join, projectopsDir } from './context.js';
 import { PROTECTED_EFFECT_FIELDS } from './loop/outcome.js';
 import { effectsPath, isSafeSessionId, sessionPath } from './loop/session.js';
+import { attemptRecordPath, effectsEstablished, hasLedger, ledgerSessionsOf, namedProtected, reconcileAttempts } from './loop/attemptLedger.js';
 import { DEFAULT_PLAN_RELPATH, type GovernedContext } from './governedContext.js';
 import type { G4Facts, G4Verdict, ClosureDecisionRecord } from '@projectos/core';
 import {
@@ -271,15 +272,106 @@ function runAttestedNoEffect(sys: System, root: string, run: Record<string, unkn
     return false;
   }
   if (effects === null || typeof effects !== 'object' || Array.isArray(effects)) return false;
+  // A protected claim JSON would drop (an earlier duplicate key, an escaped spelling) still counts (three-seat discussion, gap A).
+  if (namedProtected(text).length > 0) return false;
   return PROTECTED_EFFECT_FIELDS.every((field) => (effects as Record<string, unknown>)[field] === false);
 }
 
-/** The session ids of this phase's bound runs that did not verifiably attest no effect. Never throws. */
+/**
+ * THE SESSIONS OF THIS PHASE, EACH WITH WHETHER IT VERIFIABLY ESTABLISHED NO PROTECTED EFFECT (owner Card 28a). Never throws.
+ *
+ * A session that keeps an attempt ledger is judged by the ledger, the rule the runner applies before every dispatch: at least one
+ * attempt, and every attempt's own account judged, unchanged since, complete and clean. Such a session is found from its attempt
+ * records as well as from its evidence, so a dispatch interrupted before any evidence was written still counts, and still blocks.
+ * A session run before the ledger existed keeps the rule it was run under (`runAttestedNoEffect`).
+ */
+/**
+ * The sessions whose session records name this phase (structured review round 31). The runner writes a session record after every
+ * worker returns, before any evidence, so a run killed between the two has one and nothing else. A record that cannot be read as
+ * some phase's session is counted for every phase: whose it was is unknown. Never throws.
+ */
+function sessionRecordsOf(sys: System, root: string, phaseId: string): readonly string[] {
+  const found: string[] = [];
+  for (const name of sys.listDir(join(projectopsDir(root), 'execution'))) {
+    const m = /^(.+)\.session\.json$/.exec(name);
+    if (m === null || !isSafeSessionId(m[1] as string)) continue;
+    const sessionId = m[1] as string;
+    const r = readJson(sys, sessionPath(root, sessionId));
+    const anotherPhases = r !== null && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === sessionId;
+    if (!anotherPhases) found.push(sessionId);
+  }
+  return found.sort();
+}
+
+/** Whether the session has a ledger. An id carrying the attempt infix never has one: the ledger refuses to name records for it. */
+function ledgerOf(sys: System, root: string, sessionId: string): boolean {
+  return !sessionId.includes('.attempt-') && hasLedger(sys, root, sessionId);
+}
+
+/**
+ * The sessions known only by a session-level effects account that states a protected claim (structured review round 34). Before the
+ * ledger, the runner started the worker before it wrote the session record, so a run killed between the two left the worker's
+ * account and nothing else. A protected claim is never lost (invariant 7): such an account is counted for every phase whose it is
+ * not shown to be, by a readable session record naming another phase or by a ledger of its own (judged as that ledger's session).
+ * Never throws.
+ */
+function strayProtectedAccountsOf(sys: System, root: string, phaseId: string): readonly string[] {
+  // A ledger that closure discovers: one with a runner record (ledgerSessionsOf finds sessions from those). Never throws.
+  const recordedAttempts = (sessionId: string): number => {
+    try {
+      return !sessionId.includes('.attempt-') && sys.exists(attemptRecordPath(root, sessionId, 1)) ? reconcileAttempts(sys, root, sessionId).attempts : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const found: string[] = [];
+  for (const name of sys.listDir(join(projectopsDir(root), 'execution'))) {
+    const m = /^(.+)\.effects\.json$/.exec(name);
+    if (m === null || !isSafeSessionId(m[1] as string)) continue;
+    const sessionId = m[1] as string;
+    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0) continue;
+    // Left to the ledger only where the ledger reads it (rounds 35 and 36): the account of a recorded attempt, or of the next one, which
+    // the ledger judges as an orphan. Any other name, attempt-shaped or not, is a session-level account here.
+    const attemptOf = /^(.+)\.attempt-(\d{3,6})$/.exec(sessionId);
+    if (attemptOf !== null) {
+      const recorded = recordedAttempts(attemptOf[1] as string);
+      if (recorded > 0 && Number(attemptOf[2]) <= recorded + 1) continue;
+    }
+    if (recordedAttempts(sessionId) > 0) continue;
+    const r = readJson(sys, sessionPath(root, sessionId));
+    const anotherPhases = r !== null && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === sessionId;
+    if (!anotherPhases) found.push(sessionId);
+  }
+  return found.sort();
+}
+
+function phaseSessionsJudged(sys: System, root: string, phaseId: string): readonly { readonly sessionId: string; readonly established: boolean }[] {
+  // A ledger session is judged by the ledger rule, and a protected effect its session-level effects record states (the shape before
+  // Card 28, which a worker's grant still covers) is a claim too, as it is for the runner before every dispatch (round 27, AC4-01).
+  const ledgerEstablished = (sessionId: string): boolean =>
+    effectsEstablished(reconcileAttempts(sys, root, sessionId)) && namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0;
+  const judged = new Map<string, boolean>();
+  for (const run of phaseRunEvidence(sys, root, phaseId)) {
+    const sessionId = String(run['sessionId']);
+    judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : runAttestedNoEffect(sys, root, run));
+  }
+  for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {
+    if (!judged.has(sessionId)) judged.set(sessionId, ledgerEstablished(sessionId));
+  }
+  // A session with a record and no evidence: established only by its ledger; one with neither was never verifiably attested.
+  for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {
+    if (!judged.has(sessionId)) judged.set(sessionId, ledgerOf(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);
+  }
+  for (const sessionId of strayProtectedAccountsOf(sys, root, phaseId)) judged.set(sessionId, false);
+  return [...judged.entries()].map(([sessionId, established]) => ({ sessionId, established }));
+}
+
+/** The session ids of this phase's runs that did not verifiably attest no effect. Never throws. */
 export function unattestedRuns(sys: System, root: string, phaseId: string): readonly string[] {
   try {
-    return phaseRunEvidence(sys, root, phaseId)
-      .filter((run) => !runAttestedNoEffect(sys, root, run))
-      .map((run) => String(run['sessionId']));
+    return phaseSessionsJudged(sys, root, phaseId)
+      .filter((s) => !s.established)
+      .map((s) => s.sessionId);
   } catch {
     return ['(the runs of this phase could not be read)'];
   }
@@ -298,12 +390,13 @@ export function unattestedRuns(sys: System, root: string, phaseId: string): read
  *    run's clean attestation, and a rewrite after collection is refused rather than believed;
  *  - missing, malformed, unbound, non-false or not established all answer "occurred", because "I could
  *    not tell" is not "nothing happened".
+ * A session with an attempt ledger (owner Card 28a) is judged attempt by attempt instead: see `phaseSessionsJudged`.
  */
 export function protectedEffectOccurred(sys: System, root: string, phaseId: string): boolean {
   try {
-    const runs = phaseRunEvidence(sys, root, phaseId);
-    if (runs.length === 0) return true;
-    return !runs.every((run) => runAttestedNoEffect(sys, root, run));
+    const sessions = phaseSessionsJudged(sys, root, phaseId);
+    if (sessions.length === 0) return true;
+    return !sessions.every((s) => s.established);
   } catch {
     return true;
   }

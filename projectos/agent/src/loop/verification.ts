@@ -465,6 +465,12 @@ export function collectEvidence(
     readonly sessionId: string;
     readonly brief: WorkerBrief;
     readonly checks: readonly CheckResult[];
+    /**
+     * The worker records as the caller read them, ONCE (structured review round 15, SEC-01). When given, these are the
+     * bytes hashed here, and the caller parses the same bytes, so the facts judged and the digests bound to evidence
+     * cannot come from two different reads.
+     */
+    readonly records?: { readonly findingsText: string | null; readonly effectsText: string | null };
   },
 ): ExecutionEvidence {
   const base = String(input.brief.repository.head);
@@ -481,8 +487,8 @@ export function collectEvidence(
   const changedFiles = [...new Set([...committed, ...uncommitted])].sort();
 
   const stat = sys.exec('git', ['-C', root, 'diff', '--stat', base]);
-  const effectsText = sys.readText(effectsPath(root, input.sessionId));
-  const findingsText = sys.readText(findingsPath(root, input.sessionId));
+  const effectsText = input.records === undefined ? sys.readText(effectsPath(root, input.sessionId)) : input.records.effectsText;
+  const findingsText = input.records === undefined ? sys.readText(findingsPath(root, input.sessionId)) : input.records.findingsText;
   return {
     schemaVersion: EVIDENCE_SCHEMA_VERSION,
     sessionId: input.sessionId,

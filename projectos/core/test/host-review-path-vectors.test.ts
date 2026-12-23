@@ -254,6 +254,32 @@ describe('the candidate evidence both languages recompute (PROJECTOS-HOST-REVIEW
   });
 });
 
+describe('Card 23: a Host decision may state correctionPaths, and only as an array of strings', () => {
+  it('carries the stated list into the decision record, and refuses a list that is not strings', () => {
+    const x = V.host.attested.find((a) => a.ask === 'gatekeeper')!;
+    const base = JSON.parse(x.responseRecord) as { decision: Record<string, unknown> };
+    const withList = (correctionPaths: unknown) => {
+      const bytes = Buffer.from(JSON.stringify({ ...base, decision: { ...base.decision, correctionPaths } }), 'utf8');
+      return readHostResponseRecord(bytes, expectations(x, { evidenceRef: hostEvidenceRefOf(bytes) }));
+    };
+    const good = withList(['src/a.ts']);
+    expect(good.problems).toEqual([]);
+    if (good.record?.outcome !== 'attested') throw new Error('expected an attested record');
+    expect(gatekeeperRecordFromHost(good.record).correctionPaths).toEqual(['src/a.ts']);
+
+    const bad = withList(['src/a.ts', 7]);
+    expect(bad.record).toBeNull();
+    expect(bad.problems.join(' ')).toContain('correctionPaths is not an array of strings');
+  });
+
+  it('a Host record that states no list carries none, so the amendment is refused as missing downstream', () => {
+    const x = V.host.attested.find((a) => a.ask === 'gatekeeper')!;
+    const read = readHostResponseRecord(Buffer.from(x.responseRecord, 'utf8'), expectations(x));
+    if (read.record?.outcome !== 'attested') throw new Error('expected an attested record');
+    expect(gatekeeperRecordFromHost(read.record)).not.toHaveProperty('correctionPaths');
+  });
+});
+
 describe('the agent half is still what this implementation produces', () => {
   it('the contract is the one both languages read', () => {
     expect(V.contract).toBe('projectos.host-review-path-vectors.v1');

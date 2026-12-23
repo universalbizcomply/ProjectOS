@@ -125,7 +125,7 @@ const PIN = {
   afterChecks: "const storeAfterChecks = storeGuardNow();",
   validating: "state: 'VALIDATING',",
   evidenceWritten: "const evidence = withStoredContext(",
-  loopStart: "let writeGrantSpent = false;\n  for (;;) {",
+  loopStart: "let approvedGrantOnRetry = false;\n  for (;;) {",
   checksStart: "const checks: readonly CheckResult[] = withPinnedValidators(",
   refusedBranch: "const refused: LoopStop = described.stop;",
   dryRun: "if (dryRun) {",
@@ -213,7 +213,7 @@ const MUTATIONS = [
   { name: "the-state-names-no-state-directory", rule: "DW-1", rel: RUNNER, from: PIN.stateDirPort, to: "stateDir: null," },
   // DW-2
   { name: "the-door-runs-before-the-checks", rule: "DW-2", rel: RUNNER, from: PIN.checksStart, to: "const doorEarly = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    " + PIN.checksStart },
-  { name: "the-door-runs-after-the-evidence", rule: "DW-2", rel: RUNNER, from: "const findings = store.readFindings(sys, root, sessionId);\n    if (!findings.ok) {", to: "const doorLate = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    const findings = store.readFindings(sys, root, sessionId);\n    if (!findings.ok) {" },
+  { name: "the-door-runs-after-the-evidence", rule: "DW-2", rel: RUNNER, from: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {", to: "const doorLate = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {" },
   { name: "the-door-is-called-twice-an-attempt", rule: "DW-2", rel: RUNNER, from: "    storeGuardCurrent = door.baseline;\n", to: "    storeGuardCurrent = door.baseline;\n    void openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n" },
   // DW-3
   { name: "the-memory-duplicate-is-queued-again", rule: "DW-3", rel: DOOR, from: PIN.memoryDuplicate, to: "if (false) return { ok: true, index: one.index, class: 'memory', id: 'x', proposalHash: 'x', state: 'pending', duplicate: true };" },

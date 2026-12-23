@@ -1175,6 +1175,8 @@ function buildPhaseCandidates(sources) {
         // the worker-owned records), and a malformed one is carried for plan approval to refuse rather
         // than filtered here into a narrower list nobody approved.
         ...(p.writePaths === undefined ? {} : { writePaths: Array.isArray(p.writePaths) ? p.writePaths.slice() : p.writePaths }),
+        // THE CORRECTION EXCLUSIONS, AS DATA (Card 23): carried exactly as stated, or absent. Plan approval refuses a malformed one.
+        ...(p.correctionExcludedPaths === undefined ? {} : { correctionExcludedPaths: Array.isArray(p.correctionExcludedPaths) ? p.correctionExcludedPaths.slice() : p.correctionExcludedPaths }),
         dependencies: strArr(p.dependsOn),
         acceptanceCriteria: strArr(p.acceptanceCriteria),
         expectedValidators: strArr(p.requiredValidators),

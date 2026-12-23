@@ -827,6 +827,60 @@ describe('an authored proposal materialises into a schema-valid plan', () => {
       if (!refused.ok) expect(refused.problems.join('; '), JSON.stringify(bad)).toContain('writePaths that is not a list of non-empty path strings');
     }
   });
+
+  /**
+   * CARD 23. The owner's per-phase correction exclusions reach the activated plan exactly as approved, and are
+   * schema-valid. An absent list stays absent, which makes the phase legacy (no amendment may be authorised for
+   * it). A list that is not a list of non-empty paths is refused at approval, never narrowed.
+   */
+  test('correctionExcludedPaths are projected exactly, absent stays absent, and a malformed list is refused', () => {
+    const root = tempProject();
+    expect(authored(root).ok).toBe(true);
+    const revalidated = revalidateAuthoredDraft(realSystem(root), root, loadDiscoveryEngine(), draftOf(root));
+    expect(revalidated.ok).toBe(true);
+    if (!revalidated.ok) return;
+    const withExclusions = (correctionExcludedPaths: unknown) => {
+      const draft = revalidated.proposal.imported.draft as Record<string, unknown>;
+      const candidates = (draft['phaseCandidates'] as Record<string, unknown>[]).map((c) =>
+        correctionExcludedPaths === undefined ? c : { ...c, correctionExcludedPaths },
+      );
+      return materialisePlan({
+        proposal: { ...revalidated.proposal, imported: { ...revalidated.proposal.imported, draft: { ...draft, phaseCandidates: candidates } } },
+        config: { projectId: 'acme', projectName: 'Acme', repo: 'acme/app', localPath: root, protectedBranches: ['main'] },
+        activePlan: activePlanFixture(),
+        governanceSource: 'active-plan',
+        decision: DECISION_FIXTURE as never,
+        delegation: null,
+        closureDelegation: null,
+        planId: 'acme-govproof-plan',
+        programmeId: 'acme-govproof',
+        now: '2026-08-27T00:30:00.000Z',
+      });
+    };
+
+    const listed = withExclusions(['src/generated/**', 'src/app.ts']);
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) return;
+    const phase = (listed.plan['phases'] as Record<string, unknown>[])[0]!;
+    expect(phase['correctionExcludedPaths']).toEqual(['src/generated/**', 'src/app.ts']);
+    const { engine, schema } = loadGovernanceEngine();
+    expect(engine.validateAgainstSchema(listed.plan, schema)).toEqual([]);
+
+    const declaredEmpty = withExclusions([]);
+    expect(declaredEmpty.ok).toBe(true);
+    if (declaredEmpty.ok) expect((declaredEmpty.plan['phases'] as Record<string, unknown>[])[0]!['correctionExcludedPaths']).toEqual([]);
+
+    const absent = withExclusions(undefined);
+    expect(absent.ok).toBe(true);
+    if (absent.ok) expect('correctionExcludedPaths' in (absent.plan['phases'] as Record<string, unknown>[])[0]!).toBe(false);
+
+    // Structured review SEC-01: a backslash or non-canonical entry is refused at approval, never stored to be silently ineffective.
+    for (const bad of ['src/app.ts', ['src/app.ts', ''], ['src/app.ts', 7], { a: 'b' }, ['src\\app.ts'], ['src/./app.ts'], ['./src/app.ts'], ['src/generated/'], ['src/*.ts'], ['src/private.'], ['src./app.ts']]) {
+      const refused = withExclusions(bad);
+      expect(refused.ok, JSON.stringify(bad)).toBe(false);
+      if (!refused.ok) expect(refused.problems.join('; '), JSON.stringify(bad)).toContain('correctionExcludedPaths that is not a list of canonical repository paths');
+    }
+  });
 });
 
 /* ------------------------------------------------------------------------------------------------

@@ -126,7 +126,7 @@ const TESTS = {
   ],
   "projectos/agent/test/closureEndToEnd.test.ts": ["waits, boundedly, for the owner commit", "projectos continue routes on recorded state"],
   "projectos/agent/test/loopToolGrants.test.ts": ["passes through a link", "differs in case", "the retired source grant", "the execution records directory", "a star glob", "a sentence as an entry", "git-ignored output", "the closure delegation", "governed files", "the list alone decides", "not a non-empty path string", "Every plan v1.9 phase carries writePaths", "an agent instruction file", "flags a hook or settings directory", "FILE grant the worker made into a directory"],
-  "projectos/agent/test/loopRunner.test.ts": ["FIRST dispatch only", "a dry run writes NOTHING — not even the brief — and starts nothing"],
+  "projectos/agent/test/loopRunner.test.ts": ["a gatekeeper-directed dispatch gets only its released subset", "a dry run writes NOTHING — not even the brief — and starts nothing"],
   // PROJECTOS-FINISH-WRITEPATHS1A.
   "projectos/agent/test/pinnedValidators.test.ts": [
     "does NOT change the check result",
@@ -276,13 +276,16 @@ function check() {
   const effects = fnBody(gate, "protectedEffectOccurred") || "";
   const attested = fnBody(gate, "runAttestedNoEffect") || "";
   const runs = fnBody(gate, "phaseRunEvidence") || "";
-  if (!/if \(runs\.length === 0\) return true;/.test(effects)) E("BC-2a: absent run evidence no longer counts as a protected effect");
+  // Owner Card 28a: sessions are judged by their attempt ledger, and a session run before the ledger by its evidence (`phaseSessionsJudged`).
+  const judgedSessions = fnBody(gate, "phaseSessionsJudged") || "";
+  if (!/if \(sessions\.length === 0\) return true;/.test(effects)) E("BC-2a: absent run evidence no longer counts as a protected effect");
   if (!/digest\('hex'\) !== recorded\) return false;/.test(attested)) E("BC-2b: a rewritten effects attestation is no longer refused");
   if (!/PROTECTED_EFFECT_FIELDS\.every\(\(field\) => \(effects as Record<string, unknown>\)\[field\] === false\)/.test(attested)) {
     E("BC-2c: a protected effect field that is not exactly false is no longer an effect");
   }
   if (/projectos-v3\.session\.json/.test(gate)) E("BC-2d: the closure gate reads the retired V3 session file again");
-  if (!/return !runs\.every\(\(run\) => runAttestedNoEffect\(sys, root, run\)\);/.test(effects)) {
+  if (!/return !sessions\.every\(\(s\) => s\.established\);/.test(effects) || !/const sessions = phaseSessionsJudged\(sys, root, phaseId\);/.test(effects) ||
+      !/for \(const run of phaseRunEvidence\(sys, root, phaseId\)\) \{/.test(judgedSessions) || !/: runAttestedNoEffect\(sys, root, run\)\);/.test(judgedSessions)) {
     E("BC-2e: G4-11 no longer judges every run of the phase; a later clean run can hide an earlier effect");
   }
   if (!/if \(name !== `\$\{sessionId\}\.evidence\.json`\) continue;/.test(runs) || !/session\['phaseId'\] !== phaseId/.test(runs)) {
@@ -424,7 +427,9 @@ function check() {
   }
   const runner = files[RUNNER_REL];
   if (!/const declaredWritePaths = phaseWritePaths\(context\.plan, phaseId\);/.test(runner) ||
-      !/const writeGrant = writePathGrants\(root, declaredWritePaths\.entries, gitDirectoryInspector\(sys, root\), \[\s*\.\.\.\(memory\?\.planPath === undefined/.test(runner) ||
+      !/const governedForGrant: readonly string\[\] = \[\s*\.\.\.\(memory\?\.planPath === undefined/.test(runner) ||
+      !/const grantInspector = gitDirectoryInspector\(sys, root\);\s*const writeGrant = writePathGrants\(root, declaredWritePaths\.entries, grantInspector, governedForGrant\);/.test(runner) ||
+      !/const correctionPathProblem = \(path: string\): string \| null =>\s*correctionFileProblem\(root, path, grantInspector, governedForGrant\);/.test(runner) ||
       !/\.\.\.\(memory\?\.currentStatePath === undefined \? \[\] : \[memory\.currentStatePath\]\)/.test(runner) ||
       !/const grantProblems = \[\.\.\.declaredWritePaths\.problems, \.\.\.writeGrant\.problems\];\s*if \(grantProblems\.length > 0\) \{\s*return refused\(/.test(runner) ||
       !/REFUSED \(WRITE_PATHS_REFUSED\)/.test(runner)) {
@@ -451,17 +456,22 @@ function check() {
   if (!/itself\.failure !== undefined/.test(fnBody(workers, "gitDirectoryInspector") || "")) {
     E("BC-8ag: a check-ignore that timed out or never started reads as 'not ignored'");
   }
-  // BC-8n. The implementer's approved write grant reaches the FIRST dispatch, and one other: the dispatch
-  // right after an independent reviewer's rejection, inside the existing correction budget (owner,
-  // 2026-10-30, verbatim: "Claude fixes, re-review (Recommended)" and, rewording this rule, "Yes, reword
-  // it (Recommended)"; RC-1 in val-projectos-kernel-followup1a pins that branch). No other dispatch — a
-  // gatekeeper-directed correction, an ordinary retry — may carry it: the grant is named exactly three
-  // times (the first dispatch, the budget guard, the one re-grant).
-  if (!/const attemptGrants = \[\.\.\.\(writeGrantSpent \? \[\] : writeGrant\.grants\), \.\.\.correctionGrants\];\s*writeGrantSpent = true;/.test(runner) ||
+  // BC-8n, as reworded for owner Card 20a (22 Dec 2026, "a retry keeps the worker's write permission for the
+  // phase's own approved files"). The implementer's approved write grant reaches the FIRST dispatch, every
+  // ORDINARY correction retry (each one counted against the objective's budget, which is where
+  // `approvedGrantOnRetry` is set), and the one dispatch right after an independent reviewer's rejection (RC-1,
+  // owner 2026-10-30). A gatekeeper-directed correction carries only the subset `authoriseCorrection` released,
+  // and never sets the flag. The approved grant is named exactly four times in code: the composition, the budget
+  // guard, the one post-rejection re-grant, and the powerless-phase test of the consult-first block.
+  if (!/const approvedDue = !writeGrantSpent \|\| approvedGrantOnRetry;\s*const attemptGrants = \[\.\.\.\(approvedDue \? writeGrant\.grants : \[\]\), \.\.\.correctionGrants\];\s*writeGrantSpent = true;\s*approvedGrantOnRetry = false;/.test(runner) ||
       (runner.match(/writeGrantSpent = /g) || []).length !== 2 ||
-      (runner.match(/writeGrant\.grants/g) || []).length !== 3 ||
-      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner)) {
-    E("BC-8n: a correction dispatch can carry the implementer's write grant other than the one owner-approved dispatch after an independent rejection (RC-1), or the first dispatch lost it");
+      (runner.match(/approvedGrantOnRetry = true;/g) || []).length !== 1 ||
+      !/approvedGrantOnRetry = true;\s*attempts = decision\.attempt;/.test(runner) ||
+      (runner.match(/writeGrant\.grants/g) || []).length !== 4 ||
+      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner) ||
+      (runner.match(/correctionGrants = writeGrant\.grants;/g) || []).length !== 1 ||
+      !/correctionGrants = authorised\.correction\.grants;/.test(runner)) {
+    E("BC-8n: a correction dispatch can carry the implementer's write grant other than the first dispatch, an ordinary retry or the one owner-approved dispatch after an independent rejection (RC-1), or the first dispatch lost it");
   }
   if (read(RETIRED_GRANT_REL) !== null) E(`BC-8o: the retired ${RETIRED_GRANT_REL} is present again`);
   // THE WORKER ARGS ONLY: the Speed benchmark CHECK legitimately names its own script.
@@ -850,8 +860,10 @@ function check() {
   const runner15 = files[RUNNER_REL];
   const dryAt = runner15.search(/if \(dryRun\) \{\s*lines\.push\('DRY RUN: nothing was written and no worker was started\.'\);\s*return \{ ok: true,/);
   const invocationAt = runner15.indexOf("const invocation = writeInvocation(");
+  // Owner Card 28a: the brief is written again before every dispatch, naming that attempt's own account; a dry run returns long before.
+  const dispatchBriefAt = runner15.indexOf("      store.writeBrief(sys, root, sessionId, brief);\n    }");
   if (!/const dryRun = options\.dryRun === true;\s*if \(!dryRun\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
-      (runner15.match(/store\.writeBrief\(/g) || []).length !== 1 ||
+      (runner15.match(/store\.writeBrief\(/g) || []).length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
       dryAt < 0 || invocationAt < 0 || dryAt > invocationAt) {
     E("TR-3: a dry run writes the brief, or no longer returns before the invocation record is written");
   }
@@ -922,6 +934,9 @@ const TRUTH_MUTATIONS = [
   { name: "dry-run-writes-brief", rule: "TR-3", rel: RUNNER_REL,
     from: "  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
     to: "  store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "dry-run-reaches-the-dispatch-brief", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
+    to: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);\n  if (dryRun) store.writeBrief(sys, root, sessionId, brief);" },
   // TR-4
   { name: "funding-line-always-covers-closure", rule: "TR-4", rel: RECEIPTS_REL,
     from: "  return scope.questionKinds.includes('closure')\n",

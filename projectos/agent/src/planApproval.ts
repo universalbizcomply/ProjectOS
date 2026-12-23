@@ -34,6 +34,7 @@
  * Created in the post-V3 operational recovery programme (Stage 2).
  */
 import { CLOSURE_SCOPES, DELEGABLE_SCOPES, type DelegableScope } from '@projectos/core';
+import { isCanonicalExclusionPath } from './loop/correctionBoundary.js';
 import { planReviewProblems } from './loop/reviewRoles.js';
 import { governanceEngines } from './governanceEngines.js';
 import type { System } from './system.js';
@@ -703,6 +704,16 @@ export function materialisePlan(input: MaterialiseInputs): MaterialiseResult {
     if (writePaths !== undefined && (!Array.isArray(writePaths) || writePaths.some((w) => typeof w !== 'string' || w === ''))) {
       problems.push(`phase ${id} declares writePaths that is not a list of non-empty path strings`);
     }
+    // THE CORRECTION EXCLUSIONS ARE PROJECTED EXACTLY (Card 23). ABSENT means the owner has approved no list for
+    // this phase: it runs, and its correction maximum is empty. PRESENT, even `[]`, is the owner's decision, so a
+    // list that is not a list of non-empty paths is refused here at approval, never narrowed into something else.
+    const correctionExcluded = c['correctionExcludedPaths'];
+    if (correctionExcluded !== undefined && (!Array.isArray(correctionExcluded) || correctionExcluded.some((x) => !isCanonicalExclusionPath(x)))) {
+      problems.push(
+        `phase ${id} declares correctionExcludedPaths that is not a list of canonical repository paths ` +
+          '(forward slashes, plain path characters, optional trailing /**, no . or .. segments, no segment ending in a dot, no leading or trailing slash)',
+      );
+    }
     // SCOPE IS PROJECTED. It was omitted, so every activated plan dropped the approved scope and the
     // only machine-readable record of what a phase may touch disappeared at the moment of approval.
     // Worse, the activated plan then SHADOWED its own source document in discovery - it declares the
@@ -716,6 +727,9 @@ export function materialisePlan(input: MaterialiseInputs): MaterialiseResult {
       description: description ?? '',
       scope: scope ?? '',
       ...(Array.isArray(writePaths) ? { writePaths: writePaths.filter((w): w is string => typeof w === 'string') } : {}),
+      ...(Array.isArray(correctionExcluded)
+        ? { correctionExcludedPaths: correctionExcluded.filter((w): w is string => typeof w === 'string') }
+        : {}),
       dependsOn: arrOfStrings(c['dependencies']),
       acceptanceCriteria: acceptance,
       riskLevel: risk ?? '',

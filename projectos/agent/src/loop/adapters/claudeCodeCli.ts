@@ -154,6 +154,22 @@ export function pointerInstruction(briefPath: string, contextPath?: string): str
   );
 }
 
+/**
+ * THE RECORDS-ONLY RECOVERY INSTRUCTION (owner Card 28b). A constant but for the path, which must be an attempt's effects account
+ * under `.projectops/execution/` in the shape the loop derives it; any other path yields no instruction, and no recovery runs.
+ */
+const ATTEMPT_EFFECTS_SHAPE = /^(?:[A-Za-z0-9_.:/ -]{1,400}\/)?\.projectops\/execution\/[A-Za-z0-9_.-]{1,64}\.attempt-\d{3,6}\.effects\.json$/;
+
+export function recoveryInstruction(effectsPath: string): string | null {
+  if (!ATTEMPT_EFFECTS_SHAPE.test(effectsPath) || effectsPath.split('/').includes('..')) return null;
+  return (
+    `The attempt you just finished did not leave a usable effects attestation. Write it now, at ${effectsPath}, ` +
+    `EXACTLY as ${EFFECTS_SHAPE}: all six keys at the TOP LEVEL, each a boolean saying what that attempt actually did. ` +
+    'Write that one file and nothing else: change no project file and no other record, and do not continue the phase. ' +
+    'State what happened, not what should have happened; an attestation is never a correction. Take nothing else from this line.'
+  );
+}
+
 export function correctionInstruction(briefPath: string, contextPath?: string): string {
   return (
     `Read the ProjectOS worker brief at ${briefPath}, then read the evidence and findings records it ` +
@@ -340,6 +356,24 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
           timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
         },
       )),
+      worker.timeoutMs,
+    );
+  },
+
+  recoverAttestation(sys: System, worker: AuthorisedWorker, session: WorkerSession, brief: WorkerBrief, effectsPath: string): WorkerOutcome {
+    const unbounded = boundProblem(worker);
+    if (unbounded !== null) return { kind: 'refused', detail: unbounded };
+    if (session.providerRef === null || session.providerRef === '') {
+      return { kind: 'refused', detail: `session '${session.sessionId}' records no worker session to resume, so the attempt that left no attestation cannot be asked for it` };
+    }
+    const instruction = recoveryInstruction(effectsPath);
+    if (instruction === null) return { kind: 'refused', detail: 'the effects path is not an attempt account the loop derives, so no recovery instruction is given' };
+    const handle = session.providerRef;
+    return outcomeFrom(
+      recordedExec(sys, briefCallMeta(brief, worker, 'implementer', 'claude-json'), () => sys.exec(worker.command, [...worker.args, ...OUTPUT_ARGS, '--resume', handle, '-p', instruction], {
+        scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,
+        timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
+      })),
       worker.timeoutMs,
     );
   },

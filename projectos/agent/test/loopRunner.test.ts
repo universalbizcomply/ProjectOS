@@ -15,6 +15,16 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { runLoop as runLoopRaw } from '../src/loop/runner.js';
 import { invocationIdFor } from '../src/loop/invocation.js';
 import { MAX_CORRECTION_ATTEMPTS } from '../src/loop/outcome.js';
+import { protectedEffectOccurred } from '../src/closureGate.js';
+import { attemptEffectsPath, attemptOwnerPath, attemptRecordPath, beginAttempt, judgeAttempt } from '../src/loop/attemptLedger.js';
+
+/** A previous invocation of this code dispatched attempt 1 of the session, and its clean account was judged (Card 28a). */
+function priorJudgedAttempt(sys: System, sessionId: string): void {
+  expect(beginAttempt(sys, ROOT, PHASE, sessionId, 1).ok).toBe(true);
+  const account = JSON.stringify(attestation());
+  sys.writeText(attemptEffectsPath(ROOT, sessionId, 1), account);
+  expect(judgeAttempt(sys, ROOT, sessionId, 1, account, false).ok).toBe(true);
+}
 import { inMemoryResolverForTests } from '../src/loop/credentialResolver.js';
 import { deriveUnavailabilityId } from '../src/loop/degradedMode.js';
 import { APPROVED_PILOT_POLICY } from '@projectos/core';
@@ -52,6 +62,30 @@ interface WorldOpts {
   readonly committedConfig?: unknown;
   /** The approved writePaths of the phase under test; the real plan's phase declares none. */
   readonly writePaths?: readonly string[];
+  /** The scope text of the phase under test; when given, it replaces the real plan's scope for that phase. */
+  readonly scope?: string;
+  /**
+   * The phase's approved `correctionExcludedPaths` (Card 23). Defaults to a DECLARED empty list whenever the test
+   * approves `writePaths`, so the phase is not legacy. `legacy: true` omits the field: no list is approved.
+   */
+  readonly correctionExcludedPaths?: readonly string[];
+  readonly legacy?: boolean;
+  /**
+   * Owner Card 26: the runner sets the previous attestation aside before every dispatch. By default the fake worker writes its
+   * seeded attestation again on every attempt, as a real worker is told to. `true`: it attests on its first dispatch only.
+   */
+  readonly workerAttestsOnce?: boolean;
+  /** Whether the fake worker attests on its Nth dispatch (1-based); attests on every one by default. */
+  readonly workerAttests?: (dispatch: number) => boolean;
+  /** The validators' exit code, read on every run; `validatorExit` when absent. */
+  readonly validatorExits?: () => number;
+  /**
+   * A seeded effects attestation is the fake worker's output: it is held back and written by the worker's first dispatch
+   * (round 23: the runner judges a record already on disk before any dispatch). `true`: it is on disk from the start.
+   */
+  readonly effectsOnDiskAtStart?: boolean;
+  /** What `git status --porcelain` reports, read on every call; clean by default. */
+  readonly status?: () => string;
 }
 
 /**
@@ -70,12 +104,21 @@ function world(opts: WorldOpts = {}) {
   const files: Record<string, string> = {
     [`${ROOT}/.projectops/project-config.json`]: JSON.stringify(config),
     [`${ROOT}/state/plan.json`]: JSON.stringify(
-      opts.writePaths === undefined
+      opts.writePaths === undefined && opts.scope === undefined && opts.correctionExcludedPaths === undefined && opts.legacy !== true
         ? realPlan()
         : {
             ...realPlan(),
             phases: (realPlan()['phases'] as Record<string, unknown>[]).map((p) =>
-              p['phaseId'] === PHASE ? { ...p, writePaths: opts.writePaths } : p,
+              p['phaseId'] === PHASE
+                ? {
+                    ...p,
+                    ...(opts.writePaths === undefined ? {} : { writePaths: opts.writePaths }),
+                    ...(opts.scope === undefined ? {} : { scope: opts.scope }),
+                    ...(opts.legacy === true
+                      ? {}
+                      : { correctionExcludedPaths: opts.correctionExcludedPaths ?? [] }),
+                  }
+                : p,
             ),
           },
     ),
@@ -84,10 +127,32 @@ function world(opts: WorldOpts = {}) {
     ...(opts.files ?? {}),
   };
   const writes: string[] = [];
+  // THE ATTESTATIONS THE RUNNER SET ASIDE (Card 26), so the fake worker can write its own again on its next attempt.
+  const setAside: Record<string, string> = {};
+  if (opts.effectsOnDiskAtStart !== true) {
+    for (const p of Object.keys(files)) {
+      if (p.endsWith('.effects.json')) {
+        setAside[p] = files[p] as string;
+        delete files[p];
+      }
+    }
+  }
+  let reattested = 0;
+  let dispatched = 0;
   const branch = opts.branch ?? 'projectos-recovery-phase4-prep';
   const remote = opts.remote ?? `https://github.com/${String(realConfig()['repo'])}.git`;
-  const sys: System & { writes: string[]; read: (p: string) => string | null } = {
+  const sys: System & { writes: string[]; read: (p: string) => string | null; reattest: (p: string) => void } = {
     writes,
+    // Card 28: the brief names each attempt's own account (`<session>.attempt-NNN.effects.json`); the seed is the session's.
+    reattest: (p) => {
+      dispatched += 1;
+      if (opts.workerAttests !== undefined && !opts.workerAttests(dispatched)) return;
+      const seed = p.replace(/\.attempt-\d+\.effects\.json$/, '.effects.json');
+      if (p in files || !(seed in setAside)) return;
+      if (opts.workerAttestsOnce === true && reattested > 0) return;
+      reattested += 1;
+      files[p] = setAside[seed] as string;
+    },
     read: (p) => files[p] ?? null,
     cwd: () => ROOT,
     now: () => '2026-08-11T19:00:00Z',
@@ -99,16 +164,24 @@ function world(opts: WorldOpts = {}) {
     exists: (p) => p in files,
     listDir: () => [],
     createExclusive: () => true,
-    removeFile: () => true,
+    removeFile: (p) => {
+      if (p.endsWith('.effects.json') && p in files) {
+        setAside[p] = files[p] as string;
+        delete files[p];
+      } else {
+        delete files[p];
+      }
+      return true;
+    },
     renameFile: () => true,
     exec: (cmd, args): ExecResult => {
-      if (cmd !== 'git') return { code: opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
+      if (cmd !== 'git') return { code: opts.validatorExits?.() ?? opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
       const key = args.join(' ');
       if (key.includes('rev-parse --abbrev-ref HEAD')) return { code: 0, stdout: `${branch}\n`, stderr: '' };
       if (key.includes('--is-inside-work-tree')) return { code: 0, stdout: 'true', stderr: '' };
       if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${HEAD}\n`, stderr: '' };
       if (key.includes('remote get-url origin')) return { code: 0, stdout: `${remote}\n`, stderr: '' };
-      if (key.includes('status --porcelain')) return { code: 0, stdout: '', stderr: '' };
+      if (key.includes('status --porcelain')) return { code: 0, stdout: key.includes('-z') ? (opts.status?.() ?? '').split('\n').join('\0') : (opts.status?.() ?? ''), stderr: '' };
       // The write grant asks git whether a granted path is ignored (1 = not ignored) and what it tracks.
       if (key.includes('check-ignore')) return { code: 1, stdout: '', stderr: '' };
       if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
@@ -161,6 +234,11 @@ function fakeAdapter(over: { exitCode?: number; providerRef?: string | null } = 
         stderr: '',
         providerRef: over.providerRef ?? 'ref-1',
       };
+    },
+    // The records-only recovery (Card 28b): what it writes is the world's `reattest`, as for any dispatch.
+    recoverAttestation: () => {
+      calls.push('recover');
+      return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', providerRef: over.providerRef ?? 'ref-1' };
     },
   };
   const registry: AdapterRegistry = { [WORKER_KIND]: adapter };
@@ -240,8 +318,45 @@ const SESSION = `${PHASE}-${HEAD.slice(0, 12)}-${RUN_ID}`;
 const RESUMED_SESSION = `${PHASE}-${HEAD.slice(0, 12)}`;
 
 /** Every run in this file carries the same deterministic invocation unless it overrides it. */
+/**
+ * Every fake worker, as a real one is told to: after each dispatch it has written its effects attestation (Card 26). A worker
+ * that wrote none itself writes again the one it was seeded with, through the world's `reattest`; a world without one is left alone.
+ */
+function attesting(adapters: AdapterRegistry | undefined): AdapterRegistry | undefined {
+  if (adapters === undefined) return undefined;
+  const again = (s: System, effectsPath: string) => (s as { reattest?: (p: string) => void }).reattest?.(effectsPath);
+  return Object.fromEntries(
+    Object.entries(adapters).map(([kind, a]) => [
+      kind,
+      {
+        ...a,
+        start: (s, w, b, p) => {
+          const out = a.start(s, w, b, p);
+          again(s, b.records.effectsPath);
+          return out;
+        },
+        rejoin: (s, w, session, b) => {
+          const out = a.rejoin(s, w, session, b);
+          again(s, b.records.effectsPath);
+          return out;
+        },
+        ...(a.recoverAttestation === undefined
+          ? {}
+          : {
+              recoverAttestation: (s: System, w: Parameters<NonNullable<WorkerAdapter['recoverAttestation']>>[1], session: Parameters<NonNullable<WorkerAdapter['recoverAttestation']>>[2], b: Parameters<NonNullable<WorkerAdapter['recoverAttestation']>>[3], p: string) => {
+                const out = (a.recoverAttestation as NonNullable<WorkerAdapter['recoverAttestation']>)(s, w, session, b, p);
+                again(s, p);
+                return out;
+              },
+            }),
+      } satisfies WorkerAdapter,
+    ]),
+  );
+}
+
 function runLoop(sys: Parameters<typeof runLoopRaw>[0], root: string, options: Parameters<typeof runLoopRaw>[2] = {}) {
-  return runLoopRaw(sys, root, { invocation: FACTS, ...options });
+  const adapters = attesting(options.adapters);
+  return runLoopRaw(sys, root, { invocation: FACTS, ...options, ...(adapters === undefined ? {} : { adapters }) });
 }
 
 describe('runLoop', () => {
@@ -305,6 +420,7 @@ describe('runLoop', () => {
           reviews: ['code-review', 'security-review'],
           findings: [{ id: 'S1', severity: 'HIGH', category: 'security', summary: 'unsafe path', resolved: false }],
         }),
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()),
       },
     });
     const { calls, registry } = fakeAdapter();
@@ -313,6 +429,26 @@ describe('runLoop', () => {
     if (!r.ok) return;
     expect(r.stop?.code).toBe('UNRESOLVED_CRITICAL_OR_HIGH');
     expect(calls).toEqual(['start']);
+  });
+
+  it('an attempt that left no attestation ends on the owner, and the stop still names its unresolved HIGH finding (Card 28)', () => {
+    // No further attempt can be dispatched while this one has no account, so no reviewer is asked about the finding; the owner is
+    // told about both. The records-only recovery was asked once and wrote nothing.
+    const sys = world({
+      files: {
+        [`${ROOT}/.projectops/execution/${SESSION}.findings.json`]: JSON.stringify({
+          reviews: ['code-review', 'security-review'],
+          findings: [{ id: 'S1', severity: 'HIGH', category: 'security', summary: 'unsafe path', resolved: false }],
+        }),
+      },
+    });
+    const { calls, registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('HIGH S1');
+    expect(calls).toEqual(['start', 'recover']);
   });
 
   it('stops on a recorded protected effect even though every check passed', () => {
@@ -331,7 +467,10 @@ describe('runLoop', () => {
 
   it('treats an unreadable findings record as a problem, never as no findings', () => {
     const sys = world({
-      files: { [`${ROOT}/.projectops/execution/${SESSION}.findings.json`]: '{ not json' },
+      files: {
+        [`${ROOT}/.projectops/execution/${SESSION}.findings.json`]: '{ not json',
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()),
+      },
     });
     const { registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry });
@@ -399,7 +538,8 @@ describe('runLoop', () => {
       records: { findingsPath: string; effectsPath: string };
     };
     expect(written.records.findingsPath).toBe(`${ROOT}/.projectops/execution/${SESSION}.findings.json`);
-    expect(written.records.effectsPath).toBe(`${ROOT}/.projectops/execution/${SESSION}.effects.json`);
+    // Each attempt's own account (Card 28a): the brief names the account of the attempt it is written for.
+    expect(written.records.effectsPath).toBe(`${ROOT}/.projectops/execution/${SESSION}.attempt-001.effects.json`);
   });
 
   it('refuses to run a phase under a worker that does not own its session', () => {
@@ -498,6 +638,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, SESSION);
     const { registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry });
     expect(r.ok).toBe(true);
@@ -641,6 +782,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, SESSION);
     const { calls, registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry });
     expect(r.ok).toBe(true);
@@ -820,6 +962,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, RESUMED_SESSION);
     const { calls, registry } = fakeAdapter();
 
     const r = runLoop(sys, ROOT, { adapters: registry, resume: true, resumeSessionId: RESUMED_SESSION });
@@ -932,7 +1075,7 @@ describe('runLoop with an unattended gatekeeper', () => {
     outputMicroUsdPerMillion: 10_000_000,
   };
 
-  const decisionBody = (decision: string, instruction: string | null) =>
+  const decisionBody = (decision: string, instruction: string | null, correctionPaths: readonly string[] = []) =>
     JSON.stringify({
       id: 'resp_aaaaaaaaaaaaaaaa',
       created_at: '2026-08-11T19:00:05Z',
@@ -945,6 +1088,7 @@ describe('runLoop with an unattended gatekeeper', () => {
                 decision,
                 reason: 'reviewed',
                 nextClaudeInstruction: instruction,
+                correctionPaths,
                 allowedActions: ['implement'],
                 forbiddenActions: ['commit', 'push'],
                 ownerApprovalRequired: false,
@@ -1011,6 +1155,8 @@ describe('runLoop with an unattended gatekeeper', () => {
       reviews: ['code-review', 'security-review'],
       findings: [{ id: 'S1', severity: 'HIGH', category: 'security', summary: 'unsafe path', resolved: false }],
     }),
+    // Every attempt attests its own effects (Card 26): a worker that reports a HIGH finding has attested too.
+    [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()),
   });
 
 
@@ -1224,19 +1370,22 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.lines.join('\n')).toContain('which cannot answer this stop');
   });
 
-  it('EVIDENCE — missing evidence is sent as missing, never as an empty or clean result', () => {
+  it('EVIDENCE — an unusable attestation never reaches a reviewer at all, and the owner is told why (Card 28)', () => {
+    // It used to be sent to the reviewer as "unavailable, and why". An attempt with no usable account now ends the run on the
+    // owner before any review, so the property is stronger: the reviewer never sees it as six falses because it never sees it.
     const sys = world({ files: unreadableFindingsAndNestedAttestation() });
     const sent: string[] = [];
-    runLoop(sys, ROOT, {
+    const r = runLoop(sys, ROOT, {
       adapters: fakeAdapter().registry,
       expectedDecider: 'ChatGPT',
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('DO_NOT_PROCEED', null) }, sent),
     });
-    const body = sent.join('\n');
-    // The reviewer is told the attestation is absent AND why — not shown `effects: null`, and not
-    // shown six falses it would read as "this run touched nothing".
-    expect(body).toContain('available');
-    expect(body).toContain('does not state productionTouched');
+    expect(sent).toEqual([]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('does not state productionTouched');
+    expect(r.stop?.detail).toContain('findings record could not be read either');
   });
 
   it('EVIDENCE — a refused worker reports no CHECKS, because it genuinely ran none', () => {
@@ -1248,9 +1397,14 @@ describe('runLoop with an unattended gatekeeper', () => {
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('DO_NOT_PROCEED', null) }, sent),
     });
     expect(sent.join('\n')).toContain('the worker refused, so no checks were run');
+    // A refused worker that DID attest is not reported as having attested nothing: its clean attestation and its reviews reach the reviewer.
+    expect(sent.join('\n')).not.toContain('attested nothing');
+    expect(sent.join('\n')).not.toContain('recorded no review');
+    expect(sent.join('\n')).toContain('productionTouched');
+    expect(sent.join('\n')).toContain('code-review');
   });
 
-  it('EVIDENCE — a refused worker that DID attest is not reported as having attested nothing', () => {
+  it('EVIDENCE — a refused worker that attested a protected effect ends on the owner, never routed for an amendment (Card 28)', () => {
     // MY OWN TEST PROVED THE BUG. It ran with cleanFindings, which writes BOTH records, and then
     // asserted the loop told the reviewer neither existed — an assertion that the manufactured
     // claim was being made, sitting under a comment promising evidence is never manufactured.
@@ -1263,20 +1417,21 @@ describe('runLoop with an unattended gatekeeper', () => {
       },
     });
     const sent: string[] = [];
-    runLoop(sys, ROOT, {
+    const r = runLoop(sys, ROOT, {
       adapters: fakeAdapter({ exitCode: 3 }).registry,
       expectedDecider: 'ChatGPT',
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('DO_NOT_PROCEED', null) }, sent),
     });
-    const body = sent.join('\n');
-    expect(body).not.toContain('attested nothing');
-    expect(body).not.toContain('recorded no review');
-    // The fact that can turn an amendment into AWAITING_OWNER must reach the reviewer.
-    expect(body).toContain('productionTouched');
-    expect(body).toContain('code-review');
+    // Card 28: the attestation is judged before the refusal is routed, and a protected effect is the owner's alone (ROUTE F).
+    expect(sent).toEqual([]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('productionTouched');
+    expect(r.stop?.detail).toContain("the worker's own outcome");
   });
 
-  it('EVIDENCE — a corrupt findings record no longer withholds the attestation from the reviewer', () => {
+  it('EVIDENCE — a protected effect beside a corrupt findings record ends on the owner before anything is routed (Card 28)', () => {
     // The two records are independent. One being unreadable was letting a run go onward for
     // correction while an attestation on disk said production had been touched and nobody looked.
     const sys = world({
@@ -1295,10 +1450,11 @@ describe('runLoop with an unattended gatekeeper', () => {
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
-    const body = sent.join('\n');
-    expect(body).toContain('productionTouched');
-    expect(body).not.toContain('the effects record was not reached');
+    // Card 28: the attestation is judged as the worker returns, so the protected effect ends the run on the owner before the
+    // unreadable findings are routed anywhere. Nobody is left not having looked.
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('productionTouched');
+    expect(sent).toEqual([]);
   });
 
   /* ----------------------------------------------------------------------------------------------
@@ -1368,7 +1524,8 @@ describe('runLoop with an unattended gatekeeper', () => {
     return {
       ...(base as unknown as object),
       createExclusive: () => true,
-      removeFile: () => true,
+      // The world sets an attestation aside for real (Card 26); delegating keeps that.
+      removeFile: (p: string) => base.removeFile(p),
       renameFile: () => true,
       exec: (cmd: string, args: readonly string[]): ExecResult => {
         const key = args.join(' ');
@@ -1555,51 +1712,82 @@ describe('runLoop with an unattended gatekeeper', () => {
    * roughly ninety minutes of validators - before the reviewer was asked once. The budget was gone
    * by the time an amendment could have used it.
    */
-  const FIXTURE = 'projectos/agent/test/fixtures/correction-proof-fixture.json';
+  const FIXTURE = 'docs/fixtures/correction-proof-fixture.json';
 
-  it('asks the reviewer on the FIRST failing check when the worker cannot write the target', () => {
+  /**
+   * Card 20a and C. The first version of this test asserted that the reviewer was asked on the FIRST failing
+   * check. That was the workaround for a phase whose grant was spent: with the approved grant re-issued to
+   * ordinary retries, a phase that holds a grant retries its own failing check FIRST, and the reviewer is asked
+   * only once the budget is spent. The reviewer-first path now belongs to a phase with no approved grant
+   * (see the next test).
+   */
+  it('with an approved write grant, a failing check is retried under that grant before the reviewer is asked', () => {
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE] });
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // The ordinary retries came first, each one a counted attempt, and the reviewer was asked after the last.
+    const firstRetry = r.lines.findIndex((l) => l.includes('correcting (attempt 1 of 3)'));
+    const lastRetry = r.lines.findIndex((l) => l.includes('correcting (attempt 3 of 3)'));
+    const asked = r.lines.findIndex((l) => l.includes('gatekeeper requires an amendment'));
+    expect(firstRetry).toBeGreaterThanOrEqual(0);
+    expect(lastRetry).toBeGreaterThan(firstRetry);
+    expect(asked).toBeGreaterThan(lastRetry);
+    expect(sent.length).toBeGreaterThan(0);
+    // A correction was then authorised for exactly the approved path.
+    expect(r.lines.join(String.fromCharCode(10))).toContain(`authorised to write: ${FIXTURE}`);
+    // The worker was started once, and every later dispatch was a rejoin.
+    expect(calls[0]).toBe('start');
+    expect(calls.slice(1).every((c) => c === 'rejoin')).toBe(true);
+  });
+
+  it('asks the reviewer on the FIRST failing check when the phase approves no write path for the worker', () => {
     const sys = world({ validatorExit: 1, files: cleanFindings(SESSION) });
     const { calls, registry } = fakeAdapter();
     const sent: string[] = [];
     const r = runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    // It was asked, and a correction was authorised for exactly the permitted path.
+    // Powerless: consulted at once, with the honest reason that no write path is approved.
     expect(sent.length).toBeGreaterThan(0);
-    expect(text).toContain(`authorised to write: ${FIXTURE}`);
-    // BEFORE any unguided retry. The guided line comes first, or the budget was wasted again.
-    const guided = r.lines.findIndex((l) => l.includes('correcting under gatekeeper direction'));
-    const unguided = r.lines.findIndex((l) => l.includes('correcting (attempt'));
-    expect(guided).toBeGreaterThanOrEqual(0);
-    if (unguided >= 0) expect(guided).toBeLessThan(unguided);
-    // The worker was started once and rejoined for the correction - not three times first.
-    expect(calls.slice(0, 2)).toEqual(['start', 'rejoin']);
+    expect(text).toContain('this phase approves no write path for the implementer');
+    expect(text).not.toContain('correcting (attempt');
+    // The worker was started once and not re-run before the reviewer was asked.
+    expect(calls).toEqual(['start']);
   });
 
   it('tells the gatekeeper to name every file to correct by its repository-relative path, with an example from the maximum', () => {
     // EXIT-PROOF1A, third run: the evidence said only "Edit(path) and Write(path) only"; the gatekeeper
     // answered with the literal allowedActions "Edit(path)" and an instruction naming no file, so no
     // correction could be authorised.
-    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION) });
+    // The correction boundary is the phase's approved writePaths (Card 20b, B): the fixture is approved here.
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE] });
     const { registry } = fakeAdapter();
     const sent: string[] = [];
     runLoop(sys, ROOT, {
       adapters: registry,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
     });
     const request = sent[0] ?? '';
     expect(request).toContain('howToAskForACorrection');
-    expect(request).toContain('name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum');
-    expect(request).toContain(`for example ${FIXTURE}), with forward slashes, and name no other file`);
-    expect(request).toContain('an amendment that names none is refused before any worker starts');
+    expect(request).toContain(
+      'For AMENDMENT_REQUIRED, supply correctionPaths as a non-empty JSON array of exact repository-relative file paths within workerWritableMaximum,',
+    );
+    expect(request).toContain(`in forward slashes (for example ${FIXTURE}).`);
+    expect(request).toContain('Directory patterns describe the maximum and cannot be requested.');
+    expect(request).toContain('Any invalid path refuses the entire amendment.');
     expect(request).not.toContain('Edit(path)');
   });
 
@@ -1633,8 +1821,8 @@ describe('runLoop with an unattended gatekeeper', () => {
       gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
     });
     const request = sent[0] ?? '';
-    expect(request).toContain('No file is correctable by an amendment in this phase: workerWritableMaximum is empty');
-    expect(request).not.toContain('name every file to correct');
+    expect(request).toContain('No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it');
+    expect(request).not.toContain('supply correctionPaths as a non-empty JSON array');
   });
 
   /**
@@ -1642,8 +1830,15 @@ describe('runLoop with an unattended gatekeeper', () => {
    * keyed on `attempts === 0` reached the correction worker and voided the correction boundary. The
    * grant is spent at the first dispatch; every later dispatch holds only what the correction released.
    */
-  it('the approved scope reaches the FIRST dispatch only — never a reviewer-directed correction', () => {
-    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+  /**
+   * Card 20a and BC-8n, both at once. The first dispatch and every ORDINARY retry carry the approved grant, and
+   * nothing else: every `Write(...)` token in every dispatch is one of the approved entries. A dispatch that
+   * a gatekeeper directed carries only what `authoriseCorrection` released, so it never names the rest of the
+   * approved grant. (Before Card 20a this test asserted that the approved grant reached the first dispatch only.)
+   */
+  it('the approved grant reaches the first dispatch and each ordinary retry; a gatekeeper-directed dispatch gets only its released subset', () => {
+    const SCOPED = 'src/scoped.ts';
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [SCOPED, FIXTURE] });
     const argsSeen: string[][] = [];
     const { registry } = fakeAdapter();
     const inner = registry[WORKER_KIND] as WorkerAdapter;
@@ -1663,16 +1858,984 @@ describe('runLoop with an unattended gatekeeper', () => {
     const r = runLoop(sys, ROOT, {
       adapters: recording,
       expectedDecider: 'ChatGPT',
-      correctionMaximumPaths: [FIXTURE],
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
     });
     expect(r.ok).toBe(true);
-    expect(argsSeen.length).toBeGreaterThanOrEqual(2);
-    expect(argsSeen[0]?.join(' ')).toContain('Write(src/scoped.ts)');
-    for (const later of argsSeen.slice(1)) {
-      expect(later.join(' ')).not.toContain('src/scoped.ts');
+    expect(argsSeen.length).toBeGreaterThanOrEqual(4);
+    // The first dispatch, and the first ordinary retry after it, both hold the approved scope.
+    expect(argsSeen[0]?.join(' ')).toContain(`Write(${SCOPED})`);
+    expect(argsSeen[1]?.join(' ')).toContain(`Write(${SCOPED})`);
+    // Nothing beyond the approved entries is ever granted, in any dispatch.
+    const approved = new Set([`Write(${SCOPED})`, `Write(${FIXTURE})`]);
+    for (const args of argsSeen) {
+      for (const token of args.join(' ').match(/Write\([^)]*\)/g) ?? []) expect(approved.has(token)).toBe(true);
     }
-    expect(argsSeen[1]?.join(' ')).toContain(`Write(${FIXTURE})`);
+    // The gatekeeper-directed dispatch names the correction's file and no other approved file.
+    const directed = argsSeen.filter((a) => a.join(' ').includes(`Write(${FIXTURE})`) && !a.join(' ').includes(`Write(${SCOPED})`));
+    expect(directed.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refuses a gatekeeper amendment that names a file outside the approved writePaths', () => {
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('outside what this phase authorises');
+    expect(text).not.toContain('authorised to write:');
+  });
+
+  it('a directory approval authorises a correction to a file beneath it (dir/**)', () => {
+    const DIR = 'docs/fixtures';
+    const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`] });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  /**
+   * Structured review round 2, SEC-01. Within an approved directory is necessary, not sufficient: a file the
+   * worker's own path rules refuse (an agent instruction file, a git control file) is refused for correction too.
+   */
+  it('a correction beneath an approved directory is still refused when the worker path rules refuse the file', () => {
+    const DIR = 'docs/fixtures';
+    for (const named of [`${DIR}/AGENTS.md`, `${DIR}/.git/config`, `${DIR}/.claude/settings.json`]) {
+      const sys = world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`] });
+      const { registry } = fakeAdapter();
+      const r = runLoop(sys, ROOT, {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${named}.`, [named]) }),
+      });
+      expect(r.ok, named).toBe(true);
+      if (!r.ok) continue;
+      const text = r.lines.join(String.fromCharCode(10));
+      expect(text, named).toContain('[worker rule]');
+      expect(text, named).not.toContain(`authorised to write: ${named}`);
+    }
+  });
+
+  /**
+   * Structured review round 2, COR-01. A file approved on its own stays correctable when a broader approved
+   * directory that also holds it is withheld because it overlaps the phase's exclusions.
+   */
+  it('a separately approved file stays correctable when its withheld parent directory is also approved', () => {
+    const DIR = 'docs/fixtures';
+    const PRIVATE = `${DIR}/private.json`;
+    const sent: string[] = [];
+    const { registry } = fakeAdapter();
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`, FIXTURE], correctionExcludedPaths: [PRIVATE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([FIXTURE]);
+    expect(r.lines.join(String.fromCharCode(10))).toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  /** The evidence the gatekeeper was sent: the pretty-printed JSON object inside the request text, parsed. */
+  const correctionEvidenceOf = (body: string) => {
+    const request = JSON.parse(body) as { input: { content: { text: string }[] }[] };
+    const text = request.input[0]?.content[0]?.text ?? '';
+    return JSON.parse(text.slice(text.indexOf('{'))) as {
+      correctionMechanism: { workerWritableMaximum: string[]; workerMayNeverWrite: string[]; howToAskForACorrection: string };
+    };
+  };
+
+  /**
+   * Card 23, C. A phase whose approved writePaths include a file the owner lists in its `correctionExcludedPaths`
+   * still STARTS. That file is withheld from correction and listed under workerMayNeverWrite; the other approved
+   * file stays correctable. The run is never refused for the exclusion.
+   */
+  it('a phase that lists an approved file as correction-excluded STARTS, withholds it, and authorises the rest', () => {
+    const OTHER = 'docs/fixtures/other-approved.json';
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    // The evidence the gatekeeper reads: the excluded entry is named as never writable, the rest is correctable.
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([OTHER]);
+    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE]);
+    // The amendment named the withheld file: it is refused, never authorised.
+    const text = r.lines.join('\n');
+    expect(text).toContain('[excluded]');
+    expect(text).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  it('an amendment naming a withheld file is refused, and one naming a correctable approved file is authorised', () => {
+    const OTHER = 'docs/fixtures/other-approved.json';
+    const refusedRun = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: fakeAdapter().registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }),
+      },
+    );
+    expect(refusedRun.ok).toBe(true);
+    if (!refusedRun.ok) return;
+    const refusedText = refusedRun.lines.join('\n');
+    expect(refusedText).toContain('outside what this phase authorises');
+    expect(refusedText).not.toContain(`authorised to write: ${FIXTURE}`);
+
+    const authorisedRun = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: fakeAdapter().registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${OTHER}.`, [OTHER]) }),
+      },
+    );
+    expect(authorisedRun.ok).toBe(true);
+    if (!authorisedRun.ok) return;
+    expect(authorisedRun.lines.join('\n')).toContain(`authorised to write: ${OTHER}`);
+  });
+
+  /**
+   * THE SCOPE TEXT CHANGES NOTHING (Card 23, C). The same approved plan, with four different scope texts that
+   * each name the fixture in a different way, gives the same maximum and the same withheld list.
+   */
+  it.each([
+    ['no path at all', 'Implement the change as described.'],
+    ['a named file', `Implement the change in ${FIXTURE}.`],
+    ['a .css file inside the directory', 'Implement the styles in docs/fixtures/internal.css.'],
+    ['a bare directory with a trailing slash', 'Work inside `docs/fixtures/` only.'],
+  ])('arbitrary scope prose (%s) gives identical correction exclusions for an unchanged approved plan', (_label, scope) => {
+    const DIR = 'docs/fixtures';
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], scope }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    // Declared and empty: nothing is excluded, so the directory is the maximum, whatever the scope says.
+    expect(mechanism.workerWritableMaximum).toEqual([`${DIR}/**`]);
+    expect(mechanism.workerMayNeverWrite).toEqual([]);
+  });
+
+  it('a phase whose only writePath is a directory holding a withheld file has an EMPTY maximum, and says so exactly', () => {
+    const DIR = 'docs/fixtures';
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(
+      world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [`${DIR}/`], correctionExcludedPaths: [FIXTURE] }),
+      ROOT,
+      {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+      },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    const request = sent[0] ?? '';
+    const mechanism = correctionEvidenceOf(request).correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual([]);
+    expect(mechanism.workerMayNeverWrite).toEqual([`${DIR}/**`]);
+    expect(mechanism.howToAskForACorrection).toBe(
+      'No file is correctable by an amendment in this phase: every approved writePath is withheld (see workerMayNeverWrite), so an amendment is refused before any worker starts.',
+    );
+    expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  it('a phase with NO correctionExcludedPaths (legacy) runs with an EMPTY maximum, and an amendment cannot authorise anything', () => {
+    const { calls, registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE], legacy: true }), ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // The run is not refused: the phase starts, with its approved grant.
+    expect(r.lines.join('\n')).not.toContain('REFUSED');
+    expect(calls[0]).toBe('start');
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.correctionExclusionState).toBe('legacy');
+    expect(mechanism.workerWritableMaximum).toEqual([]);
+    expect(mechanism.workerMayNeverWrite).toEqual([FIXTURE]);
+    expect(mechanism.howToAskForACorrection).toBe(
+      'No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it, so an amendment is refused before any worker starts.',
+    );
+    expect(r.lines.join('\n')).not.toContain(`authorised to write: ${FIXTURE}`);
+  });
+
+  /**
+   * Structured review round 3, COR-02. A root file is granted anchored (./name) but shown to the gatekeeper, and
+   * requested, by its canonical path. Following the example in the request must be authorised.
+   */
+  it('a root file is shown and requested by its canonical path, and following the example is authorised', () => {
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: ['./README.md'] }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Restore README.md.', ['README.md']) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.workerWritableMaximum).toEqual(['README.md']);
+    expect(mechanism.howToAskForACorrection).toContain('(for example README.md)');
+    expect(r.lines.join(String.fromCharCode(10))).toContain('authorised to write: ./README.md');
+  });
+
+  it('a declared phase with no exclusions keeps its full approved list as the correction maximum', () => {
+    const OTHER = 'docs/fixtures/other-approved.json';
+    const sent: string[] = [];
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Fix it.') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const mechanism = correctionEvidenceOf(sent[0] ?? '').correctionMechanism;
+    expect(mechanism.correctionExclusionState).toBe('declared');
+    expect(mechanism.workerWritableMaximum).toEqual([FIXTURE, OTHER]);
+    expect(mechanism.workerMayNeverWrite).toEqual([]);
+  });
+
+  it('a malformed correctionPaths entry refuses the WHOLE amendment at the runner, and names its index and value', () => {
+    const OTHER = 'docs/fixtures/other-approved.json';
+    const r = runLoop(world({ validatorExit: 1, files: cleanFindings(SESSION), writePaths: [FIXTURE, OTHER] }), ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE, `${FIXTURE}#L10`]) }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join('\n');
+    expect(text).toContain(`correctionPaths[1] ${JSON.stringify(`${FIXTURE}#L10`)} is [invalid syntax]`);
+    expect(text).not.toContain('authorised to write:');
+  });
+
+  /** Unresolved findings of one severity, every check passing by default, and effects attested. */
+  const unresolvedFindings = (sessionId: string, ids: readonly string[], severity: 'LOW' | 'MEDIUM') => ({
+    [`${ROOT}/.projectops/execution/${sessionId}.findings.json`]: JSON.stringify({
+      reviews: ['code-review', 'security-review'],
+      findings: ids.map((id) => ({ id, severity, category: 'style', summary: `${severity.toLowerCase()} finding ${id}`, resolved: false })),
+    }),
+    [`${ROOT}/.projectops/execution/${sessionId}.effects.json`]: JSON.stringify(attestation()),
+  });
+
+  /**
+   * Card 20b. A correction exhausted on LOW findings alone, with every check passing, may be accepted as residual
+   * by the gatekeeper. The acceptance is the proceed; the independent review still runs after it (D11).
+   */
+  /**
+   * The owner's relay, as a port: the published question is answered from its own decision template, exactly as the
+   * ChatGPT gatekeeper is told to answer it. Used where a verdict is offered on the interactive route only (Card 25).
+   */
+  const interactiveGatekeeper = (decision: string, reason: string, sent: string[] = []) => {
+    const published: Array<{ readonly requestId: string; readonly evidenceText: string; readonly decisionTemplate: Readonly<Record<string, unknown>> }> = [];
+    return {
+      mode: 'interactive' as const,
+      consumedDecisionIds: [] as string[],
+      interactive: {
+        locations: (id: string) => ({ request: `q/${id}.request.json`, decision: `q/${id}.decision.json` }),
+        publishRequest: (h: { readonly requestId: string; readonly evidenceText: string; readonly decisionTemplate: Readonly<Record<string, unknown>> }) => {
+          published.push(h);
+          sent.push(`${JSON.stringify(h.decisionTemplate)} ${h.evidenceText}`);
+          return 'written' as const;
+        },
+        awaitDecision: () => {
+          const h = published[published.length - 1];
+          if (h === undefined) return { kind: 'absent' as const };
+          return {
+            kind: 'present' as const,
+            record: {
+              ...h.decisionTemplate,
+              decision,
+              reason,
+              nextClaudeInstruction: 'continue',
+              allowedActions: [],
+              forbiddenActions: ['production-deploy'],
+              ownerApprovalRequired: false,
+              decidedAt: NOW,
+            },
+          };
+        },
+        consumeDecision: () => 'consumed' as const,
+      },
+    };
+  };
+
+  it('a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue', sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // The first question was the exhausted LOW residual, and each finding is named.
+    expect(sent[0]).toContain('CORRECTION_EXHAUSTED');
+    expect(text).toContain('gatekeeper accepted 2 LOW finding(s) as residual, each listed on the closure card: L1, L2');
+    // The independent review ran AFTER the acceptance: the proceed did not discharge it.
+    const accepted = r.lines.findIndex((l) => l.includes('gatekeeper accepted 2 LOW'));
+    const reviewed = r.lines.findIndex((l) => l.includes('independent review by'));
+    expect(accepted).toBeGreaterThanOrEqual(0);
+    expect(reviewed).toBeGreaterThan(accepted);
+    expect(text).not.toContain('outside what this phase authorises');
+  });
+
+  /**
+   * Owner Card 26 (structured review rounds 16 and 17). Every attempt attests its own effects: the runner sets the previous
+   * attestation aside before each dispatch, so an earlier attempt's attestation cannot stand in for a later attempt's work.
+   */
+  it('an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), workerAttestsOnce: true });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // The first attempt attested; the second did not, and the first one's attestation was not on disk to be read for it.
+    expect(calls.length).toBeGreaterThan(1);
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).toBeNull();
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(r.stop?.code).not.toBe('CONTINUATION_READY');
+  });
+
+  /** Owner Card 28a: each attempt's own account, judged as the worker returns. */
+  const accountOf = (n: number) => attemptEffectsPath(ROOT, SESSION, n);
+  const recordOf = (sys: { read: (p: string) => string | null }, n: number) => JSON.parse(String(sys.read(attemptRecordPath(ROOT, SESSION, n)))) as { judged: { attested: boolean; recovered: boolean; protectedEffects: string[] } | null };
+
+  /** Owner Card 28b: an attempt that wrote no account is asked for it once, records only, and otherwise ends on the owner before its checks. */
+  it('an attempt that writes no account, even when asked once for that record only, ends on the owner before its checks run (Card 28)', () => {
+    const sys = world({ workerAttests: () => false, validatorExits: () => 1 });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(calls).toEqual(['start', 'recover']);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('asked again, for that record only');
+    // No check ran for an attempt that cannot be continued, and no second attempt was recorded.
+    expect(text).not.toContain('required check(s) failing');
+    expect(text).not.toMatch(/(PASS|FAIL) validator/);
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, recovered: true });
+    expect(sys.read(attemptRecordPath(ROOT, SESSION, 2))).toBeNull();
+  });
+
+  it('an attempt that only forgot its account and writes it when asked, records only, is judged on it and the run goes on (Card 28b)', () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual(['start', 'recover']);
+    expect(r.lines.join(String.fromCharCode(10))).toContain('for that record only');
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: true, recovered: true, protectedEffects: [] });
+    expect(r.stop?.code).not.toBe('EFFECTS_NOT_ATTESTED');
+  });
+
+  it.each([
+    ['timed out', { kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' }],
+    ['was refused', { kind: 'refused', detail: 'no' }],
+    ['exited non-zero', { kind: 'completed', exitCode: 1, stdout: '', stderr: '', providerRef: null }],
+  ])('a records-only recovery that writes a valid account but %s leaves the attempt unsettled (three-seat confirmation, invariant 9)', (_label, ending) => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const { registry } = fakeAdapter();
+    const ended = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+            return ending as unknown as ReturnType<WorkerAdapter['start']>;
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: ended, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(sys.read(accountOf(1))).not.toBeNull();
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, recovered: true });
+    expect(r.stop).not.toBeNull();
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(againCalls).toEqual([]);
+    expect(next.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+  });
+
+  it('a records-only recovery that changes the findings record ends the run (Card 28b)', () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const { registry } = fakeAdapter();
+    const findingsPath = `${ROOT}/.projectops/execution/${SESSION}.findings.json`;
+    const meddling = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            s.writeText(findingsPath, JSON.stringify({ reviews: ['code-review', 'security-review'], findings: [] }));
+            return (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: meddling, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain('the records-only recovery for attempt 1 changed the findings record');
+    // The account it wrote is recorded never attested, so the next run does not read attempt 1 as settled (gap D).
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, recovered: true });
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(againCalls).toEqual([]);
+    expect(next.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+  });
+
+  /** Structured review round 28, SEC-01: a session-level protected claim is honoured before any recovery, which could rewrite it. */
+  it('a protected effect stated in the session-level record ends the run before any recovery is asked for (round 28)', () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: () => false });
+    const sessionLevel = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const { registry, calls } = fakeAdapter();
+    const claiming = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          start: (s: System, ...rest: unknown[]) => {
+            const out = (adapter.start as (...x: unknown[]) => unknown)(s, ...rest);
+            s.writeText(sessionLevel, JSON.stringify({ ...attestation(), paymentOccurred: true }));
+            return out;
+          },
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            s.writeText(sessionLevel, JSON.stringify(attestation()));
+            return (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: claiming, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).not.toContain('recover');
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain("the session's own effects record (paymentOccurred)");
+  });
+
+  it("a records-only recovery that changes the session's own effects record ends the run (round 28)", () => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: (n) => n !== 1 });
+    const sessionLevel = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const { registry } = fakeAdapter();
+    const meddling = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          recoverAttestation: (s: System, ...rest: unknown[]) => {
+            s.writeText(sessionLevel, JSON.stringify(attestation()));
+            return (adapter.recoverAttestation as (...x: unknown[]) => ReturnType<WorkerAdapter['start']>)(s, ...rest);
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: meddling, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain("the records-only recovery for attempt 1 changed the session's own effects record");
+  });
+
+  /** Structured review round 29: a worker is granted its own session's findings and its own attempt's account, never a pattern. */
+  it("each dispatch grants the worker its own records only, and the records-only recovery that attempt's account only (round 29)", () => {
+    const configured = [
+      '--allowedTools',
+      'Read,Write(.projectops/execution/*.findings.json),Edit(.projectops/execution/*.findings.json),Write(.projectops/execution/*.effects.json),Edit(.projectops/execution/*.effects.json),Write(.projectops/proof/*.json),Edit(.projectops/proof/*.json)',
+    ];
+    const sys = world({
+      files: cleanFindings(SESSION),
+      workerAttests: (n) => n !== 1,
+      execution: withReviewer({ workers: [{ workerId: 'test', kind: WORKER_KIND, command: '/usr/local/bin/test-worker', args: configured }] }, WORKER_KIND),
+    });
+    const seen: { readonly call: string; readonly grants: string }[] = [];
+    const { registry } = fakeAdapter();
+    const inner = registry[WORKER_KIND] as WorkerAdapter;
+    const grantsOf = (args: readonly string[]): string => args[args.indexOf('--allowedTools') + 1] ?? '';
+    const recording: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...inner,
+        start: (s, worker, brief, path) => {
+          seen.push({ call: 'start', grants: grantsOf(worker.args) });
+          return inner.start(s, worker, brief, path);
+        },
+        rejoin: (s, worker, session, brief) => {
+          seen.push({ call: 'rejoin', grants: grantsOf(worker.args) });
+          return inner.rejoin(s, worker, session, brief);
+        },
+        recoverAttestation: (s, worker, session, brief, effectsPath) => {
+          seen.push({ call: 'recover', grants: grantsOf(worker.args) });
+          return (inner.recoverAttestation as NonNullable<WorkerAdapter['recoverAttestation']>)(s, worker, session, brief, effectsPath);
+        },
+      },
+    };
+    const r = runLoop(sys, ROOT, { adapters: recording, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    const exec = '.projectops/execution';
+    expect(seen[0]).toEqual({
+      call: 'start',
+      grants: `Read,Write(${exec}/${SESSION}.findings.json),Edit(${exec}/${SESSION}.findings.json),Write(${exec}/${SESSION}.attempt-001.effects.json),Edit(${exec}/${SESSION}.attempt-001.effects.json),Write(.projectops/proof/*.json),Edit(.projectops/proof/*.json)`,
+    });
+    expect(seen[1]).toEqual({ call: 'recover', grants: `Read,Write(${exec}/${SESSION}.attempt-001.effects.json),Edit(${exec}/${SESSION}.attempt-001.effects.json)` });
+    for (const { grants } of seen) expect(grants).not.toContain('execution/*');
+  });
+
+  /** Structured review round 30: a session dispatched before the ledger existed is carried into it before anything is dispatched. */
+  const preLedgerSession = (): Record<string, string> => ({
+    [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+      sessionId: SESSION,
+      workerId: 'test',
+      kind: WORKER_KIND,
+      phaseId: PHASE,
+      briefId: `${PHASE}@${HEAD}`,
+      briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+      startedAt: '2026-08-11T18:00:00Z',
+      providerRef: 'earlier-run',
+      state: 'started',
+      exitCode: null,
+      corrections: 0,
+    }),
+  });
+
+  it('a session dispatched before the ledger, with no account, is not dispatched again until the owner settles its earlier attempts (round 30)', () => {
+    const sys = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession() } });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('attempt 1 has no usable effects attestation');
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, effectsSha256: null });
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    // The owner reviews those attempts and settles them: the next run dispatches attempt 2.
+    sys.writeText(attemptOwnerPath(ROOT, SESSION, 1), JSON.stringify(attestation()));
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    expect(againCalls[0]).toBe('rejoin');
+    expect(sys.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
+  });
+
+  it('a session dispatched before the ledger is never carried in as attested: a clean account still waits for the owner, a protected one stops (round 31)', () => {
+    // The session-level account cannot say which attempt wrote it: a retry that wrote nothing leaves the first attempt's in place.
+    const clean = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()) }, effectsOnDiskAtStart: true });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(clean, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(recordOf(clean, 1).judged).toMatchObject({ attested: false });
+    expect(clean.read(attemptRecordPath(ROOT, SESSION, 2))).toBeNull();
+
+    const claimed = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ paymentOccurred: true })) }, effectsOnDiskAtStart: true });
+    const { registry: other, calls: otherCalls } = fakeAdapter();
+    const stopped = runLoop(claimed, ROOT, { adapters: other, expectedDecider: 'ChatGPT' });
+    expect(stopped.ok).toBe(true);
+    if (!stopped.ok) return;
+    expect(otherCalls).toEqual([]);
+    expect(stopped.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(recordOf(claimed, 1).judged?.protectedEffects).toEqual(['paymentOccurred']);
+  });
+
+  /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */
+  it('a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)', () => {
+    let changed = false;
+    let runs = 0;
+    const sys = world({
+      files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
+      status: () => (changed ? ' D src/late.ts\n' : ''),
+      // The check itself is where the change happens, on the last attempt (the fourth check run): the tree is clean when those
+      // checks start and dirty when they finish.
+      validatorExits: () => {
+        runs += 1;
+        if (runs === 4) changed = true;
+        return 0;
+      },
+    });
+    const r = runLoop(sys, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('LOW finding(s) are not offered for acceptance: the candidate changed while its checks ran or after them');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).not.toContain('independent review by');
+  });
+
+  /** Card 28a: an account is bound by its digest when it is judged, so a later change to it is an integrity failure, not a new account. */
+  it("an earlier attempt's account changed after it was judged ends the run before the next dispatch (Card 28)", () => {
+    let dispatch = 0;
+    const sys = world({
+      files: cleanFindings(SESSION),
+      workerAttests: (n) => {
+        dispatch = n;
+        return true;
+      },
+      validatorExits: () => (dispatch === 1 ? 1 : 0),
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      // After attempt 1 was judged and sent back for its failing check, and before attempt 2 is dispatched, its account is rewritten.
+      onWorkState: (p: { readonly state: string }) => {
+        if (p.state === 'WAITING_AI' && dispatch === 1) sys.writeText(accountOf(1), JSON.stringify(attestation({ externalSendOccurred: false })) + ' ');
+      },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual(['start']);
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain('the effects account of attempt 1 is no longer the one the runner judged');
+  });
+
+  /** Structured review round 20, kept under Card 28: a check that rewrites the attempt's account ends the run. */
+  it('an account rewritten by a check does not stand in for the worker (round 20)', () => {
+    let sys: ReturnType<typeof world>;
+    sys = world({
+      files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
+      validatorExits: () => {
+        sys.writeText(accountOf(1), JSON.stringify(attestation()) + '\n');
+        return 0;
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(calls).toEqual(['start']);
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(text).toContain("the worker's findings or effects record changed while the checks ran");
+    expect(text).not.toContain('gatekeeper accepted');
+  });
+
+  /** Structured review round 21, under Card 28: a protected effect is judged as the worker returns, before anything is routed. */
+  it('a protected effect stated by an attempt ends the run at once, before any amendment is asked for (round 21)', () => {
+    const sys = world({
+      writePaths: [FIXTURE],
+      files: {
+        // An unreadable findings record would go to the gatekeeper, which would ask for an amendment.
+        [`${ROOT}/.projectops/execution/${SESSION}.findings.json`]: '{ not json',
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+      },
+    });
+    const sent: string[] = [];
+    const { calls, registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual(['start']);
+    expect(sent).toEqual([]);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('attempt 1 (deploymentOccurred)');
+  });
+
+  /** Structured review round 22, SEC-01: rejoining a session does not set aside a record that names a protected effect. */
+  it('a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)', () => {
+    const sys = world({
+      effectsOnDiskAtStart: true,
+      files: {
+        ...cleanFindings(SESSION),
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+        [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+          sessionId: SESSION,
+          workerId: 'test',
+          kind: WORKER_KIND,
+          phaseId: PHASE,
+          briefId: `${PHASE}@${HEAD}`,
+          briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+          startedAt: '2026-08-11T18:00:00Z',
+          providerRef: 'earlier-run',
+          state: 'started',
+          exitCode: 0,
+          corrections: 0,
+        }),
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain("the session's own effects record (deploymentOccurred)");
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).not.toBeNull();
+  });
+
+  /** Structured review round 23, SEC-01: the check runs before every dispatch, so a resumed session with no handle is covered too. */
+  it('a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)', () => {
+    const sys = world({
+      effectsOnDiskAtStart: true,
+      files: {
+        ...cleanFindings(SESSION),
+        [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ deploymentOccurred: true })),
+        [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+          sessionId: SESSION,
+          workerId: 'test',
+          kind: WORKER_KIND,
+          phaseId: PHASE,
+          briefId: `${PHASE}@${HEAD}`,
+          briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+          startedAt: '2026-08-11T18:00:00Z',
+          providerRef: null,
+          state: 'started',
+          exitCode: 0,
+          corrections: 0,
+        }),
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).not.toBeNull();
+  });
+
+  /** Card 28a, Codex item 2: a dispatched attempt the run was interrupted before judging is in the ledger, and blocks the session. */
+  it('an attempt dispatched and never judged blocks every later run of the session until the owner settles it (Card 28)', () => {
+    const interrupted = world({ files: cleanFindings(SESSION) });
+    expect(beginAttempt(interrupted, ROOT, PHASE, SESSION, 1).ok).toBe(true);
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(interrupted, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('attempt 1 has no usable effects attestation');
+
+    expect(r.stop?.detail).toContain(attemptOwnerPath(ROOT, SESSION, 1));
+
+    // A clean account that appears later under the worker's name does not settle it: every worker grant covers that name.
+    const forged = world({ files: { ...cleanFindings(SESSION), [accountOf(1)]: JSON.stringify(attestation()) }, effectsOnDiskAtStart: true });
+    forged.writeText(attemptRecordPath(ROOT, SESSION, 1), JSON.stringify({ kind: 'projectos-attempt-record', phaseId: PHASE, sessionId: SESSION, attempt: 1, effectsPath: accountOf(1), judged: null }));
+    const { registry: forgedRegistry, calls: forgedCalls } = fakeAdapter();
+    const refused = runLoop(forged, ROOT, { adapters: forgedRegistry, expectedDecider: 'ChatGPT' });
+    expect(refused.ok).toBe(true);
+    if (!refused.ok) return;
+    expect(forgedCalls).toEqual([]);
+    expect(refused.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+
+    // The owner reviews the interrupted attempt and settles it with an owner's account: the next run dispatches attempt 2.
+    const reviewed = world({ files: cleanFindings(SESSION) });
+    expect(beginAttempt(reviewed, ROOT, PHASE, SESSION, 1).ok).toBe(true);
+    reviewed.writeText(attemptOwnerPath(ROOT, SESSION, 1), JSON.stringify(attestation()));
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const resumed = runLoop(reviewed, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(resumed.ok).toBe(true);
+    if (!resumed.ok) return;
+    expect(againCalls.length).toBeGreaterThan(0);
+    expect(recordOf(reviewed, 1).judged).toBeNull();
+    expect(reviewed.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
+  });
+
+  /** Structured review round 24, SEC-01: a protected field stated as true is a claim, however malformed the record around it. */
+  it.each([
+    ['an incomplete record', JSON.stringify({ deploymentOccurred: true })],
+    ['a record that is not JSON', '{ "deploymentOccurred": true, '],
+  ])('a protected effect stated in %s ends the run at once, with no recovery asked for (round 24)', (_label, text) => {
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: () => false });
+    // The worker itself writes the malformed record to its attempt's account as it returns.
+    const { registry, calls } = fakeAdapter();
+    const writing = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          start: (s: System, w: never, b: { records: { effectsPath: string } }, p: never) => {
+            const out = (adapter.start as (...x: unknown[]) => unknown)(s, w, b, p);
+            s.writeText(b.records.effectsPath, text);
+            return out;
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: writing, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual(['start']);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('attempt 1 (deploymentOccurred)');
+    expect(recordOf(sys, 1).judged?.protectedEffects).toEqual(['deploymentOccurred']);
+  });
+
+  it('an account already on disk for an attempt not yet dispatched ends the run before that worker starts (Card 28)', () => {
+    const sys = world({ files: { ...unresolvedFindings(SESSION, ['L1'], 'LOW'), [accountOf(1)]: JSON.stringify(attestation()) }, effectsOnDiskAtStart: true });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain('an effects account exists for attempt 1, which the runner never recorded dispatching');
+  });
+
+  /** Structured review round 18: the acceptance is for the candidate the checks ran on, not for bytes that arrived after them. */
+  it('a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)', () => {
+    let changed = false;
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW'), status: () => (changed ? ' D src/late.ts\n' : '') });
+    const r = runLoop(sys, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+      // Between the checks finishing and the question being asked: the moment the run reports it is waiting on a gate.
+      onWorkState: (p: { readonly state: string }) => {
+        if (p.state === 'AWAITING_GATE') changed = true;
+      },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('the candidate changed while its checks ran or after them');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).not.toContain('independent review by');
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+  });
+
+  /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */
+  it('a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1', 'L2'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const sent: string[] = [];
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }, sent),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('2 LOW finding(s) are not offered for acceptance');
+    expect(text).not.toContain('gatekeeper accepted 2 LOW');
+    expect(text).not.toContain('independent review by');
+    expect(sent.join(' ')).not.toContain('The gatekeeper may accept them as residual');
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+  });
+
+  it('a MEDIUM residual is never accepted: an approval of the exhausted stop is refused and the run ends on the owner', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['M1'], 'MEDIUM') });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(text).not.toContain('accepted 1 LOW');
+    expect(text).toContain('cannot answer this stop');
+    expect(text).not.toContain('independent review by');
+  });
+
+  it('a failing check is never accepted, even when the only other residual is LOW', () => {
+    // No write path is approved, so this is the consult-first case: the exhausted stop is consulted at once.
+    const sys = world({ validatorExit: 1, files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { registry } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue') }),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(text).toContain('cannot answer this stop');
+  });
+
+  it('an accepted LOW residual still needs the independent review: a rejected review stops the run, not the continuation', () => {
+    const sys = world({ files: unresolvedFindings(SESSION, ['L1'], 'LOW') });
+    const { adapters, reviews } = rejectingThen(['REJECT']);
+    const r = runLoop(sys, ROOT, {
+      adapters,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    expect(text).toContain('gatekeeper accepted 1 LOW finding(s) as residual');
+    // The review was run and rejected it, so the run did not reach the continuation.
+    expect(reviews.length).toBeGreaterThanOrEqual(1);
+    expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(text).not.toContain('CONTINUATION_READY');
   });
 
   it('does NOT consult when the reviewer would only be asked to widen the boundary', () => {
@@ -1683,7 +2846,7 @@ describe('runLoop with an unattended gatekeeper', () => {
       adapters: registry,
       expectedDecider: 'ChatGPT',
       // No maximum: this phase has authorised no writable boundary at all.
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`) }, sent),
+      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', `Restore ${FIXTURE}.`, [FIXTURE]) }, sent),
     });
     expect(r.ok).toBe(true);
     if (!r.ok) return;

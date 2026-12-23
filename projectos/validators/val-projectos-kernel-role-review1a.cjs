@@ -144,7 +144,7 @@ const MUTATIONS = [
   { name: "closure-ignores-reviewer-binding", rule: "RR-15", rel: CLOSURE_REL,
     from: "sha256(reviewerText) !== recordedReviewer", to: "false" },
   { name: "runner-binds-no-reviewer-digest", rule: "RR-15", rel: RUNNER_REL,
-    from: "store.writeEvidence(sys, root, { ...evidence, reviewerSha256: reviewed.recordSha256 });", to: "" },
+    from: "store.writeEvidence(sys, root, {\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        });", to: "" },
   { name: "ambiguous-grant-allowed", rule: "RR-16", rel: WORKERS_REL,
     from: "for (const grant of ambiguousGrants(args)) {", to: "for (const grant of [] as string[]) {" },
   { name: "partial-review", rule: "RR-17", rel: REVIEW_REL,
@@ -336,7 +336,7 @@ function check(raw) {
   if (!closure.includes("const credited = creditedReviews(required, recorded.reviews, reviewer);") ||
       !closure.includes("reviewsComplete: independentReviews(required).length > 0 && required.every((r) => credited.includes(r)),") ||
       !closure.includes("sha256(reviewerText) !== recordedReviewer") ||
-      !runner.includes("store.writeEvidence(sys, root, { ...evidence, reviewerSha256: reviewed.recordSha256 });")) {
+      !runner.includes("store.writeEvidence(sys, root, {\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        });")) {
     E("RR-15", "closure G4-9 credits the worker's own list, or a reviewer record not bound by the runner's reviewerSha256");
   }
   return errors;

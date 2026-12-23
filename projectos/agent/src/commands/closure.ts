@@ -58,7 +58,7 @@ import {
   type OwnRecordsKind,
   type OwnRecordsOutcome,
 } from '../loop/technicalContinuation.js';
-import { findingsPath, parseReviewerRecord, readFindings, reviewerPath, type FindingsRecord } from '../loop/session.js';
+import { findingsPath, parseFindingsText, parseReviewerRecord, reviewerPath, type FindingsRecord } from '../loop/session.js';
 import { creditedReviews, independentReviews, type ReviewerRecord } from '../loop/reviewRoles.js';
 import { createHash } from 'node:crypto';
 import { blockingFindings } from '../loop/outcome.js';
@@ -629,7 +629,9 @@ function boundRun(
       '  recorded no digest for it; findings changed after a run was judged are not closure evidence.',
     ]);
   }
-  const findings = readFindings(sys, root, sessionId);
+  // THE VERIFIED BYTES, NOT A SECOND READ (structured review round 14, SEC-01): a file replaced or deleted between the digest
+  // check and a re-read could change or hide the LOW findings the closure card lists one by one (AC6).
+  const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));
   if (!findings.ok) return refuse([`REFUSED (FINDINGS_UNREADABLE): ${findings.problem}`]);
   // D11-C1: THE REVIEWER RECORD COUNTS ONLY WHILE IT HASHES TO WHAT THE RUNNER RECORDED after writing it.
   // A run that obtained no review recorded no digest, and then any reviewer file present is ignored.
@@ -797,6 +799,18 @@ export function ownRecordsLines(outcome: OwnRecordsOutcome, kind: OwnRecordsKind
   }
 }
 
+/**
+ * The unresolved LOW findings of the BOUND findings record, one entry each, for the closure card.
+ * Takes only what the findings record says: no run claim can add to it or label it (AC-01).
+ */
+export function unresolvedLowRecords(
+  findings: readonly { readonly id: string; readonly severity: string; readonly summary: string; readonly resolved: boolean }[],
+): readonly { readonly id: string; readonly summary: string }[] {
+  return findings
+    .filter((f) => !f.resolved && f.severity === 'LOW')
+    .map((f) => ({ id: inert(f.id), summary: inert(f.summary) }));
+}
+
 /** Write the three records from facts already established, and say what was written. */
 function writePreparedRecords(
   sys: System,
@@ -829,6 +843,14 @@ function writePreparedRecords(
   const credited = creditedReviews(required, recorded.reviews, reviewer);
   const reviews = credited.map(inert);
   const unresolved = blockingFindings(recorded.findings);
+  // CARD 20b. Every unresolved LOW is listed on the closure card one by one, never only counted. LOW does not
+  // block closure (the closure gate refuses CRITICAL and HIGH only), so this is disclosure, not a gate.
+  // NO "ACCEPTED" LABEL (AC-01). The run's `acceptedLowFindings` is a mutable claim, and nothing this path
+  // verifies binds it: the gatekeeper's request body is not stored, so its acceptableLow ids cannot be checked
+  // against the request digest, and the decision record holds the verdict but not which ids were accepted.
+  // The card therefore shows each unresolved LOW as unresolved and says nothing about acceptance, until an
+  // authority record binds acceptance to these ids.
+  const unresolvedLow = unresolvedLowRecords(recorded.findings);
   const evidence = {
     schemaVersion: '1.0.0',
     phaseId: id,
@@ -840,6 +862,7 @@ function writePreparedRecords(
     unresolvedCriticalOrHigh: unresolved.length,
     unresolvedCritical: unresolved.filter((f) => f.severity === 'CRITICAL').length,
     unresolvedHighIds: unresolved.filter((f) => f.severity === 'HIGH').map((f) => inert(f.id)),
+    unresolvedLowFindings: unresolvedLow,
     headedProofPass: null,
     generatedBy: 'projectos closure prepare',
     generatedAt: at,
@@ -859,6 +882,8 @@ function writePreparedRecords(
     ...results.map((r) => `  ${r.passed ? 'PASS' : 'FAIL'} ${r.kind} ${r.id}${r.timedOut === true ? ' (timed out)' : ''}`),
     `  reviews (credited): ${evidence.reviewsComplete ? 'complete' : `missing ${required.filter((r) => !credited.includes(r)).join(', ') || 'an independent review'}`}`,
     `  unresolved CRITICAL/HIGH: ${evidence.unresolvedCriticalOrHigh}`,
+    `  unresolved LOW (minor, listed individually): ${unresolvedLow.length}`,
+    ...unresolvedLow.map((l) => `    LOW ${l.id} — ${l.summary}`),
     '',
     'generated (closure-tail records; nobody was asked):',
     `  .projectops/validation/${subject}.json`,
@@ -900,12 +925,27 @@ function closureReportText(
     `- Checks pass: ${String(evidence['checksPass'])}`,
     `- Reviews required: ${required.length === 0 ? 'none' : required.join(', ')}; recorded by the worker (worker-attested): ${recorded.length === 0 ? 'none' : recorded.join(', ')}`,
     `- Unresolved CRITICAL/HIGH: ${String(evidence['unresolvedCriticalOrHigh'])}`,
+    ...lowFindingLines(evidence['unresolvedLowFindings']),
     '',
     '| Check | Kind | Result |',
     '| --- | --- | --- |',
     ...results.map((r) => `| ${r.id} | ${r.kind} | ${r.passed ? 'pass' : r.timedOut === true ? 'timed out' : 'fail'} |`),
     '',
   ].join('\n');
+}
+
+/**
+ * The unresolved LOW findings, one line each, for the closure report (owner Card 20b). Reads the list
+ * `closure prepare` just built from the bound findings record; anything that is not a well-formed entry is
+ * dropped rather than shown as a finding.
+ */
+export function lowFindingLines(value: unknown): readonly string[] {
+  const entries = (Array.isArray(value) ? value : []).filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object');
+  const lines: string[] = [`- Unresolved LOW (minor, does not block closure): ${entries.length}`];
+  for (const rec of entries) {
+    lines.push(`  - ${String(rec['id'])}: ${String(rec['summary'])}`);
+  }
+  return lines;
 }
 
 /**

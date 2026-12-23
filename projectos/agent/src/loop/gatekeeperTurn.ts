@@ -864,6 +864,9 @@ export function takeGatekeeperTurn(input: GatekeeperTurnInput, deps: GatekeeperT
     decision: outcome.record.decision as string,
     nextClaudeInstruction:
       typeof outcome.record.nextClaudeInstruction === 'string' ? outcome.record.nextClaudeInstruction : null,
+    // THE CORRECTION LIST, CARRIED AS STATED. The checker has already refused anything that is not an
+    // array of strings; `authoriseCorrection` judges each entry when a correction is actually requested.
+    correctionPaths: Array.isArray(outcome.record.correctionPaths) ? outcome.record.correctionPaths : undefined,
     problems,
   });
 

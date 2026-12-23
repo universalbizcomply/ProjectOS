@@ -39,6 +39,7 @@ import { continueProgramme, phaseAttemptOf } from '../src/loop/programmeContinua
 import { createLifecycleRecorder } from '../src/phaseProgress.js';
 import { loadGovernedContext } from '../src/governedContext.js';
 import { reviewing, withReviewer } from './support/fakeReviewer.js';
+import { ownAccount } from './support/ownAccount.js';
 
 const GIT = resolveBoundGit(process.env) as string;
 const REF = 'PROJECTOS_GATEKEEPER_OPENAI_KEY';
@@ -287,7 +288,7 @@ function adapterWriting(root: string, sessionOf: () => string, write: () => void
     // tests do not exercise, so it refuses rather than silently writing the candidate a second time.
     rejoin: () => ({ kind: 'refused', detail: 'this proof never rejoins a worker' }),
   };
-  return { [WORKER_KIND]: adapter } as unknown as AdapterRegistry;
+  return ownAccount({ [WORKER_KIND]: adapter } as unknown as AdapterRegistry);
 }
 
 /** The reviewer's reply. A fixture because the alternative is a paid call. */
@@ -1350,7 +1351,7 @@ describe('the worker write grant comes from the approved writePaths, at dispatch
         return inner.start(sys, worker, brief, briefPath);
       },
     };
-    return { [WORKER_KIND]: adapter } as unknown as AdapterRegistry;
+    return ownAccount({ [WORKER_KIND]: adapter } as unknown as AdapterRegistry);
   }
 
   it('the implementer is started with Write/Edit for exactly the writePaths', () => {

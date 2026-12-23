@@ -131,6 +131,20 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   if (sys.readText(input.brief.records.briefPath) !== `${JSON.stringify(input.brief, null, 2)}\n`) {
     return { ok: false, problems: ['the brief on disk is not the one the loop wrote for this run, so the reviewer would judge against other criteria'] };
   }
+  // THE REVIEW IS OF THE WORKING TREE AGAINST THE BRIEF'S BASE (structured review round 10, SEC-01). The candidate is named
+  // from `git status`, which is relative to HEAD. If HEAD has moved off the base (a local candidate commit on the unattended
+  // Host route, or any other commit), the committed part of the work would never be shown, so the review is refused.
+  const head = sys.exec('git', ['-C', root, 'rev-parse', 'HEAD']);
+  if (head.code !== 0 || head.stdout.trim() !== baseHead) {
+    return {
+      ok: false,
+      problems: [
+        head.code !== 0
+          ? 'HEAD could not be read, so whether the candidate includes committed work cannot be established'
+          : `HEAD (${head.stdout.trim().slice(0, 12)}) is no longer the brief's base (${baseHead.slice(0, 12)}), so committed work would be hidden from the review`,
+      ],
+    };
+  }
   const before = computeCandidateIdentity(sys, root);
   if (!before.ok) return { ok: false, problems: before.problems.map((p) => `the candidate could not be named: ${p}`) };
   const subject: ReviewSubject = {

@@ -27,6 +27,7 @@ import { normaliseRemote } from '../src/loop/observation.js';
 import { runLoop } from '../src/loop/runner.js';
 import * as store from '../src/loop/session.js';
 import { markOwnerReceiptConsumed } from '../src/loop/ownerGateReceipts.js';
+import { attemptEffectsPath, beginAttempt, judgeAttempt } from '../src/loop/attemptLedger.js';
 import type { AdapterRegistry, WorkerAdapter, WorkerSession } from '../src/loop/workers.js';
 
 const GIT = resolveBoundGit(process.env) as string;
@@ -170,6 +171,12 @@ function plantSession(root: string, over: Partial<WorkerSession> = {}): WorkerSe
     ...over,
   } as WorkerSession;
   store.writeSession(nodeSystem, root, session);
+  // The attempt ledger an interrupted run of this code leaves (Card 28a): attempt 1 recorded, its clean account judged.
+  if (beginAttempt(nodeSystem, root, PHASE, SESSION_ID, 1).ok) {
+    const account = JSON.stringify({ productionTouched: false, deploymentOccurred: false, databaseMutationOccurred: false, externalSendOccurred: false, paymentOccurred: false, rawSecretStored: false });
+    writeFileSync(attemptEffectsPath(root, SESSION_ID, 1), account);
+    judgeAttempt(nodeSystem, root, SESSION_ID, 1, account, false);
+  }
   // A brief beside it, whose bytes a refused resume must not touch.
   writeFileSync(session.briefPath, `${JSON.stringify({ briefId: session.briefId, marker: 'ORIGINAL' }, null, 2)}\n`);
   return session;

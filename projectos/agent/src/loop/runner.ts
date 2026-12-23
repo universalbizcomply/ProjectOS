@@ -42,11 +42,15 @@ import {
   fileGrantsNotFiles,
   gitIgnoredUnder,
   grantedPaths,
+  phaseCorrectionExcludedPaths,
   phaseWritePaths,
   writePathGrants,
+  correctionFileProblem,
+  approvedGrantProblem,
   type AdapterRegistry,
   type WorkerOutcome,
   type WorkerSession,
+  ownRecordsOnly,
 } from './workers.js';
 import { BUILT_IN_ADAPTERS, CONTEXT_POINTABLE_KINDS, contextPointerPathOf } from './adapters/claudeCodeCli.js';
 import { collectEvidence, configuredChecks, phaseCopyChecks, requiredChecks, runChecks, runPhaseCopyChecks, type CheckResult, type ExecutionEvidence } from './verification.js';
@@ -57,6 +61,7 @@ import {
   loopStopLines,
   MAX_CORRECTION_ATTEMPTS,
   outstandingReviews,
+  PROTECTED_EFFECT_FIELDS,
   type EffectsRecord,
   type LoopStop,
   type LoopStopCode,
@@ -94,13 +99,14 @@ import {
   type DegradedOperation,
   type DegradedOutcome,
 } from './degradedMode.js';
-import { authoriseCorrection, pathsNamedIn, within as withinPath } from './correctionBoundary.js';
+import { authoriseCorrection, CORRECTION_PROTECTED_PATHS, correctionMaximumOf, pathsNamedIn } from './correctionBoundary.js';
 import {
   gateBlockedByReconciliation,
   type GatekeeperUnavailabilityCause,
   type LedgerEntry,
 } from '@projectos/core';
 import * as store from './session.js';
+import { attemptEffectsPath, attemptEffectsRel, attemptOwnerPath, beginAttempt, carryLegacyIntoLedger, hasLedger, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
 import {
   creditedReviews,
   independentReviews,
@@ -243,14 +249,13 @@ export interface RunOptions {
      */
     readonly durable: DurableBinding;
   };
-  /**
-   * The paths this phase's APPROVED SCOPE permits a correction to write.
-   *
-   * DERIVED BY THE CALLER FROM THE APPROVED PLAN, never from a reviewer and never from here. An
-   * empty list means no correction may write anything, which is the correct default: a phase that
-   * has not authorised a writable boundary has not authorised autonomous correction.
+  /*
+   * THERE IS NO CORRECTION-MAXIMUM OPTION. The boundary a correction may write is the phase's approved
+   * writePaths, derived in this file from the same grant the first dispatch receives (Card 20b, B).
+   * It used to be a caller-supplied option that `commands/run.ts` never set, so every gatekeeper
+   * amendment was refused as outside a boundary of nothing. A caller-supplied ceiling is a second source
+   * of write authority, and the ceiling is exactly what must not be settable from outside.
    */
-  readonly correctionMaximumPaths?: readonly string[];
   /** Owner gates the approved plan names for this phase; the reviewer may never grant one. */
   readonly ownerOnlyActions?: readonly string[];
   /** Who the approved plan says reviews. Never derived from a caller flag. */
@@ -341,24 +346,11 @@ function withCorrectionGrants(args: readonly string[], grants: readonly string[]
 }
 
 /**
- * The paths the APPROVED PHASE SCOPE names, which a correction worker may therefore never write.
+ * The paths a phase scope names, for the workforce's `scopePaths` EVIDENCE ONLY (Card 23, C).
  *
- * WHY THE SCOPE'S OWN PATHS ARE THE DENY LIST. A phase scope names the files the governed IMPLEMENTER
- * is authorised to change. The autonomous correction worker is not the implementer: it is a bounded
- * repair of something a check found wrong, and this phase's approved scope says so in as many words -
- * "neither path is writable by the autonomous correction worker". Reading that sentence out of prose
- * is not something a machine can do safely, but the paths beside it can be read exactly, and refusing
- * every one of them enforces the sentence structurally rather than trusting it to be honoured.
- *
- * IT IS INERT WITHOUT A SCOPE, and that is deliberate rather than overlooked. A plan whose phases
- * carry no `scope` yields an empty list and the veto below never fires - which is the only
- * backward-compatible answer for every plan approved before scope was projected into the structured
- * record, and it is why the projection was added at all. A phase that wants this protection must
- * carry a scope. Raised as CODE-SCOPE-ABSENT-BYPASS by the live reviewer.
- *
- * IT FAILS CLOSED. A scope that named a path the worker genuinely should repair would be refused here
- * rather than allowed. That is the safe direction: the cost is a refusal the owner can see and widen
- * deliberately, and the alternative cost is a correction worker editing the machinery that bounds it.
+ * Nothing that grants or excludes reads this. The correction maximum comes from the approved writePaths and
+ * the explicit lists (`correctionMaximumOf`); the scope is prose and confers no write authority, and it
+ * determines no exclusion. `pathsNamedIn` is a reading aid here and no more.
  */
 function scopeImplementationPaths(context: GovernedContext, phaseId: string): readonly string[] {
   const phases = context.plan['phases'];
@@ -369,6 +361,25 @@ function scopeImplementationPaths(context: GovernedContext, phaseId: string): re
   );
   const scope = phase === undefined ? undefined : phase['scope'];
   return typeof scope === 'string' ? pathsNamedIn(scope) : [];
+}
+
+/**
+ * A concrete example path for the gatekeeper, drawn from one entry of the correction maximum.
+ *
+ * A file entry is shown as itself. A directory entry (`dir/**`) is not a path the gatekeeper may name, so it
+ * is described as "a file beneath dir/", which is what the amendment must actually name.
+ */
+function exampleCorrectablePath(entry: string | undefined): string {
+  if (entry === undefined) return '';
+  return /\/\*\*$/.test(entry) ? `a file beneath ${entry.replace(/\/\*\*$/, '')}/` : requestSpelling(entry);
+}
+
+/**
+ * The spelling the gatekeeper requests a maximum entry by. A root file is granted anchored (`./name`) but is
+ * requested by its canonical path (`name`), which is the only form the correction boundary accepts (round 3, COR-02).
+ */
+function requestSpelling(entry: string): string {
+  return entry.startsWith('./') ? entry.slice(2) : entry;
 }
 
 /**
@@ -509,6 +520,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         : [`REFUSED (UNSAFE_PHASE_ID): phase '${phaseId}' does not make a safe record name, so this run can have no durable records`],
     );
   }
+  // THE ATTEMPT RECORDS ARE NAMED AFTER THE SESSION (owner Card 28a), so an id that already carries their infix could make one
+  // session's records read as another's attempts. Refused here, before anything is read or written under it.
+  if (sessionId.includes('.attempt-')) {
+    return refused([`REFUSED (UNSAFE_SESSION_ID): session '${sessionId}' contains '.attempt-', which names a session's attempt records`]);
+  }
   const briefFile = store.briefPath(root, sessionId);
 
   // A RUN WITH AN ADMITTED ENVELOPE GETS ITS STORED CONTEXT BY REFERENCE (PROJECTOS-CONTEXT-MANAGER1A): the brief names the file,
@@ -517,7 +533,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const briefRecords = {
     briefPath: briefFile,
     findingsPath: store.findingsPath(root, sessionId),
-    effectsPath: store.effectsPath(root, sessionId),
+    // The account of the attempt this run would dispatch first (owner Card 28a); the brief is rewritten for every later one.
+    effectsPath: attemptEffectsPath(root, sessionId, reconcileAttempts(sys, root, sessionId).attempts + 1),
     evidencePath: store.evidencePath(root, sessionId),
   };
   const briefResult = buildWorkerBrief(context, phaseId, verification.observed, sys.now(), briefRecords);
@@ -555,17 +572,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // to veto it. A maximum that reaches into a path the phase scope names as implementation is refused
   // outright and the run does not start - not narrowed quietly, because a boundary that shrank on its
   // own would look like it had been honoured.
-  const correctionMaximum = options.correctionMaximumPaths ?? [];
-  const scopePaths = scopeImplementationPaths(context, phaseId);
-  const overreaching = correctionMaximum.filter((m) => scopePaths.some((impl) => withinPath(m, impl)));
-  if (overreaching.length > 0) {
-    return refused([
-      'REFUSED (CORRECTION_BOUNDARY_OVERREACHES_SCOPE): a correction boundary may not include a path the',
-      'approved phase scope names as implementation.',
-      ...overreaching.map((m) => `  - ${m}`),
-      '  the autonomous correction worker never writes the machinery that bounds it',
-    ]);
-  }
 
   // MANDATORY DOCTOR PREFLIGHT — autonomous execution.
   //
@@ -596,12 +602,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // THE PROJECT'S OWN GOVERNED FILES, as the configuration names them (repository-relative): never a grant.
   const memory = context.config.planMemory;
   const declaredWritePaths = phaseWritePaths(context.plan, phaseId);
-  const writeGrant = writePathGrants(root, declaredWritePaths.entries, gitDirectoryInspector(sys, root), [
+  const governedForGrant: readonly string[] = [
     ...(memory?.planPath === undefined ? [DEFAULT_PLAN_RELPATH] : [memory.planPath]),
     ...(memory?.currentStatePath === undefined ? [] : [memory.currentStatePath]),
     ...(((context.config as unknown as Record<string, unknown>)['planSources'] as readonly string[] | undefined) ?? []),
     '.projectops/project-config.json',
-  ]);
+  ];
+  const grantInspector = gitDirectoryInspector(sys, root);
+  const writeGrant = writePathGrants(root, declaredWritePaths.entries, grantInspector, governedForGrant);
+  // THE WORKER'S OWN PATH RULES, applied to every concrete path a correction names (structured review round 2,
+  // SEC-01). A file beneath an approved directory is still judged exactly as the implementer's grant judges a
+  // path: no agent instruction file, no git control file, hook or settings directory, no closure record or
+  // governed state, no link, the on-disk case, and never an existing directory. A root file is judged anchored.
+  const correctionPathProblem = (path: string): string | null =>
+    correctionFileProblem(root, path, grantInspector, governedForGrant);
   const grantProblems = [...declaredWritePaths.problems, ...writeGrant.problems];
   if (grantProblems.length > 0) {
     return refused([
@@ -609,6 +623,16 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       ...grantProblems.map((p) => `  - ${p}`),
     ]);
   }
+
+  // THE SCOPE'S NAMED PATHS, EVIDENCE ONLY (see `scopeImplementationPaths`). Nothing below grants or excludes from them.
+  const scopePaths = scopeImplementationPaths(context, phaseId);
+  // WHAT A CORRECTION MAY EVER WRITE (Card 23). The approved writePaths, as the write grant has them, MINUS every
+  // entry overlapping ProjectOS's protected machinery (CORRECTION_PROTECTED_PATHS) or the phase's own
+  // correctionExcludedPaths. A phase WITHOUT that list is legacy: it runs, but its maximum is EMPTY, so no
+  // amendment is authorised until the owner approves a list. The run is never refused for any of this.
+  // A reviewer may narrow the maximum and may never widen it; `authoriseCorrection` checks every entry.
+  const correction = correctionMaximumOf(writeGrant.paths, phaseCorrectionExcludedPaths(context.plan, phaseId));
+  const correctionMaximum = correction.maximum;
 
   // A session belongs to the worker that created it. The id is phase+commit, so a run with a
   // DIFFERENT worker — `--worker`, or an edited default — would otherwise inherit the first worker's
@@ -871,9 +895,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * straight to the reviewer, so a strong-tier reasoning model was paid `$0.17` to observe that a
    * local JSON file did not exist, three times in one afternoon.
    *
-   * A missing record is now treated the way a failing check is: the same worker is dispatched again
-   * within the SAME attempt budget, at no cost, and every check, review and gate downstream runs
-   * exactly as before.
+   * A missing effects record is now asked for, free, from the worker session that left it out: the
+   * records-only recovery below (owner Card 28b), which grants no project file.
    *
    * AND THE GUARD USED TO MISS THE COMMON CASE. It was written `if (!effects.ok)`, which is the
    * CORRUPT record — while `readEffects` reports an ABSENT one as `{ok:true, value:null}`. So the
@@ -886,15 +909,27 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * bought. Nothing is weakened — the route now carries NO applicable verdict at all, so there is no
    * longer any answer that could carry a run past a missing attestation.
    */
-  let attestationReasks = 0;
-  const MAX_ATTESTATION_REASKS = 1;
+  // THE ATTEMPT LEDGER (owner Card 28a, 23 Dec 2026: "A: Redesign"). Every attempt of this session has a runner record, written
+  // before its worker starts, and an effects account of its own that is never deleted (`attemptLedger.ts`). Before every dispatch
+  // the whole ledger is reconciled by the rule the closure gate applies: a protected effect any attempt stated, an attempt with no
+  // usable account, or an account changed after it was judged ends the run before another worker starts.
+  // The ledger number of the attempt in flight; null until this run's first dispatch.
+  let currentAttempt: number | null = null;
+  // THE RECORDS-ONLY RECOVERY (owner Card 28b, "A: Records-only"): once per run, free, the worker session of an attempt that left no
+  // usable account is asked to write that attempt's account and nothing else. It holds no project-file grant, the findings and the
+  // candidate must be unchanged by it, and it can add a protected effect but never take one back (`judgeAttempt` keeps the union).
+  let attestationRecoveries = 0;
+  const MAX_ATTESTATION_RECOVERIES = 1;
   let stop: LoopStop | null = null;
   /** D11: the reviews the most recent decision credited; the completion guard reads it. */
   let creditedAtLastDecision: readonly string[] = [];
   /** Grants for the NEXT attempt only. Cleared after use so authority never outlives its amendment. */
   let correctionGrants: readonly string[] = [];
-  /** The instruction and decision the last gatekeeper turn produced, for the correction that follows. */
-  let lastInstruction: string | null = null;
+  /**
+   * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
+   * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
+   */
+  let lastCorrectionPaths: readonly unknown[] | undefined = undefined;
   let lastDecisionId: string | null = null;
   /** The candidate identity carried in the last evidence pack, or null when none could be named. */
   let reviewedCandidate: CandidateIdentity | null = null;
@@ -1259,7 +1294,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       gateDecisionId: turn.request === null ? null : `GKDEC-${turn.request.requestId}`,
       lastStopCode: candidate.code,
     });
-    lastInstruction = turn.action.instruction;
+    lastCorrectionPaths = turn.action.correctionPaths;
     lastDecisionId = turn.request === null ? null : `GKDEC-${turn.request.requestId}`;
     return 'retry';
   };
@@ -1364,7 +1399,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     reason: LoopStop,
     parts: {
       readonly checks: EvidencePart<readonly CheckResult[]>;
-      readonly findings: EvidencePart<{ readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[] }>;
+      readonly findings: EvidencePart<{ readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly acceptedLow?: readonly string[] }>;
       readonly effects: EvidencePart<EffectsRecord | null>;
       /** D11: the loop-written reviewer record, when one was obtained for this stop. */
       readonly independentReview?: EvidencePart<ReturnType<typeof reviewerSummary>>;
@@ -1418,18 +1453,25 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       {
         correctionMechanism: {
           what: 'a bounded correction worker, already implemented, tested and in use',
-          workerWritableMaximum: correctionMaximum,
-          workerMayNeverWrite: scopePaths,
+          // The effective maximum: approved writePaths minus the protected machinery and this phase's own list.
+          workerWritableMaximum: correctionMaximum.map(requestSpelling),
+          // The approved entries WITHHELD from correction. Reported separately from the maximum, never a refusal.
+          workerMayNeverWrite: correction.withheld.map(requestSpelling),
+          correctionExclusionState: correction.state,
+          correctionProtectedPaths: [...CORRECTION_PROTECTED_PATHS],
           grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',
-          // The worker is granted only the files the amendment's instruction names by path; the
-          // gatekeeper was never told, and named none (EXIT-PROOF1A, third run).
-          // An empty maximum is said plainly, not pointed at (ECC SECURITY F1).
+          // An empty maximum is said plainly, not pointed at (ECC SECURITY F1). The three cases are told apart.
           howToAskForACorrection:
-            correctionMaximum[0] === undefined
-              ? 'No file is correctable by an amendment in this phase: workerWritableMaximum is empty, so an amendment is refused before any worker starts.'
-              : 'In nextInstruction, name every file to correct by its full repository-relative path, exactly as listed in workerWritableMaximum' +
-                ` (for example ${correctionMaximum[0]}), with forward slashes, and name no other file. Only the files named there are granted; ` +
-                'an amendment that names none is refused before any worker starts.',
+            correction.state === 'legacy'
+              ? 'No file is correctable by an amendment in this phase: the owner has not approved a correctionExcludedPaths list for it, so an amendment is refused before any worker starts.'
+              : correction.state === 'malformed'
+                ? "No file is correctable by an amendment in this phase: the phase's correctionExcludedPaths is not a list of non-empty paths, so an amendment is refused before any worker starts."
+                : correctionMaximum[0] === undefined
+                  ? 'No file is correctable by an amendment in this phase: every approved writePath is withheld (see workerMayNeverWrite), so an amendment is refused before any worker starts.'
+                  : 'For AMENDMENT_REQUIRED, supply correctionPaths as a non-empty JSON array of exact repository-relative file paths within workerWritableMaximum,' +
+                    ` in forward slashes (for example ${exampleCorrectablePath(correctionMaximum[0])}). ` +
+                    'Directory patterns describe the maximum and cannot be requested. nextClaudeInstruction is guidance only. ' +
+                    'Any invalid path refuses the entire amendment. workerMayNeverWrite lists what is withheld, and no entry there can be requested.',
           correctionsApplied: correctionsApplied.length,
           correctionBudgetRemaining: MAX_CORRECTION_ATTEMPTS - correctionsApplied.length,
           unresolvedCritical: f.available
@@ -1806,7 +1848,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // previous `''` in `correctionsApplied` and look like a spent decision, or - worse - pass as
     // a fresh one. `authoriseCorrection` refuses an empty id too; this refuses it here so the
     // loop never even asks.
-    if (lastInstruction === null || lastDecisionId === null) {
+    if (lastDecisionId === null) {
       lines.push('  the gatekeeper asked for a correction but no decision was recorded for it; nothing was authorised');
       stop = reason;
       return 'break';
@@ -1816,7 +1858,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // narrow: `authoriseCorrection` refuses any path the approved scope does not already permit.
     const authorised = authoriseCorrection(
       {
-        requestedPaths: pathsNamedIn(lastInstruction),
+        requestedPaths: lastCorrectionPaths,
         projectId: context.projectId,
         phaseId,
         subjectCommit: reviewSubject(),
@@ -1824,6 +1866,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       },
       {
         maximumPaths: correctionMaximum,
+        withheldPaths: correction.withheld,
+        excludedPaths: correction.excluded,
+        pathProblem: correctionPathProblem,
         projectId: context.projectId,
         phaseId,
         subjectCommit: reviewSubject(),
@@ -1836,7 +1881,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // and says which path was refused, because a quietly dropped path looks like a fix.
       lines.push('  the correction the gatekeeper asked for is outside what this phase authorises:');
       lines.push(...authorised.reasons.map((r) => `    - ${r}`));
-      lastInstruction = null;
+      lastCorrectionPaths = undefined;
       lastDecisionId = null;
       stop = reason;
       return 'break';
@@ -1846,7 +1891,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // turn that returned no decision leaves `lastDecisionId` unchanged, and the loop would then
     // authorise a second correction against an instruction the reviewer never gave for it.
     // Raised as CORR-STALE-DECISION-ID by the live reviewer against this file.
-    lastInstruction = null;
+    lastCorrectionPaths = undefined;
     lastDecisionId = null;
     lines.push(
       `  correcting under gatekeeper direction (correction ${correctionsApplied.length} of ${MAX_CORRECTION_ATTEMPTS}); ` +
@@ -1874,8 +1919,118 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     checkout: contextPorts?.checkout ?? (() => checkoutIdentityOf(sys, root)),
     stateDir: options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir,
   };
+  /**
+   * WHAT THE ATTEMPT LEDGER SAYS, AS A STOP (owner Card 28a), or null when every recorded attempt is usable and clean. The same
+   * rule as the closure gate's (`effectsEstablished`): protected first, then an integrity failure, then an attempt with no account.
+   * A session-level effects record (the shape before Card 28) that states a protected effect is honoured as a claim too.
+   */
+  const ledgerVerdict = (when: 'before' | 'after', why = ''): LoopStop | null => {
+    const state = reconcileAttempts(sys, root, sessionId);
+    const legacy = namedProtected(sys.readText(store.effectsPath(root, sessionId)));
+    const consequence = when === 'before' ? 'no further worker is dispatched' : 'unattended execution ends here';
+    if (state.protected.length > 0 || legacy.length > 0) {
+      const named = [
+        ...state.protected.map((p) => `attempt ${p.attempt} (${p.fields.join(', ')})`),
+        ...(legacy.length > 0 ? [`the session's own effects record (${legacy.join(', ')})`] : []),
+      ];
+      return {
+        code: 'PROTECTED_EFFECT',
+        detail: `a protected effect was recorded by ${named.join('; ')}; it is never set aside or replaced by a later attempt, and ${consequence}. The owner reviews it`,
+      };
+    }
+    if (state.integrity.length > 0) {
+      return { code: 'SCOPE_DECISION', detail: `the attempt ledger of this session does not hold together, so ${consequence}: ${state.integrity.join('; ')}` };
+    }
+    if (state.unattested.length > 0) {
+      const findings = store.parseFindingsText(sys.readText(store.findingsPath(root, sessionId)), store.findingsPath(root, sessionId));
+      const serious = findings.ok ? findings.value.findings.filter((f) => !f.resolved && (f.severity === 'CRITICAL' || f.severity === 'HIGH')) : [];
+      const unreadable = findings.ok ? '' : `. The worker's findings record could not be read either: ${findings.problem}`;
+      return {
+        code: 'EFFECTS_NOT_ATTESTED',
+        detail:
+          `${why}${describeLedger(state)}, so whether it touched anything protected is unknown and ${consequence}; an absent record is not evidence that nothing happened, ` +
+          "and a later attempt's attestation does not cover an earlier one. The owner reviews the attempt and either settles it with an owner's account " +
+          `(${state.unattested.map((n) => attemptOwnerPath(root, sessionId, n)).join(', ')}, a name no worker grant covers), which the same rule reads before the next dispatch and at closure, or ends the session. No reviewer was consulted` +
+          (serious.length > 0 ? `. The worker's findings record also lists ${serious.length} unresolved CRITICAL or HIGH finding(s): ${serious.map((f) => `${f.severity} ${f.id}`).join(', ')}` : '') +
+          unreadable,
+      };
+    }
+    return null;
+  };
+  /**
+   * JUDGE THE ATTEMPT IN FLIGHT ON ITS OWN ACCOUNT, and ask for that account once if it left none (owner Card 28b). Returns the account
+   * text the attempt is judged on, or the stop that ends the run. A protected effect stated anywhere in the account, however malformed
+   * the rest, ends the run with no recovery asked for.
+   */
+  const settleAttempt = (): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly stop: LoopStop } => {
+    const n = currentAttempt;
+    if (n === null) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: 'no attempt was recorded for the worker that ran' } };
+    const accountPath = brief.records.effectsPath;
+    let text = sys.readText(accountPath);
+    let judged = judgeAttempt(sys, root, sessionId, n, text, false);
+    if (!judged.ok) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `attempt ${n} could not be judged: ${judged.problem}` } };
+    let recoveryChanged: string | null = null;
+    let asked = false;
+    const recover = resolution.adapter.recoverAttestation;
+    // A protected effect the session-level effects record states is a claim too (round 28, SEC-01): it is honoured before any
+    // recovery is asked for, because the recovered worker could rewrite that record.
+    const sessionLevelBefore = sys.readText(store.effectsPath(root, sessionId));
+    if (
+      judged.judgement.protectedEffects.length === 0 &&
+      !judged.judgement.attested &&
+      namedProtected(sessionLevelBefore).length === 0 &&
+      recover !== undefined &&
+      attestationRecoveries < MAX_ATTESTATION_RECOVERIES &&
+      session.providerRef !== null &&
+      session.providerRef !== '' &&
+      platformStopRefusal(sys, stopDir, STOP_AFTER_WORK) === null
+    ) {
+      attestationRecoveries += 1;
+      asked = true;
+      const workOutside = (c: ReturnType<typeof computeCandidateIdentity>): string | null =>
+        c.ok ? JSON.stringify(c.identity.entries.filter((e) => !e.path.startsWith('.projectops/') && !governedForGrant.includes(e.path))) : null;
+      const findingsBefore = sys.readText(store.findingsPath(root, sessionId));
+      const workBefore = workOutside(computeCandidateIdentity(sys, root));
+      lines.push(
+        `  attempt ${n} left no usable effects attestation; asking ${resolution.worker.workerId} for that record only ` +
+          `(${attestationRecoveries} of ${MAX_ATTESTATION_RECOVERIES}, no cost, no project-file grant)`,
+      );
+      const recovered = recover.call(resolution.adapter, sys, { ...resolution.worker, args: ownRecordsOnly(resolution.worker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, n), true) }, session, brief, accountPath);
+      lines.push(`  records-only recovery: ${describeWorkerOutcome(recovered).line}`);
+      const workAfter = workOutside(computeCandidateIdentity(sys, root));
+      if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';
+      else if (sys.readText(store.effectsPath(root, sessionId)) !== sessionLevelBefore) recoveryChanged = "the session's own effects record";
+      else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged = 'the work in the checkout (or it could not be compared)';
+      text = sys.readText(accountPath);
+      // A recovery that changed anything else, or did not finish cleanly (timed out, refused, or a non-zero exit), is not an account
+      // the attempt gave: it is recorded never attested (three-seat discussion, gap D, and the confirmation round), so a later run or
+      // closure cannot read the attempt as settled; its protected claims are still kept.
+      const recoveryFinished = recovered.kind === 'completed' && recovered.exitCode === 0;
+      judged = judgeAttempt(sys, root, sessionId, n, text, true, recoveryChanged === null && recoveryFinished);
+      if (!judged.ok) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `attempt ${n} could not be judged after the records-only recovery: ${judged.problem}` } };
+    }
+    const parsed = store.parseEffectsText(text, accountPath);
+    const problem = !parsed.ok ? parsed.problem : parsed.value === null ? `no effects attestation was written to ${accountPath}` : '';
+    const why = problem === '' ? '' : `${problem}${asked ? '; the worker was asked again, for that record only, and still wrote no usable one' : ''}. `;
+    const verdict = ledgerVerdict('after', why);
+    if (verdict !== null && verdict.code === 'PROTECTED_EFFECT') return { ok: false, stop: verdict };
+    if (recoveryChanged !== null) {
+      return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `the records-only recovery for attempt ${n} changed ${recoveryChanged}; it may write that attempt's effects account and nothing else` } };
+    }
+    if (verdict !== null) return { ok: false, stop: verdict };
+    return { ok: true, text: text as string };
+  };
+  // A SESSION FIRST DISPATCHED BEFORE THE LEDGER EXISTED (a session record, which is written only after a worker returns, and no
+  // attempt record) has its earlier attempts carried in as attempt 1, judged on the session-level account, before anything is
+  // dispatched (structured review round 30). The rule before the dispatch below then decides it like any other attempt.
+  if (existing !== null && !hasLedger(sys, root, sessionId)) {
+    const problem = carryLegacyIntoLedger(sys, root, phaseId, sessionId, sys.readText(store.effectsPath(root, sessionId)));
+    lines.push(`  attempt ledger: session '${sessionId}' was dispatched before the ledger existed; its earlier attempts are attempt 1${problem === null ? '' : ` (${problem})`}`);
+  }
   // Spent at the first dispatch; see where the attempt's grants are composed.
   let writeGrantSpent = false;
+  // Set by an ORDINARY correction retry, and cleared by the one dispatch it governs. See the composition below.
+  let approvedGrantOnRetry = false;
   for (;;) {
     creditedAtLastDecision = [];
     // Rejoin whenever a handle exists. A handle from a PREVIOUS invocation only appears here when
@@ -1892,21 +2047,47 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // config: they came from `authoriseCorrection`, which already bounded them against the approved
     // maximum, and they are only ever `Edit(path)`/`Write(path)`. Raised as CODE-GRANTS-NOT-REVALIDATED
     // by the live reviewer, which judged the design correct and the silence about it not.
-    // THE FIRST DISPATCH OF AN INVOCATION IS THE IMPLEMENTER — a fresh start, or a `--resume` of an
-    // implementer that was interrupted — and carries the approved writePaths' grant, ONCE. Every later
-    // dispatch is a correction, whichever path produced it (an ordinary retry or a reviewer-directed
-    // amendment, which does not advance `attempts`), and keeps the rule it always had: it writes only what
-    // `authoriseCorrection` released, never the scope paths that rule exists to keep it out of.
-    const attemptGrants = [...(writeGrantSpent ? [] : writeGrant.grants), ...correctionGrants];
+    // THE APPROVED GRANT REACHES THE FIRST DISPATCH, AND EVERY ORDINARY CORRECTION RETRY (owner Card 20a,
+    // 22 Dec 2026: "a retry keeps the worker's write permission for the phase's own approved files").
+    // Before this, the grant was spent at the first dispatch, so a retry carried nothing and the worker
+    // could not fix its own mistakes in its own files; three retries were burned on that.
+    //
+    // WHY THAT DOES NOT REOPEN WHAT BC-8n CLOSED. BC-8n exists to stop two things: a gatekeeper-directed
+    // correction carrying the FULL approved grant instead of the subset `authoriseCorrection` released,
+    // and a re-grant made outside the objective's correction budget. Neither is reopened here:
+    //   - what is re-issued is the approved write grant and nothing else, which is built from the approved
+    //     writePaths. Nothing beyond the approved paths is ever granted, retry or not;
+    //   - it reaches only a dispatch that `attempts` already counts against MAX_CORRECTION_ATTEMPTS
+    //     (`approvedGrantOnRetry` is set only where `attempts` advances), so it cannot be a free grant;
+    //   - a gatekeeper amendment never sets `approvedGrantOnRetry`, so its dispatch carries only the subset
+    //     `authoriseCorrection` released, exactly as before.
+    // What BC-8n protects is that write authority never exceeds the approved paths and never escapes the
+    // budget. Both still hold.
+    //
+    // Every later dispatch is a correction, whichever path produced it, and gets only what that path
+    // released, plus the approved grant when an ordinary retry or the one post-rejection re-grant governs it.
+    const approvedDue = !writeGrantSpent || approvedGrantOnRetry;
+    const attemptGrants = [...(approvedDue ? writeGrant.grants : []), ...correctionGrants];
     writeGrantSpent = true;
-    const attemptWorker =
+    approvedGrantOnRetry = false;
+    // THE APPROVED GRANT IS RE-JUDGED FOR EVERY DISPATCH THAT CARRIES ANY GRANT (structured review rounds 6 and 7, SEC-01),
+    // against the checkout as it is now, with the same inputs: the first dispatch, an ordinary retry, the one re-grant after an
+    // independent rejection (RC-1), and a gatekeeper correction, whose files all lie inside the approved entries. One that no
+    // longer holds stops the run before the worker starts.
+    if (attemptGrants.length > 0) {
+      const drift = approvedGrantProblem(root, declaredWritePaths.entries, grantInspector, governedForGrant, writeGrant);
+      if (drift !== null) {
+        stop = { code: 'SCOPE_DECISION', detail: `the approved write grant no longer holds on the checkout, so no worker was dispatched: ${drift}` };
+        break;
+      }
+    }
+    // The attempt this dispatch will be, so its grants can name its own account (`ownRecordsOnly`); confirmed when it is recorded.
+    const grantedAttempt = reconcileAttempts(sys, root, sessionId).attempts + 1;
+    const composedWorker =
       attemptGrants.length === 0
         ? resolution.worker
         : { ...resolution.worker, args: withCorrectionGrants(resolution.worker.args, attemptGrants) };
-    // WHETHER THIS ATTEMPT COULD HAVE FIXED ANYTHING. The base worker's grants cover only the two
-    // records it owns; correction authority exists solely when `authoriseCorrection` produced it.
-    // The retry decision below needs to know which of the two just ran.
-    const attemptHadCorrectionAuthority = correctionGrants.length > 0;
+    const attemptWorker = { ...composedWorker, args: ownRecordsOnly(composedWorker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, grantedAttempt)) };
     correctionGrants = [];
     // WHAT IS IGNORED UNDER THIS ATTEMPT'S GRANTS, BEFORE IT RUNS. Compared after it: see below.
     // EVERY write grant the worker holds this attempt — the configured records as well as the scope and
@@ -1944,6 +2125,16 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       subjectCommit: verification.observed.head ?? null,
       lastCompletedStep: `${rejoining ? 'rejoined' : 'dispatched'} ${resolution.worker.workerId}`,
     });
+    // EVERY ATTEMPT ATTESTS ITS OWN EFFECTS (owner Card 26, 22 Dec 2026: "B: fix it now"), IN AN ACCOUNT OF ITS OWN (owner Card 28a).
+    // The ledger is reconciled before this dispatch: nothing an earlier attempt of this session stated, or failed to state, is set
+    // aside or replaced. The attempt itself is recorded only once nothing else can stop its worker starting (below the context).
+    {
+      const verdict = ledgerVerdict('before');
+      if (verdict !== null) {
+        stop = verdict;
+        break;
+      }
+    }
     // THE STORED CONTEXT IS PLACED FOR THIS DISPATCH, AND TAKEN AWAY WHEN IT RETURNS (PROJECTOS-CONTEXT-MANAGER1A). The file is
     // written from the loop's own copy each time, so what an earlier attempt did to it is gone, and it is recorded in the ledger
     // before the worker can read it. A file that cannot be placed or recorded ends the run: no record, no stored text. The memory
@@ -1953,6 +2144,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (!placed.ok) {
       stop = { code: 'SCOPE_DECISION', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };
       break;
+    }
+    // THIS ATTEMPT IS RECORDED, BEFORE ITS WORKER STARTS AND AFTER EVERYTHING ELSE THAT COULD KEEP IT FROM STARTING, so a dispatch
+    // that never happened leaves no attempt without an account. The brief names the attempt's own account file.
+    {
+      const next = reconcileAttempts(sys, root, sessionId).attempts + 1;
+      const begun = next === grantedAttempt ? beginAttempt(sys, root, phaseId, sessionId, next) : ({ ok: false, problem: `the worker's grants name attempt ${grantedAttempt}'s account, not attempt ${next}'s` } as const);
+      if (!begun.ok) {
+        if (contextRun !== null) contextRun.retire();
+        stop = { code: 'SCOPE_DECISION', detail: `attempt ${next} could not be recorded before its worker started, so no worker was dispatched: ${begun.problem}` };
+        break;
+      }
+      currentAttempt = next;
+      brief = { ...brief, records: { ...brief.records, effectsPath: begun.effectsPath } };
+      store.writeBrief(sys, root, sessionId, brief);
     }
     let contextRetired: { readonly ok: true } | { readonly ok: false; readonly detail: string } = { ok: true };
     let outcome: WorkerOutcome;
@@ -2047,7 +2252,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // most consequential input: it is what can turn an amendment into AWAITING_OWNER. Only the
       // checks are genuinely absent here, because this branch demonstrably runs none.
       const refusedFindings = store.readFindings(sys, root, sessionId);
-      const refusedEffects = store.readEffects(sys, root, sessionId);
+      // The refused attempt is judged on its own account like any other, and recovered once if it left none (Card 28b). An attempt
+      // that stated a protected effect, or still has no account, ends here rather than being routed for an amendment that no
+      // later dispatch could act on.
+      const settledRefusal = settleAttempt();
+      if (!settledRefusal.ok) {
+        // An attempt with no account keeps the worker's own stop, which is the more exact account of what happened; the gatekeeper
+        // is not asked, because no amendment could be acted on while the attempt has no account. A protected effect or a ledger
+        // that does not hold together is reported as itself.
+        stop =
+          settledRefusal.stop.code === 'EFFECTS_NOT_ATTESTED'
+            ? { code: refused.code, detail: `${refused.detail}. ${settledRefusal.stop.detail}. The gatekeeper was not consulted: no further attempt can be dispatched while this one has no account` }
+            : { ...settledRefusal.stop, detail: `${settledRefusal.stop.detail} (the worker's own outcome: ${described.line})` };
+        break;
+      }
+      const refusedEffects = store.parseEffectsText(settledRefusal.text, brief.records.effectsPath);
       const answered = applyReviewerAnswer(refused, evidenceFor(refused, {
         checks: unavailable(
           refused.code === 'WORKER_TIMED_OUT'
@@ -2068,6 +2287,27 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
 
     // THE VALIDATORS JUDGE FROM THE BASE COMMIT the brief was bound to — and, for a required validator the
     // phase was granted, from the phase's own copy as well, both required to pass (`phaseCopyChecks`).
+    // ONE SNAPSHOT OF EACH WORKER RECORD (structured review round 15, SEC-01), TAKEN AS THE WORKER RETURNS (round 20). Read once,
+    // hashed into the evidence from these bytes, and parsed from the same bytes, so a record replaced in between cannot make the
+    // loop judge (or a LOW-only acceptance evaluate) different facts from those the evidence binds and the closure card later
+    // shows. Taken BEFORE the checks, which run with the user's rights: what the worker wrote is what is judged, and a check
+    // that rewrites either record ends the run below rather than standing in for the worker.
+    // THE ATTEMPT IS JUDGED HERE, ON ITS OWN ACCOUNT, BEFORE ANY CHECK RUNS (owner Card 28a): the judgement and the account's digest
+    // are in the ledger before code with the user's rights runs, so a check that rewrites the account is an integrity failure
+    // for the runner and the closure gate alike, not a gap between two records.
+    const settled = settleAttempt();
+    if (!settled.ok) {
+      stop = settled.stop;
+      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
+      break;
+    }
+    const recordSnapshot = {
+      findingsText: sys.readText(store.findingsPath(root, sessionId)),
+      effectsText: settled.text,
+    };
+    // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
+    // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
+    const precheckCandidate = computeCandidateIdentity(sys, root);
     const checks: readonly CheckResult[] = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => [
       ...runChecks(sys, root, requiredChecks(sys, root, brief, suites.checks, pin)),
       ...runPhaseCopyChecks(sys, root, phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths)),
@@ -2078,6 +2318,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (!storeAfterChecks.ok) {
       stop = { code: 'SCOPE_DECISION', detail: `${storeAfterChecks.detail} (found after the checks ran)` };
       store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
+      break;
+    }
+    // AND THE WORKER'S RECORDS ARE THE WORKER'S (structured review round 20): a check that changed the findings or the effects
+    // attestation would otherwise be judged as the worker's account, or stand in for one it never wrote.
+    if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(brief.records.effectsPath) !== recordSnapshot.effectsText) {
+      stop = { code: 'SCOPE_DECISION', detail: "the worker's findings or effects record changed while the checks ran, so neither can be taken as the worker's own account" };
+      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, records: recordSnapshot, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
       break;
     }
     // THE PROPOSAL DOOR (PROJECTOS-PROPOSAL-DOOR-WIRING1A): the worker's `proposals` entries become pending proposals, here, after the stores were
@@ -2101,10 +2348,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lastCompletedStep: `checks ran for attempt ${attempts + 1}`,
     });
 
-    const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
+    // THE CANDIDATE THE CHECKS RAN ON (structured review round 18). Named here, as the checks finish and before anything else
+    // writes. A LOW-only acceptance carries only to a candidate whose work is this one: the loop's own lifecycle records
+    // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
+    // design, and are the only difference allowed.
+    const checkedCandidate = computeCandidateIdentity(sys, root);
+    const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
-    const findings = store.readFindings(sys, root, sessionId);
+    const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));
     if (!findings.ok) {
       const outstanding: LoopStop = { code: 'REVIEW_OUTSTANDING', detail: findings.problem };
       // THE ATTESTATION IS READ EVEN THOUGH THE REVIEW IS NOT. An unreadable findings record used to
@@ -2112,7 +2364,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // for correction while an attestation on disk said production had been touched — nobody had
       // looked. The two records are independent; one being corrupt is no reason to withhold the
       // other from the reviewer, and this is the one it must not be denied.
-      const outstandingEffects = store.readEffects(sys, root, sessionId);
+      const outstandingEffects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);
       const answered = applyReviewerAnswer(outstanding, evidenceFor(outstanding, {
         checks: { available: true, value: checks },
         findings: unavailable(findings.problem),
@@ -2127,41 +2379,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // An attestation that is unreadable or incomplete is NOT an attestation. It is reported as the
     // absence it is, rather than as a protected effect that was never claimed — `PROTECTED_EFFECT`
     // means the run said it did something, and this run said nothing usable.
-    const effects = store.readEffects(sys, root, sessionId);
+    const effects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);
 
-    /**
-     * A MISSING ATTESTATION, ANSWERED LOCALLY: re-ask once, free, then stop on the owner.
-     *
-     * `'continue'` means another attempt should run; `'break'` means the run ends here. Nothing in
-     * it authorises anything — the worker is re-dispatched under the grants it already had, and the
-     * whole gate chain is untouched.
-     *
-     * IT IS NOT A GATE BEING SKIPPED. `STOP_ROUTES.EFFECTS_NOT_ATTESTED` is the owner's and carries
-     * no applicable verdict, so consulting would take a Doctor preflight and a routing round-trip to
-     * arrive at this same ending. The candidate is deliberately NOT sealed by `evidenceFor` either:
-     * nothing is being reviewed.
-     */
-    const answerUnattested = (why: string): 'continue' | 'break' => {
-      if (attestationReasks < MAX_ATTESTATION_REASKS) {
-        attestationReasks += 1;
-        lines.push(
-          `  ${why}; asking ${resolution.worker.workerId} again ` +
-            `(${attestationReasks} of ${MAX_ATTESTATION_REASKS}, no cost)`,
-        );
-        return 'continue';
-      }
-      if (stop === null) {
-        stop = {
-          code: 'EFFECTS_NOT_ATTESTED',
-          detail:
-            `${why}; the worker was asked again and still wrote none. ` +
-            'Whether this run touched anything protected is unknown, and an absent record is not ' +
-            'evidence that nothing happened. No reviewer was consulted: whether the record exists is ' +
-            'a fact, not a judgement.',
-        };
-      }
-      return 'break';
-    };
 
     // AN UNREADABLE RECORD IS HANDLED HERE BECAUSE NOTHING BELOW CAN READ IT. An ABSENT one is NOT:
     // it goes on to `decideContinuation`, which raises EFFECTS_NOT_ATTESTED at the point of
@@ -2169,8 +2388,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // absent case to here was a real regression: a run with an unresolved HIGH finding and no
     // attestation stopped on the attestation, so the finding — the more serious fact, and the one
     // with a reviewer who can answer it — was never reported.
-    if (!effects.ok) {
-      if (answerUnattested(effects.problem) === 'continue') continue;
+    // UNREACHABLE THROUGH `settleAttempt`, which ends the run on an attempt with no usable account. Kept so the narrowing below
+    // rests on a check here, not on a promise made elsewhere.
+    if (!effects.ok || effects.value === null) {
+      stop = { code: 'EFFECTS_NOT_ATTESTED', detail: effects.ok ? `no effects attestation was written to ${brief.records.effectsPath}` : effects.problem };
       break;
     }
 
@@ -2182,6 +2403,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       checks,
       findings: findings.value.findings,
       effects: effects.value,
+      unattestedAttempt: reconcileAttempts(sys, root, sessionId).unattested[0] ?? null,
       reviewsRecorded: creditedReviews(required, findings.value.reviews, null),
       attemptsSpent: attempts,
       // NULL, AND THE COMPILER AGREES. Every outcome that ends an attempt — a refusal, a non-zero
@@ -2189,6 +2411,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // iteration. TypeScript narrows `described.stop` to `null` here, so writing anything other
       // than null would be describing a case that cannot occur.
       workerRefusal: null,
+      // Empty until the gatekeeper accepts a LOW-only residual below (Card 20b).
+      acceptedLow: [] as readonly string[],
     };
 
     // DECIDE FIRST, PAY SECOND, AND ONLY FOR THE THING ACTUALLY IN THE WAY.
@@ -2200,6 +2424,101 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // a gate that has just been paid for is no longer pending. If nothing could be bought, the first
     // decision stands and the run stops on the owner, which is where it already was.
     let decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
+
+    // CARD 20b. A LOW-ONLY RESIDUAL IS PUT TO THE GATEKEEPER BEFORE THE INDEPENDENT REVIEW RUNS, WHICH
+    // IS WHERE A CORRECTION EXHAUSTED ON LOW FINDINGS BELONGS: every check passes and the findings left
+    // are LOW, so the only question is whether they may be carried as residual. `APPROVED_TO_PROCEED` here
+    // means "accept these LOW findings and carry on" and nothing more. It does not discharge the
+    // independent review, which runs next (D11), and it does not close the phase: closure stays with the
+    // owner, and the accepted findings are listed on the closure card one by one.
+    //
+    // A MEDIUM OR ABOVE, OR A FAILING CHECK, CAN NEVER REACH THIS BRANCH: `decideContinuation` attaches
+    // `acceptableLow` only to a stop that has none of them, and `applicableVerdictsFor` offers the verdict
+    // only when it is attached. Any other answer ends the run exactly as it did before.
+    // ON THE INTERACTIVE ROUTE ONLY (owner Card 25, 22 Dec 2026: "A: off on paid route"; structured review rounds 11 and 13).
+    // On the unattended Host route, asking commits the candidate locally (Unit L), which moves HEAD off the brief's base, and
+    // the independent review that must follow a LOW-only acceptance (AC5) refuses a moved HEAD rather than review only part
+    // of the work. The owner kept the option off on every automatic, paid route. So outside interactive mode the LOW
+    // findings are not attached, the stop stands, and the route's ordinary handling applies.
+    // THE GUIDANCE GOES WITH THE ELIGIBILITY (round 12, COR-01): a stop whose LOW findings are not offered no longer says they may be
+    // accepted. One place for every reason they are withheld.
+    const withholdLow = (reason: LoopStop, why: string, instead: string): LoopStop => {
+      const { acceptableLow: notOffered, ...withoutLow } = reason;
+      lines.push(`  ${notOffered?.length ?? 0} LOW finding(s) are not offered for acceptance: ${why}`);
+      return {
+        ...withoutLow,
+        detail: withoutLow.detail.replace(
+          / Only LOW findings remain\. The gatekeeper may accept them as residual[\s\S]*$/,
+          ` Only LOW findings remain. ${instead}`,
+        ),
+      };
+    };
+    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined && options.gatekeeper?.mode !== 'interactive') {
+      decision = {
+        ...decision,
+        reason: withholdLow(
+          decision.reason,
+          'the owner allows LOW-only acceptance on the interactive gatekeeper route only (Card 25)',
+          'On this gatekeeper route they cannot be accepted as residual: the owner allows that on the interactive route only.',
+        ),
+      };
+    }
+    // THE CANDIDATE IS ESTABLISHED BEFORE THE OPTION IS OFFERED (structured review round 21, AC4-01). The work must be the same as
+    // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
+    // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
+    // allowed, because the lifecycle writes them on purpose. The checks after the answer below still stand.
+    const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
+    const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
+    if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined) {
+      const offeredOn = computeCandidateIdentity(sys, root);
+      if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {
+        decision = {
+          ...decision,
+          reason: withholdLow(
+            decision.reason,
+            'the candidate changed while its checks ran or after them, or could not be named around them',
+            'They cannot be accepted as residual: the candidate is not the one the checks ran on.',
+          ),
+        };
+      }
+    }
+    if (decision.kind === 'stop' && decision.reason.code === 'CORRECTION_EXHAUSTED' && decision.reason.acceptableLow !== undefined) {
+      const lowStop = decision.reason;
+      const answered = applyReviewerAnswer(
+        lowStop,
+        evidenceFor(lowStop, {
+          checks: { available: true, value: checks },
+          findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
+          effects: { available: true, value: effects.value },
+        }),
+      );
+      if (answered === 'continue') continue;
+      if (answered === 'break') break;
+      // THE ACCEPTANCE IS FOR THE CANDIDATE THAT WAS SHOWN (structured review round 10, COR-01). The interactive wait can be
+      // long; a candidate that changed meanwhile, or can no longer be named, is not the one whose checks passed and whose
+      // findings were LOW, so the acceptance does not carry to it and the run stops where it was.
+      const afterWait = computeCandidateIdentity(sys, root);
+      // Assigned inside `candidateEvidence`, a closure, so the compiler cannot see it here; widened explicitly.
+      const shownCandidate = reviewedCandidate as CandidateIdentity | null;
+      if (!afterWait.ok || shownCandidate === null || afterWait.identity.digest !== shownCandidate.digest) {
+        lines.push('  the candidate changed, or could not be named, while the gatekeeper was asked; the LOW-only acceptance does not apply to it');
+        stop = lowStop;
+        break;
+      }
+      // AND THE CANDIDATE SHOWN IS THE ONE THE CHECKS RAN ON (structured review round 18): its work, every path but the loop's
+      // own lifecycle records, is the work named as the checks finished. Otherwise the passing results belong to other bytes.
+      if (!precheckCandidate.ok || !checkedCandidate.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(shownCandidate)) {
+        lines.push('  the candidate changed while its checks ran or after them, or could not be named around them; the LOW-only acceptance does not apply to it');
+        stop = lowStop;
+        break;
+      }
+      const acceptedIds = lowStop.acceptableLow?.map((f) => f.id) ?? [];
+      turnFacts = { ...turnFacts, acceptedLow: acceptedIds };
+      lines.push(
+        `  gatekeeper accepted ${acceptedIds.length} LOW finding(s) as residual, each listed on the closure card: ${acceptedIds.join(', ')}`,
+      );
+      decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
+    }
 
     // D11: THE REVIEWER IS ASKED ONLY WHEN THE WORK IS OTHERWISE SOUND. `decideContinuation` raises
     // REVIEW_OUTSTANDING only after refusals, protected effects, blocking findings, failing checks and
@@ -2224,7 +2543,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         reviewerRecord = reviewed.record;
         // The runner's own record now names the reviewer record's digest; closure believes the reviewer
         // record only while it still hashes to this (D11-C1).
-        store.writeEvidence(sys, root, { ...evidence, reviewerSha256: reviewed.recordSha256 });
+        // The accepted LOW residual, if the gatekeeper accepted one, is recorded beside the review it preceded, so
+        // closure can list each finding on the owner's card. Closure reads it back against the bound findings record.
+        store.writeEvidence(sys, root, {
+          ...evidence,
+          reviewerSha256: reviewed.recordSha256,
+          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),
+        });
         lines.push(`  independent review by ${reviewed.record.reviewerWorkerId}: ${reviewed.record.verdict}`);
         turnFacts = { ...turnFacts, reviewsRecorded: creditedReviews(required, findings.value.reviews, reviewerRecord) };
         decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
@@ -2281,7 +2606,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // overnight runs paid ~$0.23 each for a strong-tier model to reply, in prose, that the file
       // was missing — 63% of that night's spend on the one question with a mechanical answer.
       if (decision.reason.code === 'EFFECTS_NOT_ATTESTED') {
-        if (answerUnattested(`no effects attestation was written to ${brief.records.effectsPath}`) === 'continue') continue;
+        // Every attempt was judged and recovered, if it could be, before its checks ran (Card 28), so nothing is left to ask for.
+        stop ??= { code: 'EFFECTS_NOT_ATTESTED', detail: decision.reason.detail };
         break;
       }
       // THE RELAY REMOVAL, at the one place the loop used to end. A reviewer that requires an
@@ -2299,7 +2625,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         checks: { available: true, value: checks },
         // What the decision was taken on: credited reviews and the reviewer's findings, not the
         // implementer's own list.
-        findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings } },
+        findings: { available: true, value: { reviews: turnFacts.reviewsRecorded, findings: turnFacts.findings, acceptedLow: turnFacts.acceptedLow } },
         effects: { available: true, value: effects.value },
         independentReview: reviewerRecord !== null
           ? { available: true, value: reviewerSummary(reviewerRecord) }
@@ -2346,17 +2672,26 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     //
     // NOTHING IS WIDENED HERE. No extra attempt, no extra authority, no reset budget, no new stop
     // vocabulary. The stop is the one `CORRECTION_EXHAUSTED` already means - "another identical
-    // attempt cannot change this, so it needs a different instruction" - which is exactly true the
-    // moment the worker has no authority over the failing target. The reviewer's answer still runs
-    // through the same routing table, the same bindings and the same bounded authorisation.
+    // attempt cannot change this, so it needs a different instruction".
+    //
+    // WHEN IT FIRES (Card 20a/C). Only when the NEXT retry would really have no write authority: the
+    // phase approves no write grant for the implementer at all. With the approved grant re-issued to ordinary
+    // retries, a failing check is ordinary work the worker can act on (the grant covers its own files), so
+    // it is retried, not consulted. Whether the failing check reads a file the approved grant does not
+    // cover cannot be known generically (a check does not declare its target), so a phase WITH a grant is
+    // not treated as powerless here; that residual is stated in the delta spec rather than guessed at.
+    //
+    // The reviewer's answer still runs through the same routing table, the same bindings and the same
+    // bounded authorisation.
     const failing = checks.filter((c) => !c.passed);
-    if (failing.length > 0 && !attemptHadCorrectionAuthority && options.gatekeeper !== undefined) {
+    if (failing.length > 0 && writeGrant.grants.length === 0 && options.gatekeeper !== undefined) {
       const exhausted: LoopStop = {
         code: 'CORRECTION_EXHAUSTED',
         detail:
-          `${failing.length} required check(s) failing: ${failing.map((c) => c.id).join(', ')} — the worker holds no ` +
-          'write authority over the failing target, so a further identical attempt cannot change it. ' +
-          `${decision.detail}`,
+          `${failing.length} required check(s) failing: ${failing.map((c) => c.id).join(', ')} — this phase approves ` +
+          'no write path for the implementer: a retry may write only its own session records, and holds no grant over the ' +
+          'repository files these checks were presumably failing on (a check does not declare what it reads), so a further ' +
+          `identical attempt is not expected to change the result. ${decision.detail}`,
       };
       const answered = applyReviewerAnswer(exhausted, evidenceFor(exhausted, {
         checks: { available: true, value: checks },
@@ -2364,8 +2699,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         effects: { available: true, value: effects.value },
       }));
       if (answered === 'continue') continue;
+      // A verdict here can only be a refusal: this stop carries no acceptable LOW, so `APPROVED_TO_PROCEED` is
+      // never offered for it. Should an approval ever arrive anyway, it must end the run, not fall through to a retry.
+      if (answered === 'proceed') {
+        stop = exhausted;
+        break;
+      }
       if (answered === 'break') break;
     }
+    // THE ORDINARY CORRECTION RETRY. The next dispatch re-issues the approved write grant (Card 20a); see the
+    // composition above for why that is inside BC-8n.
+    approvedGrantOnRetry = true;
     attempts = decision.attempt;
     // MANDATORY DOCTOR PREFLIGHT — the correction retry is a worker dispatch too.
     //

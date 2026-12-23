@@ -143,6 +143,12 @@ export interface WorkerAdapter {
    * is data for the caller to record: it is never read as an instruction, a verdict or a change to the repository.
    */
   research?(sys: System, worker: AuthorisedWorker, job: ResearchJob): ResearchOutcome;
+  /**
+   * THE RECORDS-ONLY RECOVERY (owner Card 28b, 23 Dec 2026: "A: Records-only"). Resume the worker session that just ended and ask
+   * it to write the effects account of that attempt, at `effectsPath`, and nothing else. `worker` is the configured worker with no
+   * project-file grant. Absent on a kind that cannot resume a session, whose attempt then ends on the owner as unattested.
+   */
+  recoverAttestation?(sys: System, worker: AuthorisedWorker, session: WorkerSession, brief: WorkerBrief, effectsPath: string): WorkerOutcome;
 }
 
 /**
@@ -242,6 +248,43 @@ export const WORKER_OWNED_RECORD_GRANTS: readonly string[] = [
   'Write(.projectops/proof/*.json)',
   'Edit(.projectops/proof/*.json)',
 ];
+
+/**
+ * THE WORKER'S RECORD GRANTS, CUT TO ITS OWN RECORDS FOR ONE DISPATCH (structured review round 29). The configuration grants the
+ * worker-owned records as patterns (above), which would let one session's worker rewrite another session's records, or an earlier
+ * attempt's account. At dispatch the runner replaces each pattern with the one file it is for: this session's findings record
+ * (`findingsRel`) and this attempt's own account (`accountRel`). No worker is granted a session-level effects record. With
+ * `accountOnly` (the records-only recovery, owner Card 28b) every other file-writing grant is dropped too, the findings one included.
+ * Each grant is matched as a whole entry of the `--allowedTools` value, so nothing else the worker was given changes.
+ */
+export function ownRecordsOnly(args: readonly string[], findingsRel: string, accountRel: string, accountOnly = false): readonly string[] {
+  const narrowed: Readonly<Record<string, readonly string[]>> = {
+    'Write(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Write(${findingsRel})`],
+    'Edit(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Edit(${findingsRel})`],
+    'Write(.projectops/execution/*.effects.json)': [`Write(${accountRel})`],
+    'Edit(.projectops/execution/*.effects.json)': [`Edit(${accountRel})`],
+  };
+  // EVERY grant the worker holds, read exactly as the configuration check reads it (`argvGrants`: every spelling of the flag, every
+  // value after it, commas and whitespace alike), so no spelling keeps a pattern. They are given back as ONE `--allowedTools` value
+  // where the first grant flag stood; every other grant flag and its values are removed.
+  const grants = argvGrants(args).flatMap(
+    (grant) => narrowed[grant] ?? (accountOnly && WRITE_CAPABLE_GRANT.test(grant) ? [] : [grant]),
+  );
+  const out: string[] = [];
+  let placed = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    const inline = ALLOWED_TOOLS_FLAGS.some((f) => arg.startsWith(`${f}=`));
+    if (!inline && !ALLOWED_TOOLS_FLAGS.includes(arg)) {
+      out.push(arg);
+      continue;
+    }
+    if (!inline) while (i + 1 < args.length && !(args[i + 1] as string).startsWith('-')) i += 1;
+    if (!placed && grants.length > 0) out.push('--allowedTools', grants.join(','));
+    placed = true;
+  }
+  return out;
+}
 
 /**
  * WHAT A PHASE'S IMPLEMENTER MAY WRITE: EXACTLY THE APPROVED PHASE'S `writePaths` — PROJECTOS-BOOT-CONTINUE1A
@@ -393,8 +436,9 @@ export function fileGrantsNotFiles(root: string, grants: readonly string[]): rea
     if (rel.includes('*') || grants.some((g) => g.endsWith(`(${rel}/**)`))) continue;
     try {
       if (!lstatSync(resolvePath(root, ...rel.replace(/^\.[/]/, '').split('/'))).isFile()) out.push(rel);
-    } catch {
-      // Absent: the worker did not create the file. That is not a breach.
+    } catch (error) {
+      // Absent: the worker did not create the file. That is not a breach. A path that could not be inspected is reported.
+      if (!confirmedAbsent(error)) out.push(rel);
     }
   }
   return out.sort();
@@ -501,8 +545,11 @@ function judgeWritePath(
     let names: string[];
     try {
       names = readdirSync(dir);
-    } catch {
-      break; // The rest does not exist yet: a new path, created inside a contained existing parent.
+    } catch (error) {
+      // The rest does not exist yet: a new path, created inside a contained existing parent. Only a CONFIRMED absence
+      // reads that way; a listing that failed for any other reason fails closed (structured review round 9, SEC-01).
+      if (!confirmedAbsent(error)) return fail('could not be listed, so its links and case cannot be checked');
+      break;
     }
     if (!names.includes(seg)) {
       if (names.some((n) => n.toLowerCase() === seg.toLowerCase())) {
@@ -572,6 +619,20 @@ export function phaseWritePaths(plan: Readonly<Record<string, unknown>>, phaseId
 }
 
 /**
+ * The phase's OWN correction exclusions, as the approved plan states them (Card 23). ABSENT IS NOT EMPTY:
+ * `undefined` means the owner approved no list for this phase, which makes its correction maximum empty
+ * (`correctionMaximumOf`). An empty list is a decision: nothing beyond the protected machinery is excluded.
+ * Anything that is not a list is returned as stated, so `correctionMaximumOf` reads it as malformed.
+ */
+export function phaseCorrectionExcludedPaths(plan: Readonly<Record<string, unknown>>, phaseId: string): unknown {
+  const phases = Array.isArray(plan['phases']) ? (plan['phases'] as unknown[]) : [];
+  const phase = phases.find((p) => typeof p === 'object' && p !== null && (p as Record<string, unknown>)['phaseId'] === phaseId) as
+    | Record<string, unknown>
+    | undefined;
+  return phase?.['correctionExcludedPaths'];
+}
+
+/**
  * The write grant for the phase being run, from its approved `writePaths`. See the note above for every
  * rule. An empty list grants nothing beyond the worker-owned records — the safe direction.
  */
@@ -608,6 +669,140 @@ export function writePathGrants(
     grants.push(`Write(${pattern})`, `Edit(${pattern})`);
   }
   return { grants, paths, problems };
+}
+
+/**
+ * Whether a filesystem error CONFIRMS that a path is absent (structured review round 9, SEC-01). Only ENOENT and ENOTDIR
+ * do. Any other error (permissions, I/O, a locked file) means the path could not be inspected, and every check that
+ * would read "absent" as "nothing to refuse" fails closed instead.
+ */
+export function confirmedAbsent(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+/** The most entries a granted directory may hold for the hard-link check; beyond it the grant fails closed. */
+export const HARD_LINK_WALK_LIMIT = 20000;
+
+/**
+ * Why a granted path, or anything beneath a granted directory, could carry a write somewhere the grant never named:
+ * a regular file with more than one hard link (writing it in place changes every alias, which may be a protected or
+ * excluded file), or a link inside a granted directory (structured review round 8, SEC-01). Bounded: a directory
+ * holding more than HARD_LINK_WALK_LIMIT entries is refused rather than half-checked. A path that does not exist
+ * yet has nothing to check. Returns the first problem, or null.
+ */
+export function hardLinkProblem(root: string, rel: string): string | null {
+  const start = resolvePath(root, ...rel.split('/'));
+  let top;
+  try {
+    top = lstatSync(start);
+  } catch (error) {
+    return confirmedAbsent(error) ? null : `'${rel}' could not be inspected to check it for hard links`;
+  }
+  if (top.isFile()) return top.nlink > 1 ? `'${rel}' is a file with ${top.nlink} hard links, so writing it would change another path too` : null;
+  if (!top.isDirectory()) return null;
+  const pending = [start];
+  let seen = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop() as string;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return `'${rel}' could not be listed to check it for hard links`;
+    }
+    for (const name of names) {
+      seen += 1;
+      if (seen > HARD_LINK_WALK_LIMIT) {
+        return `'${rel}' holds more than ${HARD_LINK_WALK_LIMIT} entries, too many to check for hard links; name the files instead`;
+      }
+      const here = resolvePath(dir, name);
+      let st;
+      try {
+        st = lstatSync(here);
+      } catch {
+        return `a path beneath '${rel}' could not be inspected for hard links`;
+      }
+      if (st.isSymbolicLink()) return `'${rel}' holds a link, which would carry a write somewhere the grant never named`;
+      if (st.isDirectory()) pending.push(here);
+      else if (st.isFile() && st.nlink > 1) return `'${rel}' holds a file with ${st.nlink} hard links, so writing it would change another path too`;
+    }
+  }
+  return null;
+}
+
+/**
+ * One concrete FILE a correction names, judged exactly as the implementer's own grant judges a path, and
+ * required to stay one file. An existing directory would become a `dir/**` grant, so it is refused before any
+ * worker starts (structured review round 3, COR-01). A root file is judged in its anchored form (`./name`).
+ * Returns the first problem, or null when the path is grantable as exactly that one file.
+ */
+export function correctionFileProblem(
+  root: string,
+  path: string,
+  inspectDirectory: DirectoryInspector,
+  governed: readonly string[] = [],
+): string | null {
+  const spelled = path.includes('/') ? path : `./${path}`;
+  // A PATH BENEATH AN EXISTING FILE (`src/ok.ts/x.ts`) is not a new file: the walk below stops where a listing
+  // fails, which would read it as new (structured review round 4, COR-02).
+  const segments = path.split('/');
+  for (let n = 1; n < segments.length; n += 1) {
+    let st;
+    try {
+      st = lstatSync(resolvePath(root, ...segments.slice(0, n)));
+    } catch (error) {
+      if (!confirmedAbsent(error)) return `'${path}' could not be inspected at '${segments.slice(0, n).join('/')}'`;
+      break;
+    }
+    if (!st.isDirectory()) return `'${path}' lies beneath '${segments.slice(0, n).join('/')}', which is a file on disk, not a directory`;
+  }
+  // AN EXISTING PATH MUST BE A REGULAR FILE OR A DIRECTORY (round 6, COR-01). A FIFO, socket or device is refused
+  // here, before any worker, not by the regular-file check that runs after it.
+  try {
+    const st = lstatSync(resolvePath(root, ...segments));
+    if (!st.isFile() && !st.isDirectory() && !st.isSymbolicLink()) {
+      return `'${path}' exists on disk but is not a regular file (a pipe, socket or device)`;
+    }
+  } catch (error) {
+    // Does not exist yet: a new file, judged below. Anything but a confirmed absence fails closed.
+    if (!confirmedAbsent(error)) return `'${path}' could not be inspected`;
+  }
+  const judged = writePathGrants(root, [spelled], inspectDirectory, governed);
+  if (judged.problems[0] !== undefined) return judged.problems[0];
+  const linked = hardLinkProblem(root, path);
+  if (linked !== null) return linked;
+  if (judged.paths.length !== 1 || judged.paths[0] !== spelled) {
+    return `'${path}' is a directory on disk, not a file; a correction names each file to correct`;
+  }
+  return null;
+}
+
+/**
+ * Whether the approved write grant issued at the start still holds on the checkout AS IT IS NOW (structured review
+ * round 6, SEC-01). Every dispatch that carries the approved grant re-judges it: a parent replaced by a link, a
+ * directory replaced by a file, or a path that became ignored between dispatches would otherwise be carried on the
+ * strength of an earlier inspection. Returns the first problem, or null when the same grant is built again.
+ */
+export function approvedGrantProblem(
+  root: string,
+  entries: readonly unknown[],
+  inspectDirectory: DirectoryInspector,
+  governed: readonly string[],
+  issuedGrant: { readonly grants: readonly string[] },
+): string | null {
+  const issued = issuedGrant.grants;
+  if (issued.length === 0) return null;
+  const now = writePathGrants(root, entries, inspectDirectory, governed);
+  if (now.problems[0] !== undefined) return now.problems[0];
+  for (const granted of now.paths) {
+    const linked = hardLinkProblem(root, granted.replace(/\/\*\*$/, '').replace(/^\.\//, ''));
+    if (linked !== null) return linked;
+  }
+  if (now.grants.length !== issued.length || now.grants.some((g, i) => g !== issued[i])) {
+    return 'the grant built from the approved writePaths is no longer the grant issued at the start of the run';
+  }
+  return null;
 }
 
 /** ProjectOS's own records. A worker is never granted authority over these. */
