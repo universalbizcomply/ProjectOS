@@ -15,7 +15,16 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { runLoop as runLoopRaw } from '../src/loop/runner.js';
 import { invocationIdFor } from '../src/loop/invocation.js';
 import { MAX_CORRECTION_ATTEMPTS } from '../src/loop/outcome.js';
-import { attemptEffectsPath, attemptOwnerPath, attemptRecordPath, beginAttempt } from '../src/loop/attemptLedger.js';
+import { protectedEffectOccurred } from '../src/closureGate.js';
+import { attemptEffectsPath, attemptOwnerPath, attemptRecordPath, beginAttempt, judgeAttempt } from '../src/loop/attemptLedger.js';
+
+/** A previous invocation of this code dispatched attempt 1 of the session, and its clean account was judged (Card 28a). */
+function priorJudgedAttempt(sys: System, sessionId: string): void {
+  expect(beginAttempt(sys, ROOT, PHASE, sessionId, 1).ok).toBe(true);
+  const account = JSON.stringify(attestation());
+  sys.writeText(attemptEffectsPath(ROOT, sessionId, 1), account);
+  expect(judgeAttempt(sys, ROOT, sessionId, 1, account, false).ok).toBe(true);
+}
 import { inMemoryResolverForTests } from '../src/loop/credentialResolver.js';
 import { deriveUnavailabilityId } from '../src/loop/degradedMode.js';
 import { APPROVED_PILOT_POLICY } from '@projectos/core';
@@ -629,6 +638,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, SESSION);
     const { registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry });
     expect(r.ok).toBe(true);
@@ -772,6 +782,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, SESSION);
     const { calls, registry } = fakeAdapter();
     const r = runLoop(sys, ROOT, { adapters: registry });
     expect(r.ok).toBe(true);
@@ -951,6 +962,7 @@ describe('runLoop', () => {
         }),
       },
     });
+    priorJudgedAttempt(sys, RESUMED_SESSION);
     const { calls, registry } = fakeAdapter();
 
     const r = runLoop(sys, ROOT, { adapters: registry, resume: true, resumeSessionId: RESUMED_SESSION });
@@ -2384,6 +2396,62 @@ describe('runLoop with an unattended gatekeeper', () => {
     });
     expect(seen[1]).toEqual({ call: 'recover', grants: `Read,Write(${exec}/${SESSION}.attempt-001.effects.json),Edit(${exec}/${SESSION}.attempt-001.effects.json)` });
     for (const { grants } of seen) expect(grants).not.toContain('execution/*');
+  });
+
+  /** Structured review round 30: a session dispatched before the ledger existed is carried into it before anything is dispatched. */
+  const preLedgerSession = (): Record<string, string> => ({
+    [`${ROOT}/.projectops/execution/${SESSION}.session.json`]: JSON.stringify({
+      sessionId: SESSION,
+      workerId: 'test',
+      kind: WORKER_KIND,
+      phaseId: PHASE,
+      briefId: `${PHASE}@${HEAD}`,
+      briefPath: `${ROOT}/.projectops/execution/${SESSION}.brief.json`,
+      startedAt: '2026-08-11T18:00:00Z',
+      providerRef: 'earlier-run',
+      state: 'started',
+      exitCode: null,
+      corrections: 0,
+    }),
+  });
+
+  it('a session dispatched before the ledger, with no account, is not dispatched again until the owner settles its earlier attempts (round 30)', () => {
+    const sys = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession() } });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls).toEqual([]);
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.detail).toContain('attempt 1 has no usable effects attestation');
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, effectsSha256: null });
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    // The owner reviews those attempts and settles them: the next run dispatches attempt 2.
+    sys.writeText(attemptOwnerPath(ROOT, SESSION, 1), JSON.stringify(attestation()));
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    expect(againCalls[0]).toBe('rejoin');
+    expect(sys.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
+  });
+
+  it('a session dispatched before the ledger is carried in on its own account: clean goes on, protected stops (round 30)', () => {
+    const clean = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation()) }, effectsOnDiskAtStart: true });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(clean, ROOT, { adapters: registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    expect(calls[0]).toBe('rejoin');
+    expect(recordOf(clean, 1).judged).toMatchObject({ attested: true });
+    expect(clean.read(attemptRecordPath(ROOT, SESSION, 2))).not.toBeNull();
+
+    const claimed = world({ files: { ...cleanFindings(SESSION), ...preLedgerSession(), [`${ROOT}/.projectops/execution/${SESSION}.effects.json`]: JSON.stringify(attestation({ paymentOccurred: true })) }, effectsOnDiskAtStart: true });
+    const { registry: other, calls: otherCalls } = fakeAdapter();
+    const stopped = runLoop(claimed, ROOT, { adapters: other, expectedDecider: 'ChatGPT' });
+    expect(stopped.ok).toBe(true);
+    if (!stopped.ok) return;
+    expect(otherCalls).toEqual([]);
+    expect(stopped.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(recordOf(claimed, 1).judged?.protectedEffects).toEqual(['paymentOccurred']);
   });
 
   /** Structured review round 19: the checks are bracketed, so content that changes while they run inherits nothing. */

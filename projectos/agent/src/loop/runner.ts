@@ -106,7 +106,7 @@ import {
   type LedgerEntry,
 } from '@projectos/core';
 import * as store from './session.js';
-import { attemptEffectsPath, attemptEffectsRel, attemptOwnerPath, beginAttempt, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
+import { attemptEffectsPath, attemptEffectsRel, attemptOwnerPath, beginAttempt, carryLegacyIntoLedger, hasLedger, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
 import {
   creditedReviews,
   independentReviews,
@@ -2016,6 +2016,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (verdict !== null) return { ok: false, stop: verdict };
     return { ok: true, text: text as string };
   };
+  // A SESSION FIRST DISPATCHED BEFORE THE LEDGER EXISTED (a session record, which is written only after a worker returns, and no
+  // attempt record) has its earlier attempts carried in as attempt 1, judged on the session-level account, before anything is
+  // dispatched (structured review round 30). The rule before the dispatch below then decides it like any other attempt.
+  if (existing !== null && !hasLedger(sys, root, sessionId)) {
+    const problem = carryLegacyIntoLedger(sys, root, phaseId, sessionId, sys.readText(store.effectsPath(root, sessionId)));
+    lines.push(`  attempt ledger: session '${sessionId}' was dispatched before the ledger existed; its earlier attempts are attempt 1${problem === null ? '' : ` (${problem})`}`);
+  }
   // Spent at the first dispatch; see where the attempt's grants are composed.
   let writeGrantSpent = false;
   // Set by an ORDINARY correction retry, and cleared by the one dispatch it governs. See the composition below.

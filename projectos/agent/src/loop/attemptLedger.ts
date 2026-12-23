@@ -312,6 +312,28 @@ export function effectsEstablished(state: LedgerState): boolean {
   return state.attempts > 0 && state.protected.length === 0 && state.unattested.length === 0 && state.integrity.length === 0;
 }
 
+/**
+ * A SESSION DISPATCHED BEFORE THE LEDGER EXISTED, CARRIED INTO IT (structured review round 30). Such a session has a session record
+ * (written only after a worker returns) and no attempt record. Its earlier attempts' one account is the session-level effects record.
+ * Before this run dispatches anything, that history becomes attempt 1: recorded, its account copied from the session-level record
+ * (when there is one) and judged on it, so the same rule decides it. No usable account means attempt 1 is unattested and the
+ * session waits for the owner, as any attempt without an account does; a protected effect it names is kept. Returns the problem
+ * met, or null. Never throws; anything it cannot do leaves the ledger in a state the rule refuses.
+ */
+export function carryLegacyIntoLedger(sys: System, root: string, phaseId: string, sessionId: string, legacyText: string | null): string | null {
+  const begun = beginAttempt(sys, root, phaseId, sessionId, 1);
+  if (!begun.ok) return begun.problem;
+  if (legacyText !== null) {
+    try {
+      sys.writeText(begun.effectsPath, legacyText);
+    } catch {
+      return 'the earlier account could not be carried into attempt 1';
+    }
+  }
+  const judged = judgeAttempt(sys, root, sessionId, 1, sys.readText(begun.effectsPath), false);
+  return judged.ok ? null : judged.problem;
+}
+
 /** A plain-English account of what the ledger found, for a stop detail. */
 export function describeLedger(state: LedgerState): string {
   const parts: string[] = [];
