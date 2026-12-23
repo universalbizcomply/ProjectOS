@@ -17,7 +17,7 @@ import type { System } from './system.js';
 import { join, projectopsDir } from './context.js';
 import { PROTECTED_EFFECT_FIELDS } from './loop/outcome.js';
 import { effectsPath, isSafeSessionId, sessionPath } from './loop/session.js';
-import { effectsEstablished, hasLedger, ledgerSessionsOf, namedProtected, reconcileAttempts } from './loop/attemptLedger.js';
+import { attemptRecordPath, effectsEstablished, hasLedger, ledgerSessionsOf, namedProtected, reconcileAttempts } from './loop/attemptLedger.js';
 import { DEFAULT_PLAN_RELPATH, type GovernedContext } from './governedContext.js';
 import type { G4Facts, G4Verdict, ClosureDecisionRecord } from '@projectos/core';
 import {
@@ -316,13 +316,28 @@ function ledgerOf(sys: System, root: string, sessionId: string): boolean {
  * Never throws.
  */
 function strayProtectedAccountsOf(sys: System, root: string, phaseId: string): readonly string[] {
+  // A ledger that closure discovers: one with a runner record (ledgerSessionsOf finds sessions from those). Never throws.
+  const recordedAttempts = (sessionId: string): number => {
+    try {
+      return !sessionId.includes('.attempt-') && sys.exists(attemptRecordPath(root, sessionId, 1)) ? reconcileAttempts(sys, root, sessionId).attempts : 0;
+    } catch {
+      return 0;
+    }
+  };
   const found: string[] = [];
   for (const name of sys.listDir(join(projectopsDir(root), 'execution'))) {
-    // An attempt account, by its exact name, is the ledger's to judge; a session id that merely contains the infix is not one (round 35).
     const m = /^(.+)\.effects\.json$/.exec(name);
-    if (m === null || /\.attempt-\d{3,6}\.effects\.json$/.test(name) || !isSafeSessionId(m[1] as string)) continue;
+    if (m === null || !isSafeSessionId(m[1] as string)) continue;
     const sessionId = m[1] as string;
-    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0 || ledgerOf(sys, root, sessionId)) continue;
+    if (namedProtected(sys.readText(effectsPath(root, sessionId))).length === 0) continue;
+    // Left to the ledger only where the ledger reads it (rounds 35 and 36): the account of a recorded attempt, or of the next one, which
+    // the ledger judges as an orphan. Any other name, attempt-shaped or not, is a session-level account here.
+    const attemptOf = /^(.+)\.attempt-(\d{3,6})$/.exec(sessionId);
+    if (attemptOf !== null) {
+      const recorded = recordedAttempts(attemptOf[1] as string);
+      if (recorded > 0 && Number(attemptOf[2]) <= recorded + 1) continue;
+    }
+    if (recordedAttempts(sessionId) > 0) continue;
     const r = readJson(sys, sessionPath(root, sessionId));
     const anotherPhases = r !== null && typeof r['phaseId'] === 'string' && r['phaseId'] !== phaseId && r['sessionId'] === sessionId;
     if (!anotherPhases) found.push(sessionId);

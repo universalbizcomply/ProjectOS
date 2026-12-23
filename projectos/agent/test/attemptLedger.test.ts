@@ -404,6 +404,19 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     attempt(orphan, 1, CLEAN, 'done-s');
     orphan.writeText(attemptEffectsPath(ROOT, 'done-s', 2), DIRTY);
     expect(unattestedRuns(orphan, ROOT, PHASE)).toEqual(['done-s']);
+    // An attempt-shaped name no ledger reads is a session-level account here: no runner record for it, or beyond the next attempt
+    // (round 36, SEC-01).
+    const unowned = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(unowned, 1, CLEAN, 'done-s');
+    unowned.writeText(`${EXEC}/p-123456789abc-run.attempt-001.effects.json`, DIRTY);
+    unowned.writeText(attemptEffectsPath(ROOT, 'done-s', 5), DIRTY);
+    expect(unattestedRuns(unowned, ROOT, PHASE)).toEqual(['done-s.attempt-005', 'p-123456789abc-run.attempt-001']);
+    // A session whose only attempt-shaped file is an account, with no runner record, has no ledger closure discovers.
+    const recordless = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(recordless, 1, CLEAN, 'done-s');
+    recordless.writeText(attemptEffectsPath(ROOT, 'lone-s', 1), CLEAN);
+    recordless.writeText(`${EXEC}/lone-s.effects.json`, DIRTY);
+    expect(unattestedRuns(recordless, ROOT, PHASE)).toEqual(['lone-s']);
   });
 
   it('a session run before the ledger keeps the rule it was run under', () => {
