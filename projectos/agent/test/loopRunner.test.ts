@@ -156,6 +156,8 @@ function world(opts: WorldOpts = {}) {
       if (p.endsWith('.effects.json') && p in files) {
         setAside[p] = files[p] as string;
         delete files[p];
+      } else {
+        delete files[p];
       }
       return true;
     },
@@ -2392,6 +2394,74 @@ describe('runLoop with an unattended gatekeeper', () => {
     const text = second.lines.join(String.fromCharCode(10));
     expect(text).not.toContain('gatekeeper accepted');
     expect(text).not.toContain('independent review by');
+  });
+
+  /** Structured review round 24, SEC-01: a protected field stated as true is a claim, however malformed the record around it. */
+  it.each([
+    ['an incomplete record', JSON.stringify({ deploymentOccurred: true })],
+    ['a record that is not JSON', '{ "deploymentOccurred": true, '],
+  ])('a protected effect stated in %s ends the run before the next dispatch (round 24)', (_label, text) => {
+    const effectsPath = `${ROOT}/.projectops/execution/${SESSION}.effects.json`;
+    const sys = world({ files: cleanFindings(SESSION), workerAttests: () => false });
+    // The worker itself writes the malformed record as it returns.
+    const { registry, calls } = fakeAdapter();
+    const writing = Object.fromEntries(
+      Object.entries(registry).map(([kind, adapter]) => [
+        kind,
+        {
+          ...adapter,
+          start: (s: System, w: never, b: never, p: never) => {
+            const out = (adapter.start as (...x: unknown[]) => unknown)(s, w, b, p);
+            s.writeText(effectsPath, text);
+            return out;
+          },
+        },
+      ]),
+    ) as typeof registry;
+    const r = runLoop(sys, ROOT, { adapters: writing, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(calls.length).toBe(1);
+    expect(r.stop?.code).toBe('PROTECTED_EFFECT');
+    expect(r.stop?.detail).toContain('attempt 1 recorded a protected effect (deploymentOccurred)');
+  });
+
+  /** Structured review round 24, AC4-01: the marker is on disk as soon as the attempt is judged, before anything else happens. */
+  it('the unattested marker is written when the attempt is judged, and the free re-ask takes it back (round 24)', () => {
+    const marker = `${ROOT}/.projectops/execution/${SESSION}.unattested.json`;
+    let dispatch = 0;
+    let seenBeforeNextDispatch: string | null = null;
+    const failing = world({
+      workerAttests: (n) => {
+        dispatch = n;
+        return n !== 1;
+      },
+      validatorExits: () => (dispatch === 1 ? 1 : 0),
+    });
+    runLoop(failing, ROOT, {
+      adapters: fakeAdapter().registry,
+      expectedDecider: 'ChatGPT',
+      onWorkState: (p: { readonly state: string }) => {
+        if (p.state === 'WAITING_AI' && dispatch === 1) seenBeforeNextDispatch = failing.read(marker);
+      },
+    });
+    expect(JSON.parse(String(seenBeforeNextDispatch))).toEqual({ attempt: 1, sessionId: SESSION });
+    // An attempt that only forgot the record, and writes it when asked again for free, is not held against the session.
+    let n2 = 0;
+    const forgetful = world({
+      files: cleanFindings(SESSION),
+      workerAttests: (n) => {
+        n2 = n;
+        return n !== 1;
+      },
+    });
+    const r = runLoop(forgetful, ROOT, { adapters: fakeAdapter().registry, expectedDecider: 'ChatGPT' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(n2).toBe(2);
+    expect(r.lines.join(String.fromCharCode(10))).toContain('asking test again');
+    expect(forgetful.read(marker)).toBeNull();
+    expect(r.stop?.code).not.toBe('EFFECTS_NOT_ATTESTED');
   });
 
   it('an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)', () => {

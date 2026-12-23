@@ -102,6 +102,8 @@ const TESTS = {
     "a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)",
     "a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)",
     "a session marked as having an unattested attempt certifies nothing in a later run, and offers no LOW (round 23)",
+    "a protected effect stated in %s ends the run before the next dispatch (round 24)",
+    "the unattested marker is written when the attempt is judged, and the free re-ask takes it back (round 24)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
@@ -305,12 +307,16 @@ const PIN = {
   recordsSnapshotEffects: "      effectsText: sys.readText(store.effectsPath(root, sessionId)),\n    };",
   recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {",
   protectedNeverSetAside: "if (named.length > 0) {",
-  protectedEveryDispatch: "\n    {\n      const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;",
+  protectedEveryDispatch: "\n    {\n      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;",
   markerRead: "if (sys.exists(unattestedMarkerPath)) {",
   markerWrite: "sys.writeText(unattestedMarkerPath, marker);",
   markerUnreadable: "unattestedAttempt = marked;",
-  protectedFromSnapshot: "lastAttemptProtected = attestedInSnapshot.ok ? protectedEffects(attestedInSnapshot.value) : [];",
-  protectedFromRefusal: "lastAttemptProtected = refusedEffects.ok ? protectedEffects(refusedEffects.value) : [];",
+  protectedFromSnapshot: "lastAttemptProtected = namedProtected(recordSnapshot.effectsText);",
+  protectedFromRefusal: "lastAttemptProtected = namedProtected(sys.readText(store.effectsPath(root, sessionId)));",
+  protectedOnDiskRaw: "const named = [...new Set([...lastAttemptProtected, ...namedProtected(onDisk)])];",
+  protectedRawFallback: "return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(",
+  markedWhenJudged: "    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);\n    if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {",
+  markTakenBackOnReask: "if (lastAttemptMarked && unattestedAttempt === null) {",
   lowOfferedOnSame: "if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {",
   attestFromSnapshot: "lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;",
   attestResetAtDispatch: "lastAttemptLabel = attempts + 1;\n    lastAttemptAttested = false;",
@@ -450,11 +456,15 @@ const MUTATIONS = [
   { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
   { name: "check-written-records-accepted", rule: "CB-5", rel: RUNNER_REL, from: PIN.recordsUnchangedByChecks, to: "if (false) {" },
   { name: "protected-effect-set-aside", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedNeverSetAside, to: "if (false) {" },
-  { name: "protected-effect-dropped-on-first-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedEveryDispatch, to: "\n    if (lastAttemptLabel !== null) {\n      const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;" },
+  { name: "protected-effect-dropped-on-first-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedEveryDispatch, to: "\n    if (lastAttemptLabel !== null) {\n      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;" },
   { name: "unattested-marker-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerRead, to: "if (false) {" },
   { name: "unattested-marker-unwritten", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerWrite, to: "" },
   { name: "unreadable-marker-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerUnreadable, to: "unattestedAttempt = marked > 0 ? marked : null;" },
   { name: "protected-effect-not-read-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromSnapshot, to: "lastAttemptProtected = [];" },
+  { name: "protected-effect-schema-only", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedOnDiskRaw, to: "const named = [...lastAttemptProtected];" },
+  { name: "protected-effect-unparsed-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedRawFallback, to: "return [].filter((field) => new RegExp(" },
+  { name: "marker-only-at-next-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.markedWhenJudged, to: "    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);\n    if (false) {" },
+  { name: "marker-kept-after-reask", rule: "CB-5", rel: RUNNER_REL, from: PIN.markTakenBackOnReask, to: "if (false) {" },
   { name: "protected-effect-not-read-on-refusal", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromRefusal, to: "lastAttemptProtected = [];" },
   { name: "low-offered-before-integrity", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowOfferedOnSame, to: "if (false) {" },
   { name: "attestation-judged-on-disk", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;" },
@@ -632,7 +642,7 @@ function check(raw) {
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.protectedNeverSetAside, PIN.protectedEveryDispatch, PIN.markerRead, PIN.markerWrite, PIN.markerUnreadable, PIN.protectedFromSnapshot, PIN.protectedFromRefusal, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.protectedNeverSetAside, PIN.protectedEveryDispatch, PIN.markerRead, PIN.markerWrite, PIN.markerUnreadable, PIN.protectedFromSnapshot, PIN.protectedFromRefusal, PIN.protectedOnDiskRaw, PIN.protectedRawFallback, PIN.markedWhenJudged, PIN.markTakenBackOnReask, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The snapshot is taken before the checks run (round 20): before the candidate is named as they start.
       !(runner.indexOf(PIN.recordsSnapshotEffects) >= 0 && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken))) {

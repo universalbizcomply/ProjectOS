@@ -60,7 +60,7 @@ import {
   loopStopLines,
   MAX_CORRECTION_ATTEMPTS,
   outstandingReviews,
-  protectedEffects,
+  PROTECTED_EFFECT_FIELDS,
   type EffectsRecord,
   type LoopStop,
   type LoopStopCode,
@@ -926,6 +926,34 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let lastAttemptAttested = false;
   // The protected effects the last attempt's own record named, as the loop read it (round 21). Never set aside for another attempt.
   let lastAttemptProtected: readonly string[] = [];
+  // WHAT A RECORD SAYS ABOUT PROTECTED EFFECTS, HOWEVER INCOMPLETE (structured review round 24, SEC-01). A record that fails the
+  // attestation schema is no attestation, but a protected field it states as true is still a claim: it is read from the raw text,
+  // as JSON when it parses and by name when it does not, so a malformed record can never hide one.
+  const namedProtected = (text: string | null): readonly string[] => {
+    if (text === null) return [];
+    let parsed: unknown = undefined;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed !== null && typeof parsed === 'object') {
+      const rec = parsed as Record<string, unknown>;
+      return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true);
+    }
+    return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(`"${field}"\\s*:\\s*true`).test(text));
+  };
+  // THE MARKER IS WRITTEN WHEN THE ATTEMPT IS JUDGED (structured review round 24, AC4-01), not at the next dispatch, so an
+  // interruption in between cannot lose it. Only the free re-ask, which exists to write the missing record, takes it back.
+  let lastAttemptMarked = false;
+  const markUnattested = (label: number): boolean => {
+    if (sys.exists(unattestedMarkerPath)) return true;
+    const marker = JSON.stringify({ attempt: label, sessionId });
+    sys.writeText(unattestedMarkerPath, marker);
+    if (sys.readText(unattestedMarkerPath) !== marker) return false;
+    lastAttemptMarked = true;
+    return true;
+  };
   let reaskDispatch = false;
   const MAX_ATTESTATION_REASKS = 1;
   let stop: LoopStop | null = null;
@@ -2040,8 +2068,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // The same holds when a resumed run rejoins a session: the record an interrupted attempt left is not set aside if it names
     // one. It is the owner's to review and remove before the session runs again.
     {
-      const onDisk = sys.exists(attemptEffectsPath) ? store.parseEffectsText(sys.readText(attemptEffectsPath), attemptEffectsPath) : null;
-      const named = [...new Set([...lastAttemptProtected, ...(onDisk !== null && onDisk.ok ? protectedEffects(onDisk.value) : [])])];
+      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;
+      const named = [...new Set([...lastAttemptProtected, ...namedProtected(onDisk)])];
       if (named.length > 0) {
         stop = {
           code: 'PROTECTED_EFFECT',
@@ -2055,9 +2083,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) {
       unattestedAttempt = lastAttemptLabel;
-      const marker = JSON.stringify({ attempt: unattestedAttempt, sessionId });
-      sys.writeText(unattestedMarkerPath, marker);
-      if (sys.readText(unattestedMarkerPath) !== marker) {
+      if (!markUnattested(unattestedAttempt)) {
         stop = {
           code: 'SCOPE_DECISION',
           detail: `attempt ${unattestedAttempt} was sent back without its own effects attestation, and that could not be recorded for a resumed run, so no worker was dispatched`,
@@ -2098,6 +2124,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     lastAttemptLabel = attempts + 1;
     lastAttemptAttested = false;
     lastAttemptProtected = [];
+    lastAttemptMarked = false;
     // A worker is really running. Reported only here, after the start actually happened — a state
     // written before the attempt would claim execution the loop had not yet begun.
     options.onWorkState?.({
@@ -2181,7 +2208,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       const refusedFindings = store.readFindings(sys, root, sessionId);
       const refusedEffects = store.readEffects(sys, root, sessionId);
       lastAttemptAttested = refusedEffects.ok && refusedEffects.value !== null;
-      lastAttemptProtected = refusedEffects.ok ? protectedEffects(refusedEffects.value) : [];
+      lastAttemptProtected = namedProtected(sys.readText(store.effectsPath(root, sessionId)));
+      if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {
+        stop = { code: 'SCOPE_DECISION', detail: `attempt ${lastAttemptLabel} wrote no effects attestation, and that could not be recorded for a resumed run` };
+        break;
+      }
       const answered = applyReviewerAnswer(refused, evidenceFor(refused, {
         checks: unavailable(
           refused.code === 'WORKER_TIMED_OUT'
@@ -2261,7 +2292,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const checkedCandidate = computeCandidateIdentity(sys, root);
     const attestedInSnapshot = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
     lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;
-    lastAttemptProtected = attestedInSnapshot.ok ? protectedEffects(attestedInSnapshot.value) : [];
+    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);
+    if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {
+      stop = { code: 'SCOPE_DECISION', detail: `attempt ${lastAttemptLabel} wrote no effects attestation, and that could not be recorded for a resumed run` };
+      break;
+    }
     const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
@@ -2306,6 +2341,14 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       if (attestationReasks < MAX_ATTESTATION_REASKS) {
         attestationReasks += 1;
         reaskDispatch = true;
+        // The re-ask is for exactly the record this attempt did not write, so the marker it left is taken back (round 24).
+        if (lastAttemptMarked && unattestedAttempt === null) {
+          if (!sys.removeFile(unattestedMarkerPath) || sys.exists(unattestedMarkerPath)) {
+            if (stop === null) stop = { code: 'SCOPE_DECISION', detail: 'the marker for an unattested attempt could not be taken back before the free re-ask' };
+            return 'break';
+          }
+          lastAttemptMarked = false;
+        }
         lines.push(
           `  ${why}; asking ${resolution.worker.workerId} again ` +
             `(${attestationReasks} of ${MAX_ATTESTATION_REASKS}, no cost)`,
