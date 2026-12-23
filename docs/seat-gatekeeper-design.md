@@ -262,11 +262,18 @@ The design's default is (A), because it removes the 66-minute wait soonest while
 
 **Murad's decision (Card 42b, 23 Dec 2026):** "Gatekeeper shouldn't be constant, each project may have a different gatekeeper".
 
+**Murad's ruling (Card 43, 23 Dec 2026, also on issue #14 at 12:32 GMT):** both rules apply.
+- **Per project.** The gatekeeper is chosen per project, not fixed for the installation.
+- **Always a different provider from the reviewer (option C).** A project's gatekeeper seat must be from a different provider than that project's independent reviewer.
+
 What that means for the build:
-- The gatekeeper is chosen **per project**, not fixed for the installation.
-- `.projectops/gatekeeper.json`, the seat list and `gatekeeperSeatDelegation` are already committed per project repository, so each project can name its own primary seat and its own order.
-- None of options (A), (B) or (C) is adopted as a global rule. Each project's committed config says which seat decides, and the overlap with that project's reviewer is recorded on each decision.
+- `.projectops/gatekeeper.json`, the seat list and `gatekeeperSeatDelegation` are already committed per project repository, so each project names its own seats and their order.
+- **The different-provider rule is enforced in code, not left to config.** Before every dispatch the runner compares the seat's `provider` with the provider of the project's `reviewerWorkerId`. If they match, the seat is not dispatched: the next enabled seat from a different provider is used, or the question goes to the owner relay. A config that names only same-provider seats is refused when it is loaded.
+- **On this project today,** the reviewer is ChatGPT (`codex-reviewer`). So the Codex seat cannot be the automatic gatekeeper here while that stays true. The automatic gatekeeper here would be Gemini or Muse Code, once one has passed its safety tests and been enabled on an owner card. Until then the owner's relay continues.
+- **Build order changes with that.** The Codex seat phase (SEATGK1A) still builds the shared machinery: the mode, the journal, the records and the ceiling. It cannot remove the relay on this project by itself. Gemini qualification (SEATGK2A) or Muse Code qualification (SEATGK3A) is what does.
+- Options (A) and (B) are not adopted.
 - **Not yet designed or reviewed:** how a project's choice is made and changed (an owner card per project is the starting assumption), and whether a project may name a seat that has not qualified on this machine (the starting assumption is no). SEATGK1A's own design step must settle both before it builds, on its own card.
+- **This ruling was recorded after the review rounds.** The enforcement described here has not been reviewed by Codex or Gemini.
 
 ### 4.8 What is recorded, and where
 
@@ -458,7 +465,7 @@ Each one gets a test that fails on the code before it.
 | S6 | **No verdict shopping.** A valid `DO_NOT_PROCEED` or `AWAITING_OWNER` is never re-asked, and fallback happens only on unavailability before a real answer. |
 | S7 | **Fail closed to the owner.** With no enabled seat, a suspicious answer, a disagreement or an interrupted dispatch, a real interactive request goes out through the existing port, with the existing decider. |
 | S8 | **Single use under interruption.** Interrupting after asked, answered, the exclusive consume, the `consumed` journal write, and before worker launch, then restarting **or starting a fresh run**, has four guarantees: a decision is never applied twice; a fresh budget is never granted; a consumed stop is never re-asked; a stale answer is never applied to a changed candidate. Every entry reaches exactly one terminal state. |
-| S9 | **Scoped authority and every mode reader.** Seat authority comes only from `gatekeeperSeatDelegation`. Closure and reconcile never reach a seat. Every mode reader handles `seat` by name. A working copy that differs from the commit refuses. |
+| S9 | **Scoped authority, every mode reader, and a different provider.** A seat from the same provider as the project's reviewer is never dispatched. Seat authority comes only from `gatekeeperSeatDelegation`. Closure and reconcile never reach a seat. Every mode reader handles `seat` by name. A working copy that differs from the commit refuses. |
 | S10 | **Preventive isolation.** On the A9G, with hostile packets, the seat runs no command or tool, reads nothing outside the packet and makes no loopback request. Any tool event discards the answer. No seat dispatches, even in shadow mode, before this is proven. A seat under WSL also cannot read a Windows file or start a Windows program. |
 | S11 | **Public-repo hygiene.** Committed records hold digests, fixed metadata and validated paths only, and no seat free text. That covers decision records, fallback requests and anything else in the checkout. Shadow records stay local. A scan refuses user paths, emails and thread, session or conversation id shapes. |
 | S12 | **Instruction carry-over.** The next run's stored context holds the last validated instruction, digest-checked, as fenced, attributed data. The brief and the write grant are unchanged. |
@@ -502,7 +509,7 @@ Acceptance: S1–S11 and S13 for `codex-gatekeeper`.
 ## 8. Murad's open decisions (for the card)
 
 1. Approve this design for merge (design only).
-2. Reviewer and gatekeeper overlap (§4.7): **decided on Card 42b.** The gatekeeper is chosen per project, not fixed.
+2. Reviewer and gatekeeper overlap (§4.7): **decided on Cards 42b and 43.** The gatekeeper is chosen per project, and it must always be from a different provider than that project's reviewer.
 3. Build order: SEATGK0A first, then SEATGK1A, then SEATGK2A (Gemini) and SEATGK3A (Muse Code). Each still gets its own card before it starts.
 4. Muse Code (§4.12): Murad installs it in a dedicated WSL distro and signs in on his own plan. That is a money and sign-in step, so it is his alone and nothing here does it.
 
