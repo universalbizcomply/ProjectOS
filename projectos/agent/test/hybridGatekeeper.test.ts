@@ -385,7 +385,7 @@ describe('takeInteractiveTurn', () => {
     // The id this question's decision carries, read from the handoff ProjectOS published for it.
     takeInteractiveTurn(input(), spent);
     const decisionId = (published[0] as InteractiveHandoff).decisionTemplate.decisionId;
-    const deps = { ...spent, consumedDecisionIds: [decisionId] };
+    const deps = { ...spent, consumedDecisionIds: [decisionId as string] };
     calls.length = 0;
     const r = takeInteractiveTurn(input(), deps);
     expect(r.action.kind).toBe('owner');

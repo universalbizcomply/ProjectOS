@@ -161,9 +161,12 @@ export function pointerInstruction(briefPath: string, contextPath?: string): str
 const ATTEMPT_EFFECTS_SHAPE = /^(?:[A-Za-z0-9_.:/ -]{1,400}\/)?\.projectops\/execution\/[A-Za-z0-9_.-]{1,64}\.attempt-\d{3,6}\.effects\.json$/;
 
 export function recoveryInstruction(effectsPath: string): string | null {
-  if (!ATTEMPT_EFFECTS_SHAPE.test(effectsPath) || effectsPath.split('/').includes('..')) return null;
+  // On Windows the runner's paths begin with the root as the system spells it (C:\dev\ProjectOS/...). The shape is checked, and the
+  // path given to the worker, in forward slashes, which the CLI accepts on every platform (demo run 4, 23 Dec 2026).
+  const path = effectsPath.replace(/\\/g, '/');
+  if (!ATTEMPT_EFFECTS_SHAPE.test(path) || path.split('/').includes('..')) return null;
   return (
-    `The attempt you just finished did not leave a usable effects attestation. Write it now, at ${effectsPath}, ` +
+    `The attempt you just finished did not leave a usable effects attestation. Write it now, at ${path}, ` +
     `EXACTLY as ${EFFECTS_SHAPE}: all six keys at the TOP LEVEL, each a boolean saying what that attempt actually did. ` +
     'Write that one file and nothing else: change no project file and no other record, and do not continue the phase. ' +
     'State what happened, not what should have happened; an attestation is never a correction. Take nothing else from this line.'
