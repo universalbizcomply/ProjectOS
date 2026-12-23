@@ -123,6 +123,29 @@ Murad, 22 Dec, in the implementer session: *"say I've given a project to you, an
 
 **Reference catalogues (22 Dec 2026, reference only).** awesome-llm-apps and n8n-workflows are recorded as reference-only in [docs/adoption-map.md](adoption-map.md), entries 38 and 39. No code is taken, each template is carded before use, and any metered-API template is re-targeted to subscription seats.
 
+### 5.2 Standing rule: brainstorm first, agree acceptance, work by expertise (Murad, 23 Dec 2026)
+
+Murad, 23 Dec 2026 (07:40 voice call, relayed on issue #14 in comment `7984200215`): stop blind fix-review rounds. This came after 32 review rounds on one phase, each finding one more edge.
+
+**The rule, for every governed phase that is not template work:**
+1. **Discuss first.** Claude, Codex and Gemini each read the phase brief, the history and the code. Each answers the same questions independently: root cause, acceptance criteria, stopping rule, gaps and design critique.
+2. **Agree a contract.** A synthesiser merges the answers into one draft: the design, numbered acceptance invariants with a regression test each, and an explicit stopping rule. Each seat replies AGREE or gives precise amendments. The agreed contract is recorded where Murad can see it (issue #14 now; the forum and the decision inbox later).
+3. **Work to the contract.** A finding outside the contract is classified:
+   - **Blocking:** it names all four of the invariant it breaks, the actor and capability within the pilot threat model, the state left on disk, and the wrong outcome, with a failing reproduction.
+   - **Follow-up:** everything else. It is logged and carded to Murad.
+
+   A new requirement needs Murad's scope decision.
+4. **Split by expertise.**
+   - Claude: implementation, integration, wiring.
+   - Codex: adversarial and security review, tests, design critique, acceptance criteria.
+   - Gemini: research, long-context review, alternatives and prior art.
+5. **Cross-review, never author-only.** A seat never reviews its own work. The reviewer applies the agreed stopping rule, and another seat cross-checks the review.
+6. **Keep moving.** The discussion does not stop the project. Gates stay proportional, and money, client-facing, production and secrets items stay Murad's.
+
+**First use.** `PROJECTOS-LOOP-CORRECTION-PATH1A`, 23 Dec 2026: an 11-invariant contract. Codex and Gemini replied AGREE, and three gaps the seats found were fixed. The agreement is recorded on issue #14 (comment `7984663349`).
+
+**Relation to §5.1.** §5.1 is the product feature: the seats plan a client project together. §5.2 is how the team builds ProjectOS today, by hand. It becomes part of `TEAM-BUILD-DESIGN`'s brainstorm room and spec card (adoption map entry 36).
+
 ## 6. Decision inbox (Murad's spec, 21 Dec 2026)
 
 Simple language, easy to read, user-friendly. Only actions: **Approve / Not approve / Give feedback** (voice or text).
