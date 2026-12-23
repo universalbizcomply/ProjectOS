@@ -484,7 +484,7 @@ describe('a dispatch holds its own records only (structured review round 29)', (
   it('replaces each worker-owned record pattern with the one file it is for, and leaves every other argument alone', () => {
     const args = ['-p', 'x', '--allowed-tools', `Read,Grep,${WORKER_OWNED_RECORD_GRANTS.join(',')},Write(src/a.ts)`, '--model', 'm'];
     expect(ownRecordsOnly(args, F, A)).toEqual([
-      '-p', 'x', '--allowed-tools',
+      '-p', 'x', '--allowedTools',
       `Read,Grep,Write(${F}),Edit(${F}),Write(${A}),Edit(${A}),Write(.projectops/proof/*.json),Edit(.projectops/proof/*.json),Write(src/a.ts)`,
       '--model', 'm',
     ]);
@@ -493,6 +493,15 @@ describe('a dispatch holds its own records only (structured review round 29)', (
     const args = ['--allowedTools', `Read,${WORKER_OWNED_RECORD_GRANTS.join(',')},Write(src/a.ts),Edit,MultiEdit(src/**),NotebookEdit`];
     expect(ownRecordsOnly(args, F, A, true)).toEqual(['--allowedTools', `Read,Write(${A}),Edit(${A})`]);
   });
+  it('narrows every spelling the configuration check reads: several values, whitespace, the = form, and a second flag (round 32)', () => {
+    const [w1, e1, w2, e2] = WORKER_OWNED_RECORD_GRANTS as [string, string, string, string];
+    const spread = ['--allowedTools', `Read ${w1}`, e1, '--allowed-tools', `${w2}\t${e2}`, `--allowedTools=${w2}`, '--model', 'm'];
+    const out = ownRecordsOnly(spread, F, A);
+    expect(out).toEqual(['--allowedTools', `Read,Write(${F}),Edit(${F}),Write(${A}),Edit(${A}),Write(${A})`, '--model', 'm']);
+    expect(out.join(' ')).not.toContain('*');
+    expect(ownRecordsOnly(spread, F, A, true)).toEqual(['--allowedTools', `Read,Write(${A}),Edit(${A}),Write(${A})`, '--model', 'm']);
+  });
+
   it('changes nothing for a worker with no tool grant', () => {
     expect(ownRecordsOnly(['-p', 'Write(.projectops/execution/*.effects.json)'], F, A)).toEqual(['-p', 'Write(.projectops/execution/*.effects.json)']);
   });

@@ -229,6 +229,8 @@ export function beginAttempt(sys: System, root: string, phaseId: string, session
   const effectsPath = attemptEffectsPath(root, sessionId, attempt);
   if (sys.exists(path)) return { ok: false, problem: `attempt ${attempt} already has a runner record` };
   if (sys.exists(effectsPath)) return { ok: false, problem: `an effects account for attempt ${attempt} exists before that attempt was dispatched` };
+  // An owner's account written before the attempt ran would settle it with no review of what it did (structured review round 32).
+  if (sys.exists(attemptOwnerPath(root, sessionId, attempt))) return { ok: false, problem: `an owner's account for attempt ${attempt} exists before that attempt was dispatched` };
   const record: AttemptRecord = { kind: RECORD_KIND, phaseId, sessionId, attempt, effectsPath, judged: null };
   if (!writeVerified(sys, path, record)) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written and read back` };
   return { ok: true, effectsPath };
@@ -278,6 +280,9 @@ export function reconcileAttempts(sys: System, root: string, sessionId: string):
   });
   // An account for an attempt the runner has not recorded was written before that attempt was dispatched: it is no attempt's.
   const next = (numbers[numbers.length - 1] ?? 0) + 1;
+  if (sys.exists(attemptOwnerPath(root, sessionId, next))) {
+    integrity.push(`an owner's account exists for attempt ${next}, which the runner never recorded dispatching`);
+  }
   if (sys.exists(attemptEffectsPath(root, sessionId, next))) {
     integrity.push(`an effects account exists for attempt ${next}, which the runner never recorded dispatching`);
     const early = namedProtected(sys.readText(attemptEffectsPath(root, sessionId, next)));

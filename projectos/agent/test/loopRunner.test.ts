@@ -2650,8 +2650,9 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(refused.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
 
     // The owner reviews the interrupted attempt and settles it with an owner's account: the next run dispatches attempt 2.
-    const reviewed = world({ files: { ...cleanFindings(SESSION), [attemptOwnerPath(ROOT, SESSION, 1)]: JSON.stringify(attestation()) } });
+    const reviewed = world({ files: cleanFindings(SESSION) });
     expect(beginAttempt(reviewed, ROOT, PHASE, SESSION, 1).ok).toBe(true);
+    reviewed.writeText(attemptOwnerPath(ROOT, SESSION, 1), JSON.stringify(attestation()));
     const { registry: again, calls: againCalls } = fakeAdapter();
     const resumed = runLoop(reviewed, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
     expect(resumed.ok).toBe(true);

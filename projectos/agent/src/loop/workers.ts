@@ -264,14 +264,26 @@ export function ownRecordsOnly(args: readonly string[], findingsRel: string, acc
     'Write(.projectops/execution/*.effects.json)': [`Write(${accountRel})`],
     'Edit(.projectops/execution/*.effects.json)': [`Edit(${accountRel})`],
   };
-  return args.map((arg, i) => {
-    const flag = args[i - 1];
-    if (flag !== '--allowedTools' && flag !== '--allowed-tools') return arg;
-    return arg
-      .split(',')
-      .flatMap((grant) => narrowed[grant] ?? (accountOnly && /^(?:Write|Edit|MultiEdit|NotebookEdit)(?:\(|$)/.test(grant) ? [] : [grant]))
-      .join(',');
-  });
+  // EVERY grant the worker holds, read exactly as the configuration check reads it (`argvGrants`: every spelling of the flag, every
+  // value after it, commas and whitespace alike), so no spelling keeps a pattern. They are given back as ONE `--allowedTools` value
+  // where the first grant flag stood; every other grant flag and its values are removed.
+  const grants = argvGrants(args).flatMap(
+    (grant) => narrowed[grant] ?? (accountOnly && WRITE_CAPABLE_GRANT.test(grant) ? [] : [grant]),
+  );
+  const out: string[] = [];
+  let placed = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] as string;
+    const inline = ALLOWED_TOOLS_FLAGS.some((f) => arg.startsWith(`${f}=`));
+    if (!inline && !ALLOWED_TOOLS_FLAGS.includes(arg)) {
+      out.push(arg);
+      continue;
+    }
+    if (!inline) while (i + 1 < args.length && !(args[i + 1] as string).startsWith('-')) i += 1;
+    if (!placed && grants.length > 0) out.push('--allowedTools', grants.join(','));
+    placed = true;
+  }
+  return out;
 }
 
 /**

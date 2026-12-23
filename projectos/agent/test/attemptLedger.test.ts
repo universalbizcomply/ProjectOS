@@ -178,6 +178,13 @@ describe('the attempt ledger (Card 28a)', () => {
     altered.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
     expect(reconcileAttempts(altered, ROOT, SID).integrity).toEqual(['the effects account of attempt 1 is no longer the one the runner judged']);
 
+    // Written in advance, for an attempt not yet dispatched, it settles nothing: the attempt cannot even begin (round 32, AC4-01).
+    const early = memory();
+    attempt(early, 1, CLEAN);
+    early.writeText(attemptOwnerPath(ROOT, SID, 2), CLEAN);
+    expect(reconcileAttempts(early, ROOT, SID).integrity).toEqual(["an owner's account exists for attempt 2, which the runner never recorded dispatching"]);
+    expect(beginAttempt(early, ROOT, PHASE, SID, 2)).toEqual({ ok: false, problem: "an owner's account for attempt 2 exists before that attempt was dispatched" });
+
     const none = memory();
     none.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
     expect(reconcileAttempts(none, ROOT, SID).attempts).toBe(0);
