@@ -47,6 +47,16 @@ describe('a dirty path is granted by the phase, a record the loop wrote, or refu
     }
   });
 
+  it("knows the runner's attempt records (Card 28a), and leaves each attempt's effects account the worker's", () => {
+    for (const path of ['.projectops/execution/S1.attempt-001.json', '.projectops/execution/S1.attempt-123456.json']) expect(verdict(path)).toEqual({ kind: 'run-record', path });
+    expect(verdict('.projectops/execution/S1.attempt-001.effects.json')).toEqual({ kind: 'worker-record', path: '.projectops/execution/S1.attempt-001.effects.json' });
+    expect(verdict('.projectops/execution/S1.attempt-001.owner.json')).toEqual({ kind: 'run-record', path: '.projectops/execution/S1.attempt-001.owner.json' });
+    expect(verdict('.projectops/execution/S1.attempt-001.other.json')).toMatchObject({ kind: 'refused' });
+    for (const path of ['.projectops/execution/S1.attempt-01.json', '.projectops/execution/S1.attempt-1234567.json', '.projectops/execution/S1.attempt-001.json.bak', '.projectops/execution/sub/S1.attempt-001.json']) {
+      expect(reasonOf(path)).toBe('outside-write-paths');
+    }
+  });
+
   it('names the two records a worker owns as that, not as the loop: findings and effects are the worker bytes', () => {
     for (const path of ['.projectops/execution/S1.findings.json', '.projectops/execution/S1.effects.json']) expect(verdict(path)).toEqual({ kind: 'worker-record', path });
     expect(reasonOf('.projectops/execution/S1.findings.json.bak')).toBe('outside-write-paths');

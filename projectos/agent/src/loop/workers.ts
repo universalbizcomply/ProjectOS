@@ -143,6 +143,12 @@ export interface WorkerAdapter {
    * is data for the caller to record: it is never read as an instruction, a verdict or a change to the repository.
    */
   research?(sys: System, worker: AuthorisedWorker, job: ResearchJob): ResearchOutcome;
+  /**
+   * THE RECORDS-ONLY RECOVERY (owner Card 28b, 23 Dec 2026: "A: Records-only"). Resume the worker session that just ended and ask
+   * it to write the effects account of that attempt, at `effectsPath`, and nothing else. `worker` is the configured worker with no
+   * project-file grant. Absent on a kind that cannot resume a session, whose attempt then ends on the owner as unattested.
+   */
+  recoverAttestation?(sys: System, worker: AuthorisedWorker, session: WorkerSession, brief: WorkerBrief, effectsPath: string): WorkerOutcome;
 }
 
 /**

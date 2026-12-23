@@ -38,6 +38,7 @@ import { writeWorkRecord, readWorkRecord, beginWork, advanceWork } from '../src/
 import { unsatisfiedOwnerGates, gateInstanceId, type OwnerGateReceipt } from '@projectos/core';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import { reviewing, withReviewer } from './support/fakeReviewer.js';
+import { ownAccount } from './support/ownAccount.js';
 
 const GIT = resolveBoundGit(process.env) as string;
 const PHASE = 'E2E-OWNER-WAIT1A';
@@ -786,7 +787,7 @@ function adapter(root: string, sessionOf: () => string): AdapterRegistry {
     return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
   };
   const a = { kind: WORKER_KIND, ...reviewing(), start: write, rejoin: write } as unknown as WorkerAdapter;
-  return { [WORKER_KIND]: a } as unknown as AdapterRegistry;
+  return ownAccount({ [WORKER_KIND]: a } as unknown as AdapterRegistry);
 }
 
 const INVOCATION = { pid: 4242, ppid: 1717, argv: ['node', 'projectos.js', 'run', '--execute'], cwd: '' };

@@ -41,6 +41,7 @@ import { normaliseRemote } from '../src/loop/observation.js';
 import type { AdapterRegistry, WorkerAdapter } from '../src/loop/workers.js';
 import { reviewing, withReviewer } from './support/fakeReviewer.js';
 import type { System } from '../src/system.js';
+import { ownAccount } from './support/ownAccount.js';
 
 const GIT = resolveBoundGit(process.env) as string;
 const PHASE = 'HYBRID-VERTICAL-SLICE1A';
@@ -230,7 +231,7 @@ function worker(root: string, sessionOf: () => string): AdapterRegistry {
     return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
   };
   const adapter: WorkerAdapter = { kind: WORKER_KIND, ...reviewing(), start: work, rejoin: work };
-  return { [WORKER_KIND]: adapter } as unknown as AdapterRegistry;
+  return ownAccount({ [WORKER_KIND]: adapter } as unknown as AdapterRegistry);
 }
 
 /** ProjectOSHost and its independent provider, as a deterministic fake behind the real port. */
@@ -459,7 +460,7 @@ describe('one project, one phase, both gatekeeper modes', () => {
     // Each project has its own commit and therefore its own derived session id; the SHAPE of what was
     // committed is what must match.
     const shape = (paths: readonly string[]) =>
-      paths.map((p) => p.replace(/^(\.projectops\/execution\/).+?(\.[a-z]+\.json)$/, '$1<session>$2')).sort();
+      paths.map((p) => p.replace(/^(\.projectops\/execution\/).+?((?:\.attempt-\d+)?(?:\.[a-z]+)?\.json)$/, '$1<session>$2')).sort();
     expect(shape(interactiveCommit)).toEqual(shape(unattendedCommit));
     expect(call.request.phaseId).toBe(PHASE);
     expect(call.request.ask).toBe('evidence-review');

@@ -17,6 +17,7 @@ import type { System } from './system.js';
 import { join, projectopsDir } from './context.js';
 import { PROTECTED_EFFECT_FIELDS } from './loop/outcome.js';
 import { effectsPath, isSafeSessionId, sessionPath } from './loop/session.js';
+import { effectsEstablished, hasLedger, ledgerSessionsOf, reconcileAttempts } from './loop/attemptLedger.js';
 import { DEFAULT_PLAN_RELPATH, type GovernedContext } from './governedContext.js';
 import type { G4Facts, G4Verdict, ClosureDecisionRecord } from '@projectos/core';
 import {
@@ -274,12 +275,32 @@ function runAttestedNoEffect(sys: System, root: string, run: Record<string, unkn
   return PROTECTED_EFFECT_FIELDS.every((field) => (effects as Record<string, unknown>)[field] === false);
 }
 
-/** The session ids of this phase's bound runs that did not verifiably attest no effect. Never throws. */
+/**
+ * THE SESSIONS OF THIS PHASE, EACH WITH WHETHER IT VERIFIABLY ESTABLISHED NO PROTECTED EFFECT (owner Card 28a). Never throws.
+ *
+ * A session that keeps an attempt ledger is judged by the ledger, the rule the runner applies before every dispatch: at least one
+ * attempt, and every attempt's own account judged, unchanged since, complete and clean. Such a session is found from its attempt
+ * records as well as from its evidence, so a dispatch interrupted before any evidence was written still counts, and still blocks.
+ * A session run before the ledger existed keeps the rule it was run under (`runAttestedNoEffect`).
+ */
+function phaseSessionsJudged(sys: System, root: string, phaseId: string): readonly { readonly sessionId: string; readonly established: boolean }[] {
+  const judged = new Map<string, boolean>();
+  for (const run of phaseRunEvidence(sys, root, phaseId)) {
+    const sessionId = String(run['sessionId']);
+    judged.set(sessionId, hasLedger(sys, root, sessionId) ? effectsEstablished(reconcileAttempts(sys, root, sessionId)) : runAttestedNoEffect(sys, root, run));
+  }
+  for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {
+    if (!judged.has(sessionId)) judged.set(sessionId, effectsEstablished(reconcileAttempts(sys, root, sessionId)));
+  }
+  return [...judged.entries()].map(([sessionId, established]) => ({ sessionId, established }));
+}
+
+/** The session ids of this phase's runs that did not verifiably attest no effect. Never throws. */
 export function unattestedRuns(sys: System, root: string, phaseId: string): readonly string[] {
   try {
-    return phaseRunEvidence(sys, root, phaseId)
-      .filter((run) => !runAttestedNoEffect(sys, root, run))
-      .map((run) => String(run['sessionId']));
+    return phaseSessionsJudged(sys, root, phaseId)
+      .filter((s) => !s.established)
+      .map((s) => s.sessionId);
   } catch {
     return ['(the runs of this phase could not be read)'];
   }
@@ -298,12 +319,13 @@ export function unattestedRuns(sys: System, root: string, phaseId: string): read
  *    run's clean attestation, and a rewrite after collection is refused rather than believed;
  *  - missing, malformed, unbound, non-false or not established all answer "occurred", because "I could
  *    not tell" is not "nothing happened".
+ * A session with an attempt ledger (owner Card 28a) is judged attempt by attempt instead: see `phaseSessionsJudged`.
  */
 export function protectedEffectOccurred(sys: System, root: string, phaseId: string): boolean {
   try {
-    const runs = phaseRunEvidence(sys, root, phaseId);
-    if (runs.length === 0) return true;
-    return !runs.every((run) => runAttestedNoEffect(sys, root, run));
+    const sessions = phaseSessionsJudged(sys, root, phaseId);
+    if (sessions.length === 0) return true;
+    return !sessions.every((s) => s.established);
   } catch {
     return true;
   }

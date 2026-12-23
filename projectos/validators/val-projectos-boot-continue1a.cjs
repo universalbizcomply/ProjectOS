@@ -276,13 +276,16 @@ function check() {
   const effects = fnBody(gate, "protectedEffectOccurred") || "";
   const attested = fnBody(gate, "runAttestedNoEffect") || "";
   const runs = fnBody(gate, "phaseRunEvidence") || "";
-  if (!/if \(runs\.length === 0\) return true;/.test(effects)) E("BC-2a: absent run evidence no longer counts as a protected effect");
+  // Owner Card 28a: sessions are judged by their attempt ledger, and a session run before the ledger by its evidence (`phaseSessionsJudged`).
+  const judgedSessions = fnBody(gate, "phaseSessionsJudged") || "";
+  if (!/if \(sessions\.length === 0\) return true;/.test(effects)) E("BC-2a: absent run evidence no longer counts as a protected effect");
   if (!/digest\('hex'\) !== recorded\) return false;/.test(attested)) E("BC-2b: a rewritten effects attestation is no longer refused");
   if (!/PROTECTED_EFFECT_FIELDS\.every\(\(field\) => \(effects as Record<string, unknown>\)\[field\] === false\)/.test(attested)) {
     E("BC-2c: a protected effect field that is not exactly false is no longer an effect");
   }
   if (/projectos-v3\.session\.json/.test(gate)) E("BC-2d: the closure gate reads the retired V3 session file again");
-  if (!/return !runs\.every\(\(run\) => runAttestedNoEffect\(sys, root, run\)\);/.test(effects)) {
+  if (!/return !sessions\.every\(\(s\) => s\.established\);/.test(effects) || !/const sessions = phaseSessionsJudged\(sys, root, phaseId\);/.test(effects) ||
+      !/for \(const run of phaseRunEvidence\(sys, root, phaseId\)\) \{/.test(judgedSessions) || !/: runAttestedNoEffect\(sys, root, run\)\);/.test(judgedSessions)) {
     E("BC-2e: G4-11 no longer judges every run of the phase; a later clean run can hide an earlier effect");
   }
   if (!/if \(name !== `\$\{sessionId\}\.evidence\.json`\) continue;/.test(runs) || !/session\['phaseId'\] !== phaseId/.test(runs)) {
@@ -857,8 +860,10 @@ function check() {
   const runner15 = files[RUNNER_REL];
   const dryAt = runner15.search(/if \(dryRun\) \{\s*lines\.push\('DRY RUN: nothing was written and no worker was started\.'\);\s*return \{ ok: true,/);
   const invocationAt = runner15.indexOf("const invocation = writeInvocation(");
+  // Owner Card 28a: the brief is written again before every dispatch, naming that attempt's own account; a dry run returns long before.
+  const dispatchBriefAt = runner15.indexOf("      store.writeBrief(sys, root, sessionId, brief);\n    }");
   if (!/const dryRun = options\.dryRun === true;\s*if \(!dryRun\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
-      (runner15.match(/store\.writeBrief\(/g) || []).length !== 1 ||
+      (runner15.match(/store\.writeBrief\(/g) || []).length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
       dryAt < 0 || invocationAt < 0 || dryAt > invocationAt) {
     E("TR-3: a dry run writes the brief, or no longer returns before the invocation record is written");
   }
@@ -929,6 +934,9 @@ const TRUTH_MUTATIONS = [
   { name: "dry-run-writes-brief", rule: "TR-3", rel: RUNNER_REL,
     from: "  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
     to: "  store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "dry-run-reaches-the-dispatch-brief", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
+    to: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);\n  if (dryRun) store.writeBrief(sys, root, sessionId, brief);" },
   // TR-4
   { name: "funding-line-always-covers-closure", rule: "TR-4", rel: RECEIPTS_REL,
     from: "  return scope.questionKinds.includes('closure')\n",

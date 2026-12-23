@@ -105,6 +105,7 @@ import {
   type LedgerEntry,
 } from '@projectos/core';
 import * as store from './session.js';
+import { attemptEffectsPath, attemptOwnerPath, beginAttempt, describeLedger, judgeAttempt, namedProtected, reconcileAttempts } from './attemptLedger.js';
 import {
   creditedReviews,
   independentReviews,
@@ -518,6 +519,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         : [`REFUSED (UNSAFE_PHASE_ID): phase '${phaseId}' does not make a safe record name, so this run can have no durable records`],
     );
   }
+  // THE ATTEMPT RECORDS ARE NAMED AFTER THE SESSION (owner Card 28a), so an id that already carries their infix could make one
+  // session's records read as another's attempts. Refused here, before anything is read or written under it.
+  if (sessionId.includes('.attempt-')) {
+    return refused([`REFUSED (UNSAFE_SESSION_ID): session '${sessionId}' contains '.attempt-', which names a session's attempt records`]);
+  }
   const briefFile = store.briefPath(root, sessionId);
 
   // A RUN WITH AN ADMITTED ENVELOPE GETS ITS STORED CONTEXT BY REFERENCE (PROJECTOS-CONTEXT-MANAGER1A): the brief names the file,
@@ -526,7 +532,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const briefRecords = {
     briefPath: briefFile,
     findingsPath: store.findingsPath(root, sessionId),
-    effectsPath: store.effectsPath(root, sessionId),
+    // The account of the attempt this run would dispatch first (owner Card 28a); the brief is rewritten for every later one.
+    effectsPath: attemptEffectsPath(root, sessionId, reconcileAttempts(sys, root, sessionId).attempts + 1),
     evidencePath: store.evidencePath(root, sessionId),
   };
   const briefResult = buildWorkerBrief(context, phaseId, verification.observed, sys.now(), briefRecords);
@@ -887,9 +894,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * straight to the reviewer, so a strong-tier reasoning model was paid `$0.17` to observe that a
    * local JSON file did not exist, three times in one afternoon.
    *
-   * A missing record is now treated the way a failing check is: the same worker is dispatched again
-   * within the SAME attempt budget, at no cost, and every check, review and gate downstream runs
-   * exactly as before.
+   * A missing effects record is now asked for, free, from the worker session that left it out: the
+   * records-only recovery below (owner Card 28b), which grants no project file.
    *
    * AND THE GUARD USED TO MISS THE COMMON CASE. It was written `if (!effects.ok)`, which is the
    * CORRUPT record — while `readEffects` reports an ABSENT one as `{ok:true, value:null}`. So the
@@ -902,60 +908,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
    * bought. Nothing is weakened — the route now carries NO applicable verdict at all, so there is no
    * longer any answer that could carry a run past a missing attestation.
    */
-  let attestationReasks = 0;
-  // THE FIRST ATTEMPT SENT BACK FOR CORRECTION WITHOUT ITS OWN ATTESTATION (owner Card 26, structured review rounds 18 and 23).
-  // Kept on disk beside the session's records, in a file the worker's grant does not cover, so a run that is interrupted and
-  // resumed still knows it: once set, the session certifies nothing and offers no LOW-only residual until the owner removes it.
-  // A marker that exists but cannot be read is still a marker (attempt 0: "an earlier attempt").
-  const unattestedMarkerPath = store.effectsPath(root, sessionId).replace(/\.effects\.json$/, '.unattested.json');
-  let unattestedAttempt: number | null = null;
-  if (sys.exists(unattestedMarkerPath)) {
-    let marked = 0;
-    try {
-      const value = (JSON.parse(sys.readText(unattestedMarkerPath) ?? '') as { attempt?: unknown }).attempt;
-      if (typeof value === 'number' && Number.isInteger(value) && value > 0) marked = value;
-    } catch {
-      marked = 0;
-    }
-    unattestedAttempt = marked;
-  }
-  // The label of the last attempt dispatched in this run, and whether the next dispatch is the free re-ask for a missing attestation.
-  let lastAttemptLabel: number | null = null;
-  // Whether the last attempt's own record, as the loop read it when judging that attempt, was a usable attestation (round 19).
-  // False from its dispatch until then, so an attempt sent back before it was judged counts as unattested.
-  let lastAttemptAttested = false;
-  // The protected effects the last attempt's own record named, as the loop read it (round 21). Never set aside for another attempt.
-  let lastAttemptProtected: readonly string[] = [];
-  // WHAT A RECORD SAYS ABOUT PROTECTED EFFECTS, HOWEVER INCOMPLETE (structured review round 24, SEC-01). A record that fails the
-  // attestation schema is no attestation, but a protected field it states as true is still a claim: it is read from the raw text,
-  // as JSON when it parses and by name when it does not, so a malformed record can never hide one.
-  const namedProtected = (text: string | null): readonly string[] => {
-    if (text === null) return [];
-    let parsed: unknown = undefined;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = undefined;
-    }
-    if (parsed !== null && typeof parsed === 'object') {
-      const rec = parsed as Record<string, unknown>;
-      return PROTECTED_EFFECT_FIELDS.filter((field) => rec[field] === true);
-    }
-    return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(`"${field}"\\s*:\\s*true`).test(text));
-  };
-  // THE MARKER IS WRITTEN WHEN THE ATTEMPT IS JUDGED (structured review round 24, AC4-01), not at the next dispatch, so an
-  // interruption in between cannot lose it. Only the free re-ask, which exists to write the missing record, takes it back.
-  let lastAttemptMarked = false;
-  const markUnattested = (label: number): boolean => {
-    if (sys.exists(unattestedMarkerPath)) return true;
-    const marker = JSON.stringify({ attempt: label, sessionId });
-    sys.writeText(unattestedMarkerPath, marker);
-    if (sys.readText(unattestedMarkerPath) !== marker) return false;
-    lastAttemptMarked = true;
-    return true;
-  };
-  let reaskDispatch = false;
-  const MAX_ATTESTATION_REASKS = 1;
+  // THE ATTEMPT LEDGER (owner Card 28a, 23 Dec 2026: "A: Redesign"). Every attempt of this session has a runner record, written
+  // before its worker starts, and an effects account of its own that is never deleted (`attemptLedger.ts`). Before every dispatch
+  // the whole ledger is reconciled by the rule the closure gate applies: a protected effect any attempt stated, an attempt with no
+  // usable account, or an account changed after it was judged ends the run before another worker starts.
+  // The ledger number of the attempt in flight; null until this run's first dispatch.
+  let currentAttempt: number | null = null;
+  // THE RECORDS-ONLY RECOVERY (owner Card 28b, "A: Records-only"): once per run, free, the worker session of an attempt that left no
+  // usable account is asked to write that attempt's account and nothing else. It holds no project-file grant, the findings and the
+  // candidate must be unchanged by it, and it can add a protected effect but never take one back (`judgeAttempt` keeps the union).
+  let attestationRecoveries = 0;
+  const MAX_ATTESTATION_RECOVERIES = 1;
   let stop: LoopStop | null = null;
   /** D11: the reviews the most recent decision credited; the completion guard reads it. */
   let creditedAtLastDecision: readonly string[] = [];
@@ -1955,6 +1918,98 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     checkout: contextPorts?.checkout ?? (() => checkoutIdentityOf(sys, root)),
     stateDir: options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir,
   };
+  /**
+   * WHAT THE ATTEMPT LEDGER SAYS, AS A STOP (owner Card 28a), or null when every recorded attempt is usable and clean. The same
+   * rule as the closure gate's (`effectsEstablished`): protected first, then an integrity failure, then an attempt with no account.
+   * A session-level effects record (the shape before Card 28) that states a protected effect is honoured as a claim too.
+   */
+  const ledgerVerdict = (when: 'before' | 'after', why = ''): LoopStop | null => {
+    const state = reconcileAttempts(sys, root, sessionId);
+    const legacy = namedProtected(sys.readText(store.effectsPath(root, sessionId)));
+    const consequence = when === 'before' ? 'no further worker is dispatched' : 'unattended execution ends here';
+    if (state.protected.length > 0 || legacy.length > 0) {
+      const named = [
+        ...state.protected.map((p) => `attempt ${p.attempt} (${p.fields.join(', ')})`),
+        ...(legacy.length > 0 ? [`the session's own effects record (${legacy.join(', ')})`] : []),
+      ];
+      return {
+        code: 'PROTECTED_EFFECT',
+        detail: `a protected effect was recorded by ${named.join('; ')}; it is never set aside or replaced by a later attempt, and ${consequence}. The owner reviews it`,
+      };
+    }
+    if (state.integrity.length > 0) {
+      return { code: 'SCOPE_DECISION', detail: `the attempt ledger of this session does not hold together, so ${consequence}: ${state.integrity.join('; ')}` };
+    }
+    if (state.unattested.length > 0) {
+      const findings = store.parseFindingsText(sys.readText(store.findingsPath(root, sessionId)), store.findingsPath(root, sessionId));
+      const serious = findings.ok ? findings.value.findings.filter((f) => !f.resolved && (f.severity === 'CRITICAL' || f.severity === 'HIGH')) : [];
+      const unreadable = findings.ok ? '' : `. The worker's findings record could not be read either: ${findings.problem}`;
+      return {
+        code: 'EFFECTS_NOT_ATTESTED',
+        detail:
+          `${why}${describeLedger(state)}, so whether it touched anything protected is unknown and ${consequence}; an absent record is not evidence that nothing happened, ` +
+          "and a later attempt's attestation does not cover an earlier one. The owner reviews the attempt and either settles it with an owner's account " +
+          `(${state.unattested.map((n) => attemptOwnerPath(root, sessionId, n)).join(', ')}, a name no worker grant covers), which the same rule reads before the next dispatch and at closure, or ends the session. No reviewer was consulted` +
+          (serious.length > 0 ? `. The worker's findings record also lists ${serious.length} unresolved CRITICAL or HIGH finding(s): ${serious.map((f) => `${f.severity} ${f.id}`).join(', ')}` : '') +
+          unreadable,
+      };
+    }
+    return null;
+  };
+  /**
+   * JUDGE THE ATTEMPT IN FLIGHT ON ITS OWN ACCOUNT, and ask for that account once if it left none (owner Card 28b). Returns the account
+   * text the attempt is judged on, or the stop that ends the run. A protected effect stated anywhere in the account, however malformed
+   * the rest, ends the run with no recovery asked for.
+   */
+  const settleAttempt = (): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly stop: LoopStop } => {
+    const n = currentAttempt;
+    if (n === null) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: 'no attempt was recorded for the worker that ran' } };
+    const accountPath = brief.records.effectsPath;
+    let text = sys.readText(accountPath);
+    let judged = judgeAttempt(sys, root, sessionId, n, text, false);
+    if (!judged.ok) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `attempt ${n} could not be judged: ${judged.problem}` } };
+    let recoveryChanged: string | null = null;
+    let asked = false;
+    const recover = resolution.adapter.recoverAttestation;
+    if (
+      judged.judgement.protectedEffects.length === 0 &&
+      !judged.judgement.attested &&
+      recover !== undefined &&
+      attestationRecoveries < MAX_ATTESTATION_RECOVERIES &&
+      session.providerRef !== null &&
+      session.providerRef !== '' &&
+      platformStopRefusal(sys, stopDir, STOP_AFTER_WORK) === null
+    ) {
+      attestationRecoveries += 1;
+      asked = true;
+      const workOutside = (c: ReturnType<typeof computeCandidateIdentity>): string | null =>
+        c.ok ? JSON.stringify(c.identity.entries.filter((e) => !e.path.startsWith('.projectops/') && !governedForGrant.includes(e.path))) : null;
+      const findingsBefore = sys.readText(store.findingsPath(root, sessionId));
+      const workBefore = workOutside(computeCandidateIdentity(sys, root));
+      lines.push(
+        `  attempt ${n} left no usable effects attestation; asking ${resolution.worker.workerId} for that record only ` +
+          `(${attestationRecoveries} of ${MAX_ATTESTATION_RECOVERIES}, no cost, no project-file grant)`,
+      );
+      const recovered = recover.call(resolution.adapter, sys, resolution.worker, session, brief, accountPath);
+      lines.push(`  records-only recovery: ${describeWorkerOutcome(recovered).line}`);
+      const workAfter = workOutside(computeCandidateIdentity(sys, root));
+      if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';
+      else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged = 'the work in the checkout (or it could not be compared)';
+      text = sys.readText(accountPath);
+      judged = judgeAttempt(sys, root, sessionId, n, text, true);
+      if (!judged.ok) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `attempt ${n} could not be judged after the records-only recovery: ${judged.problem}` } };
+    }
+    const parsed = store.parseEffectsText(text, accountPath);
+    const problem = !parsed.ok ? parsed.problem : parsed.value === null ? `no effects attestation was written to ${accountPath}` : '';
+    const why = problem === '' ? '' : `${problem}${asked ? '; the worker was asked again, for that record only, and still wrote no usable one' : ''}. `;
+    const verdict = ledgerVerdict('after', why);
+    if (verdict !== null && verdict.code === 'PROTECTED_EFFECT') return { ok: false, stop: verdict };
+    if (recoveryChanged !== null) {
+      return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `the records-only recovery for attempt ${n} changed ${recoveryChanged}; it may write that attempt's effects account and nothing else` } };
+    }
+    if (verdict !== null) return { ok: false, stop: verdict };
+    return { ok: true, text: text as string };
+  };
   // Spent at the first dispatch; see where the attempt's grants are composed.
   let writeGrantSpent = false;
   // Set by an ORDINARY correction retry, and cleared by the one dispatch it governs. See the composition below.
@@ -2050,54 +2105,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       subjectCommit: verification.observed.head ?? null,
       lastCompletedStep: `${rejoining ? 'rejoined' : 'dispatched'} ${resolution.worker.workerId}`,
     });
-    // EVERY ATTEMPT ATTESTS ITS OWN EFFECTS (owner Card 26, 22 Dec 2026: "B: fix it now"; structured review rounds 16 and 17).
-    // The attestation record is per session, so the one an earlier attempt wrote would otherwise still be on disk after a later
-    // attempt that changed files and attested nothing, and would stand in for it (for a continuation, or a LOW-only acceptance).
-    // It is set aside before this dispatch: whatever attestation is on disk afterwards was written by this attempt, or there is
-    // none and the run says so (EFFECTS_NOT_ATTESTED: re-asked once, free, then the owner). The earlier attempt's evidence keeps
-    // the digest of what it attested. One that cannot be set aside ends the run before the worker starts.
-    const attemptEffectsPath = store.effectsPath(root, sessionId);
-    // AN ATTEMPT THAT WROTE NONE IS REMEMBERED (structured review rounds 18 and 19). Every attempt after the first in this run
-    // starts with no record, and is judged on the snapshot taken when the loop read its records (not on what is on disk now, which
-    // a later write could fill): no usable attestation there means it was sent back (to correct a check, a finding, a rejection
-    // or a gatekeeper's correction) without attesting. A later attestation does not cover it: nothing is certified and no LOW-only
-    // residual is offered (`decideContinuation`), and it ends on the owner. The free re-ask exists to write it, so it is exempt.
-    // A PROTECTED EFFECT IS NEVER SET ASIDE (structured review rounds 21 and 22, SEC-01). Whatever sent the attempt back (a
-    // gatekeeper's correction after a refusal, an unreadable findings record, a rejection), an attempt whose own record named a
-    // protected effect, as the loop read it or as it stands now, ends the run here: no later, clean attestation can replace it.
-    // The same holds when a resumed run rejoins a session: the record an interrupted attempt left is not set aside if it names
-    // one. It is the owner's to review and remove before the session runs again.
+    // EVERY ATTEMPT ATTESTS ITS OWN EFFECTS (owner Card 26, 22 Dec 2026: "B: fix it now"), IN AN ACCOUNT OF ITS OWN (owner Card 28a).
+    // The ledger is reconciled before this dispatch: nothing an earlier attempt of this session stated, or failed to state, is set
+    // aside or replaced. The attempt itself is recorded only once nothing else can stop its worker starting (below the context).
     {
-      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;
-      const named = [...new Set([...lastAttemptProtected, ...namedProtected(onDisk)])];
-      if (named.length > 0) {
-        stop = {
-          code: 'PROTECTED_EFFECT',
-          detail:
-            lastAttemptLabel !== null
-              ? `attempt ${lastAttemptLabel} recorded a protected effect (${named.join(', ')}); it is not set aside for another attempt, and unattended execution ends here`
-              : `the effects record this session already holds names a protected effect (${named.join(', ')}); it is not set aside when the session is started or resumed, and unattended execution ends here. The owner reviews it and removes the record before the session runs again`,
-        };
+      const verdict = ledgerVerdict('before');
+      if (verdict !== null) {
+        stop = verdict;
         break;
       }
-    }
-    if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) {
-      unattestedAttempt = lastAttemptLabel;
-      if (!markUnattested(unattestedAttempt)) {
-        stop = {
-          code: 'SCOPE_DECISION',
-          detail: `attempt ${unattestedAttempt} was sent back without its own effects attestation, and that could not be recorded for a resumed run, so no worker was dispatched`,
-        };
-        break;
-      }
-    }
-    reaskDispatch = false;
-    if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {
-      stop = {
-        code: 'SCOPE_DECISION',
-        detail: "the previous attempt's effects attestation could not be set aside, so no worker was dispatched: this attempt's attestation could not be told apart from it",
-      };
-      break;
     }
     // THE STORED CONTEXT IS PLACED FOR THIS DISPATCH, AND TAKEN AWAY WHEN IT RETURNS (PROJECTOS-CONTEXT-MANAGER1A). The file is
     // written from the loop's own copy each time, so what an earlier attempt did to it is gone, and it is recorded in the ledger
@@ -2108,6 +2124,20 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (!placed.ok) {
       stop = { code: 'SCOPE_DECISION', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };
       break;
+    }
+    // THIS ATTEMPT IS RECORDED, BEFORE ITS WORKER STARTS AND AFTER EVERYTHING ELSE THAT COULD KEEP IT FROM STARTING, so a dispatch
+    // that never happened leaves no attempt without an account. The brief names the attempt's own account file.
+    {
+      const next = reconcileAttempts(sys, root, sessionId).attempts + 1;
+      const begun = beginAttempt(sys, root, phaseId, sessionId, next);
+      if (!begun.ok) {
+        if (contextRun !== null) contextRun.retire();
+        stop = { code: 'SCOPE_DECISION', detail: `attempt ${next} could not be recorded before its worker started, so no worker was dispatched: ${begun.problem}` };
+        break;
+      }
+      currentAttempt = next;
+      brief = { ...brief, records: { ...brief.records, effectsPath: begun.effectsPath } };
+      store.writeBrief(sys, root, sessionId, brief);
     }
     let contextRetired: { readonly ok: true } | { readonly ok: false; readonly detail: string } = { ok: true };
     let outcome: WorkerOutcome;
@@ -2121,10 +2151,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     const described = describeWorkerOutcome(outcome);
     lines.push(`attempt ${attempts + 1}: ${rejoining ? 'rejoined' : 'started'} ${resolution.worker.workerId}; ${described.line}`);
-    lastAttemptLabel = attempts + 1;
-    lastAttemptAttested = false;
-    lastAttemptProtected = [];
-    lastAttemptMarked = false;
     // A worker is really running. Reported only here, after the start actually happened — a state
     // written before the attempt would claim execution the loop had not yet begun.
     options.onWorkState?.({
@@ -2206,13 +2232,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // most consequential input: it is what can turn an amendment into AWAITING_OWNER. Only the
       // checks are genuinely absent here, because this branch demonstrably runs none.
       const refusedFindings = store.readFindings(sys, root, sessionId);
-      const refusedEffects = store.readEffects(sys, root, sessionId);
-      lastAttemptAttested = refusedEffects.ok && refusedEffects.value !== null;
-      lastAttemptProtected = namedProtected(sys.readText(store.effectsPath(root, sessionId)));
-      if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {
-        stop = { code: 'SCOPE_DECISION', detail: `attempt ${lastAttemptLabel} wrote no effects attestation, and that could not be recorded for a resumed run` };
+      // The refused attempt is judged on its own account like any other, and recovered once if it left none (Card 28b). An attempt
+      // that stated a protected effect, or still has no account, ends here rather than being routed for an amendment that no
+      // later dispatch could act on.
+      const settledRefusal = settleAttempt();
+      if (!settledRefusal.ok) {
+        // An attempt with no account keeps the worker's own stop, which is the more exact account of what happened; the gatekeeper
+        // is not asked, because no amendment could be acted on while the attempt has no account. A protected effect or a ledger
+        // that does not hold together is reported as itself.
+        stop =
+          settledRefusal.stop.code === 'EFFECTS_NOT_ATTESTED'
+            ? { code: refused.code, detail: `${refused.detail}. ${settledRefusal.stop.detail}. The gatekeeper was not consulted: no further attempt can be dispatched while this one has no account` }
+            : { ...settledRefusal.stop, detail: `${settledRefusal.stop.detail} (the worker's own outcome: ${described.line})` };
         break;
       }
+      const refusedEffects = store.parseEffectsText(settledRefusal.text, brief.records.effectsPath);
       const answered = applyReviewerAnswer(refused, evidenceFor(refused, {
         checks: unavailable(
           refused.code === 'WORKER_TIMED_OUT'
@@ -2238,9 +2272,18 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // loop judge (or a LOW-only acceptance evaluate) different facts from those the evidence binds and the closure card later
     // shows. Taken BEFORE the checks, which run with the user's rights: what the worker wrote is what is judged, and a check
     // that rewrites either record ends the run below rather than standing in for the worker.
+    // THE ATTEMPT IS JUDGED HERE, ON ITS OWN ACCOUNT, BEFORE ANY CHECK RUNS (owner Card 28a): the judgement and the account's digest
+    // are in the ledger before code with the user's rights runs, so a check that rewrites the account is an integrity failure
+    // for the runner and the closure gate alike, not a gap between two records.
+    const settled = settleAttempt();
+    if (!settled.ok) {
+      stop = settled.stop;
+      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
+      break;
+    }
     const recordSnapshot = {
       findingsText: sys.readText(store.findingsPath(root, sessionId)),
-      effectsText: sys.readText(store.effectsPath(root, sessionId)),
+      effectsText: settled.text,
     };
     // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
     // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
@@ -2259,7 +2302,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     // AND THE WORKER'S RECORDS ARE THE WORKER'S (structured review round 20): a check that changed the findings or the effects
     // attestation would otherwise be judged as the worker's account, or stand in for one it never wrote.
-    if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {
+    if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(brief.records.effectsPath) !== recordSnapshot.effectsText) {
       stop = { code: 'SCOPE_DECISION', detail: "the worker's findings or effects record changed while the checks ran, so neither can be taken as the worker's own account" };
       store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, records: recordSnapshot, checks }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
       break;
@@ -2290,13 +2333,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
     // design, and are the only difference allowed.
     const checkedCandidate = computeCandidateIdentity(sys, root);
-    const attestedInSnapshot = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
-    lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;
-    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);
-    if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {
-      stop = { code: 'SCOPE_DECISION', detail: `attempt ${lastAttemptLabel} wrote no effects attestation, and that could not be recorded for a resumed run` };
-      break;
-    }
     const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
 
@@ -2308,7 +2344,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // for correction while an attestation on disk said production had been touched — nobody had
       // looked. The two records are independent; one being corrupt is no reason to withhold the
       // other from the reviewer, and this is the one it must not be denied.
-      const outstandingEffects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
+      const outstandingEffects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);
       const answered = applyReviewerAnswer(outstanding, evidenceFor(outstanding, {
         checks: { available: true, value: checks },
         findings: unavailable(findings.problem),
@@ -2323,50 +2359,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // An attestation that is unreadable or incomplete is NOT an attestation. It is reported as the
     // absence it is, rather than as a protected effect that was never claimed — `PROTECTED_EFFECT`
     // means the run said it did something, and this run said nothing usable.
-    const effects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));
+    const effects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);
 
-    /**
-     * A MISSING ATTESTATION, ANSWERED LOCALLY: re-ask once, free, then stop on the owner.
-     *
-     * `'continue'` means another attempt should run; `'break'` means the run ends here. Nothing in
-     * it authorises anything — the worker is re-dispatched under the grants it already had, and the
-     * whole gate chain is untouched.
-     *
-     * IT IS NOT A GATE BEING SKIPPED. `STOP_ROUTES.EFFECTS_NOT_ATTESTED` is the owner's and carries
-     * no applicable verdict, so consulting would take a Doctor preflight and a routing round-trip to
-     * arrive at this same ending. The candidate is deliberately NOT sealed by `evidenceFor` either:
-     * nothing is being reviewed.
-     */
-    const answerUnattested = (why: string): 'continue' | 'break' => {
-      if (attestationReasks < MAX_ATTESTATION_REASKS) {
-        attestationReasks += 1;
-        reaskDispatch = true;
-        // The re-ask is for exactly the record this attempt did not write, so the marker it left is taken back (round 24).
-        if (lastAttemptMarked && unattestedAttempt === null) {
-          if (!sys.removeFile(unattestedMarkerPath) || sys.exists(unattestedMarkerPath)) {
-            if (stop === null) stop = { code: 'SCOPE_DECISION', detail: 'the marker for an unattested attempt could not be taken back before the free re-ask' };
-            return 'break';
-          }
-          lastAttemptMarked = false;
-        }
-        lines.push(
-          `  ${why}; asking ${resolution.worker.workerId} again ` +
-            `(${attestationReasks} of ${MAX_ATTESTATION_REASKS}, no cost)`,
-        );
-        return 'continue';
-      }
-      if (stop === null) {
-        stop = {
-          code: 'EFFECTS_NOT_ATTESTED',
-          detail:
-            `${why}; the worker was asked again and still wrote none. ` +
-            'Whether this run touched anything protected is unknown, and an absent record is not ' +
-            'evidence that nothing happened. No reviewer was consulted: whether the record exists is ' +
-            'a fact, not a judgement.',
-        };
-      }
-      return 'break';
-    };
 
     // AN UNREADABLE RECORD IS HANDLED HERE BECAUSE NOTHING BELOW CAN READ IT. An ABSENT one is NOT:
     // it goes on to `decideContinuation`, which raises EFFECTS_NOT_ATTESTED at the point of
@@ -2374,8 +2368,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // absent case to here was a real regression: a run with an unresolved HIGH finding and no
     // attestation stopped on the attestation, so the finding — the more serious fact, and the one
     // with a reviewer who can answer it — was never reported.
-    if (!effects.ok) {
-      if (answerUnattested(effects.problem) === 'continue') continue;
+    // UNREACHABLE THROUGH `settleAttempt`, which ends the run on an attempt with no usable account. Kept so the narrowing below
+    // rests on a check here, not on a promise made elsewhere.
+    if (!effects.ok || effects.value === null) {
+      stop = { code: 'EFFECTS_NOT_ATTESTED', detail: effects.ok ? `no effects attestation was written to ${brief.records.effectsPath}` : effects.problem };
       break;
     }
 
@@ -2387,7 +2383,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       checks,
       findings: findings.value.findings,
       effects: effects.value,
-      unattestedAttempt,
+      unattestedAttempt: reconcileAttempts(sys, root, sessionId).unattested[0] ?? null,
       reviewsRecorded: creditedReviews(required, findings.value.reviews, null),
       attemptsSpent: attempts,
       // NULL, AND THE COMPILER AGREES. Every outcome that ends an attempt — a refusal, a non-zero
@@ -2590,12 +2586,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // overnight runs paid ~$0.23 each for a strong-tier model to reply, in prose, that the file
       // was missing — 63% of that night's spend on the one question with a mechanical answer.
       if (decision.reason.code === 'EFFECTS_NOT_ATTESTED') {
-        // A re-ask cannot attest an attempt a later one has already superseded: that ends on the owner.
-        if (unattestedAttempt !== null) {
-          stop ??= { code: 'EFFECTS_NOT_ATTESTED', detail: decision.reason.detail };
-          break;
-        }
-        if (answerUnattested(`no effects attestation was written to ${brief.records.effectsPath}`) === 'continue') continue;
+        // Every attempt was judged and recovered, if it could be, before its checks ran (Card 28), so nothing is left to ask for.
+        stop ??= { code: 'EFFECTS_NOT_ATTESTED', detail: decision.reason.detail };
         break;
       }
       // THE RELAY REMOVAL, at the one place the loop used to end. A reviewer that requires an

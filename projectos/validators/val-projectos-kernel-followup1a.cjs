@@ -83,7 +83,9 @@ const RUNNER_REL = "projectos/agent/src/loop/runner.ts";
 const BOUNDARY_REL = "projectos/agent/src/loop/correctionBoundary.ts";
 const WORKERS_REL = "projectos/agent/src/loop/workers.ts";
 const OUTCOME_REL = "projectos/agent/src/loop/outcome.ts";
-const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL];
+const LEDGER_REL = "projectos/agent/src/loop/attemptLedger.ts";
+const GATE_REL = "projectos/agent/src/closureGate.ts";
+const SOURCES = [VA_REL, CR_REL, CODEX_REL, CLAUDE_REL, REVIEW_REL, ROLES_REL, CLOSURE_REL, WAIT_REL, RUNNER_REL, BOUNDARY_REL, WORKERS_REL, OUTCOME_REL, LEDGER_REL, GATE_REL];
 
 const TESTS = {
   "projectos/agent/test/loopRunner.test.ts": [
@@ -93,18 +95,27 @@ const TESTS = {
     "a LOW-only residual is not offered for acceptance on an automatic gatekeeper route, and an approval is refused (Card 25)",
     "a LOW-only acceptance does not carry to a candidate that changed after its checks ran (round 18)",
     "an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)",
-    "an earlier attestation that cannot be set aside ends the run before the next worker starts (Card 26)",
-    "an attempt sent back for a failing check without attesting is not covered by a later attestation (round 18)",
+    "an account already on disk for an attempt not yet dispatched ends the run before that worker starts (Card 28)",
+    "an attempt that writes no account, even when asked once for that record only, ends on the owner before its checks run (Card 28)",
     "a LOW-only acceptance does not carry to content that changed while the checks ran (round 19)",
-    "an attestation that appears after an attempt was judged does not cover it (round 19)",
-    "an attestation written by a check does not stand in for the worker (round 20)",
-    "a protected effect named by an attempt sent back for an amendment ends the run before the next dispatch (round 21)",
+    "an earlier attempt's account changed after it was judged ends the run before the next dispatch (Card 28)",
+    "an account rewritten by a check does not stand in for the worker (round 20)",
+    "a protected effect stated by an attempt ends the run at once, before any amendment is asked for (round 21)",
     "a resumed session whose effects record names a protected effect stops before the worker is rejoined (round 22)",
     "a resumed session with no provider handle whose record names a protected effect stops before any dispatch (round 23)",
-    "a session marked as having an unattested attempt certifies nothing in a later run, and offers no LOW (round 23)",
-    "a protected effect stated in %s ends the run before the next dispatch (round 24)",
-    "the unattested marker is written when the attempt is judged, and the free re-ask takes it back (round 24)",
+    "an attempt dispatched and never judged blocks every later run of the session until its account exists (Card 28)",
+    "a protected effect stated in %s ends the run at once, with no recovery asked for (round 24)",
+    "an attempt that only forgot its account and writes it when asked, records only, is judged on it and the run goes on (Card 28b)",
+    "a records-only recovery that changes the findings record ends the run (Card 28b)",
     "a LOW-only residual with every check passing is accepted by the gatekeeper, listed, and the independent review still runs",
+  ],
+  "projectos/agent/test/attemptLedger.test.ts": [
+    "a later clean account never covers an earlier attempt that wrote none",
+    "a protected effect is never taken back: a later judgement of the same attempt keeps it",
+    "an account changed after it was judged is an integrity failure, not a new account",
+    "a gap in the numbering, an unreadable runner record, and an account for an undispatched attempt are integrity failures",
+    "an earlier attempt that stated a protected effect is not hidden by the last attempt the evidence binds",
+    "a dispatch interrupted before any evidence or session record was written is still found, and blocks closure",
   ],
   "projectos/agent/test/loopCorrectionPath.test.ts": [
     "COR-01: an existing directory is refused, a file or a new file is accepted, the worker rules still apply",
@@ -299,29 +310,43 @@ const PIN = {
   closureParsesVerified: "const findings = parseFindingsText(findingsText, findingsPath(root, sessionId));",
   snapshotHashed: "...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot })",
   snapshotFindings: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));",
-  snapshotEffects: "const effects = store.parseEffectsText(recordSnapshot.effectsText, store.effectsPath(root, sessionId));",
-  // CB-5 (owner Card 26): every attempt attests its own effects
-  attestSetAside: "if (sys.exists(attemptEffectsPath) && (!sys.removeFile(attemptEffectsPath) || sys.exists(attemptEffectsPath))) {",
-  attestPath: "const attemptEffectsPath = store.effectsPath(root, sessionId);",
-  attestMissingSeen: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !lastAttemptAttested) {\n      unattestedAttempt = lastAttemptLabel;",
-  recordsSnapshotEffects: "      effectsText: sys.readText(store.effectsPath(root, sessionId)),\n    };",
-  recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(store.effectsPath(root, sessionId)) !== recordSnapshot.effectsText) {",
-  protectedNeverSetAside: "if (named.length > 0) {",
-  protectedEveryDispatch: "\n    {\n      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;",
-  markerRead: "if (sys.exists(unattestedMarkerPath)) {",
-  markerWrite: "sys.writeText(unattestedMarkerPath, marker);",
-  markerUnreadable: "unattestedAttempt = marked;",
-  protectedFromSnapshot: "lastAttemptProtected = namedProtected(recordSnapshot.effectsText);",
-  protectedFromRefusal: "lastAttemptProtected = namedProtected(sys.readText(store.effectsPath(root, sessionId)));",
-  protectedOnDiskRaw: "const named = [...new Set([...lastAttemptProtected, ...namedProtected(onDisk)])];",
-  protectedRawFallback: "return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(",
-  markedWhenJudged: "    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);\n    if (!lastAttemptAttested && lastAttemptLabel !== null && !markUnattested(lastAttemptLabel)) {",
-  markTakenBackOnReask: "if (lastAttemptMarked && unattestedAttempt === null) {",
-  lowOfferedOnSame: "if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {",
-  attestFromSnapshot: "lastAttemptAttested = attestedInSnapshot.ok && attestedInSnapshot.value !== null;",
-  attestResetAtDispatch: "lastAttemptLabel = attempts + 1;\n    lastAttemptAttested = false;",
-  attestMissingPassed: "      unattestedAttempt,\n",
-  attestMissingOwner: "        if (unattestedAttempt !== null) {",
+  snapshotEffects: "const effects = store.parseEffectsText(recordSnapshot.effectsText, brief.records.effectsPath);",
+  // CB-5 (owner Cards 26 and 28): every attempt attests its own effects, in an account of its own, judged in a ledger the runner keeps
+  ledgerBeforeDispatch: "const verdict = ledgerVerdict('before');\n      if (verdict !== null) {",
+  ledgerBegun: "const begun = beginAttempt(sys, root, phaseId, sessionId, next);\n      if (!begun.ok) {",
+  briefNamesAttempt: "brief = { ...brief, records: { ...brief.records, effectsPath: begun.effectsPath } };",
+  judgedBeforeChecks: "const settled = settleAttempt();\n    if (!settled.ok) {",
+  refusalJudged: "const settledRefusal = settleAttempt();\n      if (!settledRefusal.ok) {",
+  protectedNoRecovery: "judged.judgement.protectedEffects.length === 0 &&\n      !judged.judgement.attested &&",
+  recoveryOnce: "attestationRecoveries < MAX_ATTESTATION_RECOVERIES &&",
+  recoveryNoGrant: "recover.call(resolution.adapter, sys, resolution.worker, session, brief, accountPath)",
+  recoveryChangeStops: "if (recoveryChanged !== null) {",
+  recoveryFindingsCompared: "if (sys.readText(store.findingsPath(root, sessionId)) !== findingsBefore) recoveryChanged = 'the findings record';",
+  recoveryWorkCompared: "else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged =",
+  protectedFirst: "if (verdict !== null && verdict.code === 'PROTECTED_EFFECT') return { ok: false, stop: verdict };",
+  ledgerProtectedStops: "if (state.protected.length > 0 || legacy.length > 0) {",
+  ledgerIntegrityStops: "if (state.integrity.length > 0) {\n      return { code: 'SCOPE_DECISION'",
+  ledgerUnattestedStops: "if (state.unattested.length > 0) {\n      const findings",
+  recordsSnapshotEffects: "      effectsText: settled.text,\n    };",
+  recordsUnchangedByChecks: "if (sys.readText(store.findingsPath(root, sessionId)) !== recordSnapshot.findingsText || sys.readText(brief.records.effectsPath) !== recordSnapshot.effectsText) {",
+  attestMissingPassed: "unattestedAttempt: reconcileAttempts(sys, root, sessionId).unattested[0] ?? null,",
+  ledgerUnionKept: "protectedEffects: [...new Set([...earlier, ...namedProtected(text)])],",
+  ledgerRawFallback: "return PROTECTED_EFFECT_FIELDS.filter((field) => new RegExp(",
+  ledgerHashBound: "if (text === null || sha256(text) !== record.judged.effectsSha256) {",
+  ledgerPendingUnattested: "if (record.judged === null || !record.judged.attested || record.judged.effectsSha256 === null) {",
+  ledgerBeginNoAccount: "if (sys.exists(effectsPath)) return { ok: false, problem:",
+  ledgerBeginOnce: "if (sys.exists(path)) return { ok: false, problem:",
+  ledgerReadBack: "return sys.readText(path) === text;",
+  ledgerGap: "if (n !== i + 1) integrity.push(",
+  ledgerOrphan: "if (sys.exists(attemptEffectsPath(root, sessionId, next))) {",
+  ledgerMalformedRecordProtected: "if (nowNamed.length > 0) protectedList.push({ attempt: n, fields: nowNamed });",
+  ledgerOwnerSettles: "if (!isAttestation(ownerText)) unattested.push(n);",
+  ledgerOwnerProtected: "const nowNamed = [...new Set([...namedProtected(text), ...namedProtected(ownerText)])];",
+  ledgerOwnerName: "`${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.json`",
+  ledgerEstablished: "return state.attempts > 0 && state.protected.length === 0 && state.unattested.length === 0 && state.integrity.length === 0;",
+  gateLedger: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? effectsEstablished(reconcileAttempts(sys, root, sessionId)) : runAttestedNoEffect(sys, root, run));",
+  gateFindsUnevidenced: "for (const sessionId of ledgerSessionsOf(sys, root, phaseId)) {",
+  gateEvery: "return !sessions.every((s) => s.established);",
   attestMissingStops: "  if (unattested !== null) {",
   attestMissingNoLow: "&& input.effects !== null && (input.unattestedAttempt ?? null) === null;",
   ruleRunnerCalls: "correctionFileProblem(root, path, grantInspector, governedForGrant);",
@@ -452,29 +477,41 @@ const MUTATIONS = [
   { name: "evidence-hashes-another-read", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotHashed, to: "...collectEvidence(sys, root, { sessionId, brief, checks })" },
   { name: "runner-rereads-findings", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotFindings, to: "const findings = store.readFindings(sys, root, sessionId);" },
   { name: "runner-rereads-effects", rule: "CB-4", rel: RUNNER_REL, from: PIN.snapshotEffects, to: "const effects = store.readEffects(sys, root, sessionId);" },
-  { name: "stale-attestation-kept", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (false) {" },
-  { name: "unattested-attempt-forgotten", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (false) unattestedAttempt = lastAttemptLabel;" },
+  { name: "ledger-not-reconciled-before-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerBeforeDispatch, to: "const verdict = null as LoopStop | null;\n      if (verdict !== null) {" },
+  { name: "attempt-not-recorded-before-worker", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerBegun, to: "const begun = { ok: true, effectsPath: store.effectsPath(root, sessionId) } as const;\n      if (!begun.ok) {" },
+  { name: "brief-names-session-account", rule: "CB-5", rel: RUNNER_REL, from: PIN.briefNamesAttempt, to: "" },
+  { name: "attempt-judged-after-checks", rule: "CB-5", rel: RUNNER_REL, from: PIN.judgedBeforeChecks, to: "const settled = { ok: true, text: sys.readText(brief.records.effectsPath) as string } as const;\n    if (!settled.ok) {" },
+  { name: "refused-attempt-unjudged", rule: "CB-5", rel: RUNNER_REL, from: PIN.refusalJudged, to: "const settledRefusal = { ok: true, text: sys.readText(brief.records.effectsPath) as string } as const;\n      if (!settledRefusal.ok) {" },
+  { name: "recovery-asked-after-protected", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedNoRecovery, to: "!judged.judgement.attested &&" },
+  { name: "recovery-unbounded", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryOnce, to: "true &&" },
+  { name: "recovery-holds-the-grant", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryNoGrant, to: "recover.call(resolution.adapter, sys, { ...resolution.worker, args: withCorrectionGrants(resolution.worker.args, writeGrant.grants) }, session, brief, accountPath)" },
+  { name: "recovery-change-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryChangeStops, to: "if (false) {" },
+  { name: "recovery-findings-unchecked", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryFindingsCompared, to: "if (false) recoveryChanged = 'the findings record';" },
+  { name: "recovery-work-unchecked", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryWorkCompared, to: "else if (false) recoveryChanged =" },
+  { name: "protected-effect-after-recovery-change", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFirst, to: "" },
+  { name: "ledger-protected-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerProtectedStops, to: "if (false) {" },
+  { name: "ledger-integrity-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerIntegrityStops, to: "if (false) {\n      return { code: 'SCOPE_DECISION'" },
+  { name: "ledger-unattested-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.ledgerUnattestedStops, to: "if (false) {\n      const findings" },
   { name: "check-written-records-accepted", rule: "CB-5", rel: RUNNER_REL, from: PIN.recordsUnchangedByChecks, to: "if (false) {" },
-  { name: "protected-effect-set-aside", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedNeverSetAside, to: "if (false) {" },
-  { name: "protected-effect-dropped-on-first-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedEveryDispatch, to: "\n    if (lastAttemptLabel !== null) {\n      const onDisk = sys.exists(attemptEffectsPath) ? sys.readText(attemptEffectsPath) : null;" },
-  { name: "unattested-marker-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerRead, to: "if (false) {" },
-  { name: "unattested-marker-unwritten", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerWrite, to: "" },
-  { name: "unreadable-marker-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.markerUnreadable, to: "unattestedAttempt = marked > 0 ? marked : null;" },
-  { name: "protected-effect-not-read-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromSnapshot, to: "lastAttemptProtected = [];" },
-  { name: "protected-effect-schema-only", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedOnDiskRaw, to: "const named = [...lastAttemptProtected];" },
-  { name: "protected-effect-unparsed-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedRawFallback, to: "return [].filter((field) => new RegExp(" },
-  { name: "marker-only-at-next-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.markedWhenJudged, to: "    lastAttemptProtected = namedProtected(recordSnapshot.effectsText);\n    if (false) {" },
-  { name: "marker-kept-after-reask", rule: "CB-5", rel: RUNNER_REL, from: PIN.markTakenBackOnReask, to: "if (false) {" },
-  { name: "protected-effect-not-read-on-refusal", rule: "CB-5", rel: RUNNER_REL, from: PIN.protectedFromRefusal, to: "lastAttemptProtected = [];" },
-  { name: "low-offered-before-integrity", rule: "CB-4", rel: RUNNER_REL, from: PIN.lowOfferedOnSame, to: "if (false) {" },
-  { name: "attestation-judged-on-disk", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingSeen, to: "if (lastAttemptLabel !== null && !reaskDispatch && unattestedAttempt === null && !sys.exists(attemptEffectsPath)) unattestedAttempt = lastAttemptLabel;" },
-  { name: "attestation-not-from-snapshot", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestFromSnapshot, to: "lastAttemptAttested = true;" },
-  { name: "attestation-carried-across-dispatch", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestResetAtDispatch, to: "lastAttemptLabel = attempts + 1;" },
-  { name: "unattested-attempt-not-decided", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingPassed, to: "\n" },
-  { name: "unattested-attempt-reasked", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingOwner, to: "        if (false) {" },
-  { name: "unattested-attempt-certified", rule: "CB-5", rel: OUTCOME_REL, from: PIN.attestMissingStops, to: "  if (false) {" },
-  { name: "unattested-attempt-low-offered", rule: "CB-5", rel: OUTCOME_REL, from: PIN.attestMissingNoLow, to: "&& input.effects !== null;" },
-  { name: "set-aside-failure-ignored", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestSetAside, to: "if (sys.exists(attemptEffectsPath) && !sys.removeFile(attemptEffectsPath) && false) {" },
+  { name: "unattested-attempt-not-decided", rule: "CB-5", rel: RUNNER_REL, from: PIN.attestMissingPassed, to: "unattestedAttempt: null," },
+  { name: "protected-effect-taken-back", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerUnionKept, to: "protectedEffects: [...namedProtected(text)]," },
+  { name: "protected-effect-unparsed-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerRawFallback, to: "return [].filter((field) => new RegExp(" },
+  { name: "judged-account-unbound", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerHashBound, to: "if (false) {" },
+  { name: "unjudged-attempt-established", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerPendingUnattested, to: "if (false) {" },
+  { name: "account-before-dispatch-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerBeginNoAccount, to: "if (false) return { ok: false, problem:" },
+  { name: "attempt-begun-twice", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerBeginOnce, to: "if (false) return { ok: false, problem:" },
+  { name: "record-not-read-back", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerReadBack, to: "return true;" },
+  { name: "ledger-gap-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerGap, to: "if (false) integrity.push(" },
+  { name: "orphan-account-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOrphan, to: "if (false) {" },
+  { name: "malformed-record-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerMalformedRecordProtected, to: "" },
+  { name: "owner-account-never-settles", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerSettles, to: "unattested.push(n);" },
+  { name: "owner-account-any-text-settles", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerSettles, to: "if (ownerText === null) unattested.push(n);" },
+  { name: "owner-account-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerProtected, to: "const nowNamed = [...new Set([...namedProtected(text)])];" },
+  { name: "owner-account-under-worker-grant", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOwnerName, to: "`${checkedSession(sessionId)}.attempt-${pad(attempt)}.owner.effects.json`" },
+  { name: "empty-ledger-established", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerEstablished, to: "return state.protected.length === 0;" },
+  { name: "closure-ignores-ledger", rule: "CB-5", rel: GATE_REL, from: PIN.gateLedger, to: "judged.set(sessionId, runAttestedNoEffect(sys, root, run));" },
+  { name: "closure-misses-unevidenced-dispatch", rule: "CB-5", rel: GATE_REL, from: PIN.gateFindsUnevidenced, to: "for (const sessionId of [] as string[]) {" },
+  { name: "closure-any-clean-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateEvery, to: "return !sessions.some((s) => s.established);" },
   { name: "runner-judges-with-other-inputs", rule: "CB-1", rel: RUNNER_REL, from: PIN.ruleRunnerCalls, to: "correctionFileProblem(root, path, grantInspector, []);" },
   { name: "maximum-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.shownAsRequested, to: "workerWritableMaximum: correctionMaximum," },
   { name: "example-shown-anchored", rule: "CB-2", rel: RUNNER_REL, from: PIN.exampleAsRequested, to: ": entry;" },
@@ -642,11 +679,20 @@ function check(raw) {
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
-  if (![PIN.attestSetAside, PIN.attestPath, PIN.attestMissingSeen, PIN.protectedNeverSetAside, PIN.protectedEveryDispatch, PIN.markerRead, PIN.markerWrite, PIN.markerUnreadable, PIN.protectedFromSnapshot, PIN.protectedFromRefusal, PIN.protectedOnDiskRaw, PIN.protectedRawFallback, PIN.markedWhenJudged, PIN.markTakenBackOnReask, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestFromSnapshot, PIN.attestResetAtDispatch, PIN.attestMissingPassed, PIN.attestMissingOwner].every((p) => runner.includes(p)) ||
+  const ledger = src[LEDGER_REL];
+  const gate = src[GATE_REL];
+  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
+      ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
+      // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
+      /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
+      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
-      // The snapshot is taken before the checks run (round 20): before the candidate is named as they start.
-      !(runner.indexOf(PIN.recordsSnapshotEffects) >= 0 && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken))) {
-    E("CB-5", "an earlier attempt's effects attestation can stand in for a later attempt's work (it is no longer set aside before each dispatch, or an attempt sent back without attesting is covered by a later one)");
+      // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.
+      !(runner.indexOf(PIN.judgedBeforeChecks) >= 0 && runner.indexOf(PIN.judgedBeforeChecks) < runner.indexOf(PIN.recordsSnapshotEffects) && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken)) ||
+      // The ledger is reconciled before the attempt is recorded, the attempt recorded only once the context is placed (so a dispatch
+      // that never happened leaves no attempt without an account), and before the worker starts.
+      !(runner.indexOf(PIN.ledgerBeforeDispatch) >= 0 && runner.indexOf(PIN.ledgerBeforeDispatch) < runner.indexOf("const placed = contextRun === null") && runner.indexOf("const placed = contextRun === null") < runner.indexOf(PIN.ledgerBegun) && runner.indexOf(PIN.ledgerBegun) < runner.indexOf("resolution.adapter.start(sys, attemptWorker, brief, briefFile)"))) {
+    E("CB-5", "an attempt's effects can be established by an account that is not its own, unchanged since it was judged, or complete (the attempt ledger is no longer reconciled before every dispatch and at closure, or a protected effect can be taken back)");
   }
   if (!runner.includes(PIN.shownAsRequested) || !runner.includes(PIN.exampleAsRequested)) {
     E("CB-2", "the gatekeeper is shown a root file in its anchored grant form, which the correction boundary refuses as a request");

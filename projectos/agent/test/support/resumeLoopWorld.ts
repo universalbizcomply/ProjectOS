@@ -14,6 +14,7 @@ import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../../src/lo
 import type { ExecResult, System } from '../../src/system.js';
 import { reviewing, withReviewer } from './fakeReviewer.js';
 import { MEMORY_FILE, admittedRun, fakeGit, storeOf, storeText, worldPorts } from './contextWorld.js';
+import { ownAccount } from './ownAccount.js';
 
 export const ROOT = '/proj';
 export const HEAD = 'f'.repeat(40);
@@ -163,7 +164,7 @@ export function resumeWorker(w: ResumeWorld, outcome: () => WorkerOutcome = () =
     return outcome();
   };
   const adapter: WorkerAdapter = { kind: KIND, ...reviewing(), start: () => dispatch('start'), rejoin: () => dispatch('rejoin') };
-  return { calls, registry: { [KIND]: adapter }, seenAtDispatch };
+  return { calls, registry: ownAccount({ [KIND]: adapter }), seenAtDispatch };
 }
 
 export const timedOut = (): WorkerOutcome => ({ kind: 'timedOut', afterMs: 90_000, stdout: '', stderr: '' });

@@ -50,6 +50,10 @@ const MAX_LOOP_RECORD_NAME_CHARS = 200;
 // The records the loop writes in the execution folder (the first four are the ones the loop's own record fold commits), the context file a
 // killed run left (swept by exactly this name shape), and the two records a worker owns under its own grant.
 const EXECUTION_LOOP_RECORD = /^\.projectops\/execution\/[A-Za-z0-9_.-]{1,200}\.(?:brief|session|evidence|invocation|reviewer)\.json$/;
+// The runner's own record of each worker attempt (owner Card 28a, `attemptLedger.ts`), written before the worker starts, and the
+// owner's account of an attempt that left none (`.owner.json`, a name no worker grant covers). The attempt's effects account beside
+// them is the worker's, and is a worker record like the session's findings and effects.
+const EXECUTION_ATTEMPT_RECORD = /^\.projectops\/execution\/[A-Za-z0-9_.-]{1,64}\.attempt-\d{3,6}(?:\.owner)?\.json$/;
 const EXECUTION_CONTEXT_FILE = /^\.projectops\/execution\/[A-Za-z0-9_.-]{1,64}\.context\.md$/;
 const EXECUTION_WORKER_RECORD = /^\.projectops\/execution\/[A-Za-z0-9_.-]{1,200}\.(?:findings|effects)\.json$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -86,6 +90,7 @@ function grantCovers(path: string, pattern: string, fold: boolean): boolean {
 
 /** A path with the NAME of a record the loop writes for this phase. The name says nothing of the bytes: whoever can write the file can write that name. */
 function isLoopRunRecord(path: string, rules: ContextResumePathRules): boolean {
+  if (EXECUTION_ATTEMPT_RECORD.test(path)) return true;
   if (EXECUTION_LOOP_RECORD.test(path) || EXECUTION_CONTEXT_FILE.test(path)) return true;
   if (path === rules.workRecordPath) return true;
   if (SAFE_NAME.test(rules.phaseId) && path === `.projectops/phases/${rules.phaseId}.json`) return true;

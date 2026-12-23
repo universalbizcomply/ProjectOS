@@ -1,0 +1,256 @@
+/**
+ * THE ATTEMPT LEDGER (owner Card 28a, 23 Dec 2026: "A: Redesign"), and the closure gate's reading of it.
+ *
+ * Every attempt of a session has a runner record, written before its worker starts, and an effects account of its own that is
+ * never deleted. The runner (before every dispatch) and the closure gate apply one rule to the whole ledger: a protected effect any
+ * attempt stated, an attempt with no usable account, or an account changed after it was judged, and the session's effects are not
+ * established. These tests pin that rule on the module and on the closure gate.
+ */
+import { createHash } from 'node:crypto';
+import { describe, it, expect } from 'vitest';
+import {
+  attemptEffectsPath,
+  attemptOwnerPath,
+  attemptRecordPath,
+  beginAttempt,
+  effectsEstablished,
+  hasLedger,
+  judgeAttempt,
+  ledgerSessionsOf,
+  namedProtected,
+  reconcileAttempts,
+} from '../src/loop/attemptLedger.js';
+import { protectedEffectOccurred, unattestedRuns } from '../src/closureGate.js';
+import type { System } from '../src/system.js';
+
+const ROOT = '/proj';
+const PHASE = 'PROJECTOS-DEMO1A';
+const SID = 'PROJECTOS-DEMO1A-abc';
+const EXEC = `${ROOT}/.projectops/execution`;
+const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex');
+
+const CLEAN = JSON.stringify({
+  productionTouched: false,
+  deploymentOccurred: false,
+  databaseMutationOccurred: false,
+  externalSendOccurred: false,
+  paymentOccurred: false,
+  rawSecretStored: false,
+});
+const DIRTY = JSON.stringify({ ...JSON.parse(CLEAN), paymentOccurred: true });
+
+function memory(initial: Record<string, string> = {}, over: Partial<System> = {}): System & { files: Record<string, string> } {
+  const files: Record<string, string> = { ...initial };
+  return {
+    files,
+    readText: (p: string) => files[p] ?? null,
+    writeText: (p: string, c: string) => {
+      files[p] = c;
+    },
+    exists: (p: string) => p in files,
+    listDir: (p: string) =>
+      Object.keys(files)
+        .filter((f) => f.startsWith(p + '/'))
+        .map((f) => f.slice(p.length + 1))
+        .filter((f) => !f.includes('/')),
+    ...over,
+  } as unknown as System & { files: Record<string, string> };
+}
+
+/** Attempt n begun, its worker writing `account` (or nothing), and judged as the runner judges it. */
+function attempt(sys: System, n: number, account: string | null, sessionId = SID): void {
+  expect(beginAttempt(sys, ROOT, PHASE, sessionId, n).ok).toBe(true);
+  if (account !== null) sys.writeText(attemptEffectsPath(ROOT, sessionId, n), account);
+  expect(judgeAttempt(sys, ROOT, sessionId, n, sys.readText(attemptEffectsPath(ROOT, sessionId, n)), false).ok).toBe(true);
+}
+
+describe('the attempt ledger (Card 28a)', () => {
+  it('establishes the effects only when every attempt has its own complete, clean, unchanged account', () => {
+    const sys = memory();
+    attempt(sys, 1, CLEAN);
+    attempt(sys, 2, CLEAN);
+    const state = reconcileAttempts(sys, ROOT, SID);
+    expect(state).toEqual({ attempts: 2, protected: [], unattested: [], integrity: [] });
+    expect(effectsEstablished(state)).toBe(true);
+  });
+
+  it('no attempt at all establishes nothing', () => {
+    expect(effectsEstablished(reconcileAttempts(memory(), ROOT, SID))).toBe(false);
+  });
+
+  it('a later clean account never covers an earlier attempt that wrote none', () => {
+    const sys = memory();
+    attempt(sys, 1, null);
+    attempt(sys, 2, CLEAN);
+    const state = reconcileAttempts(sys, ROOT, SID);
+    expect(state.unattested).toEqual([1]);
+    expect(effectsEstablished(state)).toBe(false);
+  });
+
+  it('a dispatched attempt that was never judged is unattested, and names a protected effect if its account does', () => {
+    const sys = memory();
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1).ok).toBe(true);
+    expect(reconcileAttempts(sys, ROOT, SID).unattested).toEqual([1]);
+    sys.writeText(attemptEffectsPath(ROOT, SID, 1), '{ "paymentOccurred": true, ');
+    expect(reconcileAttempts(sys, ROOT, SID).protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+  });
+
+  it('a protected effect is never taken back: a later judgement of the same attempt keeps it', () => {
+    const sys = memory();
+    attempt(sys, 1, DIRTY);
+    sys.writeText(attemptEffectsPath(ROOT, SID, 1), CLEAN);
+    const again = judgeAttempt(sys, ROOT, SID, 1, CLEAN, true);
+    expect(again.ok && again.judgement.protectedEffects).toEqual(['paymentOccurred']);
+    expect(reconcileAttempts(sys, ROOT, SID).protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+  });
+
+  it('an account changed after it was judged is an integrity failure, not a new account', () => {
+    const sys = memory();
+    attempt(sys, 1, CLEAN);
+    sys.writeText(attemptEffectsPath(ROOT, SID, 1), `${CLEAN} `);
+    expect(reconcileAttempts(sys, ROOT, SID).integrity).toEqual(['the effects account of attempt 1 is no longer the one the runner judged']);
+    // And an account deleted after it was judged is no account the ledger can bind.
+    delete sys.files[attemptEffectsPath(ROOT, SID, 1)];
+    expect(reconcileAttempts(sys, ROOT, SID).integrity).toHaveLength(1);
+  });
+
+  it('a gap in the numbering, an unreadable runner record, and an account for an undispatched attempt are integrity failures', () => {
+    const gap = memory();
+    attempt(gap, 1, CLEAN);
+    attempt(gap, 2, CLEAN);
+    delete gap.files[attemptRecordPath(ROOT, SID, 1)];
+    expect(reconcileAttempts(gap, ROOT, SID).integrity.join(' ')).toContain('without a gap');
+
+    const unreadable = memory();
+    attempt(unreadable, 1, CLEAN);
+    unreadable.writeText(attemptRecordPath(ROOT, SID, 1), '{ nope');
+    expect(reconcileAttempts(unreadable, ROOT, SID).integrity).toEqual(['the runner record for attempt 1 is not valid JSON']);
+
+    const early = memory();
+    attempt(early, 1, CLEAN);
+    early.writeText(attemptEffectsPath(ROOT, SID, 2), DIRTY);
+    const state = reconcileAttempts(early, ROOT, SID);
+    expect(state.integrity).toEqual(['an effects account exists for attempt 2, which the runner never recorded dispatching']);
+    expect(state.protected).toEqual([{ attempt: 2, fields: ['paymentOccurred'] }]);
+  });
+
+  it('begins an attempt only once, and never over an account that already exists', () => {
+    const sys = memory();
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1).ok).toBe(true);
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1).ok).toBe(false);
+    const pre = memory({ [attemptEffectsPath(ROOT, SID, 1)]: CLEAN });
+    expect(beginAttempt(pre, ROOT, PHASE, SID, 1)).toMatchObject({ ok: false });
+    const unwritable = memory({}, { writeText: () => undefined });
+    expect(beginAttempt(unwritable, ROOT, PHASE, SID, 1)).toMatchObject({ ok: false });
+  });
+
+  it('settles an attempt that left no usable account only on the owner\'s account of it, never on one written to the worker\'s name later', () => {
+    const sys = memory();
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1).ok).toBe(true);
+    expect(reconcileAttempts(sys, ROOT, SID).unattested).toEqual([1]);
+    // An account that appears under the worker's name after the attempt was left unjudged: any worker grant covers that name.
+    sys.writeText(attemptEffectsPath(ROOT, SID, 1), CLEAN);
+    expect(reconcileAttempts(sys, ROOT, SID).unattested).toEqual([1]);
+    expect(effectsEstablished(reconcileAttempts(sys, ROOT, SID))).toBe(false);
+    // An incomplete owner's account settles nothing; a complete one settles it.
+    sys.writeText(attemptOwnerPath(ROOT, SID, 1), '{ "paymentOccurred": false }');
+    expect(reconcileAttempts(sys, ROOT, SID).unattested).toEqual([1]);
+    sys.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(effectsEstablished(reconcileAttempts(sys, ROOT, SID))).toBe(true);
+    expect(attemptOwnerPath(ROOT, SID, 1)).toMatch(/\.attempt-001\.owner\.json$/);
+    expect(attemptOwnerPath(ROOT, SID, 1)).not.toMatch(/\.(?:effects|findings)\.json$/);
+  });
+
+  it('never lets the owner\'s account take back a protected effect, mend an altered account, or count as an attempt', () => {
+    const claimed = memory();
+    attempt(claimed, 1, DIRTY);
+    claimed.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(reconcileAttempts(claimed, ROOT, SID).protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+
+    const ownerClaims = memory();
+    expect(beginAttempt(ownerClaims, ROOT, PHASE, SID, 1).ok).toBe(true);
+    ownerClaims.writeText(attemptOwnerPath(ROOT, SID, 1), DIRTY);
+    expect(reconcileAttempts(ownerClaims, ROOT, SID).protected).toEqual([{ attempt: 1, fields: ['paymentOccurred'] }]);
+
+    const altered = memory();
+    attempt(altered, 1, CLEAN);
+    altered.writeText(attemptEffectsPath(ROOT, SID, 1), `${CLEAN} `);
+    altered.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(reconcileAttempts(altered, ROOT, SID).integrity).toEqual(['the effects account of attempt 1 is no longer the one the runner judged']);
+
+    const none = memory();
+    none.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(reconcileAttempts(none, ROOT, SID).attempts).toBe(0);
+    expect(ledgerSessionsOf(none, ROOT, PHASE)).toEqual([]);
+  });
+
+  it('reads a protected claim from a malformed account, and none from a clean or absent one', () => {
+    expect(namedProtected('{ "deploymentOccurred": true, ')).toEqual(['deploymentOccurred']);
+    expect(namedProtected(JSON.stringify({ productionTouched: true }))).toEqual(['productionTouched']);
+    expect(namedProtected(CLEAN)).toEqual([]);
+    expect(namedProtected(null)).toEqual([]);
+  });
+
+  it('refuses a session id that carries the attempt infix, so one session cannot read as another\'s attempts', () => {
+    expect(() => attemptRecordPath(ROOT, 'x.attempt-001', 1)).toThrow();
+    expect(() => attemptRecordPath(ROOT, '../x', 1)).toThrow();
+  });
+
+  it('finds the sessions of a phase from their attempt records, and nothing from another phase', () => {
+    const sys = memory();
+    attempt(sys, 1, CLEAN);
+    expect(beginAttempt(sys, ROOT, 'OTHER1A', 'other-s', 1).ok).toBe(true);
+    expect(ledgerSessionsOf(sys, ROOT, PHASE)).toEqual([SID]);
+    expect(hasLedger(sys, ROOT, SID)).toBe(true);
+    expect(hasLedger(sys, ROOT, 'legacy-s')).toBe(false);
+  });
+});
+
+describe('the closure gate reads the ledger (Card 28a)', () => {
+  const sessionRecord = (sid: string) => ({ [`${EXEC}/${sid}.session.json`]: JSON.stringify({ sessionId: sid, phaseId: PHASE }) });
+  const evidence = (sid: string, effectsSha256: string | null) => ({
+    [`${EXEC}/${sid}.evidence.json`]: JSON.stringify({ phaseId: PHASE, sessionId: sid, collectedAt: '2026-12-23T10:00:00Z', effectsSha256 }),
+  });
+
+  it('passes a session whose every attempt established no protected effect', () => {
+    const sys = memory({ ...sessionRecord(SID) });
+    attempt(sys, 1, CLEAN);
+    attempt(sys, 2, CLEAN);
+    Object.assign(sys.files, evidence(SID, sha(CLEAN)));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual([]);
+  });
+
+  it('an earlier attempt that stated a protected effect is not hidden by the last attempt the evidence binds', () => {
+    const sys = memory({ ...sessionRecord(SID) });
+    attempt(sys, 1, DIRTY);
+    attempt(sys, 2, CLEAN);
+    Object.assign(sys.files, evidence(SID, sha(CLEAN)));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual([SID]);
+  });
+
+  it('an earlier attempt with no account blocks closure, though the last one attested cleanly', () => {
+    const sys = memory({ ...sessionRecord(SID) });
+    attempt(sys, 1, null);
+    attempt(sys, 2, CLEAN);
+    Object.assign(sys.files, evidence(SID, sha(CLEAN)));
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+  });
+
+  it('a dispatch interrupted before any evidence or session record was written is still found, and blocks closure', () => {
+    const sys = memory({ ...sessionRecord('done-s'), ...evidence('done-s', sha(CLEAN)) });
+    attempt(sys, 1, CLEAN, 'done-s');
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(false);
+    expect(beginAttempt(sys, ROOT, PHASE, 'cut-s', 1).ok).toBe(true);
+    expect(protectedEffectOccurred(sys, ROOT, PHASE)).toBe(true);
+    expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s']);
+  });
+
+  it('a session run before the ledger keeps the rule it was run under', () => {
+    const legacy = memory({ ...sessionRecord('old-s'), ...evidence('old-s', sha(CLEAN)), [`${EXEC}/old-s.effects.json`]: CLEAN });
+    expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(false);
+    legacy.writeText(`${EXEC}/old-s.effects.json`, DIRTY);
+    expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(true);
+  });
+});

@@ -13,6 +13,7 @@ import type { AdapterRegistry, WorkerAdapter } from '../../src/loop/workers.js';
 import type { ExecResult, System } from '../../src/system.js';
 import { reviewing, withReviewer } from './fakeReviewer.js';
 import { MEMORY_FILE, admittedRun, fakeGit, storeOf, storeText, worldPorts, type WorldOptions } from './contextWorld.js';
+import { ownAccount } from './ownAccount.js';
 
 export const ROOT = '/proj';
 export const HEAD = 'f'.repeat(40);
@@ -161,7 +162,7 @@ export function worker(w: World, act: (attempt: number) => void = () => undefine
     return { kind: 'completed' as const, exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
   };
   const adapter: WorkerAdapter = { kind, ...reviewing(), start: () => dispatch('start'), rejoin: () => dispatch('rejoin') };
-  return { calls, registry: { [kind]: adapter }, seenAtDispatch };
+  return { calls, registry: ownAccount({ [kind]: adapter }), seenAtDispatch };
 }
 
 export const stores = { memory: storeOf([{ text: FACT, kind: 'fact' }, { text: DECISION, kind: 'decision' }]) };

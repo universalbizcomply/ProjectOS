@@ -18,6 +18,7 @@ import {
   CLAUDE_CODE_CLI,
   correctionInstruction,
   pointerInstruction,
+  recoveryInstruction,
 } from '../src/loop/adapters/claudeCodeCli.js';
 import { FINDINGS_CLAUSE_TEXT } from './support/findingsClause.js';
 import { buildWorkerBrief } from '../src/loop/brief.js';
@@ -310,6 +311,40 @@ describe('the Claude Code CLI adapter', () => {
     const out = claudeCodeCliAdapter.rejoin(sys, { workerId: 'claude-local', kind: CLAUDE_CODE_CLI, command: CLAUDE, args: [], timeoutMs: 60_000 }, session, brief());
     expect(out.kind).toBe('refused');
     expect(sys.calls).toHaveLength(0);
+  });
+
+  /** Owner Card 28b: the records-only recovery resumes the session and asks for one attempt's account, in a fixed sentence. */
+  it('asks a resumed worker for one attempt account only, and gives no instruction for a path the loop does not derive (Card 28b)', () => {
+    const account = 'C:/dev/ProjectOS/.projectops/execution/s1.attempt-002.effects.json';
+    const session: WorkerSession = {
+      sessionId: 's1',
+      workerId: 'claude-local',
+      kind: CLAUDE_CODE_CLI,
+      phaseId: PHASE,
+      briefId: `${PHASE}@${'c'.repeat(40)}`,
+      briefPath,
+      startedAt: '2026-08-11T18:00:00Z',
+      providerRef: 'abc-123',
+      state: 'started',
+      exitCode: 0,
+      corrections: 0,
+    };
+    const worker = { workerId: 'claude-local', kind: CLAUDE_CODE_CLI, command: CLAUDE, args: [], timeoutMs: 60_000 };
+    const sys = recordingSystem();
+    claudeCodeCliAdapter.recoverAttestation?.(sys, worker, session, brief(), account);
+    const args = sys.calls[0]?.args ?? [];
+    expect(args).toContain('--resume');
+    expect(args).toContain('abc-123');
+    expect(args.join(' ')).toContain(String(recoveryInstruction(account)));
+    expect(String(recoveryInstruction(account))).toContain('Write that one file and nothing else');
+    for (const field of PROTECTED_EFFECT_FIELDS) expect(String(recoveryInstruction(account))).toContain(field);
+    // A path that is not an attempt account, or climbs out of the execution directory, gets no instruction and no call.
+    expect(recoveryInstruction('C:/dev/ProjectOS/src/x.ts')).toBeNull();
+    expect(recoveryInstruction('C:/dev/ProjectOS/.projectops/execution/../x.attempt-001.effects.json')).toBeNull();
+    const none = recordingSystem();
+    expect(claudeCodeCliAdapter.recoverAttestation?.(none, worker, session, brief(), 'C:/dev/ProjectOS/src/x.ts').kind).toBe('refused');
+    expect(claudeCodeCliAdapter.recoverAttestation?.(none, worker, { ...session, providerRef: null }, brief(), account).kind).toBe('refused');
+    expect(none.calls).toHaveLength(0);
   });
 
   it('rejoins by the recorded reference rather than starting a fresh run', () => {
