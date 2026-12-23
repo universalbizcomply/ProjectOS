@@ -223,6 +223,19 @@ export interface DecisionInput {
    * this; a MEDIUM or above, or any failing check, is unaffected by what is listed here.
    */
   readonly acceptedLow?: readonly string[];
+  /**
+   * What happens to the implementer's own unresolved LOW findings when every check passes and nothing else is
+   * correctable (owner Card 54, RUNNER-REVIEW-ORDER1A).
+   *
+   * `'correct'`, the default and the behaviour before the card: they go back to the worker under the correction budget,
+   * and are offered to the gatekeeper only once that budget is spent.
+   *
+   * `'defer'`: they cost no correction. While an independent review is still outstanding they are stepped over, so the
+   * review runs first and the budget is kept for what it finds. Once no independent review is outstanding they are put
+   * to the gatekeeper at once (the same `acceptableLow` stop), whatever budget remains. They are never dropped: nothing
+   * is certified while one is neither resolved nor accepted. A MEDIUM, or a failing check, is unaffected.
+   */
+  readonly lowFindings?: 'correct' | 'defer';
   /** A scope question the worker raised, when it raised one. */
   readonly scopeQuestion?: string | null;
   /** Set when the worker itself refused to run. */
@@ -309,34 +322,58 @@ export function decideContinuation(input: DecisionInput): ContinuationDecision {
       );
     }
     const what = parts.join('; ');
-    if (input.attemptsSpent >= MAX_CORRECTION_ATTEMPTS) {
-      // CARD 20b. Offered to the gatekeeper as a proceed only when the remainder is LOW and nothing
-      // else is wrong: every check passes, and the effects were attested (an unattested run is
-      // answered by EFFECTS_NOT_ATTESTED, which is checked below and must still be reached).
-      const lowOnly =
-        failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW') && input.effects !== null && (input.unattestedAttempt ?? null) === null;
-      if (lowOnly) {
+    // DEFERRED LOW FINDINGS (Card 54). Only when nothing but LOW findings is in the way: a failing check or a MEDIUM still
+    // goes back to the worker first, exactly as before, and takes the LOW findings with it.
+    const onlyLow = failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW');
+    if (input.lowFindings === 'defer' && onlyLow) {
+      const reviewStillOwed = outstandingReviews(input.brief, input.reviewsRecorded).some((r) => independentReviews(input.brief.phase.requiredReviews).includes(r));
+      const attested = input.effects !== null && (input.unattestedAttempt ?? null) === null;
+      if (attested && !reviewStillOwed) {
         return {
           kind: 'stop',
           reason: {
             code: 'CORRECTION_EXHAUSTED',
             detail:
-              `${what} — still outstanding after ${input.attemptsSpent} correction attempt(s), and every required check passes. ` +
-              'Only LOW findings remain. The gatekeeper may accept them as residual, each one listed on the closure card, ' +
-              'and the independent review still runs; it may not accept anything at MEDIUM or above.',
+              `${what} — not sent back for correction (${input.attemptsSpent} correction attempt(s) spent on other things), and every required check passes. ` +
+              'Only LOW findings remain. The gatekeeper may accept them as residual, each one listed on the closure card; ' +
+              'no independent review is outstanding, and nothing at MEDIUM or above may be accepted.',
             acceptableLow: correctable,
           },
         };
       }
-      return {
-        kind: 'stop',
-        reason: {
-          code: 'CORRECTION_EXHAUSTED',
-          detail: `${what} — still outstanding after ${input.attemptsSpent} correction attempt(s). It resisted correction and is now a decision, not work.`,
-        },
-      };
+      // STEPPED OVER, NOT FORGIVEN. Nothing is returned here, so the run goes on to the attestation checks and the outstanding
+      // review below, each of which is a stop: with a review owed (or no usable attestation) nothing can be certified from here.
+      // The findings stay in `input.findings`, so the decision taken once the review is recorded meets them again.
+    } else {
+      if (input.attemptsSpent >= MAX_CORRECTION_ATTEMPTS) {
+        // CARD 20b. Offered to the gatekeeper as a proceed only when the remainder is LOW and nothing
+        // else is wrong: every check passes, and the effects were attested (an unattested run is
+        // answered by EFFECTS_NOT_ATTESTED, which is checked below and must still be reached).
+        const lowOnly =
+          failed.length === 0 && correctable.length > 0 && correctable.every((f) => f.severity === 'LOW') && input.effects !== null && (input.unattestedAttempt ?? null) === null;
+        if (lowOnly) {
+          return {
+            kind: 'stop',
+            reason: {
+              code: 'CORRECTION_EXHAUSTED',
+              detail:
+                `${what} — still outstanding after ${input.attemptsSpent} correction attempt(s), and every required check passes. ` +
+                'Only LOW findings remain. The gatekeeper may accept them as residual, each one listed on the closure card, ' +
+                'and the independent review still runs; it may not accept anything at MEDIUM or above.',
+              acceptableLow: correctable,
+            },
+          };
+        }
+        return {
+          kind: 'stop',
+          reason: {
+            code: 'CORRECTION_EXHAUSTED',
+            detail: `${what} — still outstanding after ${input.attemptsSpent} correction attempt(s). It resisted correction and is now a decision, not work.`,
+          },
+        };
+      }
+      return { kind: 'retry', attempt: input.attemptsSpent + 1, detail: what };
     }
-    return { kind: 'retry', attempt: input.attemptsSpent + 1, detail: what };
   }
 
   // ABSENCE IS NOT INNOCENCE. A missing attestation was, in the first cut of this module, read as

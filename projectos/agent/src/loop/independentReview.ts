@@ -20,6 +20,7 @@ import type { CandidateEntry } from '@projectos/core';
 import {
   REVIEW_PATHS_SHOWN,
   inert,
+  answered,
   parseReviewerVerdict,
   reviewerConfigPaths,
   reviewInstruction,
@@ -32,6 +33,7 @@ import {
 } from './reviewRoles.js';
 import { writeReviewerRecord } from './session.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
+import type { ReviewFinding } from './outcome.js';
 
 export interface IndependentReviewInput {
   readonly sessionId: string;
@@ -44,11 +46,36 @@ export interface IndependentReviewInput {
   readonly now: string;
   /** Injected so a test can pin the nonce; production uses 16 random bytes. */
   readonly nonce?: string;
+  /** Findings of this run's earlier, rejected reviews, so the reviewer says what became of each. */
+  readonly earlierFindings?: readonly ReviewFinding[];
+  /**
+   * Set on the ONE repeat dispatch: the candidate digest the first dispatch reviewed. The repeat is refused unless the
+   * candidate is still exactly that, so "the same candidate" is checked and not assumed.
+   */
+  readonly expectedCandidateDigest?: string;
 }
 
 export type IndependentReviewResult =
   | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string }
-  | { readonly ok: false; readonly problems: readonly string[] };
+  | {
+      readonly ok: false;
+      readonly problems: readonly string[];
+      /**
+       * THE REVIEWER GAVE NO ANSWER (Card 55), so the caller may ask ONCE more, of the same candidate, at no cost to the
+       * correction budget. Set in exactly two cases, and decided in one place (`lost` below):
+       *  - the reviewer ran out of time and its output carries no answer to this dispatch; or
+       *  - it finished (exit 0, having read something, denied a tool at most once) and its output carries no answer.
+       * "No answer" is `answered(...) === false`: this dispatch's marker appears nowhere in the raw output.
+       *
+       * ANY ANSWER IS FINAL. A verdict that was read, a malformed one, an over-long one, REVIEW_INCOMPLETE, a verdict given
+       * beside a denied tool attempt: none is ever asked again, so an objection cannot be replaced by a later approval
+       * whatever shape it took. Never set when the candidate changed, the reviewer was refused, exited non-zero, showed no
+       * reading, or was denied more than once.
+       */
+      readonly retryable?: true;
+      /** With `retryable`: the candidate this attempt was shown. The repeat dispatch must be handed it back. */
+      readonly candidateDigest?: string;
+    };
 
 /** A field of the CLI's structured output, or undefined when the output is not structured. */
 function structuredField(stdout: string, field: string): unknown {
@@ -154,6 +181,9 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     candidateDigest: reviewedDigest(before.identity.entries, input.sessionId),
     implementerWorkerId: input.implementer.workerId,
   };
+  if (input.expectedCandidateDigest !== undefined && input.expectedCandidateDigest !== subject.candidateDigest) {
+    return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
+  }
   const nonce = input.nonce ?? randomBytes(16).toString('hex');
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
@@ -169,7 +199,14 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       problems: [`the candidate changes files the reviewer would load as its own configuration (${armed.join(', ')}); it is not reviewed in-loop`],
     };
   }
-  const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce));
+  const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, input.earlierFindings ?? []));
+
+  // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
+  // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
+  // caller can hold the repeat to it. Both streams, always: an answer on the error stream is still an answer (RRO-08).
+  const everything = outcome.kind === 'refused' ? '' : `${outcome.stdout}\n${outcome.stderr}`;
+  const lost = (): { readonly retryable?: true; readonly candidateDigest?: string } =>
+    answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
 
   const after = computeCandidateIdentity(sys, root);
   if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
@@ -177,19 +214,36 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   }
   if (outcome.kind !== 'completed') {
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`] };
+    // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
+    // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? lost() : {}) };
   }
   if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
   const turns = reviewerTurns(outcome.stdout);
   if (turns === null || turns < 2) {
     return { ok: false, problems: [`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`] };
   }
-  if (reviewerDenials(outcome.stdout) > 0) {
+  // DENIAL METADATA THAT CANNOT BE READ IS NOT "NO DENIALS" (structured review RRO-11). A CLI that reports no list denied
+  // none; one that reports something other than a list has said something this loop cannot count, so the review is neither
+  // credited nor asked for again.
+  const denialField = structuredField(outcome.stdout, 'permission_denials');
+  if (denialField !== undefined && !Array.isArray(denialField)) {
+    return { ok: false, problems: [`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`] };
+  }
+  const denials = reviewerDenials(outcome.stdout);
+  if (denials > 0) {
     const denied = deniedNames(reviewerDenialNames(outcome.stdout));
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`] };
+    // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
+    // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
+    // discarded). A reviewer denied twice or more in one review is never asked again.
+    return {
+      ok: false,
+      problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
+      ...(denials === 1 ? lost() : {}),
+    };
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem] };
+  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...lost() };
 
   const record: ReviewerRecord = {
     schemaVersion: '1',
