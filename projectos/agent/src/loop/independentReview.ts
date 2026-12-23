@@ -19,6 +19,7 @@ import { candidateDigest, computeCandidateIdentity } from './candidateIdentity.j
 import type { CandidateEntry } from '@projectos/core';
 import {
   REVIEW_PATHS_SHOWN,
+  reviewDiagnosticsLine,
   inert,
   answered,
   parseReviewerVerdict,
@@ -208,27 +209,34 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   const lost = (): { readonly retryable?: true; readonly candidateDigest?: string } =>
     answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
 
+  // WHAT THE ADAPTER COUNTED, for the person reading a refusal (Card 62). ONE channel in (`reviewDiagnostics`, beside the
+  // outcome, whatever its kind) and ONE way out (`refuse`, which every refusal after the dispatch goes through). The line is
+  // rebuilt from validated numbers. Nothing reads it: no decision below, and no decision about asking again.
+  const counted = reviewDiagnosticsLine(outcome.reviewDiagnostics);
+  const refuse = (problem: string, again: { readonly retryable?: true; readonly candidateDigest?: string } = {}) =>
+    ({ ok: false as const, problems: counted === null ? [problem] : [problem, counted], ...again });
+
   const after = computeCandidateIdentity(sys, root);
   if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`] };
+    return refuse(`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`);
   }
   if (outcome.kind !== 'completed') {
     const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
     // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
     // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' ${why}`], ...(outcome.kind === 'timedOut' ? lost() : {}) };
+    return refuse(`the reviewer '${worker.workerId}' ${why}`, outcome.kind === 'timedOut' ? lost() : {});
   }
-  if (outcome.exitCode !== 0) return { ok: false, problems: [`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`] };
+  if (outcome.exitCode !== 0) return refuse(`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`);
   const turns = reviewerTurns(outcome.stdout);
   if (turns === null || turns < 2) {
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`] };
+    return refuse(`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`);
   }
   // DENIAL METADATA THAT CANNOT BE READ IS NOT "NO DENIALS" (structured review RRO-11). A CLI that reports no list denied
   // none; one that reports something other than a list has said something this loop cannot count, so the review is neither
   // credited nor asked for again.
   const denialField = structuredField(outcome.stdout, 'permission_denials');
   if (denialField !== undefined && !Array.isArray(denialField)) {
-    return { ok: false, problems: [`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`] };
+    return refuse(`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`);
   }
   const denials = reviewerDenials(outcome.stdout);
   if (denials > 0) {
@@ -236,14 +244,13 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
     // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
     // discarded). A reviewer denied twice or more in one review is never asked again.
-    return {
-      ok: false,
-      problems: [`the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`],
-      ...(denials === 1 ? lost() : {}),
-    };
+    return refuse(
+      `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`,
+      denials === 1 ? lost() : {},
+    );
   }
   const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return { ok: false, problems: [parsed.problem], ...lost() };
+  if (!parsed.ok) return refuse(parsed.problem, lost());
 
   const record: ReviewerRecord = {
     schemaVersion: '1',

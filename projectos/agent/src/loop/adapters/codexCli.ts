@@ -43,6 +43,7 @@ import type { ExecResult, System } from '../../system.js';
 import type { WorkerBrief } from '../brief.js';
 import { briefCallMeta, recordedExec } from '../../usage/record.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../workers.js';
+import { boundedDiagnostics, type ReviewDiagnostics } from '../reviewRoles.js';
 
 export const CODEX_CLI = 'codex-cli';
 
@@ -87,6 +88,13 @@ export function codexReviewPrompt(root: string, instruction: string): string {
     `so in every command name each file by its full path under ${root} (a repository-relative path p is ${root}/p), ` +
     `run git as git -C "${root}" ..., and never use a relative path or '..'. ` +
     'In your reply, still cite files by their repository-relative path as asked below. ' +
+    // COMMAND REPORTING DISCIPLINE (Card 62, RBT demo run 12). A use of the exec tool that reports no shell command
+    // is counted as a denied tool attempt, and a review with more than one is discarded unread. Nothing in the
+    // accounting changes; this only asks the reviewer to work in the one shape that is always reported.
+    'Command reporting: every time you use the exec tool, immediately run exactly one literal, non-empty, read-only shell command in it and return its output. ' +
+    'One command per use and one use at a time. Never use the exec tool for work that runs no shell command: no JavaScript-only processing, ' +
+    'no processing of earlier results, no calculations, timers, sleeping, polling or tool discovery. Keep your reasoning outside tools. ' +
+    'A use of the exec tool that reports no command is counted as a denied tool attempt, and the review is then discarded. ' +
     instruction
   );
 }
@@ -222,6 +230,8 @@ export interface CodexRun {
   readonly beyondReading: readonly string[];
   readonly turnCompleted: boolean;
   readonly failure: string | null;
+  /** Counts of what the stream held, for a person diagnosing a refused review. Nothing decides on them. */
+  readonly diagnostics: ReviewDiagnostics;
 }
 
 /** What the adapter knows about the review it started, for the two heuristics below. */
@@ -542,14 +552,42 @@ const LONG_RUN = /[A-Za-z0-9+=_-]{30,}/g;
  * hyphenated name — and is not one the loop's own instruction carries (the candidate digest, a commit).
  */
 export function credentialShaped(text: string, instruction = ''): boolean {
-  if (CREDENTIAL_CONTENT.some((re) => re.test(text))) return true;
+  return credentialRule(text, instruction) !== null;
+}
+
+/**
+ * THE LOOP'S OWN IDENTIFIERS ARE NOT CREDENTIALS (Card 62, RBT demo run 12). A reviewer that names the record files
+ * it read writes their ids, and two forms are a capital-letter name joined to lowercase hex, which reads as a
+ * mixed-class run: the reply was withheld and the review lost. Exactly these writer-generated forms are excused,
+ * matched against the WHOLE run, and nothing looser:
+ *   - a gatekeeper request id, `GKREQ-` and 24 lowercase hex (`gatekeeperRequestId`), and its decision id, which
+ *     the writer makes by putting `GKDEC-` in front of the WHOLE request id (`GKDEC-GKREQ-<24 hex>`);
+ *   - a plan decision id, `PLANDEC-` and 24 lowercase hex (`planDecisionId`);
+ *   - a session id for a capital-letter phase: hyphen-joined segments of capitals and digits, then 12 lowercase
+ *     hex, then 8 lowercase hex (the base commit and the run's own suffix), no longer than a session id may be
+ *     (64 characters, `session.ts`) and with a phase part no shorter than a phase id may be (4, `phaseStore.ts`).
+ * The named patterns are still tried first on the whole text, every other run is still judged, and one hit still
+ * withholds the whole reply. A near miss (another prefix, another length, an upper-case hex digit, one more
+ * segment) is judged as before.
+ */
+const OWN_IDENTIFIER: readonly RegExp[] = [
+  /^(?:GKDEC-)?GKREQ-[0-9a-f]{24}$/,
+  /^PLANDEC-[0-9a-f]{24}$/,
+  /^(?=.{26,64}$)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[0-9a-f]{12}-[0-9a-f]{8}$/,
+];
+
+/** Which rule finds this text credential-shaped, or null. The answer names a rule and a number, never the text. */
+export function credentialRule(text: string, instruction = ''): { readonly rule: 'named' | 'long-run'; readonly detail: number } | null {
+  const named = CREDENTIAL_CONTENT.findIndex((re) => re.test(text));
+  if (named !== -1) return { rule: 'named', detail: named };
   for (const [run] of text.matchAll(LONG_RUN)) {
     if (instruction.includes(run)) continue;
+    if (OWN_IDENTIFIER.some((re) => re.test(run))) continue;
     const hex = run.length > 40 && /^[0-9a-f]+$/i.test(run);
     const mixed = /[0-9]/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run);
-    if (hex || mixed) return true;
+    if (hex || mixed) return { rule: 'long-run', detail: run.length };
   }
-  return false;
+  return null;
 }
 
 /** The denial a withheld reply is reported as. Names no part of the text. */
@@ -576,6 +614,14 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   // were still open at the end) with none of their own: settled against each other when the stream ends.
   let surplus = 0;
   const emptyWrappers: string[] = [];
+  // THE TALLY (Card 62): counts for a person, written here and read by no branch of this function. It is kept APART from the
+  // accounting above (structured review CODE-04, CODE-05): it never reads `beyond`, `commandsSeen` or any id, so nothing an
+  // item says about itself (its id, its type text) can move a count. Every count is a number of EVENTS of a fixed kind,
+  // except the three the accounting itself defines (`reads`, `surplus`, `emptyWrappers`), which are reported as they are.
+  const seen = {
+    itemsStarted: 0, itemsCompleted: 0, execStarted: 0, execCompleted: 0, unmatchedWrappers: 0, commands: 0, commandProblems: 0,
+    waits: 0, fileChanges: 0, mcpToolCalls: 0, webSearches: 0, otherToolCalls: 0, otherItems: 0,
+  };
   for (const line of stdout.split(/\r?\n/)) {
     let ev: unknown;
     try {
@@ -596,7 +642,12 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
       const it = item as Record<string, unknown>;
       const itemType = typeof it['type'] === 'string' ? it['type'] : 'unknown';
       const id = typeof it['id'] === 'string' ? it['id'] : `${itemType}#${beyond.size + reads}`;
+      const completed = type === 'item.completed';
+      if (completed) seen.itemsCompleted += 1;
+      else seen.itemsStarted += 1;
       if (itemType === 'command_execution') {
+        // Tallied per completion event, with or without an id; the wrapper credit below is a separate matter.
+        if (completed) seen.commands += 1;
         // Each reported command, counted once by its id, accounts for ONE open wrapper (the newest still
         // uncovered), so two wrappers around one reported command still leave one unaccounted for. Only a
         // command with its own id earns that credit: an id-less one's fallback id changes with the counters, so
@@ -609,6 +660,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
           else if (openExec.size > 0) surplus += 1;
         }
         const problem = commandProblem(it, context?.root ?? null);
+        if (problem !== null && completed) seen.commandProblems += 1;
         if (problem !== null) {
           if (!beyond.has(id)) beyond.set(id, problem);
         } else if (type === 'item.completed' && isRead(it)) {
@@ -622,33 +674,62 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         // says what happened; a denial would let the reply be enveloped and would misname the cause.
         if (failure === null) failure = inert(it['message']) || 'the run reported an error item';
       } else if (isExecWrapper(it)) {
+        if (type === 'item.started') seen.execStarted += 1;
+        else seen.execCompleted += 1;
         if (type === 'item.started') {
           if (!openExec.has(id)) openExec.set(id, false);
         } else {
           // A completion with no start ran something unseen. A started wrapper with no command of its own
           // waits for a surplus command, settled when the stream ends.
-          if (!openExec.has(id)) beyond.set(id, CODEX_UNREPORTED_EXEC);
-          else if (openExec.get(id) !== true) emptyWrappers.push(id);
+          if (!openExec.has(id)) {
+            seen.unmatchedWrappers += 1;
+            beyond.set(id, CODEX_UNREPORTED_EXEC);
+          } else if (openExec.get(id) !== true) emptyWrappers.push(id);
           openExec.delete(id);
         }
       } else if (isWaitCall(it)) {
         // Neutral: waiting on a command already reported. Never a read.
+        if (completed) seen.waits += 1;
       } else if (!NEUTRAL_ITEMS.has(itemType)) {
         beyond.set(id, itemType);
+        // Tallied per completion event under a FIXED name: the item's own type text is never copied into the diagnostic.
+        if (completed) {
+          if (itemType === 'file_change') seen.fileChanges += 1;
+          else if (itemType === 'mcp_tool_call') seen.mcpToolCalls += 1;
+          else if (itemType === 'web_search') seen.webSearches += 1;
+          else if (itemType === 'tool_call') seen.otherToolCalls += 1;
+          else seen.otherItems += 1;
+        }
       }
     }
   }
   // A wrapper still open when the stream ended is judged the same way: neutral only if it wrapped a command.
   for (const [wrapper, wrapped] of openExec) if (!wrapped) emptyWrappers.push(wrapper);
   // Each surplus command accounts for one empty wrapper; any wrapper left over ran something unseen.
-  for (const wrapper of emptyWrappers.slice(surplus)) beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
+  // Tallied HERE, each time a wrapper is found unmatched, never by reading the denial words back.
+  for (const wrapper of emptyWrappers.slice(surplus)) {
+    seen.unmatchedWrappers += 1;
+    beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
+  }
   // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
   // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
-  if (lastMessage !== null && credentialShaped(lastMessage, context?.instruction ?? '')) {
+  const withheld = lastMessage === null ? null : credentialRule(lastMessage, context?.instruction ?? '');
+  if (withheld !== null) {
     lastMessage = null;
     beyond.set(`${CODEX_REPLY_WITHHELD}#reply`, CODEX_REPLY_WITHHELD);
   }
-  return { threadId, lastMessage, reads, beyondReading: [...beyond.values()], turnCompleted, failure };
+  const beyondReading = [...beyond.values()];
+  // Capped at the loop's own bound, so the line is never lost to a count that is merely large (structured review CODE-03).
+  const diagnostics: ReviewDiagnostics = boundedDiagnostics({
+    ...seen,
+    reads,
+    surplus,
+    emptyWrappers: emptyWrappers.length,
+    turnCompleted,
+    withheld: withheld === null ? 'none' : withheld.rule,
+    withheldDetail: withheld === null ? 0 : withheld.detail,
+  });
+  return { threadId, lastMessage, reads, beyondReading, turnCompleted, failure, diagnostics };
 }
 
 /**
@@ -669,7 +750,11 @@ export function codexReviewEnvelope(run: CodexRun): string {
 
 /** What actually happened, with the same three non-completion outcomes as the Claude adapter. */
 function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexReviewContext): WorkerOutcome {
-  if (r.failure === 'timeout') return { kind: 'timedOut', afterMs: timeoutMs, stdout: r.stdout, stderr: r.stderr };
+  // THE COUNTS TRAVEL ONE WAY (Card 62): beside the outcome, in `reviewDiagnostics`, on every outcome built from a stream
+  // this adapter read. Never inside the envelope and never inside a refusal's words. The loop shows them and decides nothing on them.
+  if (r.failure === 'timeout') {
+    return { kind: 'timedOut', afterMs: timeoutMs, stdout: r.stdout, stderr: r.stderr, reviewDiagnostics: readCodexEvents(r.stdout, context).diagnostics };
+  }
   if (r.failure === 'output-overflow') {
     return {
       kind: 'refused',
@@ -684,12 +769,13 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
         ' — nothing ran, so this is not a review that failed',
     };
   }
-  // A non-zero exit is reported as one; the loop refuses it. Nothing is read out of its output.
-  if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null };
   const run = readCodexEvents(r.stdout, context);
-  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}` };
-  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn' };
-  return { kind: 'completed', exitCode: 0, stdout: codexReviewEnvelope(run), stderr: r.stderr, providerRef: run.threadId };
+  const reviewDiagnostics = run.diagnostics;
+  // A non-zero exit is reported as one; the loop refuses it. Nothing is read out of its output: it is handed on as it came.
+  if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics };
+  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics };
+  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics };
+  return { kind: 'completed', exitCode: 0, stdout: codexReviewEnvelope(run), stderr: r.stderr, providerRef: run.threadId, reviewDiagnostics };
 }
 
 /** Why this worker may not be started at all, or null — the same bound rule as the Claude adapter. */
