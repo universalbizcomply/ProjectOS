@@ -117,6 +117,29 @@ describe('the attempt ledger (Card 28a)', () => {
     expect(reconcileAttempts(sys, ROOT, SID).integrity).toHaveLength(1);
   });
 
+  it('an unattested account changed after it was judged is an integrity failure the owner\'s account cannot settle over (round 33, SEC-01)', () => {
+    // Judged incomplete; a records-only recovery replaces the account and is interrupted before the runner judges it again.
+    const replaced = memory();
+    attempt(replaced, 1, '{ "paymentOccurred": false }');
+    expect(reconcileAttempts(replaced, ROOT, SID).unattested).toEqual([1]);
+    replaced.writeText(attemptEffectsPath(ROOT, SID, 1), CLEAN);
+    replaced.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    const state = reconcileAttempts(replaced, ROOT, SID);
+    expect(state.integrity).toEqual(['the effects account of attempt 1 is no longer the one the runner judged']);
+    expect(effectsEstablished(state)).toBe(false);
+    // Judged with no account at all, then one appears: the same.
+    const appeared = memory();
+    attempt(appeared, 1, null);
+    appeared.writeText(attemptEffectsPath(ROOT, SID, 1), CLEAN);
+    appeared.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(reconcileAttempts(appeared, ROOT, SID).integrity).toHaveLength(1);
+    // Unchanged since its judgement, the owner's account still settles it.
+    const kept = memory();
+    attempt(kept, 1, null);
+    kept.writeText(attemptOwnerPath(ROOT, SID, 1), CLEAN);
+    expect(effectsEstablished(reconcileAttempts(kept, ROOT, SID))).toBe(true);
+  });
+
   it('a gap in the numbering, an unreadable runner record, and an account for an undispatched attempt are integrity failures', () => {
     const gap = memory();
     attempt(gap, 1, CLEAN);

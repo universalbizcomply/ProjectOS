@@ -307,13 +307,14 @@ export function reconcileAttempts(sys: System, root: string, sessionId: string):
     }
     const fields = [...new Set([...(record.judged?.protectedEffects ?? []), ...nowNamed])];
     if (fields.length > 0) protectedList.push({ attempt: n, fields });
+    // Once judged, the account is bound, attested or not (round 33, SEC-01): one changed after its judgement, even by a records-only
+    // recovery interrupted before the runner judged it again, is no account the owner's can settle over.
+    if (record.judged !== null && (text === null ? null : sha256(text)) !== record.judged.effectsSha256) {
+      integrity.push(`the effects account of attempt ${n} is no longer the one the runner judged`);
+    }
     if (record.judged === null || !record.judged.attested || record.judged.effectsSha256 === null) {
       // The attempt's own account is unusable. The owner's account of it, when complete, settles it; nothing else does.
       if (!isAttestation(ownerText)) unattested.push(n);
-      continue;
-    }
-    if (text === null || sha256(text) !== record.judged.effectsSha256) {
-      integrity.push(`the effects account of attempt ${n} is no longer the one the runner judged`);
     }
   }
   return { attempts: numbers.length, protected: protectedList, unattested, integrity };
