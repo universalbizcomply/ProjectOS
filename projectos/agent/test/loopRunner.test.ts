@@ -2300,6 +2300,14 @@ describe('runLoop with an unattended gatekeeper', () => {
     if (!r.ok) return;
     expect(r.stop?.code).toBe('SCOPE_DECISION');
     expect(r.stop?.detail).toContain('the records-only recovery for attempt 1 changed the findings record');
+    // The account it wrote is recorded never attested, so the next run does not read attempt 1 as settled (gap D).
+    expect(recordOf(sys, 1).judged).toMatchObject({ attested: false, recovered: true });
+    const { registry: again, calls: againCalls } = fakeAdapter();
+    const next = runLoop(sys, ROOT, { adapters: again, expectedDecider: 'ChatGPT' });
+    expect(next.ok).toBe(true);
+    if (!next.ok) return;
+    expect(againCalls).toEqual([]);
+    expect(next.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
   });
 
   /** Structured review round 28, SEC-01: a session-level protected claim is honoured before any recovery, which could rewrite it. */

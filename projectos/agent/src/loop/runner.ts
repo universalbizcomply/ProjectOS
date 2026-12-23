@@ -2002,7 +2002,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       else if (sys.readText(store.effectsPath(root, sessionId)) !== sessionLevelBefore) recoveryChanged = "the session's own effects record";
       else if (workBefore === null || workAfter === null || workBefore !== workAfter) recoveryChanged = 'the work in the checkout (or it could not be compared)';
       text = sys.readText(accountPath);
-      judged = judgeAttempt(sys, root, sessionId, n, text, true);
+      // A recovery that changed anything else is not an account the attempt gave: it is recorded never attested (three-seat
+      // discussion, gap D), so a later run or closure cannot read the attempt as settled; its protected claims are still kept.
+      judged = judgeAttempt(sys, root, sessionId, n, text, true, recoveryChanged === null);
       if (!judged.ok) return { ok: false, stop: { code: 'SCOPE_DECISION', detail: `attempt ${n} could not be judged after the records-only recovery: ${judged.problem}` } };
     }
     const parsed = store.parseEffectsText(text, accountPath);

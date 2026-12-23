@@ -209,6 +209,11 @@ export function ledgerSessionsOf(sys: System, root: string, phaseId: string): re
   return [...found].sort();
 }
 
+/**
+ * Write a runner record, read it back, and make it durable before anything relies on it (three-seat discussion, gap B): a record
+ * that only the cache holds would vanish in a power loss, and with it the attempt it registers. A system that can flush must; one
+ * that cannot flush (an in-memory test system has no `syncFile`) has nothing to lose.
+ */
 function writeVerified(sys: System, path: string, record: AttemptRecord): boolean {
   const text = `${JSON.stringify(record, null, 2)}\n`;
   try {
@@ -216,7 +221,8 @@ function writeVerified(sys: System, path: string, record: AttemptRecord): boolea
   } catch {
     return false;
   }
-  return sys.readText(path) === text;
+  if (sys.readText(path) !== text) return false;
+  return sys.syncFile === undefined || sys.syncFile(path);
 }
 
 /**
@@ -232,7 +238,7 @@ export function beginAttempt(sys: System, root: string, phaseId: string, session
   // An owner's account written before the attempt ran would settle it with no review of what it did (structured review round 32).
   if (sys.exists(attemptOwnerPath(root, sessionId, attempt))) return { ok: false, problem: `an owner's account for attempt ${attempt} exists before that attempt was dispatched` };
   const record: AttemptRecord = { kind: RECORD_KIND, phaseId, sessionId, attempt, effectsPath, judged: null };
-  if (!writeVerified(sys, path, record)) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written and read back` };
+  if (!writeVerified(sys, path, record)) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written, read back and made durable` };
   return { ok: true, effectsPath };
 }
 
@@ -260,7 +266,7 @@ export function judgeAttempt(
     protectedEffects: [...new Set([...earlier, ...namedProtected(text)])],
     recovered,
   };
-  if (!writeVerified(sys, path, { ...current, judged: judgement })) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written and read back` };
+  if (!writeVerified(sys, path, { ...current, judged: judgement })) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written, read back and made durable` };
   return { ok: true, judgement };
 }
 

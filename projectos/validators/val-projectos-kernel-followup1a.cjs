@@ -101,6 +101,8 @@ const TESTS = {
     "a runner record cut short while it was rewritten still blocks closure",
     "a protected effect the session-level record states blocks closure of a ledger session",
     "a session with a record and neither evidence nor a ledger blocks closure beside a clean session",
+    "a session run before the ledger is not established by an account whose protected claim JSON would drop",
+    "makes the runner record durable before the attempt is begun or judged",
   ],
   "projectos/agent/test/loopToolGrants.test.ts": [
     "replaces each worker-owned record pattern with the one file it is for, and leaves every other argument alone",
@@ -338,6 +340,9 @@ const PIN = {
   legacyNeverAttested: "attested: attestable && isAttestation(text),",
   gateSessionRecords: "for (const sessionId of sessionRecordsOf(sys, root, phaseId)) {",
   gateRecordOnlyUnestablished: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : false);",
+  legacyClaimRead: "if (namedProtected(text).length > 0) return false;",
+  recordDurable: "return sys.syncFile === undefined || sys.syncFile(path);",
+  recoveryChangeUnattested: "judged = judgeAttempt(sys, root, sessionId, n, text, true, recoveryChanged === null);",
   dispatchOwnRecords: "const attemptWorker = { ...composedWorker, args: ownRecordsOnly(composedWorker.args, `.projectops/execution/${sessionId}.findings.json`, attemptEffectsRel(sessionId, grantedAttempt)) };",
   grantAccountOnly: "'Write(.projectops/execution/*.findings.json)': accountOnly ? [] : [`Write(${findingsRel})`],",
   grantAccountNarrowed: "'Write(.projectops/execution/*.effects.json)': [`Write(${accountRel})`],",
@@ -360,7 +365,7 @@ const PIN = {
   ledgerPendingUnattested: "if (record.judged === null || !record.judged.attested || record.judged.effectsSha256 === null) {",
   ledgerBeginNoAccount: "if (sys.exists(effectsPath)) return { ok: false, problem:",
   ledgerBeginOnce: "if (sys.exists(path)) return { ok: false, problem:",
-  ledgerReadBack: "return sys.readText(path) === text;",
+  ledgerReadBack: "if (sys.readText(path) !== text) return false;",
   ledgerGap: "if (n !== i + 1) integrity.push(",
   ledgerOrphan: "if (sys.exists(attemptEffectsPath(root, sessionId, next))) {",
   ledgerMalformedRecordProtected: "if (nowNamed.length > 0) protectedList.push({ attempt: n, fields: nowNamed });",
@@ -514,6 +519,9 @@ const MUTATIONS = [
   { name: "attestable-ignored", rule: "CB-5", rel: LEDGER_REL, from: PIN.legacyNeverAttested, to: "attested: isAttestation(text)," },
   { name: "closure-misses-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateSessionRecords, to: "for (const sessionId of [] as string[]) {" },
   { name: "closure-trusts-record-only-session", rule: "CB-5", rel: GATE_REL, from: PIN.gateRecordOnlyUnestablished, to: "judged.set(sessionId, hasLedger(sys, root, sessionId) ? ledgerEstablished(sessionId) : true);" },
+  { name: "legacy-closure-drops-duplicate-claim", rule: "CB-5", rel: GATE_REL, from: PIN.legacyClaimRead, to: "" },
+  { name: "runner-record-not-durable", rule: "CB-5", rel: LEDGER_REL, from: PIN.recordDurable, to: "return true;" },
+  { name: "failed-recovery-recorded-attested", rule: "CB-5", rel: RUNNER_REL, from: PIN.recoveryChangeUnattested, to: "judged = judgeAttempt(sys, root, sessionId, n, text, true);" },
   { name: "dispatch-holds-pattern-grants", rule: "CB-5", rel: RUNNER_REL, from: PIN.dispatchOwnRecords, to: "const attemptWorker = composedWorker;" },
   { name: "recovery-keeps-findings-grant", rule: "CB-5", rel: WORKERS_REL, from: PIN.grantAccountOnly, to: "'Write(.projectops/execution/*.findings.json)': [`Write(${findingsRel})`]," },
   { name: "account-grant-stays-a-pattern", rule: "CB-5", rel: WORKERS_REL, from: PIN.grantAccountNarrowed, to: "'Write(.projectops/execution/*.effects.json)': ['Write(.projectops/execution/*.effects.json)']," },
@@ -538,7 +546,7 @@ const MUTATIONS = [
   { name: "unjudged-attempt-established", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerPendingUnattested, to: "if (false) {" },
   { name: "account-before-dispatch-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerBeginNoAccount, to: "if (false) return { ok: false, problem:" },
   { name: "attempt-begun-twice", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerBeginOnce, to: "if (false) return { ok: false, problem:" },
-  { name: "record-not-read-back", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerReadBack, to: "return true;" },
+  { name: "record-not-read-back", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerReadBack, to: "if (false) return false;" },
   { name: "ledger-gap-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerGap, to: "if (false) integrity.push(" },
   { name: "orphan-account-accepted", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerOrphan, to: "if (false) {" },
   { name: "malformed-record-hides-protected", rule: "CB-5", rel: LEDGER_REL, from: PIN.ledgerMalformedRecordProtected, to: "" },
@@ -721,12 +729,12 @@ function check(raw) {
   }
   const ledger = src[LEDGER_REL];
   const gate = src[GATE_REL];
-  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.dispatchOwnRecords, PIN.legacyCarried, PIN.recoverySessionLevelFirst, PIN.recoverySessionLevelCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
-      ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerEscapedKeys, PIN.legacyJudged, PIN.legacyNeverAttested, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
+  if (![PIN.ledgerBeforeDispatch, PIN.ledgerBegun, PIN.briefNamesAttempt, PIN.judgedBeforeChecks, PIN.refusalJudged, PIN.protectedNoRecovery, PIN.recoveryOnce, PIN.recoveryNoGrant, PIN.recoveryChangeStops, PIN.recoveryFindingsCompared, PIN.recoveryChangeUnattested, PIN.dispatchOwnRecords, PIN.legacyCarried, PIN.recoverySessionLevelFirst, PIN.recoverySessionLevelCompared, PIN.recoveryWorkCompared, PIN.protectedFirst, PIN.ledgerProtectedStops, PIN.ledgerIntegrityStops, PIN.ledgerUnattestedStops, PIN.recordsSnapshotEffects, PIN.recordsUnchangedByChecks, PIN.attestMissingPassed].every((p) => runner.includes(p)) ||
+      ![PIN.ledgerUnionKept, PIN.ledgerRawFallback, PIN.ledgerHashBound, PIN.ledgerPendingUnattested, PIN.ledgerBeginNoAccount, PIN.ledgerBeginOnce, PIN.ledgerReadBack, PIN.ledgerGap, PIN.ledgerOrphan, PIN.ledgerMalformedRecordProtected, PIN.ledgerOwnerSettles, PIN.ledgerOwnerProtected, PIN.ledgerUnreadableCounted, PIN.ledgerEscapedKeys, PIN.legacyJudged, PIN.legacyNeverAttested, PIN.recordDurable, PIN.ledgerOwnerName, PIN.ledgerEstablished].every((p) => ledger.includes(p)) ||
       // The owner's account of an attempt is named outside every worker grant (which covers *.findings.json and *.effects.json only).
       /\.(?:findings|effects)\.json`$/.test(PIN.ledgerOwnerName) ||
       ![PIN.grantAccountOnly, PIN.grantAccountNarrowed].every((p) => src[WORKERS_REL].includes(p)) ||
-      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.gateSessionRecords, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
+      ![PIN.gateLedger, PIN.gateFindsUnevidenced, PIN.gateEvery, PIN.gateSessionLevel, PIN.legacyClaimRead, PIN.gateSessionRecords, PIN.gateRecordOnlyUnestablished].every((p) => gate.includes(p)) ||
       ![PIN.attestMissingStops, PIN.attestMissingNoLow].every((p) => src[OUTCOME_REL].includes(p)) ||
       // The attempt is judged, and its account taken, before the checks run: before the candidate is named as they start.
       !(runner.indexOf(PIN.judgedBeforeChecks) >= 0 && runner.indexOf(PIN.judgedBeforeChecks) < runner.indexOf(PIN.recordsSnapshotEffects) && runner.indexOf(PIN.recordsSnapshotEffects) < runner.indexOf(PIN.lowPrecheckTaken)) ||

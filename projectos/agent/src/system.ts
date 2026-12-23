@@ -6,7 +6,7 @@
  * command logic depends on this interface (never on node builtins directly), the commands
  * stay pure and deterministic.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -168,6 +168,11 @@ export interface System {
   readText(path: string): string | null;
   /** Write a UTF-8 file, creating parent directories as needed. */
   writeText(path: string, content: string): void;
+  /**
+   * Make a written file durable: its bytes and its directory entry flushed to storage, so they survive a power loss (three-seat
+   * discussion, gap B). `true` if that was done. Optional: an in-memory test system has nothing to flush. Never throws.
+   */
+  syncFile?(path: string): boolean;
   /**
    * Append UTF-8 text to a file, creating it and its parent directories as needed. `true` if it was written.
    * Optional: a System without it cannot keep usage records, and says so as a warning. Never throws.
@@ -500,6 +505,31 @@ export const nodeSystem: System = {
   writeText(path, content) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content, 'utf8');
+  },
+  syncFile(path) {
+    try {
+      const fd = openSync(path, 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+    // The directory entry too, where the platform lets a directory be opened (POSIX). On Windows a directory cannot be opened this
+    // way; NTFS journals the entry with the file's metadata, which the flush above covers.
+    try {
+      const dir = openSync(dirname(path), 'r');
+      try {
+        fsyncSync(dir);
+      } finally {
+        closeSync(dir);
+      }
+    } catch {
+      // not supported here; the file's own flush stands
+    }
+    return true;
   },
   appendText(path, content) {
     try {

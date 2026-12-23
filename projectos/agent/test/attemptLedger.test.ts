@@ -21,7 +21,10 @@ import {
   reconcileAttempts,
 } from '../src/loop/attemptLedger.js';
 import { protectedEffectOccurred, unattestedRuns } from '../src/closureGate.js';
-import type { System } from '../src/system.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { nodeSystem, type System } from '../src/system.js';
 
 const ROOT = '/proj';
 const PHASE = 'PROJECTOS-DEMO1A';
@@ -191,6 +194,32 @@ describe('the attempt ledger (Card 28a)', () => {
     expect(ledgerSessionsOf(none, ROOT, PHASE)).toEqual([]);
   });
 
+  it('makes the runner record durable before the attempt is begun or judged, and refuses one that cannot be (gap B)', () => {
+    // Storage that keeps only what was flushed: a power loss is everything else vanishing.
+    const durable = new Set<string>();
+    const sys = memory({}, { syncFile: (p: string) => (durable.add(p), true) } as Partial<System>);
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1).ok).toBe(true);
+    expect(durable.has(attemptRecordPath(ROOT, SID, 1))).toBe(true);
+    durable.clear();
+    sys.writeText(attemptEffectsPath(ROOT, SID, 1), CLEAN);
+    expect(judgeAttempt(sys, ROOT, SID, 1, CLEAN, false).ok).toBe(true);
+    expect(durable.has(attemptRecordPath(ROOT, SID, 1))).toBe(true);
+    const unflushable = memory({}, { syncFile: () => false } as Partial<System>);
+    expect(beginAttempt(unflushable, ROOT, PHASE, SID, 1)).toEqual({ ok: false, problem: 'the runner record for attempt 1 could not be written, read back and made durable' });
+  });
+
+  it('the real system flushes a file it can open, and says so; a missing file is not flushed (gap B)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ledger-sync-'));
+    try {
+      const file = join(dir, 'record.json');
+      writeFileSync(file, '{}');
+      expect(nodeSystem.syncFile?.(file)).toBe(true);
+      expect(nodeSystem.syncFile?.(join(dir, 'absent.json'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reads a protected claim from a malformed account, and none from a clean or absent one', () => {
     expect(namedProtected('{ "deploymentOccurred": true, ')).toEqual(['deploymentOccurred']);
     expect(namedProtected(JSON.stringify({ productionTouched: true }))).toEqual(['productionTouched']);
@@ -314,6 +343,17 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s']);
     sys.writeText(`${EXEC}/torn-s.session.json`, '{ "sessionId": "tor');
     expect(unattestedRuns(sys, ROOT, PHASE)).toEqual(['cut-s', 'torn-s']);
+  });
+
+  it('a session run before the ledger is not established by an account whose protected claim JSON would drop (gap A)', () => {
+    for (const hidden of [
+      `${CLEAN.slice(0, -1)}, "productionTouched": true, "productionTouched": false }`,
+      `${CLEAN.slice(0, -1)}, "production\\u0054ouched": true, "productionTouched": false }`,
+    ]) {
+      expect(JSON.parse(hidden).productionTouched).toBe(false);
+      const legacy = memory({ ...sessionRecord('old-s'), ...evidence('old-s', sha(hidden)), [`${EXEC}/old-s.effects.json`]: hidden });
+      expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(true);
+    }
   });
 
   it('a session run before the ledger keeps the rule it was run under', () => {

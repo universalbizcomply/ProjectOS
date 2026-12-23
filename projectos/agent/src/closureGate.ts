@@ -272,6 +272,8 @@ function runAttestedNoEffect(sys: System, root: string, run: Record<string, unkn
     return false;
   }
   if (effects === null || typeof effects !== 'object' || Array.isArray(effects)) return false;
+  // A protected claim JSON would drop (an earlier duplicate key, an escaped spelling) still counts (three-seat discussion, gap A).
+  if (namedProtected(text).length > 0) return false;
   return PROTECTED_EFFECT_FIELDS.every((field) => (effects as Record<string, unknown>)[field] === false);
 }
 
