@@ -139,12 +139,16 @@ Murad, 23 Dec 2026 (07:40 voice call, relayed on issue #14 in comment `798420021
    - Claude: implementation, integration, wiring.
    - Codex: adversarial and security review, tests, design critique, acceptance criteria.
    - Gemini: research, long-context review, alternatives and prior art.
-5. **Cross-review, never author-only.** A seat never reviews its own work. The reviewer applies the agreed stopping rule, and another seat cross-checks the review.
-6. **Keep moving.** The discussion does not stop the project. Gates stay proportional, and money, client-facing, production and secrets items stay Murad's.
+
+   **Parts that can safely run in parallel do so.** Nothing waits behind one blocked part.
+5. **Cross-review, never author-only.** A seat never reviews its own work. The reviewer applies the agreed stopping rule, another seat cross-checks the review, and the seats exchange feedback.
+6. **Systematic debugging.** A failure is reproduced, isolated and evidenced before it is fixed. The fix comes with a regression test that fails without it. There is no guess-and-patch retrying.
+7. **Verification before completion.** A part is done only when its checks pass. Those are the project's own configured check commands, not a narrower local substitute. The evidence is recorded with exact counts.
+8. **Keep moving.** The discussion does not stop the project. A blocked part is logged with evidence while other parts continue. Murad gets one plain-English decision card, and only for a genuine decision. Gates stay proportional: full gates for money, client-facing, production, secrets and client data, and light, fast gates for internal work. Speed is a product requirement.
 
 **First use.** `PROJECTOS-LOOP-CORRECTION-PATH1A`, 23 Dec 2026: an 11-invariant contract. Codex and Gemini replied AGREE, and three gaps the seats found were fixed. The agreement is recorded on issue #14 (comment `7984663349`).
 
-**Relation to §5.1.** §5.1 is the product feature: the seats plan a client project together. §5.2 is how the team builds ProjectOS today, by hand. It becomes part of `TEAM-BUILD-DESIGN`'s brainstorm room and spec card (adoption map entry 36).
+**Relation to §5.1.** §5.1 is the product feature: the seats plan a client project together. §5.2 is how the team builds ProjectOS today, by hand. This is the `TEAM-BUILD-DESIGN` flow in practice, in use from 23 Dec 2026 rather than waiting for that phase. It becomes part of that phase's brainstorm room and spec card (adoption map entry 36). The Shadow CEO addition (issue #14, comment `7984267195`) will enforce this rule across projects. It is designed after the demo, together with the hybrid chief of staff.
 
 ## 6. Decision inbox (Murad's spec, 21 Dec 2026)
 
