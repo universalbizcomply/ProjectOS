@@ -8,6 +8,7 @@
  *
  * Created in PROJECTOS-RECOVERY-AUTONOMOUS-LOOP1A.
  */
+import { codexCliAdapter } from '../src/loop/adapters/codexCli.js';
 import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -3595,6 +3596,54 @@ describe('D11: role-separated independent review inside the loop', () => {
     return sys;
   };
   const sectionOf = (i: string) => (i.includes('YOUR SECTION IS INTEGRATION') ? 'integration' : ((/YOUR SECTION IS "([a-z]+-\d+)"/.exec(i) ?? [])[1] ?? 'single'));
+
+  // REVIEWER-ANSWER-INTEGRITY, through the runner: the REAL Codex adapter reads what the executable printed.
+  const codexPrinted = (printed: (instruction: string, call: number) => readonly string[]) => {
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const jsonl = (messages: readonly string[]) => [
+      { type: 'thread.started', thread_id: 't' },
+      { type: 'item.completed', item: { id: 'r0', type: 'command_execution', command: 'git diff', aggregated_output: 'diff', exit_code: 0, status: 'completed' } },
+      ...messages.map((text, n) => ({ type: 'item.completed', item: { id: `m${n}`, type: 'agent_message', text } })),
+      { type: 'turn.completed' },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n';
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        review: (s, w, b, instruction, dispatch) => {
+          asked.push(instruction);
+          const printing: System = { ...s, exec: (cmd, args, options) => (cmd === 'git' ? s.exec(cmd, args, options) : { code: 0, stdout: jsonl(printed(instruction, asked.length)), stderr: '' }) };
+          return (codexCliAdapter.review as NonNullable<WorkerAdapter['review']>)(printing, { ...w, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 }, b, instruction, dispatch);
+        },
+      },
+    };
+    return { adapters, asked };
+  };
+  const codexLine = (i: string, verdict: string) => `PROJECTOS-REVIEW ${nonceOf(i)} ${JSON.stringify({ verdict, reviews: requestedReviews(i), findings: verdict === 'REJECT' ? [{ id: 'R1', severity: 'HIGH', category: 'x', summary: 'it is wrong' }] : [] })}`;
+
+  it('[REVIEWER-ANSWER-INTEGRITY] one session: a rejection withheld for a credential-shaped run ends the review; it is not asked again and no approval takes its place', () => {
+    const sys = world({ files: cleanFindings(SESSION) });
+    const { adapters, asked } = codexPrinted((i) => [`Found sk-proj-abcdefghijklmnop0123.\n${codexLine(i, 'REJECT')}`]);
+    const r = runLoop(sys, ROOT, { adapters });
+    const text = r.lines.join('\n');
+    expect(asked).toHaveLength(1);
+    expect(text).toContain('it is withheld whole, the review is not credited and it is not asked for again');
+    expect(text).toContain('STOPPED (REVIEW_OUTSTANDING)');
+    expect(text).not.toContain('sk-proj');
+    expect(text).not.toContain('independent review by');
+  });
+
+  it('[REVIEWER-ANSWER-INTEGRITY] sectioned: a section that rejects and then approves in a later message ends the whole review, with no repeat and nothing credited', () => {
+    const sys = bigWorld();
+    const { adapters, asked } = codexPrinted((i) => (sectionOf(i) === 'files-1' ? [codexLine(i, 'REJECT'), codexLine(i, 'APPROVE')] : [codexLine(i, 'APPROVE')]));
+    const r = runLoop(sys, ROOT, { adapters });
+    const text = r.lines.join('\n');
+    expect(asked.map(sectionOf)).toEqual(['files-1']);
+    expect(text).toContain("an answer is never replaced by what was written after it");
+    expect(text).toContain('STOPPED (REVIEW_OUTSTANDING)');
+    expect(text).not.toContain('independent review by');
+  });
 
   it('[Card 69] a large candidate is reviewed in sections, logged section by section, and credited from the one aggregate record', () => {
     const sys = bigWorld();

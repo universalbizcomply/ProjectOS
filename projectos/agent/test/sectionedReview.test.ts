@@ -40,7 +40,7 @@ import type { WorkerBrief } from '../src/loop/brief.js';
 import type { ReviewFinding } from '../src/loop/outcome.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import { nodeSystem, type ExecResult, type System } from '../src/system.js';
-import { readCodexEvents } from '../src/loop/adapters/codexCli.js';
+import { CODEX_ANSWERED_THEN_TIMED_OUT, CODEX_ANSWER_SUPERSEDED, CODEX_ANSWER_WITHHELD, CODEX_CLI, codexCliAdapter, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 
 const ROOT = 'C:/dev/candidate';
 const HEAD = 'a'.repeat(40);
@@ -84,6 +84,8 @@ interface WorldOptions {
   earlierFromSections?: boolean;
   /** What the adapter says it counted, beside every reply. */
   diagnostics?: unknown;
+  /** When given, the reviewer is the REAL Codex adapter and this is what the Codex executable printed for each dispatch. */
+  codex?: (instruction: string, call: number, section: string) => ExecResult;
 }
 
 /** A review world: `sizes` is path to bytes. The adapter records every instruction it was given. */
@@ -120,7 +122,12 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     renameFile: () => true,
     createExclusive: () => true,
     removeFile: () => true,
-    exec: (cmd, args) => (cmd === 'git' ? git(args) : { code: 1, stdout: '', stderr: 'not git' }),
+    exec: (cmd, args) => {
+      if (cmd === 'git') return git(args);
+      const instruction = instructions[instructions.length - 1];
+      if (opts.codex === undefined || instruction === undefined) return { code: 1, stdout: '', stderr: 'not git' };
+      return opts.codex(instruction, instructions.length, sectionOf(instruction));
+    },
   };
   const adapter = {
     kind: 'k',
@@ -130,10 +137,21 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
       return opts.diagnostics === undefined ? out : ({ ...out, reviewDiagnostics: opts.diagnostics } as WorkerOutcome);
     },
   } as unknown as WorkerAdapter;
+  // The real adapter, with only the instruction noted on the way in: everything it decides is its own.
+  const realCodex: WorkerAdapter = {
+    ...codexCliAdapter,
+    review: (s2, w2, b2, instruction, dispatch) => {
+      instructions.push(instruction);
+      return (codexCliAdapter.review as NonNullable<WorkerAdapter['review']>)(s2, w2, b2, instruction, dispatch);
+    },
+  };
   const w = (workerId: string): AuthorisedWorker => ({ workerId, kind: 'k', command: '/bin/w', args: [], timeoutMs: 1000 });
-  const rerun = (held: { expectedCandidateDigest?: string; expectedAssignedDigest?: string } = {}): IndependentReviewResult => runIndependentReview(sys, ROOT, {
+  const reviewerSeat = opts.codex === undefined
+    ? { worker: w('rev'), adapter }
+    : { worker: { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 } as AuthorisedWorker, adapter: realCodex };
+  const rerun = (held: { expectedCandidateDigest?: string; expectedAssignedDigest?: string } = {}, nonce: string = NONCE): IndependentReviewResult => runIndependentReview(sys, ROOT, {
     ...held,
-    sessionId: SESSION, brief, implementer: w('impl'), reviewer: { worker: w('rev'), adapter }, outstanding: [REVIEW], now: '2026-12-24T01:00:00Z', nonce: NONCE,
+    sessionId: SESSION, brief, implementer: w('impl'), reviewer: reviewerSeat, outstanding: [REVIEW], now: '2026-12-24T01:00:00Z', nonce,
     ...(opts.earlier !== undefined ? { earlierFindings: opts.earlier } : {}),
     ...(opts.earlierFromSections === true ? { earlierFromSections: true } : {}),
     haltCheck: () => { halts += 1; return opts.halt?.(halts) ?? null; },
@@ -1521,7 +1539,7 @@ describe('Card 69 test 8 — every earlier finding is answered by some section',
   it('a section that says REJECT and then APPROVE in one line ends the review with nothing credited', () => {
     const w = world(BIG, { reply: (i, _n, s) => (s === 'files-1' ? completed(`Read it.\n${verdictMarker(nonceOf(i))}{"verdict":"REJECT","verdict":"APPROVE","reviews":[${JSON.stringify(REVIEW)}],"findings":[]}`) : say(i)) });
     const r = w.run();
-    expect(!r.ok && r.problems[0]).toContain("section 'files-1' (2 of 5): the section verdict line names \"verdict\" twice in one object");
+    expect(!r.ok && r.problems[0]).toContain("section 'files-1' (2 of 5): the reviewer verdict line names \"verdict\" twice in one object");
     expect(w.instructions.map(sectionOf)).toEqual(['records-1', 'files-1']);
     expect(w.recordText()).toBeUndefined();
   });
@@ -1612,5 +1630,178 @@ describe('Card 69 test 9 — one record, bound and read as a review record alway
       "  section 'files-3' (4 of 5): APPROVE",
       "  section 'integration' (5 of 5): APPROVE",
     ]);
+  });
+});
+
+describe('REVIEWER-ANSWER-INTEGRITY — an answer is never withheld into a second chance, replaced, or said twice', () => {
+  const SECRET = 'sk-proj-abcdefghijklmnop0123';
+  const marker = (i: string): string => verdictMarker(nonceOf(i));
+  const verdictLine = (i: string, verdict: string): string => `${marker(i)}${JSON.stringify({ verdict, reviews: [REVIEW], findings: verdict === 'REJECT' ? [rawFinding('F-1', 'HIGH')] : [] })}`;
+  /** What the Codex executable prints: a thread, one read, the given messages each completed, a completed turn. */
+  const stream = (messages: readonly string[], extra: readonly unknown[] = []): string =>
+    [
+      { type: 'thread.started', thread_id: 't' },
+      { type: 'item.completed', item: { id: 'r0', type: 'command_execution', command: 'git diff', aggregated_output: 'diff', exit_code: 0, status: 'completed' } },
+      ...extra,
+      ...messages.map((text, n) => ({ type: 'item.completed', item: { id: `m${n}`, type: 'agent_message', text } })),
+      { type: 'turn.completed' },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n';
+  const done = (messages: readonly string[], extra: readonly unknown[] = []): ExecResult => ({ code: 0, stdout: stream(messages, extra), stderr: '' });
+  const clean = (i: string): ExecResult => done(['Reading.', `Done.\n${verdictLine(i, 'APPROVE')}`]);
+
+  /** Both routes: one session for a small candidate, and section 'files-1' of a large one. */
+  const ROUTES = [
+    ['single session', { 'src/a.ts': 10 * KB }, null, 1],
+    ['sectioned', BIG, 'files-1', 2],
+  ] as const;
+  const onRoute = (route: (typeof ROUTES)[number], bad: (i: string, attempt: number) => ExecResult) => {
+    const [, sizes, section] = route;
+    let attempts = 0;
+    return world(sizes, { codex: (i, _n, s) => (section === null || s === section ? bad(i, (attempts += 1)) : clean(i)) });
+  };
+
+  describe.each(ROUTES)('%s', (...given) => {
+    const route = given as unknown as (typeof ROUTES)[number];
+    const dispatchesUntilRefused = route[3];
+
+    it.each([
+      ['a rejection that carries a credential-shaped run', (i: string) => [`Found ${SECRET}.\n${verdictLine(i, 'REJECT')}`], CODEX_ANSWER_WITHHELD],
+      ['a withheld message followed by a clean approval', (i: string) => [`Found ${SECRET}.\n${verdictLine(i, 'REJECT')}`, `Done.\n${verdictLine(i, 'APPROVE')}`], CODEX_ANSWER_WITHHELD],
+      ['a withheld progress note followed by a clean approval', (i: string) => [`I saw ${SECRET} in a file.`, `Done.\n${verdictLine(i, 'APPROVE')}`], CODEX_ANSWER_WITHHELD],
+      ['a rejection followed by an approval', (i: string) => [verdictLine(i, 'REJECT'), verdictLine(i, 'APPROVE')], CODEX_ANSWER_SUPERSEDED],
+      ['a rejection followed by prose', (i: string) => [verdictLine(i, 'REJECT'), 'On reflection it is fine.'], CODEX_ANSWER_SUPERSEDED],
+      ['a malformed marker followed by an approval', (i: string) => [`${marker(i).trimEnd()}: REJECT`, verdictLine(i, 'APPROVE')], CODEX_ANSWER_SUPERSEDED],
+    ])('%s is refused once: one dispatch, no record, no credit, nothing of the message shown', (_name, messages, refusal) => {
+      const w = onRoute(route, (i) => done(messages(i)));
+      const r = w.run();
+      expect(r.ok).toBe(false);
+      expect(w.instructions).toHaveLength(dispatchesUntilRefused);
+      expect(w.recordText()).toBeUndefined();
+      expect('retryable' in r).toBe(false);
+      const shown = JSON.stringify(r);
+      expect(shown).toContain(refusal);
+      expect(shown).not.toContain(SECRET);
+      expect(shown).not.toContain('On reflection');
+    });
+
+    it('progress messages and then one verdict in the last message are accepted, and a command that prints the marker is not the reviewer speaking', () => {
+      const w = onRoute(route, (i) => done(
+        ['Reading the brief.', 'Reading the files.', `Done.\n${verdictLine(i, 'APPROVE')}`],
+        [{ type: 'item.completed', item: { id: 'r1', type: 'command_execution', command: 'git grep PROJECTOS-REVIEW', aggregated_output: verdictLine(i, 'REJECT'), exit_code: 0, status: 'completed' } }],
+      ));
+      const r = w.run();
+      expect(r.ok).toBe(true);
+      expect(r.ok && r.record.verdict).toBe('APPROVE');
+    });
+
+    it.each([
+      ['an answer', (i: string) => stream([verdictLine(i, 'REJECT')]), CODEX_ANSWERED_THEN_TIMED_OUT],
+      ['an answer whose marker is written with an escape', (i: string) => stream([verdictLine(i, 'REJECT')]).replace(/PROJECTOS-REVIEW/g, '\\u0050ROJECTOS-REVIEW'), CODEX_ANSWERED_THEN_TIMED_OUT],
+      ['a withheld message', () => stream([`Found ${SECRET}.`]), CODEX_ANSWER_WITHHELD],
+    ])('a run that passes its bound after %s is not asked again', (_name, printed, refusal) => {
+      const w = onRoute(route, (i) => ({ code: 1, stdout: printed(i), stderr: '', failure: 'timeout' }));
+      const r = w.run();
+      expect(r.ok).toBe(false);
+      expect(w.instructions).toHaveLength(dispatchesUntilRefused);
+      expect('retryable' in r).toBe(false);
+      expect(JSON.stringify(r)).toContain(refusal);
+      expect(JSON.stringify(r)).not.toContain(SECRET);
+    });
+
+    it('a run that passes its bound having said nothing is still asked exactly once more, with a fresh nonce', () => {
+      const seen: string[] = [];
+      const w = onRoute(route, (i, attempt) => {
+        seen.push(nonceOf(i));
+        return attempt === 1 ? { code: 1, stdout: stream([]).split('\n').slice(0, 2).join('\n'), stderr: '', failure: 'timeout' } : clean(i);
+      });
+      const first = w.run();
+      // One session offers the repeat to its caller (the runner asks); a sectioned review spends it inside itself.
+      const offered = !first.ok && first.retryable === true;
+      expect(offered).toBe(route[2] === null);
+      // The runner gives the repeat a nonce of its own; so does this.
+      const r = !first.ok && first.retryable === true ? w.rerun({ expectedCandidateDigest: first.candidateDigest as string, expectedAssignedDigest: first.assignedDigest as string }, 'cd'.repeat(16)) : first;
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).not.toBe(seen[1]);
+      expect(r.ok).toBe(true);
+    });
+
+    it('a run that passes its bound having said nothing, after a COMMAND printed the marker, is still asked once more (critic finding T2-C01)', () => {
+      const seen: string[] = [];
+      const w = onRoute(route, (i, attempt) => {
+        seen.push(nonceOf(i));
+        if (attempt > 1) return clean(i);
+        const printed = [
+          { type: 'thread.started', thread_id: 't' },
+          { type: 'item.completed', item: { id: 'r0', type: 'command_execution', command: 'git grep PROJECTOS-REVIEW', aggregated_output: verdictLine(i, 'REJECT'), exit_code: 0, status: 'completed' } },
+        ].map((e) => JSON.stringify(e)).join('\n') + '\n';
+        return { code: 1, stdout: printed, stderr: '', failure: 'timeout' };
+      });
+      const first = w.run();
+      const r = !first.ok && first.retryable === true ? w.rerun({ expectedCandidateDigest: first.candidateDigest as string, expectedAssignedDigest: first.assignedDigest as string }, 'cd'.repeat(16)) : first;
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).not.toBe(seen[1]);
+      expect(r.ok).toBe(true);
+    });
+
+    it('a run that passes its bound with an answer cut short in a line that is not whole is not asked again', () => {
+      const w = onRoute(route, (i) => ({ code: 1, stdout: `${JSON.stringify({ type: 'thread.started', thread_id: 't' })}\n{"type":"item.completed","item":{"id":"m0","type":"agent_message","text":"${marker(i)}{\\"verdict\\":\\"REJ`, stderr: '', failure: 'timeout' }));
+      const r = w.run();
+      expect(r.ok).toBe(false);
+      expect(w.instructions).toHaveLength(dispatchesUntilRefused);
+      expect('retryable' in r).toBe(false);
+    });
+
+    it('a run that passes its bound with the marker on the error stream is not asked again', () => {
+      const w = onRoute(route, (i) => ({ code: 1, stdout: `${JSON.stringify({ type: 'thread.started', thread_id: 't' })}\n`, stderr: verdictLine(i, 'REJECT'), failure: 'timeout' }));
+      const r = w.run();
+      expect(r.ok).toBe(false);
+      expect(w.instructions).toHaveLength(dispatchesUntilRefused);
+      expect('retryable' in r).toBe(false);
+    });
+
+    it('one denied command and no answer, from the real adapter, is asked exactly once more with a fresh nonce (critic finding G-03)', () => {
+      const seen: string[] = [];
+      const w = onRoute(route, (i, attempt) => {
+        seen.push(nonceOf(i));
+        return attempt === 1
+          ? done(['I read the files.'], [{ type: 'item.completed', item: { id: 'b', type: 'command_execution', command: 'git diff', aggregated_output: 'rejected: blocked by policy', exit_code: 1, status: 'failed' } }])
+          : clean(i);
+      });
+      const first = w.run();
+      const r = !first.ok && first.retryable === true ? w.rerun({ expectedCandidateDigest: first.candidateDigest as string, expectedAssignedDigest: first.assignedDigest as string }, 'cd'.repeat(16)) : first;
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).not.toBe(seen[1]);
+      expect(r.ok).toBe(true);
+    });
+
+    it('a run that exited non-zero after a withheld message is refused by the adapter, and its stream is not handed on (critic finding G-01)', () => {
+      const w = onRoute(route, () => ({ code: 1, stdout: stream([`Found ${SECRET}.`]), stderr: '' }));
+      const r = w.run();
+      expect(r.ok).toBe(false);
+      expect(JSON.stringify(r)).toContain(CODEX_ANSWER_WITHHELD);
+      expect('retryable' in r).toBe(false);
+    });
+  });
+
+  describe('one value per name in a single-session verdict', () => {
+    const SMALL = { 'src/a.ts': 10 * KB };
+    it.each([
+      ['the verdict twice', (m: string) => `${m}{"verdict":"REJECT","verdict":"APPROVE","reviews":[${JSON.stringify(REVIEW)}],"findings":[]}`, 'verdict'],
+      ['a severity twice inside a finding', (m: string) => `${m}{"verdict":"APPROVE","reviews":[${JSON.stringify(REVIEW)}],"findings":[{"id":"a","severity":"HIGH","severity":"LOW","category":"c","summary":"s"}]}`, 'severity'],
+      ['the same name once plain and once escaped', (m: string) => `${m}{"verdict":"REJECT","\\u0076erdict":"APPROVE","reviews":[${JSON.stringify(REVIEW)}],"findings":[]}`, 'verdict'],
+    ])('%s is refused, credited as nothing and not asked again', (_name, line, name) => {
+      const w = world(SMALL, { reply: (i) => completed(`Read it.\n${line(verdictMarker(nonceOf(i)))}`) });
+      const r = w.run();
+      expect(!r.ok && r.problems[0]).toBe(`the reviewer verdict line names "${name}" twice in one object; a line that says two things is not read as either`);
+      expect(w.instructions).toHaveLength(1);
+      expect('retryable' in r).toBe(false);
+      expect(w.recordText()).toBeUndefined();
+    });
+
+    it('the same name in separate objects is one value each, and is accepted', () => {
+      const w = world(SMALL, { reply: (i) => say(i, { verdict: 'CONCERNS', findings: [rawFinding('F-1', 'LOW'), rawFinding('F-2', 'LOW')] }) });
+      const r = w.run();
+      expect(r.ok && r.record.findings).toHaveLength(2);
+    });
   });
 });
