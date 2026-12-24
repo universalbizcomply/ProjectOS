@@ -6,8 +6,8 @@
  * command logic depends on this interface (never on node builtins directly), the commands
  * stay pure and deterministic.
  */
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 export interface ExecResult {
@@ -173,6 +173,26 @@ export interface System {
    * discussion, gap B). `true` if that was done. Optional: an in-memory test system has nothing to flush. Never throws.
    */
   syncFile?(path: string): boolean;
+  /**
+   * Is `path` a REGULAR FILE that really lies inside `root`: not a link, not reached through a link or a junction, not a
+   * directory or a device? `readText` follows links, so a caller that reads paths named by a candidate asks this first and
+   * does not read where the answer is no (Card 69, structured review round 6). Optional: an in-memory test system has no
+   * links, and a caller treats its absence as yes. The real system always has it. Never throws; anything unknown is no.
+   */
+  regularFileWithin?(root: string, path: string): boolean;
+  /**
+   * Is there NOTHING at `path`: no file, no directory, and no link either, whatever a link would point at? `exists` follows
+   * links, so a link whose target is missing looks absent to it; this looks at the entry itself (Card 69, structured review
+   * round 8). Optional, as `regularFileWithin` is, and absent means yes. Never throws; anything it cannot tell is no.
+   */
+  nothingAt?(path: string): boolean;
+  /**
+   * May a file be WRITTEN at `path` without the write landing anywhere but there: every folder from `root` down a real
+   * folder, and at the path either nothing, or a regular file that has no other name? (Card 69, structured review round 10:
+   * a write through a hard link replaces the contents of every name the file has.) Optional, and absent means yes, as for
+   * the two above. Never throws; anything it cannot tell is no.
+   */
+  plainFilePlaceWithin?(root: string, path: string): boolean;
   /**
    * Append UTF-8 text to a file, creating it and its parent directories as needed. `true` if it was written.
    * Optional: a System without it cannot keep usage records, and says so as a warning. Never throws.
@@ -482,6 +502,43 @@ function minimalGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return kept;
 }
 
+/**
+ * What sits at `path`, judged for a caller about to open a path that something else named (Card 69, structured review
+ * rounds 6 to 10). `'file'`: a regular file with exactly ONE name, every folder from `root` down to it a real folder.
+ * `'nothing'`: the same folders, and no entry at the path. `'no'`: anything else, and anything that could not be told.
+ *
+ * EVERY STEP FROM THE ROOT DOWN IS THE THING ITSELF. `lstat` looks at the entry, never at what it resolves to, so a link or
+ * a junction on the way is not a folder, even one that points elsewhere inside the root (the same file under a second
+ * name). With no link below the root, where the file really is IS the root and then its name: it is inside.
+ *
+ * ONE NAME. A hard link is a regular file to `lstat`; it is the same file as some other path, possibly outside the root.
+ * Reading it reads that file and writing it replaces that file, so a file with more than one name is not plain.
+ */
+function plainEntryWithin(root: string, path: string): 'file' | 'nothing' | 'no' {
+  try {
+    const named = relative(root, path);
+    if (named === '' || named === '..' || named.startsWith(`..${sep}`) || isAbsolute(named)) return 'no';
+    const steps = named.split(sep);
+    let at = root;
+    for (const [i, step] of steps.entries()) {
+      at = join(at, step);
+      const last = i === steps.length - 1;
+      let entry;
+      try {
+        entry = lstatSync(at);
+      } catch (error) {
+        // Nothing at the path itself is an answer; a folder missing on the way, or anything else, is not.
+        return last && (error as { code?: unknown } | null)?.code === 'ENOENT' ? 'nothing' : 'no';
+      }
+      if (!last && !entry.isDirectory()) return 'no';
+      if (last && !(entry.isFile() && entry.nlink === 1)) return 'no';
+    }
+    return 'file';
+  } catch {
+    return 'no';
+  }
+}
+
 export const nodeSystem: System = {
   cwd() {
     if (processRoot === null) {
@@ -505,6 +562,21 @@ export const nodeSystem: System = {
   writeText(path, content) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content, 'utf8');
+  },
+  nothingAt(path) {
+    try {
+      lstatSync(path);
+      return false;
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      return code === 'ENOENT' || code === 'ENOTDIR';
+    }
+  },
+  regularFileWithin(root, path) {
+    return plainEntryWithin(root, path) === 'file';
+  },
+  plainFilePlaceWithin(root, path) {
+    return plainEntryWithin(root, path) !== 'no';
   },
   syncFile(path) {
     try {

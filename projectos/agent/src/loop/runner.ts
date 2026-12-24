@@ -927,6 +927,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let correctionGrants: readonly string[] = [];
   // Findings of this run's rejected reviews, shown to the next reviewer so it says what became of each (Card 54).
   const earlierReviewFindings: ReviewFinding[] = [];
+  // Whether those findings are a sectioned review's (Card 69): a later single session must then be shown all of them whole.
+  let earlierFromSections = false;
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -2568,7 +2570,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
     if (decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING' && outstandingIndependent.length > 0) {
-      const dispatchReview = (expectedCandidateDigest?: string) =>
+      const dispatchReview = (expectedCandidateDigest?: string, expectedAssignedDigest?: string) =>
         runIndependentReview(sys, root, {
           sessionId,
           brief,
@@ -2577,9 +2579,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           outstanding: outstandingIndependent,
           now: sys.now(),
           earlierFindings: earlierReviewFindings,
+          ...(earlierFromSections ? { earlierFromSections: true } : {}),
+          // A sectioned review is several dispatches; each one, and each repeat, is held to the platform stop (Card 69).
+          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),
           ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),
+          ...(expectedAssignedDigest !== undefined ? { expectedAssignedDigest } : {}),
         });
       let reviewed = dispatchReview();
+      // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
+      // kept, and a platform stop met inside it halts the run as a stop does anywhere else.
+      if (reviewed.log !== undefined) lines.push(...reviewed.log);
+      if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);
       // ONE MORE, AND ONLY WHEN THE REVIEWER GAVE NO ANSWER (Cards 54 and 55). `retryable` is set by `runIndependentReview` only
       // when the reviewer's output carries no answer to its dispatch at all (it ran out of time, or finished without a verdict
       // line). Any answer is final, so an objection is never asked again. The second dispatch is a fresh reviewer with a fresh
@@ -2590,7 +2600,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
         if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);
         lines.push('  asking for the independent review once more, of the same candidate; no correction is spent');
-        reviewed = dispatchReview(reviewed.candidateDigest);
+        reviewed = dispatchReview(reviewed.candidateDigest, reviewed.assignedDigest);
+        if (reviewed.log !== undefined) lines.push(...reviewed.log);
+        if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);
       }
       if (reviewed.ok) {
         reviewerRecord = reviewed.record;
@@ -2629,6 +2641,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             // The rejected record is overwritten by the next review; its digest and findings stay in the log
             // (ECC SECURITY recheck: a final APPROVE must not erase that earlier rounds rejected).
             const rejected = reviewed.record.findings.map((f) => `${f.severity} ${f.id}`).join(', ');
+            // A SECTIONED REVIEW ANSWERED EVERY EARLIER FINDING IN SUBSTANCE, or it would not have a record (Card 69): each is
+            // resolved, superseded, or carried by one of this review's own findings. So the next review is asked about THIS
+            // review's findings only; the list does not grow by repetition from one rejected round to the next.
+            if (reviewed.record.sections !== undefined) earlierReviewFindings.length = 0;
+            earlierFromSections = reviewed.record.sections !== undefined;
             earlierReviewFindings.push(...reviewed.record.findings);
             lines.push(
               `  rejected review ${reviewed.recordSha256}: ${reviewed.record.verdict}${rejected === '' ? '' : ` (${rejected})`}`,
