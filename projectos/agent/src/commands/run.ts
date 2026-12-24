@@ -359,6 +359,33 @@ export function run(ctx: CommandContext, flags: Flags): CommandResult {
     ]);
   }
 
+  // REVIEW ONLY (REVIEW-ONLY-ENTRY): ask the independent reviewer about the candidate an existing session left, and put the
+  // result to the gatekeeper, without dispatching the worker. It says which session, which recorded gate request shows the
+  // candidate was checked, and which candidate digest it expects there and in the checkout. Nothing is guessed or defaulted.
+  const reviewOnly = bool(flags, 'review-only');
+  const reviewRequest = str(flags, 'request');
+  const reviewDigest = str(flags, 'candidate-digest');
+  if (reviewOnly) {
+    const wrong = [
+      ...(!execute || dryRun ? ['it needs `--execute` and is never a dry run'] : []),
+      ...(resume ? ['`--resume` continues the worker, which a review-only pass never does'] : []),
+      ...(carryProgramme ? ['`--continue` carries on to further phases, which a review-only pass never does'] : []),
+      ...(session === '' ? ['`--session <sessionId>` names the session whose candidate is reviewed'] : []),
+      ...(reviewRequest === '' ? ['`--request <GKREQ id>` names the recorded gate request that shows the candidate was checked'] : []),
+      ...(reviewDigest === '' ? ['`--candidate-digest <sha256:…>` names the candidate, as that request recorded it'] : []),
+    ];
+    if (wrong.length > 0) {
+      return fail(2, [
+        'REFUSED (REVIEW_ONLY_USAGE): `projectos run --execute --review-only --session <sessionId> --request <GKREQ id> --candidate-digest <sha256:…>`',
+        ...wrong.map((w) => `  - ${w}`),
+        '',
+        'Nothing was prepared and nothing was started.',
+      ]);
+    }
+  } else if (reviewRequest !== '' || reviewDigest !== '') {
+    return fail(2, ['REFUSED (REVIEW_ONLY_USAGE): `--request` and `--candidate-digest` belong to `--review-only`.', '', 'Nothing was prepared and nothing was started.']);
+  }
+
   // THE ORACLE MUST ANSWER BEFORE ANY GOVERNANCE FACT IS REPORTED.
   //
   // Almost everything below is decided from COMMITTED bytes, and every one of those reads asks git.
@@ -516,9 +543,10 @@ export function run(ctx: CommandContext, flags: Flags): CommandResult {
    */
   const runLoopOnce = (): RunResult => runLoop(ctx.sys, ctx.root, {
     platformStopStateDir: platformStopDirOf(ctx),
-    runEnvelope: admittedRunEnvelopeOf(ctx),
+    // A review-only pass shows no stored context to anybody and selects no workforce: it dispatches no worker.
+    ...(reviewOnly ? { reviewOnly: { requestId: reviewRequest, candidateDigest: reviewDigest } } : { runEnvelope: admittedRunEnvelopeOf(ctx) }),
     onWorkState,
-    workforce: true,
+    workforce: !reviewOnly,
     ...(worker === '' ? {} : { workerId: worker }),
     dryRun,
     resume,

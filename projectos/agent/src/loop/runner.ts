@@ -115,7 +115,8 @@ import {
   reviewerSummary,
   type ReviewerRecord,
 } from './reviewRoles.js';
-import { candidateStillReviewed, runIndependentReview } from './independentReview.js';
+import { candidateStillReviewed, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
   digestOf,
@@ -176,6 +177,14 @@ export interface RunOptions {
   readonly resume?: boolean;
   /** The session a resume continues. Required with `resume`; never derived. */
   readonly resumeSessionId?: string;
+  /**
+   * REVIEW ONLY (REVIEW-ONLY-ENTRY, three-seat contract of 24 Dec 2026). Ask the independent reviewer about the candidate the
+   * session named by `resumeSessionId` left, and put the result to the gatekeeper, WITHOUT dispatching the worker: no start,
+   * no rejoin, no recovery, no write grant, no check re-run, no brief, session or invocation record rewritten, no correction
+   * and no continuation. Allowed only for a candidate the recorded gate request it names shows was checked, and only while the
+   * checkout is exactly that candidate (`reviewOnly.ts`). Absent, every run is what it always was.
+   */
+  readonly reviewOnly?: ReviewOnlyRequest;
   /** Adapter registry. Injected so a test can register a worker kind without spawning a process. */
   readonly adapters?: AdapterRegistry;
   /**
@@ -500,7 +509,19 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   };
   const invokedAt = sys.now();
   const invocationId = invocationIdFor(phaseId, invokedAt, facts.pid);
-  const resuming = options.resume === true;
+  // A REVIEW-ONLY PASS ADDRESSES AN EXISTING SESSION BY NAME, exactly as a resume does, and starts nothing.
+  const reviewOnly: ReviewOnlyRequest | null = options.reviewOnly ?? null;
+  if (reviewOnly !== null) {
+    const conflicts = [
+      ...(options.dryRun === true ? ['a dry run asks no reviewer'] : []),
+      ...(options.resume === true ? ['`--resume` continues the worker, which a review-only pass never does'] : []),
+      ...(options.gatekeeper?.mode !== 'interactive' ? ['it puts its result to the interactive gatekeeper, and this run has none'] : []),
+      ...(options.runEnvelope !== undefined && options.runEnvelope !== null ? ['it shows no stored context to any worker'] : []),
+      ...(options.degradedMode !== undefined ? ['it never continues unreviewed'] : []),
+    ];
+    if (conflicts.length > 0) return refused(['REFUSED (REVIEW_ONLY_NOT_COMBINABLE): a review-only pass cannot be combined with what this run was given', ...conflicts.map((c) => `  - ${c}`)]);
+  }
+  const resuming = options.resume === true || reviewOnly !== null;
 
   // A RESUME NAMES ITS SESSION. It cannot derive one, because every fresh execution now carries a run
   // discriminator — so a resume that guessed `phase-head` would look at an id no execution ever
@@ -550,6 +571,48 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const invented = briefProvenanceProblems(brief, context, verification.observed);
   if (invented.length > 0) {
     return refused(['REFUSED (BRIEF_NOT_DERIVED): the brief carries content that is in no governed source', ...invented.map((p) => `  - ${p}`)]);
+  }
+
+  // A REVIEW-ONLY PASS USES THE SESSION'S OWN BRIEF, AS IT IS ON DISK, AND REWRITES NOTHING. The brief is one of the candidate's
+  // files, and the reviewer is shown it only while it is byte for byte what the loop would write. So it is not rebuilt for
+  // "now": it is shown to be the loop's by rebuilding it from the same governed sources with the time and the attempt account
+  // the file itself names, and comparing the whole text. Anything else in it would be content from no governed source.
+  if (reviewOnly !== null) {
+    const onDisk = sys.readText(briefFile);
+    const named = ((): Record<string, unknown> => {
+      try {
+        const parsed: unknown = onDisk === null ? null : JSON.parse(onDisk);
+        return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    })();
+    const generatedAt = named['generatedAt'];
+    const namedRecords = named['records'];
+    const effectsPath = namedRecords !== null && typeof namedRecords === 'object' ? (namedRecords as Record<string, unknown>)['effectsPath'] : undefined;
+    // THE CONTEXT FILE IS NAMED ONLY AS THE LOOP NAMES IT. A session that was handed stored context has the file's path in its
+    // brief. Whether the brief names one is all that is taken from the file: the rebuild then carries the path the loop
+    // derives for this session, so a brief naming any other path is not the text the loop would write and is refused below.
+    // The file itself was retired when the attempt ended; were it back, the candidate would not be the recorded one.
+    const namesContext = namedRecords !== null && typeof namedRecords === 'object' && Object.hasOwn(namedRecords, 'contextPath');
+    const rebuilt = typeof generatedAt === 'string' && typeof effectsPath === 'string'
+      ? buildWorkerBrief(context, phaseId, verification.observed, generatedAt, {
+          ...briefRecords,
+          effectsPath,
+          ...(namesContext ? { contextPath: contextPathOf(root, sessionId) } : {}),
+        })
+      : null;
+    if (
+      onDisk === null || rebuilt === null || !rebuilt.ok || `${JSON.stringify(rebuilt.brief, null, 2)}\n` !== onDisk ||
+      briefProvenanceProblems(rebuilt.brief, context, verification.observed).length > 0
+    ) {
+      return refused([
+        `REFUSED (REVIEW_ONLY_BRIEF): the brief of session '${sessionId}' is not the one the loop would write for this phase at this commit.`,
+        '  - a review-only pass shows the reviewer the session\'s own brief and rewrites nothing; a brief that is absent, changed,',
+        '    or built from a plan or checkout that has since moved cannot be shown',
+      ]);
+    }
+    brief = rebuilt.brief;
   }
 
   // What the loop is about to SPAWN must be what the owner committed, not what is on disk now — the
@@ -765,7 +828,34 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // the brief and stops; writing it left execution records behind that the owner had to delete by hand
   // before the real run. A run that starts nothing writes nothing.
   const dryRun = options.dryRun === true;
-  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);
+  // WHAT A REVIEW-ONLY PASS STANDS ON, established before anything is written or asked (`reviewOnly.ts`).
+  let reviewOnlyOn: ReviewOnlyGround | null = null;
+  if (reviewOnly !== null) {
+    const stood = reviewOnlyGround(sys, root, {
+      request: reviewOnly,
+      sessionId,
+      projectId: context.projectId,
+      phaseId,
+      head: String(verification.observed.head),
+      brief,
+      // Every check an attempt of this phase must pass: the required validators, the phase's own copy of any of them it was
+      // granted to write (`phaseCopyChecks`), and the project's configured checks.
+      expectedCheckIds: [
+        ...brief.phase.requiredValidators,
+        ...phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths).map((c) => c.id),
+        ...suites.checks.map((c) => c.id),
+      ],
+    });
+    if (!stood.ok) {
+      return refused([
+        `REFUSED (REVIEW_ONLY_NOT_GROUNDED): session '${sessionId}' cannot be reviewed without its worker, because its checked candidate cannot be shown.`,
+        ...stood.problems.map((p) => `  - ${p}`),
+        '  Nothing was written, no reviewer was asked and no worker was started.',
+      ]);
+    }
+    reviewOnlyOn = stood.ground;
+  }
+  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);
 
   const lines: string[] = [
     `${selection.kind === 'continue' ? 'Continuing' : 'Starting'} ${phaseId} on ${verification.observed.branch} at ${String(brief.repository.head).slice(0, 12)}`,
@@ -786,7 +876,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   }
 
   // THE WORKFORCE, SELECTED FROM THE SAME GOVERNED PHASE THE BRIEF WAS BUILT FROM. Nobody names an agent.
-  if (options.workforce === true) {
+  if (options.workforce === true && reviewOnly === null) {
     lines.push(
       ...workforceForRun(sys, root, {
         phase: {
@@ -821,7 +911,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // WRITTEN BEFORE ANYTHING IS SPAWNED, and deliberately not before the dry-run return above: a run
   // that starts nothing has no invocation to account for. Everything downstream carries this id, so
   // "what started this worker?" is answerable from the records themselves.
-  const invocation = writeInvocation(sys, root, {
+  // A REVIEW-ONLY PASS WRITES NO INVOCATION RECORD: that file is one of the candidate's, and the candidate is not touched before
+  // it is reviewed. The evidence keeps naming the invocation that ran the worker.
+  const invocation: { readonly invocationId: string } = reviewOnlyOn !== null ? { invocationId: reviewOnlyOn.evidence.invocationId ?? invocationId } : writeInvocation(sys, root, {
     schemaVersion: INVOCATION_SCHEMA_VERSION,
     invocationId,
     createdAt: invokedAt,
@@ -844,7 +936,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     workerKind: resolution.worker.kind,
     brief: { path: briefFile, briefId: brief.briefId, digest: digestOf(brief) },
   });
-  lines.push(`Invocation: ${invocation.invocationId} (pid ${facts.pid}, parent ${facts.ppid})`);
+  lines.push(reviewOnlyOn !== null
+    ? `Review only: request ${(reviewOnly as ReviewOnlyRequest).requestId}, candidate ${reviewOnlyOn.candidateDigest}; no worker is dispatched and no check is run again`
+    : `Invocation: ${invocation.invocationId} (pid ${facts.pid}, parent ${facts.ppid})`);
 
   let session: WorkerSession = {
     ...(existing ?? {
@@ -926,9 +1020,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   /** Grants for the NEXT attempt only. Cleared after use so authority never outlives its amendment. */
   let correctionGrants: readonly string[] = [];
   // Findings of this run's rejected reviews, shown to the next reviewer so it says what became of each (Card 54).
-  const earlierReviewFindings: ReviewFinding[] = [];
+  const earlierReviewFindings: ReviewFinding[] = [...(reviewOnlyOn?.earlierFindings ?? [])];
   // Whether those findings are a sectioned review's (Card 69): a later single session must then be shown all of them whole.
-  let earlierFromSections = false;
+  let earlierFromSections = reviewOnlyOn?.earlierFromSections ?? false;
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -1831,8 +1925,29 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   };
 
   const applyReviewerAnswer = (reason: LoopStop, evidenceText: string): 'continue' | 'break' | 'proceed' => {
+    // A REVIEW-ONLY PASS ASKS ONLY ABOUT THE CANDIDATE ITS CHECKS WERE RECORDED FOR (critic pass, C1 and C2). The evidence just
+    // assembled carries the recorded checks and, when one was obtained, the new review; the candidate in it is the one named
+    // as it was assembled (`reviewedCandidate`). Were that any other candidate, the question would pair checks and a review
+    // with bytes neither was of, and its refusal would then stand as proof that those bytes were checked. So the candidate
+    // that went INTO the evidence is compared, not a fresh look at the checkout, and nothing is published unless it is the
+    // recorded one. The same comparison covers a review just obtained: it was held to this digest at every dispatch.
+    if (reviewOnlyOn !== null && (reviewedCandidate === null || reviewedDigest(reviewedCandidate.entries, sessionId) !== reviewOnlyOn.reviewedCandidateDigest)) {
+      lines.push('  review only: the candidate is no longer the one the recorded checks passed for; no question is put to the gatekeeper');
+      stop = {
+        code: 'REVIEW_OUTSTANDING',
+        detail: 'review only: the candidate changed during the pass, so nothing was put to the gatekeeper: the recorded checks, and any review this pass obtained, are not of the bytes now in the checkout',
+      };
+      return 'break';
+    }
     const answer = consultGatekeeper(reason, evidenceText);
     if (answer === 'proceed') return 'proceed';
+    // A REVIEW-ONLY PASS ENDS AT THE ANSWER, WHATEVER IT IS. An amendment the gatekeeper asked for needs a worker, and this run
+    // dispatches none: the stop stands and the owner starts the correction as a run of its own.
+    if (reviewOnly !== null) {
+      if (answer === 'retry') lines.push('  the gatekeeper asked for a correction; a review-only pass dispatches no worker, so the run ends here');
+      stop = reason;
+      return 'break';
+    }
     // THE OWNER'S COMMITTED RISK ACCEPTANCE, ALREADY SPENT BY THE TIME THIS IS TRUE.
     //
     // `degradedAttemptAuthorised` is set only by the callback `runDegradedWork` invokes, which it
@@ -2037,6 +2152,25 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let approvedGrantOnRetry = false;
   for (;;) {
     creditedAtLastDecision = [];
+    let recordSnapshot: { findingsText: string | null; effectsText: string | null };
+    let checks: readonly CheckResult[];
+    let precheckCandidate: ReturnType<typeof computeCandidateIdentity>;
+    let checkedCandidate: ReturnType<typeof computeCandidateIdentity>;
+    let evidence: ExecutionEvidence;
+    // THE WORK OF ONE ATTEMPT: dispatch, settlement, the checks, the proposal door, the evidence. A review-only pass does
+    // none of it, on any turn of this loop; it takes the recorded results of the attempt that already ran (`reviewOnly.ts`
+    // showed they are this candidate's) and goes straight to the decision below. It comes round again only when the
+    // gatekeeper accepted a LOW residual, to take the decision that follows; a correction and an amendment both end it.
+    work: {
+    if (reviewOnlyOn !== null) {
+      recordSnapshot = { findingsText: reviewOnlyOn.findingsText, effectsText: reviewOnlyOn.effectsText };
+      checks = reviewOnlyOn.checks;
+      for (const c of checks) lines.push(`  ${c.passed ? 'PASS' : 'FAIL'} ${c.kind} ${c.id} (as recorded when the worker's attempt was checked; not run again)`);
+      precheckCandidate = computeCandidateIdentity(sys, root);
+      checkedCandidate = precheckCandidate;
+      evidence = reviewOnlyOn.evidence;
+      break work;
+    }
     // Rejoin whenever a handle exists. A handle from a PREVIOUS invocation only appears here when
     // the operator named that session with `--resume --session`; it is never inherited by
     // accident. Without a handle the only honest option is a fresh start, and the line below says
@@ -2305,14 +2439,14 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));
       break;
     }
-    const recordSnapshot = {
+    recordSnapshot = {
       findingsText: sys.readText(store.findingsPath(root, sessionId)),
       effectsText: settled.text,
     };
     // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
     // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
-    const precheckCandidate = computeCandidateIdentity(sys, root);
-    const checks: readonly CheckResult[] = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => [
+    precheckCandidate = computeCandidateIdentity(sys, root);
+    checks = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => [
       ...runChecks(sys, root, requiredChecks(sys, root, brief, suites.checks, pin)),
       ...runPhaseCopyChecks(sys, root, phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths)),
     ]);
@@ -2356,9 +2490,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // writes. A LOW-only acceptance carries only to a candidate whose work is this one: the loop's own lifecycle records
     // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
     // design, and are the only difference allowed.
-    const checkedCandidate = computeCandidateIdentity(sys, root);
-    const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
+    checkedCandidate = computeCandidateIdentity(sys, root);
+    evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
     store.writeEvidence(sys, root, evidence);
+    }
 
     const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));
     if (!findings.ok) {
@@ -2580,6 +2715,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           now: sys.now(),
           earlierFindings: earlierReviewFindings,
           ...(earlierFromSections ? { earlierFromSections: true } : {}),
+          // A review-only pass is of the candidate the recorded checks passed for, and has every earlier finding answered.
+          ...(reviewOnlyOn !== null ? { heldToCandidateDigest: reviewOnlyOn.reviewedCandidateDigest, dispositionsRequired: true } : {}),
           // A sectioned review is several dispatches; each one, and each repeat, is held to the platform stop (Card 69).
           haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),
           ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),
@@ -2627,7 +2764,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           // exactly the phase's approved write grant re-issued for the ONE next dispatch — the grant the
           // implementer already held, never a gatekeeper-directed correction's. The review credits
           // nothing until a fresh one passes; once the budget is spent this stop stands as before.
-          if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {
+          // (A review-only pass corrects nothing: the rejection stands and goes to the gatekeeper as it is.)
+          if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0 && reviewOnly === null) {
             const correctionPreflight = runDoctor(sys, root, { checkCommands: suites.checks.map((c) => c.command) });
             if (!correctionPreflight.safeToActAutonomously) {
               lines.push(...doctorRefusalLines(correctionPreflight, 'autonomous-execution'));
@@ -2679,7 +2817,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         });
       }
     }
-    if (decision.kind === 'stop' && decision.reason.code === 'OWNER_GATE' && payForPendingOwnerGates()) {
+    // (A review-only pass spends no owner receipt: it ends at the gatekeeper's answer and continues nothing.)
+    if (reviewOnly === null && decision.kind === 'stop' && decision.reason.code === 'OWNER_GATE' && payForPendingOwnerGates()) {
       decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
     }
     creditedAtLastDecision = turnFacts.reviewsRecorded;
@@ -2702,7 +2841,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // failing check - it does not get its own, and it cannot reset the one that exists.
       // D11: THE BYTES SEALED FOR THE GATEKEEPER MUST BE THE BYTES REVIEWED. Checked here, immediately
       // before `evidenceFor` seals the candidate, so a change after the review is caught (ECC CODE M1).
-      if (reviewerRecord !== null && !candidateStillReviewed(sys, root, reviewerRecord)) {
+      // A review-only pass also holds HEAD to the brief's base here: it has no dispatch of its own that would have noticed.
+      if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {
         reviewerProblems = ['the candidate changed after the independent review, so the review does not cover what would be sealed'];
         reviewerRecord = null;
         creditedAtLastDecision = creditedReviews(required, findings.value.reviews, null);
@@ -2730,7 +2870,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // re-checks the whole conjunction — delegation, allowedActions, closed vocabulary, project,
       // phase, HEAD, branch, remote, owner-only floor — and re-derives the candidate again after
       // fetching. This code cannot make any of that pass; it can only ask.
-      if (answered === 'proceed' && decision.reason.code === 'CONTINUATION_READY') {
+      // A REVIEW-ONLY PASS CONTINUES NOTHING, even when the gatekeeper approves: no commit, no push, no closure step follows
+      // from it. The stop stands, and the owner carries on from the recorded review and decision.
+      if (answered === 'proceed' && reviewOnly !== null) {
+        lines.push('  review only: the gatekeeper approved; this run continues nothing, and the owner carries on from here');
+        stop = decision.reason;
+      } else if (answered === 'proceed' && decision.reason.code === 'CONTINUATION_READY') {
         const continued = runContinuation();
         // A CONTINUATION THAT DID NOT HAPPEN LEAVES THE RUN STOPPED, not finished. Without this the
         // run ended with no stop, and the durable work state said COMPLETE for a phase whose commit
