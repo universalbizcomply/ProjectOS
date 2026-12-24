@@ -200,6 +200,11 @@ export function parseReviewerVerdict(text: string, nonce: string): VerdictParse 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, problem: 'the reviewer verdict is not an object' };
   }
+  // ONE VALUE PER NAME, IN EVERY VERDICT (REVIEWER-ANSWER-INTEGRITY 5). `JSON.parse` keeps the last of two properties with
+  // one name and says nothing, so `"verdict":"REJECT"` then `"verdict":"APPROVE"`, or a finding with two severities, would
+  // be read as the second. Judged on the text as written, before any parsed value is used; a section's line was already.
+  const twice = repeatedJsonName(line.trimStart().slice(marker.length));
+  if (twice !== null) return { ok: false, problem: `the reviewer verdict line names ${JSON.stringify(inert(twice, 40))} twice in one object; a line that says two things is not read as either` };
   const obj = parsed as Record<string, unknown>;
   // NOTHING THE REVIEWER WROTE IS COERCED. A verdict, severity, id, category or summary that is not a primitive string is
   // refused or replaced by a fixed word; `String()` of a parsed value can throw (an object whose `toString` is null) or turn

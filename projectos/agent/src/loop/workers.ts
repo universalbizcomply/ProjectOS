@@ -148,9 +148,10 @@ export interface WorkerAdapter {
   rejoin(sys: System, worker: AuthorisedWorker, session: WorkerSession, brief: WorkerBrief): WorkerOutcome;
   /**
    * Run this worker as the independent REVIEWER (D11) with the loop's fixed review instruction. Its
-   * output is read by the loop; nothing it writes is trusted. Absent on a kind that cannot review.
+   * output is read by the loop; nothing it writes is trusted. Absent on a kind that cannot review. `dispatch` carries
+   * this dispatch's nonce, for an adapter that sees the reviewer's messages apart and must find the marker in each.
    */
-  review?(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, instruction: string): WorkerOutcome;
+  review?(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, instruction: string, dispatch?: { readonly nonce: string }): WorkerOutcome;
   /**
    * Answer one research job (PROJECTOS-ANTIGRAVITY-ADAPTER1A). Absent on a kind that cannot research. The reply
    * is data for the caller to record: it is never read as an instruction, a verdict or a change to the repository.

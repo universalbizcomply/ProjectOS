@@ -12,6 +12,8 @@ import { describe, it, expect } from 'vitest';
 import {
   CODEX_CLI,
   CODEX_NOT_AN_IMPLEMENTER,
+  CODEX_ANSWER_WITHHELD,
+  CODEX_ANSWER_SUPERSEDED,
   CODEX_REPLY_WITHHELD,
   CODEX_UNREPORTED_EXEC,
   codexArgProblems,
@@ -530,12 +532,27 @@ describe('HIGH 1(c): a reply carrying credential-shaped content is withheld', ()
         { type: 'item.completed', item: { id: 'a', type: 'agent_message', text } },
         { type: 'turn.completed' },
       );
-      const body = envelopeOf(stream);
-      // Withheld whole: no part of the reply reaches the loop, and the withholding is a denial.
-      expect(body['result']).toBe('');
-      expect(JSON.stringify(body)).not.toContain(leak.slice(-10));
-      expect(body['permission_denials']).toEqual([{ tool_name: CODEX_REPLY_WITHHELD }]);
+      // Withheld whole, and the review REFUSED by the adapter (REVIEWER-ANSWER-INTEGRITY): no part of the reply reaches the
+      // loop, no envelope is built from it, and a refusal is never asked about again.
+      const r = codexCliAdapter.review?.(fakeSystem(ok(stream)).sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE });
+      expect(r?.kind).toBe('refused');
+      expect(r?.kind === 'refused' && r.detail).toBe(CODEX_ANSWER_WITHHELD);
+      expect(JSON.stringify(r)).not.toContain(leak.slice(-10));
+      expect(readCodexEvents(stream, { root: ROOT, instruction: INSTRUCTION }).lastMessage).toBeNull();
     }
+  });
+
+  it('without a nonce no message is examined for a marker; with one, a marker in two messages is refused', () => {
+    const stream = jsonl(
+      { type: 'item.completed', item: { id: 'r0', type: 'command_execution', command: 'git diff', exit_code: 0, status: 'completed' } },
+      { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: VERDICT_LINE } },
+      { type: 'item.completed', item: { id: 'b', type: 'agent_message', text: VERDICT_LINE } },
+      { type: 'turn.completed' },
+    );
+    const without = readCodexEvents(stream, { root: ROOT, instruction: INSTRUCTION });
+    expect([without.answerRefusal, without.answered]).toEqual([null, false]);
+    const withNonce = readCodexEvents(stream, { root: ROOT, instruction: INSTRUCTION, nonce: NONCE });
+    expect([withNonce.answerRefusal, withNonce.answered]).toEqual([CODEX_ANSWER_SUPERSEDED, true]);
   });
 
   it('a digest the loop itself put in the instruction is not a credential, nor is a commit, a path or a hyphenated name', () => {
@@ -1190,7 +1207,8 @@ describe('Card 62 — a review is not lost to the adapter\'s own false alarms', 
     const unfinished = codexCliAdapter.review?.(fakeSystem(ok(partial)).sys, worker(), BRIEF, INSTRUCTION);
     expect(unfinished).toEqual({ kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics: expect.objectContaining({ execStarted: 2, execCompleted: 1, commands: 1, reads: 1, emptyWrappers: 1, unmatchedWrappers: 1, turnCompleted: false }) });
     const timedOut = codexCliAdapter.review?.(fakeSystem({ code: 1, stdout: partial, stderr: '', failure: 'timeout' }).sys, worker(), BRIEF, INSTRUCTION);
-    expect(timedOut).toEqual({ kind: 'timedOut', afterMs: 600_000, stdout: partial, stderr: '', reviewDiagnostics: expect.objectContaining({ execStarted: 2, commands: 1, turnCompleted: false }) });
+    // What a command printed is not handed on with a timeout (REVIEWER-ANSWER-INTEGRITY, T2-C01); every other line is, as it came.
+    expect(timedOut).toEqual({ kind: 'timedOut', afterMs: 600_000, stdout: jsonl(...head, wrapStart('w1'), wrapDone('w1'), wrapStart('w2')), stderr: '', reviewDiagnostics: expect.objectContaining({ execStarted: 2, commands: 1, turnCompleted: false }) });
     for (const r of [unfinished, timedOut]) expect(reviewDiagnosticsLine(r?.reviewDiagnostics)).toContain('exec wrappers 2 started, 1 completed');
     // An executable that never started, and output past the bound, were never read as a stream: no counts.
     const notStarted = codexCliAdapter.review?.(fakeSystem({ code: 1, stdout: '', stderr: 'ENOENT', failure: 'not-started' }).sys, worker(), BRIEF, INSTRUCTION);

@@ -374,7 +374,7 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly text: string; readonly counted: string | null }
     | { readonly ok: false; readonly problems: readonly string[]; readonly retryable?: true; readonly candidateDigest?: string; readonly assignedDigest?: string; readonly counted: string | null };
   const session = (instruction: string, nonce: string): SessionResult => {
-    const outcome = review(sys, worker, input.brief, instruction);
+    const outcome = review(sys, worker, input.brief, instruction, { nonce });
 
     // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
     // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the

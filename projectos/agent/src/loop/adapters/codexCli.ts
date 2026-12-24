@@ -43,7 +43,7 @@ import type { ExecResult, System } from '../../system.js';
 import type { WorkerBrief } from '../brief.js';
 import { briefCallMeta, recordedExec } from '../../usage/record.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../workers.js';
-import { boundedDiagnostics, type ReviewDiagnostics } from '../reviewRoles.js';
+import { boundedDiagnostics, markerCount, type ReviewDiagnostics } from '../reviewRoles.js';
 
 export const CODEX_CLI = 'codex-cli';
 
@@ -230,6 +230,14 @@ export interface CodexRun {
   readonly beyondReading: readonly string[];
   readonly turnCompleted: boolean;
   readonly failure: string | null;
+  /**
+   * Why the reviewer's ANSWER cannot be used, or null (REVIEWER-ANSWER-INTEGRITY). Set when any completed message was
+   * withheld, or when this dispatch's marker was written in a message that was not the last or in more than one message.
+   * It is a refusal of the review, said once and never asked about again. It names no part of any message.
+   */
+  readonly answerRefusal: string | null;
+  /** Whether any completed message carried this dispatch's marker: the reviewer had answered. (A withheld message is an `answerRefusal`.) */
+  readonly answered: boolean;
   /** Counts of what the stream held, for a person diagnosing a refused review. Nothing decides on them. */
   readonly diagnostics: ReviewDiagnostics;
 }
@@ -240,7 +248,23 @@ export interface CodexReviewContext {
   readonly root: string;
   /** The instruction the loop wrote. A run the loop itself put there (a digest, a commit) is not a secret. */
   readonly instruction: string;
+  /**
+   * This dispatch's nonce, handed over by the loop and never looked for in the reviewer's prose. With it, every completed
+   * message is examined for the dispatch's marker as it arrives. Absent (a caller that is not the loop's review): no
+   * message is examined for a marker, and the last message is the reply as before.
+   */
+  readonly nonce?: string;
 }
+
+/** The refusal for a message that was withheld. Names no part of the text. */
+export const CODEX_ANSWER_WITHHELD =
+  'the Codex reviewer wrote a message that carries credential-shaped content; it is withheld whole, the review is not credited and it is not asked for again';
+/** The refusal for an answer written before the last message, or in more than one. */
+export const CODEX_ANSWER_SUPERSEDED =
+  "the Codex reviewer wrote this dispatch's verdict marker in a message that was not its last, or in more than one message; an answer is never replaced by what was written after it, so none is used and the review is not asked for again";
+/** The refusal for a run that ran past its bound after it had answered. */
+export const CODEX_ANSWERED_THEN_TIMED_OUT =
+  'the Codex reviewer ran past its bound after it had already written an answer; the run did not finish, so the answer is not counted, and it is not asked for again';
 
 /**
  * Items that neither read nor act. Anything not here and not a command execution is beyond reading.
@@ -603,6 +627,11 @@ export const CODEX_REPLY_WITHHELD = 'agent_message: credential-shaped reply with
 export function readCodexEvents(stdout: string, context: CodexReviewContext | null = null): CodexRun {
   let threadId: string | null = null;
   let lastMessage: string | null = null;
+  // EVERY COMPLETED MESSAGE IS JUDGED AS IT ARRIVES (REVIEWER-ANSWER-INTEGRITY, C and D). Only two facts are kept about each:
+  // whether it was credential-shaped, and whether it carried this dispatch's marker. No message text is kept or joined.
+  let messages = 0;
+  let firstWithheld: { readonly rule: 'named' | 'long-run'; readonly detail: number } | null = null;
+  const bearing: number[] = [];
   let reads = 0;
   let turnCompleted = false;
   let failure: string | null = null;
@@ -667,7 +696,13 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
           reads += 1;
         }
       } else if (itemType === 'agent_message') {
-        if (type === 'item.completed' && typeof it['text'] === 'string') lastMessage = it['text'];
+        if (type === 'item.completed' && typeof it['text'] === 'string') {
+          lastMessage = it['text'];
+          messages += 1;
+          const rule = credentialRule(it['text'], context?.instruction ?? '');
+          if (rule !== null && firstWithheld === null) firstWithheld = rule;
+          if (context?.nonce !== undefined && markerCount(it['text'], context.nonce) > 0) bearing.push(messages);
+        }
       } else if (itemType === 'error') {
         // AN ERROR ITEM IS A FAILURE, NOT A DENIAL — the conservative choice of the two. A failure refuses
         // the review at this adapter, before any reply is translated or handed to the loop, and its reason
@@ -713,11 +748,18 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   }
   // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
   // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
-  const withheld = lastMessage === null ? null : credentialRule(lastMessage, context?.instruction ?? '');
+  // ANY message, not only the last (C): a withheld message followed by a clean one is still a reviewer that wrote something
+  // this loop will not read, and the clean one is not credited in its place.
+  const withheld = firstWithheld as { readonly rule: 'named' | 'long-run'; readonly detail: number } | null;
   if (withheld !== null) {
     lastMessage = null;
     beyond.set(`${CODEX_REPLY_WITHHELD}#reply`, CODEX_REPLY_WITHHELD);
   }
+  // AN ANSWER IS THE LAST THING SAID, ONCE (D). The marker in an earlier message, or in two, is an answer that something
+  // written later would replace or hide; it is refused here, where the messages are still apart.
+  const superseded = bearing.length > 1 || (bearing.length === 1 && bearing[0] !== messages);
+  const answerRefusal = withheld !== null ? CODEX_ANSWER_WITHHELD : superseded ? CODEX_ANSWER_SUPERSEDED : null;
+  const answered = bearing.length > 0;
   const beyondReading = [...beyond.values()];
   // Capped at the loop's own bound, so the line is never lost to a count that is merely large (structured review CODE-03).
   const diagnostics: ReviewDiagnostics = boundedDiagnostics({
@@ -729,7 +771,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     withheld: withheld === null ? 'none' : withheld.rule,
     withheldDetail: withheld === null ? 0 : withheld.detail,
   });
-  return { threadId, lastMessage, reads, beyondReading, turnCompleted, failure, diagnostics };
+  return { threadId, lastMessage, reads, beyondReading, turnCompleted, failure, answerRefusal, answered, diagnostics };
 }
 
 /**
@@ -748,12 +790,40 @@ export function codexReviewEnvelope(run: CodexRun): string {
   });
 }
 
+/** The stream without the lines that are, whole, a `command_execution` item. A line that does not parse is kept. */
+function withoutCommandItems(stdout: string): string {
+  return stdout
+    .split('\n')
+    .filter((line) => {
+      let event: unknown;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        return true;
+      }
+      const item = event !== null && typeof event === 'object' ? (event as Record<string, unknown>)['item'] : undefined;
+      return !(item !== null && typeof item === 'object' && (item as Record<string, unknown>)['type'] === 'command_execution');
+    })
+    .join('\n');
+}
+
 /** What actually happened, with the same three non-completion outcomes as the Claude adapter. */
 function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexReviewContext): WorkerOutcome {
   // THE COUNTS TRAVEL ONE WAY (Card 62): beside the outcome, in `reviewDiagnostics`, on every outcome built from a stream
   // this adapter read. Never inside the envelope and never inside a refusal's words. The loop shows them and decides nothing on them.
   if (r.failure === 'timeout') {
-    return { kind: 'timedOut', afterMs: timeoutMs, stdout: r.stdout, stderr: r.stderr, reviewDiagnostics: readCodexEvents(r.stdout, context).diagnostics };
+    const partial = readCodexEvents(r.stdout, context);
+    // AN INTERRUPTION DOES NOT RESTORE THE RIGHT TO BE ASKED AGAIN (REVIEWER-ANSWER-INTEGRITY 6). The messages are read here,
+    // decoded, so a marker written with escapes and a withheld message are both seen; a run that had answered is refused, and
+    // its raw streams, which may hold what was withheld, are not handed on.
+    if (partial.answerRefusal !== null || partial.answered) {
+      return { kind: 'refused', detail: partial.answerRefusal ?? CODEX_ANSWERED_THEN_TIMED_OUT, reviewDiagnostics: partial.diagnostics };
+    }
+    // WHAT A COMMAND PRINTED IS NOT THE REVIEWER SPEAKING (critic finding T2-C01). The loop looks for this dispatch's marker in
+    // what it is handed, to decide whether a run that said nothing may be asked once more; a command that printed the marker
+    // (a grep of the brief) would end that repeat. So the lines that are whole command items are left out. Every other line
+    // is handed on as it came, a line cut short by the bound included, which errs on the side of not asking again.
+    return { kind: 'timedOut', afterMs: timeoutMs, stdout: withoutCommandItems(r.stdout), stderr: r.stderr, reviewDiagnostics: partial.diagnostics };
   }
   if (r.failure === 'output-overflow') {
     return {
@@ -771,6 +841,9 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
   }
   const run = readCodexEvents(r.stdout, context);
   const reviewDiagnostics = run.diagnostics;
+  // THE ADAPTER'S OWN REFUSAL, and so terminal: the loop never asks again after one (C and D). Before the exit code is
+  // looked at, so a run that failed after writing a withheld message does not hand its raw stream on (critic finding G-01).
+  if (run.answerRefusal !== null) return { kind: 'refused', detail: run.answerRefusal, reviewDiagnostics };
   // A non-zero exit is reported as one; the loop refuses it. Nothing is read out of its output: it is handed on as it came.
   if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics };
   if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics };
@@ -802,7 +875,7 @@ export const codexCliAdapter: WorkerAdapter = {
     return { kind: 'refused', detail: CODEX_NOT_AN_IMPLEMENTER };
   },
 
-  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string): WorkerOutcome {
+  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string, dispatch?: { readonly nonce: string }): WorkerOutcome {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
     // An empty or flag-like shared instruction is passed through unprefixed, so `codexReviewArgv` still
@@ -819,7 +892,7 @@ export const codexCliAdapter: WorkerAdapter = {
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
       })),
       worker.timeoutMs,
-      { root: brief.repository.root, instruction },
+      { root: brief.repository.root, instruction, ...(dispatch !== undefined ? { nonce: dispatch.nonce } : {}) },
     );
   },
 };
