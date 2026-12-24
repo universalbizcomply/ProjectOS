@@ -10,6 +10,10 @@
  */
 import { codexCliAdapter } from '../src/loop/adapters/codexCli.js';
 import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { gatekeeperRequestDigest } from '@projectos/core';
+import { nodeInteractivePort } from '../src/loop/gatekeeperHandoff.js';
+import { evidenceDigest } from '../src/loop/gatekeeperTurn.js';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, it, expect, afterEach } from 'vitest';
@@ -3957,5 +3961,976 @@ describe('D11: role-separated independent review inside the loop', () => {
     if (!r.ok) return;
     expect(r.stop?.code).toBe('REVIEW_OUTSTANDING');
     expect(r.stop?.detail).toContain('returned no verdict line');
+  });
+});
+
+/**
+ * REVIEW-ONLY-ENTRY (contract 2, phase 2). A session whose worker finished and whose checks passed, stopped only because the
+ * independent review did not finish, is reviewed again WITHOUT its worker. The fixture is that session as production leaves
+ * it: made by the loop itself in this world (a rejection, a correction that grew the candidate past one session, a review
+ * that then reported it could not finish), with the real interactive port writing the question and the refusal saved beside
+ * it as the gatekeeper saves one.
+ */
+describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the worker', () => {
+  const slashed = (p: string) => p.replace(/\\/g, '/');
+  const blob = (text: string) => createHash('sha1').update(text).digest('hex');
+  const GATE_DIR = `${ROOT}/.projectops/gatekeeper-interactive`;
+  const SCOPED = `${ROOT}/src/scoped.ts`;
+  const BIG = `${'x'.repeat(63)}\n`.repeat(2048);
+  const EARLIER = [
+    { id: 'ECC-01', severity: 'HIGH', category: 'security', summary: 'src/scoped.ts drops the check' },
+    { id: 'ECC-02', severity: 'MEDIUM', category: 'security', summary: 'src/scoped.ts states no bound' },
+  ];
+  const ANSWERED = [
+    { id: 'E1', status: 'RESOLVED', reason: 'the check is back' },
+    { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' },
+  ];
+  const line = (i: string, said: object): WorkerOutcome => ({
+    kind: 'completed', exitCode: 0, stderr: '', providerRef: null,
+    stdout: JSON.stringify({ num_turns: 5, permission_denials: [], result: `Reviewed.\nPROJECTOS-REVIEW ${nonceOf(i)} ${JSON.stringify({ reviews: requestedReviews(i), findings: [], ...said })}` }),
+  });
+  const sectionOf = (i: string) => (i.includes('YOUR SECTION IS INTEGRATION') ? 'integration' : ((/YOUR SECTION IS "([a-z]+-\d+)"/.exec(i) ?? [])[1] ?? 'single'));
+
+  /**
+   * A world with a real candidate: git lists what is on disk and hashes what it holds, and the gate port's files are kept.
+   * `frozenHash` makes every file hash alike, so a changed record leaves the candidate digest as it was: that is how the
+   * checks BEHIND the digest are reached, each of which must refuse on its own.
+   */
+  const liveWorld = (ownerGates?: readonly string[], frozenHash = false, workerLow = false, grantsValidator = false) => {
+    const granted = ['src/scoped.ts', ...(grantsValidator ? [`projectos/validators/${VALIDATOR}.cjs`] : [])];
+    // The phase as the plan approves it, or with its owner gates replaced (a phase that reserves no technical action).
+    const plan = { ...realPlan(), phases: (realPlan()['phases'] as Record<string, unknown>[]).map((ph) => (ph['phaseId'] === PHASE ? { ...ph, writePaths: granted, correctionExcludedPaths: [], ...(ownerGates === undefined ? {} : { requiredOwnerGates: ownerGates }) } : ph)) };
+    const findingsFile = `${ROOT}/.projectops/execution/${SESSION}.findings.json`;
+    // `workerLow`: the worker's own review left one LOW finding open, which the gatekeeper may accept as residual (Card 54).
+    const low = { [findingsFile]: JSON.stringify({ reviews: ['code-review', 'security-review'], findings: [{ id: 'L1', severity: 'LOW', category: 'style', summary: 'low finding L1', resolved: false }] }) };
+    const sys = world({ files: { ...cleanFindings(SESSION), ...(workerLow ? low : {}), [SCOPED]: 'export const scoped = 1;\n', [`${ROOT}/state/plan.json`]: JSON.stringify(plan) }, writePaths: granted });
+    const ran: string[] = [];
+    const present = new Set<string>([SCOPED, `${ROOT}/.projectops/execution/${SESSION}.findings.json`]);
+    const base = { ...sys };
+    const held = { head: HEAD };
+    sys.readText = (p) => base.readText(slashed(p));
+    sys.read = (p) => base.read(slashed(p));
+    sys.exists = (p) => base.exists(slashed(p));
+    sys.writeText = (p, c) => {
+      present.add(slashed(p));
+      base.writeText(slashed(p), c);
+    };
+    sys.removeFile = (p) => base.removeFile(slashed(p));
+    sys.createExclusive = (p, c) => {
+      if (base.exists(slashed(p))) return false;
+      present.add(slashed(p));
+      base.writeText(slashed(p), c);
+      return true;
+    };
+    sys.listDir = (dir) => [...present].filter((p) => base.exists(p) && p.startsWith(`${slashed(dir)}/`) && !p.slice(slashed(dir).length + 1).includes('/')).map((p) => p.slice(slashed(dir).length + 1));
+    // The fake worker's effects accounts are placed by the world, not written through `writeText`, so they are looked for by name.
+    const accounts = () => [1, 2, 3, 4, 5, 6].map((n) => attemptEffectsPath(ROOT, SESSION, n));
+    const candidatePaths = () =>
+      [...new Set([...present, ...accounts()])]
+        .filter((p) => base.exists(p) && (p.startsWith(`${ROOT}/.projectops/execution/`) || p.startsWith(`${ROOT}/src/`)))
+        .map((p) => p.slice(ROOT.length + 1))
+        .sort();
+    sys.exec = (cmd, args, options) => {
+      ran.push(`${cmd} ${args.join(' ')}`);
+      if (cmd === 'git' && args.includes('hash-object')) {
+        return { code: 0, stdout: args.slice(args.indexOf('--') + 1).map((p) => `${frozenHash ? 'b'.repeat(40) : blob(base.read(`${ROOT}/${p}`) ?? '')}\n`).join(''), stderr: '' };
+      }
+      if (cmd === 'git' && args.join(' ').includes('status --porcelain')) {
+        const listed = candidatePaths().map((p) => (p.startsWith('src/') ? ` M ${p}` : `?? ${p}`));
+        return { code: 0, stdout: listed.map((l) => `${l}${args.includes('-z') ? '\0' : '\n'}`).join(''), stderr: '' };
+      }
+      if (cmd === 'git' && args.join(' ').includes('rev-parse HEAD')) return { code: 0, stdout: `${held.head}\n`, stderr: '' };
+      return base.exec(cmd, args, options);
+    };
+    return Object.assign(sys, { held, ran });
+  };
+  type Live = ReturnType<typeof liveWorld>;
+
+  /** The real interactive port; `verdict` is what the gatekeeper saves beside each question, or null for no answer yet. */
+  const gate = (sys: Live, verdict: string | null) => {
+    const port = nodeInteractivePort(sys, ROOT, { waitMs: 0 });
+    const published: InteractiveHandoff[] = [];
+    return {
+      published,
+      deps: {
+        mode: 'interactive' as const,
+        consumedDecisionIds: [] as string[],
+        interactive: {
+          ...port,
+          publishRequest: (question: InteractiveQuestion) => {
+            const out = port.publishRequest(question);
+            const h = question as InteractiveHandoff;
+            published.push(h);
+            if (verdict !== null && out === 'written') {
+              sys.writeText(`${GATE_DIR}/${h.requestId}.decision.json`, `${JSON.stringify({
+                ...h.decisionTemplate, decision: verdict, reason: 'the review is outstanding', nextClaudeInstruction: 'stop',
+                allowedActions: [], forbiddenActions: ['commit', 'push', 'phase-closure'], ownerApprovalRequired: true, decidedAt: NOW,
+              }, null, 2)}\n`);
+            }
+            return out;
+          },
+        },
+      },
+    };
+  };
+
+  /** The preserved session: rejected, corrected, the second review unfinished, the gate asked and refused. */
+  const preserved = (shape: { readonly ownerGates?: readonly string[]; readonly grows?: boolean; readonly frozenHash?: boolean; readonly workerLow?: boolean; readonly grantsValidator?: boolean } = {}) => {
+    const sys = liveWorld(shape.ownerGates, shape.frozenHash === true, shape.workerLow === true, shape.grantsValidator === true);
+    const { registry, calls } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    let reviews = 0;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        rejoin: (s, w, session, b) => {
+          if (shape.grows !== false) sys.writeText(SCOPED, BIG);
+          return base.rejoin(s, w, session, b);
+        },
+        review: (_s, _w, _b, i) => {
+          reviews += 1;
+          return reviews === 1 ? line(i, { verdict: 'REJECT', findings: EARLIER }) : line(i, { verdict: 'REVIEW_INCOMPLETE' });
+        },
+      },
+    };
+    const g = gate(sys, 'DO_NOT_PROCEED');
+    const first = runLoop(sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps });
+    const handoff = g.published[g.published.length - 1] as InteractiveHandoff;
+    const digest = (JSON.parse(handoff.evidenceText) as { candidate: { digest: string } }).candidate.digest;
+    return { sys, first, calls, requestId: handoff.requestId, digest };
+  };
+  type Preserved = ReturnType<typeof preserved>;
+
+  const approving = (i: string): WorkerOutcome => line(i, { verdict: 'APPROVE', dispositions: ANSWERED });
+  const pass = (p: Preserved, over: { reply?: (i: string, n: number) => WorkerOutcome; verdict?: string | null; options?: Parameters<typeof runLoop>[2]; request?: { requestId: string; candidateDigest: string } } = {}) => {
+    const { registry, calls } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        review: (_s, _w, _b, i) => {
+          asked.push(i);
+          return (over.reply ?? approving)(i, asked.length);
+        },
+      },
+    };
+    const g = gate(p.sys, over.verdict ?? null);
+    const from = p.sys.writes.length;
+    const r = runLoop(p.sys, ROOT, {
+      adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps, resumeSessionId: SESSION,
+      reviewOnly: over.request ?? { requestId: p.requestId, candidateDigest: p.digest },
+      ...over.options,
+    });
+    return { r, text: r.lines.join('\n'), calls, asked, published: g.published, written: p.sys.writes.slice(from) };
+  };
+
+  const sessionFile = (kind: string) => `${ROOT}/.projectops/execution/${SESSION}.${kind}.json`;
+  const recordOf = (p: Preserved) => JSON.parse(p.sys.read(sessionFile('reviewer')) ?? '{}') as { verdict?: string; candidateDigest?: string; findings?: readonly { id: string }[]; sections?: unknown };
+  /** Every file the session owns that a pass has no business touching, as text. */
+  const kept = (p: Preserved) => ['brief', 'session', 'invocation', 'findings', 'attempt-001', 'attempt-002', 'attempt-001.effects', 'attempt-002.effects'].map((k) => `${k}:${p.sys.read(sessionFile(k))}`);
+  /** Nothing at all happened: no reviewer, no worker, no write, no question. */
+  const untouched = (done: ReturnType<typeof pass>) => {
+    expect(done.asked).toEqual([]);
+    expect(done.calls).toEqual([]);
+    expect(done.written).toEqual([]);
+    expect(done.published).toEqual([]);
+  };
+  type Handoff = Record<string, unknown>;
+  type Evidence = Record<string, Record<string, unknown>>;
+  /** Rewrite the recorded request so that it still holds together (ids, digests, the decision naming it), with one thing different. */
+  const reforged = (p: Preserved, change: (handoff: Handoff, evidence: Evidence, decision: Handoff) => void) => {
+    const requestFile = `${GATE_DIR}/${p.requestId}.request.json`;
+    const decisionFile = `${GATE_DIR}/${p.requestId}.decision.json`;
+    const handoff = JSON.parse(p.sys.read(requestFile) ?? '') as Handoff;
+    const decision = JSON.parse(p.sys.read(decisionFile) ?? '') as Handoff;
+    const evidence = JSON.parse(handoff['evidenceText'] as string) as Evidence;
+    change(handoff, evidence, decision);
+    const request = handoff['request'] as Handoff;
+    handoff['evidenceText'] = JSON.stringify(evidence);
+    request['evidenceDigests'] = [evidenceDigest(handoff['evidenceText'] as string)];
+    handoff['requestDigest'] = gatekeeperRequestDigest(request as never);
+    if (decision['requestDigest'] !== 'left-wrong') decision['requestDigest'] = handoff['requestDigest'];
+    p.sys.writeText(requestFile, `${JSON.stringify(handoff, null, 2)}\n`);
+    p.sys.writeText(decisionFile, `${JSON.stringify(decision, null, 2)}\n`);
+  };
+  const CHANGED = `${BIG.slice(0, -2)}y\n`;
+  const gitVerbs = (commands: readonly string[]) => commands.filter((c) => c.startsWith('git ')).map((c) => c.replace(/^git/, '').replace(/ -C \S+| --no-replace-objects| -c \S+/g, '').trim().split(' ')[0] ?? '');
+  const CHANGING_VERBS = ['commit', 'push', 'add', 'fetch', 'checkout', 'reset', 'merge', 'tag', 'stash', 'rm', 'mv', 'restore', 'switch'];
+
+  it('the fixture is the session as production leaves it: rejected, corrected, the second review unfinished, the gate refused', () => {
+    const p = preserved();
+    const text = p.first.lines.join('\n');
+    expect(p.calls).toEqual(['start', 'rejoin']);
+    expect(text).toContain('rejected review');
+    expect(text).toContain("independent review not obtained: section 'records-1' (1 of 3): the reviewer reported that it could not finish the review (REVIEW_INCOMPLETE)");
+    expect(text).toContain(`interactive gatekeeper decision GKDEC-${p.requestId} accepted`);
+    expect(p.first.ok && p.first.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(recordOf(p).findings?.map((f) => f.id)).toEqual(['reviewer:ECC-01', 'reviewer:ECC-02']);
+    expect(recordOf(p).sections).toBeUndefined();
+  });
+
+  it('[invariants 1, 2, 5] the review is obtained with no worker, no grant, no check run again and no session record rewritten', () => {
+    const p = preserved();
+    const before = kept(p);
+    const evidenceBefore = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as Record<string, unknown>;
+    const ranBefore = p.sys.ran.length;
+    const states: string[] = [];
+    const done = pass(p, { options: { onWorkState: (s) => states.push(s.state) } });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    // No worker of any kind, and no state that says one ran or that the work is finished.
+    expect(done.calls).toEqual([]);
+    for (const never of ['WAITING_AI', 'EXECUTING', 'VALIDATING', 'COMPLETE']) expect(states).not.toContain(never);
+    expect(done.text).not.toMatch(/attempt \d+:/);
+    expect(done.text).not.toContain('re-granted');
+    // No check ran: every command of the pass was git's, and none of them changes anything.
+    expect(p.sys.ran.slice(ranBefore).filter((c) => !c.startsWith('git '))).toEqual([]);
+    expect(gitVerbs(p.sys.ran.slice(ranBefore)).filter((v) => CHANGING_VERBS.includes(v))).toEqual([]);
+    expect(done.text).toContain(`Review only: request ${p.requestId}, candidate ${p.digest}; no worker is dispatched and no check is run again`);
+    expect(done.text).toContain(`PASS validator ${VALIDATOR} (as recorded when the worker's attempt was checked; not run again)`);
+    // One whole review, in the sections the candidate needs, each shown both earlier findings.
+    expect(done.asked.map(sectionOf)).toEqual(['records-1', 'files-1', 'integration']);
+    for (const i of done.asked) {
+      expect(i).toContain('"handle":"E1","was":"reviewer:ECC-01","severity":"HIGH","summary":"src/scoped.ts drops the check"');
+      expect(i).toContain('"handle":"E2","was":"reviewer:ECC-02","severity":"MEDIUM","summary":"src/scoped.ts states no bound"');
+    }
+    expect(done.text).toContain('independent review by independent-reviewer: APPROVE');
+    // Exactly two files written: the reviewer record and the evidence that names it. Everything else is byte for byte as it was.
+    expect([...new Set(done.written)].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
+    expect(kept(p)).toEqual(before);
+    const record = p.sys.read(sessionFile('reviewer')) ?? '';
+    const evidenceAfter = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as Record<string, unknown>;
+    expect(evidenceAfter).toEqual({ ...evidenceBefore, reviewerSha256: createHash('sha256').update(record, 'utf8').digest('hex') });
+    expect(recordOf(p).verdict).toBe('APPROVE');
+    // It ends on the owner, as this phase reserves commit and push; nothing was asked of the gatekeeper and nothing continued.
+    expect(done.r.stop?.code).toBe('OWNER_GATE');
+    expect(done.published).toEqual([]);
+  });
+
+  it.each([
+    ['a dry run', { dryRun: true }],
+    ['a resume of the worker', { resume: true }],
+    ['an admitted task envelope', { runEnvelope: {} }],
+    ['degraded mode', { degradedMode: {} }],
+    ['no gatekeeper', { gatekeeper: undefined }],
+    ['an unattended gatekeeper', { gatekeeper: { mode: 'unattended' } }],
+  ])('[invariant 1] review-only is refused together with %s, before anything is read or written', (_name, options) => {
+    const p = preserved();
+    const done = pass(p, { options: options as never });
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REFUSED (REVIEW_ONLY_NOT_COMBINABLE)');
+    untouched(done);
+  });
+
+  it('[invariant 1] a rejection in a review-only pass is not corrected: no worker, no grant, and it goes to the gatekeeper as it is', () => {
+    const p = preserved();
+    const before = kept(p);
+    const high = { id: 'N1', severity: 'HIGH', category: 'security', summary: 'src/scoped.ts still drops the check' };
+    const done = pass(p, {
+      reply: (i) => (sectionOf(i) === 'files-1'
+        ? line(i, { verdict: 'REJECT', findings: [high], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still dropped', finding: 1 }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }] })
+        : approving(i)),
+    });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(3);
+    expect(done.text).toContain('independent review by independent-reviewer: REJECT');
+    expect(done.text).not.toContain('correcting after');
+    expect(done.text).not.toContain('re-granted');
+    expect(kept(p)).toEqual(before);
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(recordOf(p).sections).toBeDefined();
+    // A fresh question, not the old one: a new request id, and the old refusal is not read as its answer.
+    expect(done.published).toHaveLength(1);
+    expect(done.published[0]?.requestId).not.toBe(p.requestId);
+    expect(done.text).toContain('WAITING FOR THE INTERACTIVE GATEKEEPER');
+    expect(done.r.stop).not.toBeNull();
+  });
+
+  it('[invariant 1] an amendment asked for by the gatekeeper stops the pass cleanly: the reviewer is not asked twice and no worker starts', () => {
+    const p = preserved();
+    const done = pass(p, { reply: (i) => line(i, { verdict: 'REVIEW_INCOMPLETE' }), verdict: 'AMENDMENT_REQUIRED' });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(1);
+    expect(done.text).not.toMatch(/attempt \d+:/);
+    expect(done.text).toContain('the gatekeeper asked for a correction; a review-only pass dispatches no worker, so the run ends here');
+    expect(done.published).toHaveLength(1);
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  // INVARIANT 2: THE CHECKS ARE PROVEN FOR THIS CANDIDATE, or nothing is asked of anybody.
+  const refusedUngrounded = (p: Preserved, saying: string, request?: { requestId: string; candidateDigest: string }) => {
+    p.sys.writes.length = 0;
+    const done = pass(p, request === undefined ? {} : { request });
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REFUSED (REVIEW_ONLY_NOT_GROUNDED)');
+    expect(done.text).toContain(saying);
+    untouched(done);
+  };
+
+  it('[invariant 2] a request id that names no recorded request is refused', () => {
+    const p = preserved();
+    refusedUngrounded(p, 'the gate request', { requestId: `GKREQ-${'0'.repeat(24)}`, candidateDigest: p.digest });
+  });
+
+  it('[invariant 2] a candidate digest other than the one the request recorded is refused', () => {
+    const p = preserved();
+    refusedUngrounded(p, 'and the digest named for this pass is', { requestId: p.requestId, candidateDigest: `sha256:${'0'.repeat(64)}` });
+  });
+
+  it('[invariant 2] a request edited after it was written (its evidence no longer what its digest names) is refused', () => {
+    const p = preserved();
+    const file = `${GATE_DIR}/${p.requestId}.request.json`;
+    p.sys.writeText(file, (p.sys.read(file) ?? '').replace('failingChecks', 'failingChecksX'));
+    refusedUngrounded(p, 'is not the evidence its digest names');
+  });
+
+  it('[invariant 2] a request whose own fields were edited after it was written no longer matches its digest and is refused', () => {
+    const p = preserved();
+    const file = `${GATE_DIR}/${p.requestId}.request.json`;
+    const handoff = JSON.parse(p.sys.read(file) ?? '{}') as { request: Record<string, unknown> };
+    handoff.request['projectId'] = 'another-project';
+    p.sys.writeText(file, `${JSON.stringify(handoff, null, 2)}\n`);
+    refusedUngrounded(p, 'does not match its own id and digest; it was changed after it was written');
+  });
+
+  it('[invariant 2] behind the digest: a request and evidence that agree on a set of checks lacking a required one are refused', () => {
+    const p = preserved({ frozenHash: true });
+    const evidenceRecord = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as { checks: Record<string, unknown>[] };
+    (evidenceRecord.checks[0] as Record<string, unknown>)['id'] = 'another-check';
+    p.sys.writeText(sessionFile('evidence'), `${JSON.stringify(evidenceRecord, null, 2)}\n`);
+    reforged(p, (_h, e) => { (e['currentFailure'] as Handoff)['passingChecks'] = ['another-check']; });
+    refusedUngrounded(p, `records no result for required check(s): ${VALIDATOR}`);
+  });
+
+  it.each<[string, (h: Handoff, e: Evidence, d: Handoff) => void, string]>([
+    ['a failing check', (_h, e) => { (e['currentFailure'] as Handoff)['failingChecks'] = [VALIDATOR]; }, 'fail'],
+    ['a required check missing from the passing ones', (_h, e) => { (e['currentFailure'] as Handoff)['passingChecks'] = []; }, VALIDATOR],
+    ['another project', (h) => { (h['request'] as Handoff)['projectId'] = 'another-project'; }, "is about projectId 'another-project'"],
+    ['another phase', (h) => { (h['request'] as Handoff)['phaseId'] = 'ANOTHER-PHASE1A'; }, "is about phaseId 'ANOTHER-PHASE1A'"],
+    ['another commit', (h) => { (h['request'] as Handoff)['subjectCommit'] = 'e'.repeat(40); }, 'is about subjectCommit'],
+    ['a stop that was not an outstanding review', (h) => { (h['stop'] as Handoff)['code'] = 'CORRECTION_EXHAUSTED'; }, 'was not asked because an independent review was outstanding'],
+    ['no candidate', (_h, e) => { (e['candidate'] as Handoff)['available'] = false; }, 'names no candidate'],
+    ['a decision that approves', (_h, _e, d) => { d['decision'] = 'APPROVED_TO_PROCEED'; }, "is 'APPROVED_TO_PROCEED', not DO_NOT_PROCEED"],
+    ['a decision that asks for an amendment', (_h, _e, d) => { d['decision'] = 'AMENDMENT_REQUIRED'; }, "is 'AMENDMENT_REQUIRED', not DO_NOT_PROCEED"],
+    ['a decision on another request digest', (_h, _e, d) => { d['requestDigest'] = 'left-wrong'; }, 'does not name this request (requestDigest differs)'],
+    ['a decision under another id', (_h, _e, d) => { d['decisionId'] = `GKDEC-GKREQ-${'1'.repeat(24)}`; }, 'does not name this request (decisionId differs)'],
+  ])('[invariant 2] a request that holds together and records %s is refused', (_name, change, saying) => {
+    const p = preserved();
+    reforged(p, change);
+    refusedUngrounded(p, saying);
+  });
+
+  it('[invariant 2] a request with no decision beside it is refused', () => {
+    const p = preserved();
+    p.sys.removeFile(`${GATE_DIR}/${p.requestId}.decision.json`);
+    refusedUngrounded(p, "the gatekeeper's decision on");
+  });
+
+  it('[invariant 2] source bytes that changed under the same paths are refused: the checks were not run on them', () => {
+    const p = preserved();
+    p.sys.writeText(SCOPED, CHANGED);
+    refusedUngrounded(p, 'something changed after the checks ran');
+  });
+
+  it('[invariant 2] a file that was not in the recorded candidate is refused, and so is one that has gone', () => {
+    const added = preserved();
+    added.sys.writeText(`${ROOT}/src/extra.ts`, 'export {};\n');
+    refusedUngrounded(added, 'something changed after the checks ran');
+    const gone = preserved();
+    gone.sys.removeFile(sessionFile('invocation'));
+    gone.sys.writes.length = 0;
+    const done = pass(gone);
+    expect(done.r.ok).toBe(false);
+    untouched(done);
+  });
+
+  // BEHIND THE DIGEST. With every file hashing alike, a changed record no longer moves the candidate digest, and each of the
+  // checks that stand behind it has to refuse for itself.
+  const edited = (p: Preserved, kind: string, change: (record: Record<string, unknown>) => void) => {
+    const record = JSON.parse(p.sys.read(sessionFile(kind)) ?? '{}') as Record<string, unknown>;
+    change(record);
+    p.sys.writeText(sessionFile(kind), `${JSON.stringify(record, null, 2)}\n`);
+  };
+  it.each<[string, (p: Preserved) => void, string]>([
+    ['evidence about another session', (p) => edited(p, 'evidence', (e) => { e['sessionId'] = 'ANOTHER-SESSION'; }), 'is not about this session, phase, brief and commit'],
+    ['evidence about another brief', (p) => edited(p, 'evidence', (e) => { e['briefId'] = 'another-brief'; }), 'is not about this session, phase, brief and commit'],
+    ['evidence with a check that did not pass', (p) => edited(p, 'evidence', (e) => { (e['checks'] as Record<string, unknown>[])[0]!['passed'] = false; }), 'records checks that did not pass'],
+    ['evidence with a check that exited non-zero', (p) => edited(p, 'evidence', (e) => { (e['checks'] as Record<string, unknown>[])[0]!['exitCode'] = 1; }), 'records checks that did not pass'],
+    ['evidence with a check that timed out', (p) => edited(p, 'evidence', (e) => { (e['checks'] as Record<string, unknown>[])[0]!['timedOut'] = true; }), 'records checks that did not pass'],
+    ['evidence whose checks are not the ones the request says passed', (p) => edited(p, 'evidence', (e) => { (e['checks'] as Record<string, unknown>[])[0]!['id'] = 'another-check'; }), 'are not the ones the gate request'],
+    ['evidence with no checks', (p) => edited(p, 'evidence', (e) => { e['checks'] = 'none'; }), 'records no readable checks'],
+    ['a findings record changed since the evidence', (p) => edited(p, 'findings', (f) => { f['findings'] = []; }), "the worker's findings record is not the one the session's evidence was collected on"],
+    ['an effects account changed since the evidence', (p) => edited(p, 'attempt-002.effects', (f) => { f['note'] = 'added later'; }), "the worker's effects account is not the one the session's evidence was collected on"],
+    ['an earlier attempt whose account now names a protected effect', (p) => edited(p, 'attempt-001.effects', (f) => { f['productionTouched'] = true; }), 'records a protected effect'],
+    ['a reviewer record about another session', (p) => edited(p, 'reviewer', (r) => { r['sessionId'] = 'ANOTHER-SESSION'; }), 'reviewer record'],
+    ['a reviewer record that cannot be read', (p) => p.sys.writeText(sessionFile('reviewer'), '{"verdict":'), 'reviewer record'],
+  ])('[invariant 2] behind the digest: %s is refused', (_name, change, saying) => {
+    const p = preserved({ frozenHash: true });
+    change(p);
+    refusedUngrounded(p, saying);
+  });
+
+  it('[invariant 2] behind the digest: with nothing changed the same session is reviewed (the refusals above are of the change)', () => {
+    const p = preserved({ frozenHash: true });
+    const done = pass(p);
+    expect(done.asked).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[invariant 2, 3] a checkout whose HEAD has moved from the commit the request is about is refused', () => {
+    const p = preserved();
+    p.sys.held.head = 'e'.repeat(40);
+    p.sys.writes.length = 0;
+    const done = pass(p);
+    expect(done.r.ok).toBe(false);
+    untouched(done);
+  });
+
+  it('[invariant 2] the brief on disk must be the one the loop would write: a changed brief is refused', () => {
+    const p = preserved();
+    p.sys.writeText(sessionFile('brief'), (p.sys.read(sessionFile('brief')) ?? '').replace('"generatedAt"', '"note": "read src/other.ts first",\n  "generatedAt"'));
+    p.sys.writes.length = 0;
+    const done = pass(p);
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REFUSED (REVIEW_ONLY_BRIEF)');
+    untouched(done);
+  });
+
+  it('[invariant 2] a brief that names the context file the loop derives for the session is the loop\'s own; one that names any other file is refused', () => {
+    // A session that was handed stored context has the file's path in its brief, and the file is retired when the attempt ends.
+    const named = (path: string) => {
+      const p = preserved({ frozenHash: true });
+      const brief = JSON.parse(p.sys.read(sessionFile('brief')) ?? '{}') as { records: Record<string, unknown> };
+      // Placed where the loop writes it: after the evidence path and before the effects contract.
+      brief.records = Object.fromEntries(Object.entries(brief.records).flatMap(([k, v]) => (k === 'evidencePath' ? [[k, v], ['contextPath', path]] : [[k, v]])));
+      p.sys.writeText(sessionFile('brief'), `${JSON.stringify(brief, null, 2)}\n`);
+      p.sys.writes.length = 0;
+      return { p, done: pass(p) };
+    };
+    const own = named(sessionFile('brief').replace(/\.brief\.json$/, '.context.md'));
+    expect(own.done.text).not.toContain('REFUSED');
+    expect(own.done.asked).toHaveLength(3);
+    expect(recordOf(own.p).verdict).toBe('APPROVE');
+    const other = named(`${ROOT}/src/other.md`);
+    expect(other.done.r.ok).toBe(false);
+    expect(other.done.text).toContain('REFUSED (REVIEW_ONLY_BRIEF)');
+    untouched(other.done);
+  });
+
+  // INVARIANT 3: THE CANDIDATE IS THE RECORDED ONE THROUGHOUT, or nothing is credited.
+  it.each([1, 2, 3])('[invariant 3] source bytes that change while section %i is being reviewed leave no credit, and the earlier rejection stands', (during) => {
+    const p = preserved();
+    const done = pass(p, {
+      reply: (i, n) => {
+        if (n === during) p.sys.writeText(SCOPED, CHANGED);
+        return approving(i);
+      },
+    });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(during);
+    expect(done.text).toContain('independent review not obtained');
+    expect(done.text).not.toContain('independent review by independent-reviewer');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[invariant 3] HEAD moving during the review leaves no credit', () => {
+    const p = preserved();
+    const done = pass(p, {
+      reply: (i, n) => {
+        if (n === 3) p.sys.held.head = 'e'.repeat(40);
+        return approving(i);
+      },
+    });
+    expect(done.calls).toEqual([]);
+    expect(done.text).not.toContain('STOPPED (OWNER_GATE)');
+    expect(done.r.ok && done.r.stop?.code).not.toBe('OWNER_GATE');
+  });
+
+  it('[invariant 3] HEAD moving after the review is recorded and before the gate leaves the review uncredited', () => {
+    const p = preserved();
+    let moved = false;
+    const exec = p.sys.exec;
+    p.sys.exec = (cmd, args, options) => {
+      if (!moved && recordOf(p).verdict === 'APPROVE') {
+        moved = true;
+        p.sys.held.head = 'e'.repeat(40);
+      }
+      return exec(cmd, args, options);
+    };
+    const done = pass(p);
+    expect(moved).toBe(true);
+    expect(done.calls).toEqual([]);
+    expect(done.r.ok && done.r.stop?.code).not.toBe('OWNER_GATE');
+    expect(done.text).not.toContain('STOPPED (OWNER_GATE)');
+  });
+
+  it('[invariant 3] whenever the source bytes change before the review is recorded, at any point git is asked anything, no approval is recorded', () => {
+    // How many times a pass names the candidate (asks git to hash it) when nothing changes.
+    const quiet = preserved();
+    let hashes = 0;
+    const count = quiet.sys.exec;
+    quiet.sys.exec = (cmd, args, options) => {
+      if (args.includes('hash-object')) hashes += 1;
+      return count(cmd, args, options);
+    };
+    expect(recordOf(quiet).verdict).toBe('REJECT');
+    pass(quiet);
+    expect(recordOf(quiet).verdict).toBe('APPROVE');
+    const reviewedAs = recordOf(quiet).candidateDigest;
+    expect(hashes).toBeGreaterThan(3);
+    // The change is made straight after the k-th naming, for every k.
+    let beforeTheRecord = 0;
+    for (let k = 1; k <= hashes; k += 1) {
+      const p = preserved();
+      let seen = 0;
+      let early = false;
+      const exec = p.sys.exec;
+      p.sys.exec = (cmd, args, options) => {
+        const out = exec(cmd, args, options);
+        if (args.includes('hash-object')) {
+          seen += 1;
+          if (seen === k) {
+            early = recordOf(p).verdict !== 'APPROVE';
+            p.sys.writeText(SCOPED, CHANGED);
+          }
+        }
+        return out;
+      };
+      const done = pass(p);
+      expect(done.calls).toEqual([]);
+      if (early) {
+        beforeTheRecord += 1;
+        expect([k, recordOf(p).verdict]).toEqual([k, 'REJECT']);
+        expect([k, done.r.ok && done.r.stop?.code]).toEqual([k, done.r.ok ? 'REVIEW_OUTSTANDING' : false]);
+      } else {
+        // After the record: the approval on disk names the recorded candidate and no other, so whoever reads it next
+        // (closure, a commit) finds that the checkout is no longer what was reviewed.
+        expect([k, recordOf(p).candidateDigest]).toEqual([k, reviewedAs]);
+        expect(done.published).toEqual([]);
+      }
+    }
+    expect(beforeTheRecord).toBeGreaterThan(2);
+  });
+
+  it('[invariants 1, 6] after the gatekeeper accepts a LOW residual the pass takes the decision that follows and dispatches nothing', () => {
+    const p = preserved({ workerLow: true });
+    expect(p.first.ok && p.first.stop?.code).toBe('REVIEW_OUTSTANDING');
+    const done = pass(p, { verdict: 'APPROVED_TO_PROCEED' });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+    expect(done.published).toHaveLength(1);
+    // The phase reserves commit and push to the owner, so that is where it ends: stopped, with nothing started.
+    expect(done.r.stop?.code).toBe('OWNER_GATE');
+    expect(done.text).not.toMatch(/attempt \d+:/);
+    expect(gitVerbs(p.sys.ran).filter((v) => CHANGING_VERBS.includes(v))).toEqual([]);
+  });
+
+  const silent: WorkerOutcome = { kind: 'completed', exitCode: 0, stderr: '', providerRef: null, stdout: JSON.stringify({ result: 'I read the files.', num_turns: 5, permission_denials: [] }) };
+
+  it('[invariant 3] a section that says nothing is asked once more, and a candidate that changed before the repeat leaves no credit', () => {
+    const p = preserved();
+    const done = pass(p, {
+      reply: (i, n) => {
+        if (n === 2) {
+          p.sys.writeText(SCOPED, CHANGED);
+          return silent;
+        }
+        return approving(i);
+      },
+    });
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(2);
+    expect(done.text).toContain('independent review not obtained');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(done.r.ok && done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[invariants 3, 5] a section that says nothing and then answers is one review: the repeat is of the same candidate and the whole is credited once', () => {
+    const p = preserved();
+    const done = pass(p, { reply: (i, n) => (n === 2 ? silent : approving(i)) });
+    expect(done.calls).toEqual([]);
+    expect(done.asked.map(sectionOf)).toEqual(['records-1', 'files-1', 'files-1', 'integration']);
+    expect(done.text).toContain('independent review by independent-reviewer: APPROVE');
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it.each<[string, (i: string) => WorkerOutcome]>([
+    ['runs out of time twice', () => ({ kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' })],
+    ['reports that it could not finish', (i) => line(i, { verdict: 'REVIEW_INCOMPLETE' })],
+    ['is refused by its executable', () => ({ kind: 'completed', exitCode: 1, stdout: '', stderr: 'no', providerRef: null })],
+  ])('[invariant 5] a review interrupted when the last section %s credits nothing: no partial review is recorded', (_name, last) => {
+    const p = preserved();
+    const done = pass(p, { reply: (i) => (sectionOf(i) === 'integration' ? last(i) : approving(i)) });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.text).toContain('independent review not obtained');
+    expect(done.text).not.toContain('independent review by independent-reviewer');
+    // The record on disk is still the earlier rejection, whole: two approving sections are not a review.
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(recordOf(p).sections).toBeUndefined();
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    // The pass asks its own fresh question and stops there; it does not go round again.
+    expect(done.published).toHaveLength(1);
+    expect(done.published[0]?.requestId).not.toBe(p.requestId);
+  });
+
+  // INVARIANT 4: EVERY EARLIER FINDING IS ANSWERED, each by its handle, or there is no review.
+  it.each<[string, readonly object[] | undefined]>([
+    ['one earlier finding is not answered', [{ id: 'E1', status: 'RESOLVED', reason: 'the check is back' }]],
+    ['one earlier finding is answered twice', [...ANSWERED, { id: 'E1', status: 'RESOLVED', reason: 'again' }]],
+    ['a handle is not one the loop gave', [{ id: 'E1', status: 'RESOLVED', reason: 'the check is back' }, { id: 'ECC-02', status: 'RESOLVED', reason: 'the bound is stated' }]],
+    ['a finding is called resolved with no reason', [{ id: 'E1', status: 'RESOLVED' }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }]],
+    ['every section calls a finding out of its scope', [{ id: 'E1', status: 'OUT_OF_SCOPE' }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }]],
+    ['there are no dispositions at all', undefined],
+  ])('[invariant 4] an approval in which %s is not a review', (_name, dispositions) => {
+    const p = preserved();
+    const done = pass(p, { reply: (i) => line(i, { verdict: 'APPROVE', ...(dispositions === undefined ? {} : { dispositions }) }) });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.text).toContain('independent review not obtained');
+    expect(done.text).not.toContain('independent review by independent-reviewer');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[invariant 4] the earlier findings are the recorded ones: a reviewer record changed since the request is refused', () => {
+    const p = preserved();
+    p.sys.writeText(sessionFile('reviewer'), (p.sys.read(sessionFile('reviewer')) ?? '').replace('src/scoped.ts drops the check', 'nothing to see'));
+    refusedUngrounded(p, 'something changed after the checks ran');
+  });
+
+  it('[invariant 4] a candidate small enough for one session is refused while an earlier finding stands: one session is not made to answer each', () => {
+    const p = preserved({ grows: false });
+    expect(p.first.ok && p.first.stop?.code).toBe('REVIEW_OUTSTANDING');
+    const done = pass(p);
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toEqual([]);
+    expect(done.text).toContain('independent review not obtained: the earlier review left 2 finding(s) and this candidate is small enough for one session');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  // INVARIANT 6: WHAT GOES TO THE GATE IS THE NEW REVIEW, BOUND TO THE CANDIDATE, AND NOTHING FOLLOWS FROM THE ANSWER.
+  it('[invariant 6] in a phase that reserves nothing, the pass asks the gatekeeper a fresh, complete question, and an approval continues nothing', () => {
+    const p = preserved({ ownerGates: [] });
+    const ranBefore = p.sys.ran.length;
+    const states: string[] = [];
+    const done = pass(p, { verdict: 'APPROVED_TO_PROCEED', options: { onWorkState: (s) => states.push(s.state) } });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.published).toHaveLength(1);
+    const asked = done.published[0] as InteractiveHandoff;
+    expect(asked.requestId).not.toBe(p.requestId);
+    expect(asked.stop.code).toBe('CONTINUATION_READY');
+    const evidence = JSON.parse(asked.evidenceText) as {
+      candidate: { available: boolean; digest: string; entries: readonly { path: string; blob: string | null }[] };
+      independentReview: { available: boolean; value: { verdict: string; findings: readonly unknown[] } };
+      currentFailure: { passingChecks: readonly string[]; failingChecks: readonly string[] };
+    };
+    // The question carries the new review: its verdict, and the record itself as one of the candidate's entries, by its
+    // content. The source file is there as the recorded candidate had it, and the checks are the recorded ones.
+    const before = (JSON.parse((JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as { evidenceText: string }).evidenceText) as typeof evidence).candidate.entries;
+    const entry = (entries: typeof before, path: string) => entries.find((e) => e.path === path)?.blob;
+    expect(evidence.independentReview).toEqual({ available: true, value: expect.objectContaining({ verdict: 'APPROVE', findings: [] }) });
+    expect(evidence.candidate.available).toBe(true);
+    expect(entry(evidence.candidate.entries, `.projectops/execution/${SESSION}.reviewer.json`)).toBe(blob(p.sys.read(sessionFile('reviewer')) ?? ''));
+    expect(entry(evidence.candidate.entries, 'src/scoped.ts')).toBe(entry(before, 'src/scoped.ts'));
+    expect(evidence.candidate.entries.map((e) => e.path)).toEqual(before.map((e) => e.path));
+    expect(evidence.currentFailure.failingChecks).toEqual([]);
+    expect(evidence.currentFailure.passingChecks).toEqual([VALIDATOR]);
+    expect(done.text).toContain(`interactive gatekeeper decision GKDEC-${asked.requestId} accepted`);
+    expect(done.text).toContain('review only: the gatekeeper approved; this run continues nothing, and the owner carries on from here');
+    // Nothing followed: the run is stopped, not complete, and git was asked to change nothing.
+    expect(done.r.stop?.code).toBe('CONTINUATION_READY');
+    for (const never of ['COMPLETE', 'EXECUTING', 'WAITING_AI']) expect(states).not.toContain(never);
+    expect(gitVerbs(p.sys.ran.slice(ranBefore)).filter((v) => CHANGING_VERBS.includes(v))).toEqual([]);
+    expect(p.sys.ran.slice(ranBefore).filter((c) => !c.startsWith('git '))).toEqual([]);
+  });
+
+  it('[invariant 6] the earlier refusal is never read as the answer to the new question', () => {
+    const p = preserved({ ownerGates: [] });
+    const done = pass(p, { verdict: null });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.published).toHaveLength(1);
+    expect(done.published[0]?.requestId).not.toBe(p.requestId);
+    expect(done.text).toContain('WAITING FOR THE INTERACTIVE GATEKEEPER');
+    expect(done.text).not.toContain(`GKDEC-${p.requestId}`);
+    expect(done.r.stop?.code).toBe('CONTINUATION_READY');
+  });
+
+  it('[invariant 6] a candidate that changes after the review and before the gate is not sealed as reviewed', () => {
+    const p = preserved({ ownerGates: [] });
+    // The change comes as soon as the approving record is on disk: after the review, before the question is written.
+    let changed = false;
+    const exec = p.sys.exec;
+    p.sys.exec = (cmd, args, options) => {
+      if (!changed && recordOf(p).verdict === 'APPROVE') {
+        changed = true;
+        p.sys.writeText(SCOPED, CHANGED);
+      }
+      return exec(cmd, args, options);
+    };
+    const done = pass(p, { verdict: 'APPROVED_TO_PROCEED' });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(changed).toBe(true);
+    // Not sealed, and not asked about at all: a question would pair the recorded checks with the changed bytes.
+    expect(done.published).toEqual([]);
+    expect(done.text).toContain('no question is put to the gatekeeper');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  const STOP_DIR = '/installation-state';
+  const engage = (sys: Live) => sys.writeText(`${STOP_DIR}/platform-stop.json`, JSON.stringify({
+    schemaVersion: '1.1.0', state: 'engaged', stopId: 'STOP-20260811T190000Z-0123456789ab', engagedAt: NOW,
+    engagedBy: { claim: 'tester', authenticated: false }, reason: 'test', project: null, statement: PLATFORM_STOP_STATEMENT, history: [],
+  }));
+
+  it('[invariant 6] the platform stop is honoured at entry: nothing is asked or written', () => {
+    const p = preserved();
+    engage(p.sys);
+    p.sys.writes.length = 0;
+    const done = pass(p, { options: { platformStopStateDir: STOP_DIR } });
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REFUSED (PLATFORM_STOP)');
+    untouched(done);
+  });
+
+  it('[invariant 6] a platform stop engaged during a section ends the pass before the next section, with nothing credited', () => {
+    const p = preserved();
+    const done = pass(p, {
+      options: { platformStopStateDir: STOP_DIR },
+      reply: (i, n) => {
+        if (n === 1) engage(p.sys);
+        return approving(i);
+      },
+    });
+    expect(done.r.ok).toBe(false);
+    expect(done.asked).toHaveLength(1);
+    expect(done.calls).toEqual([]);
+    expect(done.text).toContain(PLATFORM_STOP_STATEMENT);
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(done.published).toEqual([]);
+  });
+
+  // THE CRITIC PASS (one pass on the frozen snapshot; Codex C1 to C4, Gemini G-01, G-02, G-03, G-06). Each is the critic's own reproduction.
+
+  it('[critic C1] a pass during which the source changed publishes no question, so its refusal can never stand as proof that the changed bytes were checked', () => {
+    const p = preserved();
+    const done = pass(p, {
+      verdict: 'DO_NOT_PROCEED',
+      reply: (i, n) => {
+        if (n === 1) p.sys.writeText(SCOPED, CHANGED);
+        return approving(i);
+      },
+    });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    // Nothing was asked: there is no request that records the changed bytes beside the old checks.
+    expect(done.published).toEqual([]);
+    expect(done.text).toContain('review only: the candidate is no longer the one the recorded checks passed for; no question is put to the gatekeeper');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(p.sys.listDir(GATE_DIR).filter((f) => f.endsWith('.request.json'))).toEqual([`${p.requestId}.request.json`]);
+    // And the only request there is still refuses the changed checkout.
+    p.sys.writes.length = 0;
+    const again = pass(p);
+    expect(again.r.ok).toBe(false);
+    expect(again.text).toContain('something changed after the checks ran');
+    untouched(again);
+  });
+
+  it('[critic C2] source that changes as the gate evidence is assembled is not put to the gatekeeper beside the approving review of the earlier bytes', () => {
+    const p = preserved({ ownerGates: [] });
+    let changed = false;
+    const done = pass(p, {
+      verdict: 'APPROVED_TO_PROCEED',
+      options: {
+        onWorkState: (s) => {
+          if (s.state === 'AWAITING_GATE' && !changed) {
+            changed = true;
+            p.sys.writeText(SCOPED, CHANGED);
+          }
+        },
+      },
+    });
+    expect(changed).toBe(true);
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.published).toEqual([]);
+    expect(done.text).not.toContain('this run continues nothing');
+    expect(done.text).toContain('no question is put to the gatekeeper');
+    expect(done.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+  });
+
+  it('[critic C3] the stop that counts is the one under the digest: a refusal of some other stop is not ground, whatever the handoff beside it says', () => {
+    const p = preserved();
+    reforged(p, (_h, e) => { ((e['currentFailure'] as Handoff)['stop'] as Handoff)['code'] = 'CONTINUATION_READY'; });
+    refusedUngrounded(p, 'is not of a stop for an outstanding independent review');
+  });
+
+  it('[critic C4, G-07] an earlier reviewer record that was recorded and cannot be read is not taken as "no earlier findings"', () => {
+    const p = preserved({ grows: false });
+    const readText = p.sys.readText;
+    let gone = false;
+    p.sys.readText = (path) => {
+      if (!gone && path === sessionFile('reviewer') && p.sys.ran.some((c) => c.includes('hash-object'))) {
+        // Only from the pass on: the first read of the record after the pass has named the candidate.
+        if (armed) {
+          // Unreadable for this one read and otherwise untouched, so the candidate still hashes as recorded.
+          gone = true;
+          return null;
+        }
+      }
+      return readText(path);
+    };
+    let armed = false;
+    const exec = p.sys.exec;
+    let hashesBefore = -1;
+    p.sys.exec = (cmd, args, options) => {
+      if (hashesBefore >= 0 && args.includes('hash-object')) armed = true;
+      return exec(cmd, args, options);
+    };
+    hashesBefore = 0;
+    p.sys.writes.length = 0;
+    const done = pass(p, { reply: (i) => line(i, { verdict: 'APPROVE' }) });
+    expect(gone).toBe(true);
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REFUSED (REVIEW_ONLY_NOT_GROUNDED)');
+    expect(done.text).toContain('recorded a reviewer record for session');
+    expect(done.asked).toEqual([]);
+    expect(done.calls).toEqual([]);
+    expect(done.published).toEqual([]);
+  });
+
+  it('[critic C4] a record that changes while the records are being read is not relied on: the candidate is named again after they are read', () => {
+    const p = preserved({ frozenHash: true });
+    // With every file hashing alike only the path list can show a change, so the change is a new file, made as the
+    // findings record is read: after the candidate was named, before the last record is read.
+    const readText = p.sys.readText;
+    let armed = false;
+    let changed = false;
+    const exec = p.sys.exec;
+    p.sys.exec = (cmd, args, options) => {
+      if (args.includes('hash-object')) armed = true;
+      return exec(cmd, args, options);
+    };
+    p.sys.readText = (path) => {
+      if (armed && !changed && path === sessionFile('findings')) {
+        changed = true;
+        p.sys.writeText(`${ROOT}/src/extra.ts`, 'export {};\n');
+      }
+      return readText(path);
+    };
+    armed = false;
+    p.sys.writes.length = 0;
+    const done = pass(p);
+    expect(changed).toBe(true);
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('the candidate changed while the records of session');
+    expect(done.asked).toEqual([]);
+    expect(done.calls).toEqual([]);
+    expect(done.published).toEqual([]);
+  });
+
+  it('[critic G-01] the phase\'s own copy of a validator it was granted to write is a required check: a session without its result is refused', () => {
+    const p = preserved({ frozenHash: true, grantsValidator: true });
+    const copy = `${VALIDATOR}@phase-copy`;
+    expect((JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as { checks: { id: string }[] }).checks.map((c) => c.id)).toContain(copy);
+    // As recorded, the session is reviewed.
+    const whole = preserved({ frozenHash: true, grantsValidator: true });
+    expect(pass(whole).asked.length).toBeGreaterThan(0);
+    // With the copy's result taken out of the evidence and the request alike, it is not.
+    const evidenceRecord = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as { checks: { id: string }[] };
+    evidenceRecord.checks = evidenceRecord.checks.filter((c) => c.id !== copy);
+    p.sys.writeText(sessionFile('evidence'), `${JSON.stringify(evidenceRecord, null, 2)}\n`);
+    reforged(p, (_h, e) => { (e['currentFailure'] as Handoff)['passingChecks'] = [VALIDATOR]; });
+    refusedUngrounded(p, `records no result for required check(s): ${copy}`);
+  });
+
+  it('[critic G-02] a decision saved with a byte order mark, as some Windows editors save one, is read as the gate read it', () => {
+    const p = preserved();
+    const file = `${GATE_DIR}/${p.requestId}.decision.json`;
+    p.sys.writeText(file, `\uFEFF${p.sys.read(file) ?? ''}`);
+    const done = pass(p);
+    expect(done.text).not.toContain('REFUSED');
+    expect(done.asked).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[critic G-03] no workforce is selected for a review-only pass, even when the caller asks for one', () => {
+    const p = preserved();
+    const done = pass(p, { options: { workforce: true } });
+    expect(done.text).not.toContain('Workforce');
+    expect([...new Set(done.written)].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[critic G-06] a review that passes with concerns and a MEDIUM finding of its own is recorded as it is: nothing is retried and no attempt is counted', () => {
+    const p = preserved();
+    const medium = { id: 'N2', severity: 'MEDIUM', category: 'security', summary: 'src/scoped.ts could state the bound more plainly' };
+    const done = pass(p, {
+      reply: (i) => (sectionOf(i) === 'files-1' ? line(i, { verdict: 'CONCERNS', findings: [medium], dispositions: ANSWERED }) : approving(i)),
+    });
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.calls).toEqual([]);
+    expect(done.asked).toHaveLength(3);
+    expect(done.text).not.toMatch(/correcting \(attempt/);
+    expect(done.text).not.toMatch(/attempt \d+:/);
+    expect(done.r.stop).not.toBeNull();
+    expect(done.r.attempts).toBe(0);
+    expect(recordOf(p).verdict).toBe('CONCERNS');
+    expect(done.r.stop?.code).toBe('OWNER_GATE');
+  });
+
+  // [critic G-04] Refusals of `reviewOnlyGround` that the first snapshot left without a test.
+  it.each<[string, (p: Preserved) => { requestId: string; candidateDigest: string } | void, string]>([
+    ['a request id that is not one', (p) => ({ requestId: 'GKREQ-../../x', candidateDigest: p.digest }), 'is not a gate request id'],
+    ['a candidate digest that is not one', (p) => ({ requestId: p.requestId, candidateDigest: 'sha256:abc' }), 'the candidate digest named is not `sha256:` and 64 hex characters'],
+    ['a decision that names a key twice', (p) => { const f = `${GATE_DIR}/${p.requestId}.decision.json`; p.sys.writeText(f, (p.sys.read(f) ?? '').replace('{', '{"decision": "APPROVED_TO_PROCEED",')); }, 'twice in one object, so it has no single meaning'],
+    ['a request that names a key twice', (p) => { const f = `${GATE_DIR}/${p.requestId}.request.json`; p.sys.writeText(f, (p.sys.read(f) ?? '').replace('{', '{"requestId": "GKREQ-000000000000000000000000",')); }, 'twice in one object, so it has no single meaning'],
+    ['a request that is not JSON', (p) => { p.sys.writeText(`${GATE_DIR}/${p.requestId}.request.json`, '{"handoffKind":'); }, 'is not valid JSON'],
+    ['a handoff of another kind', (p) => { const f = `${GATE_DIR}/${p.requestId}.request.json`; p.sys.writeText(f, (p.sys.read(f) ?? '').replace('interactive-gatekeeper-request', 'interactive-closure-request')); }, 'is not an interactive gate request with its evidence'],
+    ['a request filed under an id that is not its own', (p) => {
+      const other = `GKREQ-${'c'.repeat(24)}`;
+      for (const kind of ['request', 'decision']) p.sys.writeText(`${GATE_DIR}/${other}.${kind}.json`, p.sys.read(`${GATE_DIR}/${p.requestId}.${kind}.json`) ?? '');
+      return { requestId: other, candidateDigest: p.digest };
+    }, 'does not match its own id and digest'],
+  ])('[critic G-04] %s is refused', (_name, arrange, saying) => {
+    const p = preserved();
+    const request = arrange(p);
+    refusedUngrounded(p, saying, request === undefined ? undefined : request);
+  });
+
+  it.each<[string, (h: Handoff, e: Evidence, d: Handoff) => void, string]>([
+    ['a decision about another project', (_h, _e, d) => { d['projectId'] = 'another-project'; }, 'does not name this request (projectId differs)'],
+    ['a decision about another phase', (_h, _e, d) => { d['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not name this request (phaseId differs)'],
+    ['a decision about another commit', (_h, _e, d) => { d['subjectCommit'] = 'e'.repeat(40); }, 'does not name this request (subjectCommit differs)'],
+    ['a path count that is not the number of entries', (_h, e) => { (e['candidate'] as Handoff)['pathCount'] = 99; }, 'are not the ones its candidate digest names'],
+    ['entries that are not the ones the digest names', (_h, e) => { const c = e['candidate'] as { entries: unknown[]; pathCount: number }; c.entries = c.entries.slice(1); c.pathCount = c.entries.length; }, 'are not the ones its candidate digest names'],
+    ['evidence that does not say which checks passed', (_h, e) => { delete (e['currentFailure'] as Handoff)['passingChecks']; }, 'does not say which checks passed for this phase'],
+    ['evidence of checks for another phase', (_h, e) => { (e['currentFailure'] as Handoff)['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not say which checks passed for this phase'],
+  ])('[critic G-04] a request that holds together and records %s is refused', (_name, change, saying) => {
+    const p = preserved();
+    reforged(p, change);
+    refusedUngrounded(p, saying);
   });
 });

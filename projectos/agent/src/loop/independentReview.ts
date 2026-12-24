@@ -82,6 +82,18 @@ export interface IndependentReviewInput {
    */
   readonly expectedAssignedDigest?: string;
   /**
+   * REVIEW-ONLY PASSES (contract 2, invariant 3). The digest of the candidate the checks were recorded for, as a review names
+   * one. Every dispatch of the pass, the first as well as a repeat, is refused unless the candidate is exactly that. It is
+   * not a repeat's binding: the review is planned as a first review is.
+   */
+  readonly heldToCandidateDigest?: string;
+  /**
+   * REVIEW-ONLY PASSES (contract 2, invariant 4). The earlier findings must each be answered by an explicit disposition.
+   * Only a sectioned review asks for those, so a review that would be ONE session is refused while there is an earlier
+   * finding to answer: a session that is merely shown them has not said what became of each.
+   */
+  readonly dispositionsRequired?: boolean;
+  /**
    * SECTIONED REVIEWS ONLY (Card 69). The caller's platform-stop check, asked before EVERY section session and before
    * every repeat of one: each is a worker dispatch like any other. It returns the refusal, or null to go on. A
    * single-session review does not call it; its caller checks before the dispatch and before the one repeat, as it always has.
@@ -275,6 +287,9 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     candidateDigest: reviewedDigest(before.identity.entries, input.sessionId),
     implementerWorkerId: input.implementer.workerId,
   };
+  if (input.heldToCandidateDigest !== undefined && input.heldToCandidateDigest !== subject.candidateDigest) {
+    return { ok: false, problems: ['the candidate is not the one the recorded checks passed for; a review-only pass is of that candidate only, so no review is asked for'] };
+  }
   if (input.expectedCandidateDigest !== undefined && input.expectedCandidateDigest !== subject.candidateDigest) {
     return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
   }
@@ -474,6 +489,12 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   const plan = planReviewSections(sized);
 
   if (plan.sectioned === false) {
+    if (input.dispositionsRequired === true && earlier.length > 0) {
+      return {
+        ok: false,
+        problems: [`the earlier review left ${earlier.length} finding(s) and this candidate is small enough for one session, which is shown them and is not made to say what became of each; a review-only pass needs each one answered, so no review is asked for`],
+      };
+    }
     if (input.earlierFromSections === true) {
       const cut = earlier.filter((f) => f.summary.length > EARLIER_SUMMARY_SHOWN).length;
       if (earlier.length > EARLIER_FINDINGS_SHOWN || cut > 0) {
