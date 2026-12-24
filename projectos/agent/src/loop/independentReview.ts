@@ -15,10 +15,20 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { System } from '../system.js';
 import type { WorkerBrief } from './brief.js';
-import { candidateDigest, computeCandidateIdentity } from './candidateIdentity.js';
+import { candidateDigest, computeCandidateIdentity, type CandidateGit } from './candidateIdentity.js';
 import type { CandidateEntry } from '@projectos/core';
 import {
+  EARLIER_FINDINGS_SHOWN,
+  EARLIER_SUMMARY_SHOWN,
   REVIEW_PATHS_SHOWN,
+  SECTION_INSTRUCTION_MAX,
+  aggregateVerdict,
+  earlierHandle,
+  parseSectionDispositions,
+  planReviewSections,
+  sectionFindings,
+  sectionReviewInstruction,
+  undisposedFindings,
   reviewDiagnosticsLine,
   inert,
   answered,
@@ -29,10 +39,14 @@ import {
   reviewerText,
   roleBindingProblems,
   workerReviewable,
+  type FindingDisposition,
   type ReviewSubject,
+  type ReviewVerdict,
   type ReviewerRecord,
+  type SectionPath,
+  type SectionRecord,
 } from './reviewRoles.js';
-import { writeReviewerRecord } from './session.js';
+import { reviewerPath, writeReviewerRecord } from './session.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
 
@@ -50,17 +64,40 @@ export interface IndependentReviewInput {
   /** Findings of this run's earlier, rejected reviews, so the reviewer says what became of each. */
   readonly earlierFindings?: readonly ReviewFinding[];
   /**
+   * Set when `earlierFindings` are those of a review made IN SECTIONS (Card 69). A single session is shown at most
+   * EARLIER_FINDINGS_SHOWN of them, each cut to EARLIER_SUMMARY_SHOWN characters, and is not made to say what became of
+   * each; that is the accepted standard after a single-session rejection, whose findings one session wrote. A sectioned
+   * review can leave more, and longer, so a single session is refused when it could not be shown all of them whole.
+   */
+  readonly earlierFromSections?: boolean;
+  /**
    * Set on the ONE repeat dispatch: the candidate digest the first dispatch reviewed. The repeat is refused unless the
    * candidate is still exactly that, so "the same candidate" is checked and not assumed.
    */
   readonly expectedCandidateDigest?: string;
+  /**
+   * Set with it (Card 69): the digest of EVERY changed entry the first dispatch was shown, this session's own evidence and
+   * reviewer records included. Those two are left out of the candidate digest, yet they are shown to the reviewer and they
+   * count toward the size that decides between one session and sections; the repeat is held to them as well.
+   */
+  readonly expectedAssignedDigest?: string;
+  /**
+   * SECTIONED REVIEWS ONLY (Card 69). The caller's platform-stop check, asked before EVERY section session and before
+   * every repeat of one: each is a worker dispatch like any other. It returns the refusal, or null to go on. A
+   * single-session review does not call it; its caller checks before the dispatch and before the one repeat, as it always has.
+   */
+  readonly haltCheck?: () => readonly string[] | null;
 }
 
 export type IndependentReviewResult =
-  | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string }
+  | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string; /** Lines for the run log: a sectioned review's sections. */ readonly log?: readonly string[] }
   | {
       readonly ok: false;
       readonly problems: readonly string[];
+      /** Lines for the run log: what a sectioned review did before it ended. */
+      readonly log?: readonly string[];
+      /** A sectioned review was stopped by `haltCheck` before a session: its refusal, for the caller to halt on. Nothing was credited. */
+      readonly halted?: readonly string[];
       /**
        * THE REVIEWER GAVE NO ANSWER (Card 55), so the caller may ask ONCE more, of the same candidate, at no cost to the
        * correction budget. Set in exactly two cases, and decided in one place (`lost` below):
@@ -76,6 +113,8 @@ export type IndependentReviewResult =
       readonly retryable?: true;
       /** With `retryable`: the candidate this attempt was shown. The repeat dispatch must be handed it back. */
       readonly candidateDigest?: string;
+      /** With `retryable`: the digest of every changed entry this attempt was shown. The repeat must be handed it back too. */
+      readonly assignedDigest?: string;
     };
 
 /** A field of the CLI's structured output, or undefined when the output is not structured. */
@@ -140,6 +179,17 @@ export function candidateStillReviewed(sys: System, root: string, record: Review
   return now.ok && reviewedDigest(now.identity.entries, record.sessionId) === record.candidateDigest;
 }
 
+/**
+ * How many lines a text has, counted WITHOUT building a list of them (structured review, round 2, ECC-CODE-01): a file of
+ * nothing but line breaks would otherwise cost one array entry per byte before the review could be refused or planned.
+ * A last line with no line break after it counts; an empty text has none.
+ */
+export function countLines(text: string): number {
+  let lines = 0;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) lines += 1;
+  return text === '' || text.endsWith('\n') ? lines : lines + 1;
+}
+
 export function runIndependentReview(sys: System, root: string, input: IndependentReviewInput): IndependentReviewResult {
   const requested = workerReviewable(input.outstanding);
   if (requested.length === 0) {
@@ -156,7 +206,11 @@ export function runIndependentReview(sys: System, root: string, input: Independe
 
   // THE BRIEF ON DISK MUST STILL BE THE ONE THE LOOP WROTE. The checks ran candidate code since, and the
   // reviewer reads its acceptance criteria from this file (ECC SECURITY N4). Same encoding as `writeBrief`.
-  if (sys.readText(input.brief.records.briefPath) !== `${JSON.stringify(input.brief, null, 2)}\n`) {
+  // AND IT IS NOT OPENED THROUGH A LINK (structured review round 7): a brief that is no longer a regular file inside the
+  // repository is not the loop's, and is refused without being read.
+  const briefIsTheLoops = (): boolean =>
+    (sys.regularFileWithin?.(root, input.brief.records.briefPath) ?? true) && sys.readText(input.brief.records.briefPath) === `${JSON.stringify(input.brief, null, 2)}\n`;
+  if (!briefIsTheLoops()) {
     return { ok: false, problems: ['the brief on disk is not the one the loop wrote for this run, so the reviewer would judge against other criteria'] };
   }
   // THE REVIEW IS OF THE WORKING TREE AGAINST THE BRIEF'S BASE (structured review round 10, SEC-01). The candidate is named
@@ -173,7 +227,46 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       ],
     };
   }
-  const before = computeCandidateIdentity(sys, root);
+  // NAMED WITHOUT OPENING A LINK (structured review, round 7). `git hash-object` opens the path it is given and follows a
+  // link, so a candidate that names one would have the link's target read by git. The candidate is therefore named, every
+  // time in a review, through this runner: HOW the git question is asked (the seam `computeCandidateIdentity` has for that),
+  // never which paths answer. It asks git everything as usual, except that it will not hand `hash-object` a path that is not
+  // a regular file really inside the repository; it fails that one call instead, so the candidate is not named at all.
+  const guardedGit: CandidateGit = (args) => {
+    if (args[0] === 'hash-object' && sys.regularFileWithin !== undefined) {
+      const regular = sys.regularFileWithin.bind(sys);
+      // The paths follow `--`. Were it ever absent, every argument is taken for a path, and the call is refused.
+      const unsafe = args.slice(args.indexOf('--') + 1).filter((p) => !regular(root, `${root}/${p}`));
+      if (unsafe.length > 0) {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: `${unsafe.length} changed path(s) are not regular files inside the repository (${unsafe.slice(0, 3).map((p) => inert(p, 200)).join(', ')}${unsafe.length > 3 ? ', ...' : ''}); a link or a path reached through one is not opened`,
+        };
+      }
+    }
+    return sys.exec('git', ['-C', root, ...args]);
+  };
+  //
+  // AND A PATH CALLED DELETED IS REALLY GONE (round 8). The candidate's naming asks whether a path exists in a way that
+  // follows links, so a link to a missing target is named as a deletion: never hashed, never measured, and free to point
+  // somewhere else unnoticed. A deleted path at which something still sits is therefore not a deletion, and the candidate
+  // is not named. Asked every time the candidate is named, so one that appears during the review is a change.
+  const identify = (): ReturnType<typeof computeCandidateIdentity> => {
+    const named = computeCandidateIdentity(sys, root, guardedGit);
+    if (!named.ok || sys.nothingAt === undefined) return named;
+    const nothingAt = sys.nothingAt.bind(sys);
+    const lingering = named.identity.entries.filter((e) => e.state === 'deleted' && !nothingAt(`${root}/${e.path}`)).map((e) => e.path);
+    return lingering.length === 0
+      ? named
+      : {
+          ok: false,
+          problems: [
+            `${lingering.length} changed path(s) are named as deleted although something is still there (${lingering.slice(0, 3).map((p) => inert(p, 200)).join(', ')}${lingering.length > 3 ? ', ...' : ''}); a link to nothing is not a deletion, so the candidate is not named`,
+          ],
+        };
+  };
+  const before = identify();
   if (!before.ok) return { ok: false, problems: before.problems.map((p) => `the candidate could not be named: ${p}`) };
   const subject: ReviewSubject = {
     sessionId: input.sessionId,
@@ -185,7 +278,6 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   if (input.expectedCandidateDigest !== undefined && input.expectedCandidateDigest !== subject.candidateDigest) {
     return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
   }
-  const nonce = input.nonce ?? randomBytes(16).toString('hex');
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
     return {
@@ -200,78 +292,298 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       problems: [`the candidate changes files the reviewer would load as its own configuration (${armed.join(', ')}); it is not reviewed in-loop`],
     };
   }
-  const outcome = adapter.review(sys, worker, input.brief, reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, input.earlierFindings ?? []));
 
-  // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
-  // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
-  // caller can hold the repeat to it. Both streams, always: an answer on the error stream is still an answer (RRO-08).
-  const everything = outcome.kind === 'refused' ? '' : `${outcome.stdout}\n${outcome.stderr}`;
-  const lost = (): { readonly retryable?: true; readonly candidateDigest?: string } =>
-    answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest };
-
-  // WHAT THE ADAPTER COUNTED, for the person reading a refusal (Card 62). ONE channel in (`reviewDiagnostics`, beside the
-  // outcome, whatever its kind) and ONE way out (`refuse`, which every refusal after the dispatch goes through). The line is
-  // rebuilt from validated numbers. Nothing reads it: no decision below, and no decision about asking again.
-  const counted = reviewDiagnosticsLine(outcome.reviewDiagnostics);
-  const refuse = (problem: string, again: { readonly retryable?: true; readonly candidateDigest?: string } = {}) =>
-    ({ ok: false as const, problems: counted === null ? [problem] : [problem, counted], ...again });
-
-  const after = computeCandidateIdentity(sys, root);
-  if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
-    return refuse(`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`);
-  }
-  if (outcome.kind !== 'completed') {
-    const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
-    // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
-    // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
-    return refuse(`the reviewer '${worker.workerId}' ${why}`, outcome.kind === 'timedOut' ? lost() : {});
-  }
-  if (outcome.exitCode !== 0) return refuse(`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`);
-  const turns = reviewerTurns(outcome.stdout);
-  if (turns === null || turns < 2) {
-    return refuse(`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`);
-  }
-  // DENIAL METADATA THAT CANNOT BE READ IS NOT "NO DENIALS" (structured review RRO-11). A CLI that reports no list denied
-  // none; one that reports something other than a list has said something this loop cannot count, so the review is neither
-  // credited nor asked for again.
-  const denialField = structuredField(outcome.stdout, 'permission_denials');
-  if (denialField !== undefined && !Array.isArray(denialField)) {
-    return refuse(`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`);
-  }
-  const denials = reviewerDenials(outcome.stdout);
-  if (denials > 0) {
-    const denied = deniedNames(reviewerDenialNames(outcome.stdout));
-    // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
-    // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
-    // discarded). A reviewer denied twice or more in one review is never asked again.
-    return refuse(
-      `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`,
-      denials === 1 ? lost() : {},
-    );
-  }
-  const parsed = parseReviewerVerdict(reviewerText(outcome.stdout), nonce);
-  if (!parsed.ok) return refuse(parsed.problem, lost());
-
-  const record: ReviewerRecord = {
-    schemaVersion: '1',
-    sessionId: subject.sessionId,
-    phaseId: subject.phaseId,
-    implementerWorkerId: input.implementer.workerId,
-    implementerKind: input.implementer.kind,
-    reviewerWorkerId: worker.workerId,
-    reviewerKind: worker.kind,
-    providerDistinct: worker.kind !== input.implementer.kind,
-    baseHead: subject.baseHead,
-    candidateDigest: subject.candidateDigest,
-    nonce,
-    reviewsRequested: requested,
-    reviewsPerformed: parsed.reviews,
-    verdict: parsed.verdict,
-    findings: parsed.findings,
-    recordedAt: input.now,
+  // ONE READ OF EACH FILE, AND EVERYTHING FROM IT (structured review, round 4). Only now, after the candidate-wide refusals
+  // above, is any changed file read; and each is read ONCE, so its size, its line count, whether it could be read, and the
+  // name its text is held to all describe the same text. Nothing can be measured small and held large.
+  //
+  // WHAT A REVIEW IS HELD TO (`assigned`): every changed entry, this session's own evidence and reviewer records included
+  // (the candidate digest leaves those two out, yet they are shown to the reviewer; round 2 and round 3), AND the text of each
+  // file as it stands on disk (consultation after round 3, point E). The candidate's identity is git's: it names a file by
+  // the blob git would store, and git's conversions (line endings, a clean filter) can give two working files one blob. A
+  // reviewer reads the working files, and they are what is measured, so their text is named beside git's name for them.
+  //
+  // A present path that cannot be read as text counts as nothing for the size (Card 69), so a candidate at or under the
+  // bound is reviewed exactly as it always was; in a sectioned review the same path is a refusal. Bytes that are not UTF-8
+  // are read back as U+FFFD, three bytes each, so their length says nothing: such a file is one that could not be read.
+  const measure = (entries: readonly CandidateEntry[]): { readonly assigned: string; readonly sized: readonly SectionPath[]; readonly unsized: readonly string[]; readonly notPlain: readonly string[] } => {
+    const text = createHash('sha256');
+    const unsized: string[] = [];
+    const notPlain: string[] = [];
+    const sized: SectionPath[] = entries.map((e) => {
+      // NOTHING IS READ THROUGH A LINK OR OUTSIDE THE REPOSITORY (rounds 6 and 7). `identify` has already refused a candidate
+      // that names such a path, before git hashed it; the read here follows links too, so it asks again for itself and does
+      // not open a path for which the answer is no.
+      //
+      // AND THAT NO IS A REFUSAL, NOT A FILE THAT COULD NOT BE READ (round 12; the agreed line: "a filesystem error
+      // establishing those conditions is a refusal"). A path the guard will not pass is named in `notPlain`, and whoever
+      // measured refuses on it: it is never counted as nothing toward the size, and never held as merely unreadable.
+      const regular = e.state === 'deleted' || (sys.regularFileWithin?.(root, `${root}/${e.path}`) ?? true);
+      if (!regular) notPlain.push(e.path);
+      const read = e.state === 'deleted' || !regular ? null : sys.readText(`${root}/${e.path}`);
+      text.update(`${JSON.stringify(e.path)} ${read === null ? '-' : createHash('sha256').update(read, 'utf8').digest('hex')}\n`, 'utf8');
+      if (e.state === 'deleted') return { path: e.path, state: 'deleted', bytes: 0, lines: 0 };
+      const content = read === null || read.includes('\uFFFD') ? null : read;
+      if (content === null) unsized.push(e.path);
+      const body = content ?? '';
+      return { path: e.path, state: 'present', bytes: Buffer.byteLength(body, 'utf8'), lines: countLines(body) };
+    });
+    return { assigned: createHash('sha256').update(`${candidateDigest(entries)}\n${text.digest('hex')}`, 'utf8').digest('hex'), sized, unsized, notPlain };
   };
-  const problems = reviewerRecordProblems(record, subject, nonce);
-  if (problems.length > 0) return { ok: false, problems };
-  const written = writeReviewerRecord(sys, root, record);
-  return { ok: true, record, recordSha256: createHash('sha256').update(written, 'utf8').digest('hex') };
+  const { assigned, sized, unsized, notPlain } = measure(before.identity.entries);
+  if (notPlain.length > 0) {
+    return {
+      ok: false,
+      problems: [`${notPlain.length} changed path(s) could not be shown to be regular files inside the repository when they were to be measured (${notPlain.slice(0, 3).map((p) => inert(p, 200)).join(', ')}${notPlain.length > 3 ? ', ...' : ''}); they are not opened and no review is asked for`],
+    };
+  }
+  const repeat = input.expectedCandidateDigest !== undefined || input.expectedAssignedDigest !== undefined;
+  if (input.expectedAssignedDigest !== undefined && input.expectedAssignedDigest !== assigned) {
+    return { ok: false, problems: ["this session's own records changed between the first review attempt and the repeat; the repeat is of exactly what the first attempt was shown, so no review is asked for"] };
+  }
+  // THE BASE AND EVERYTHING ASSIGNED, BOTH, EVERY TIME (rounds 1 to 4). The digests name the changed entries and not the
+  // commit they sit on, so a review is held to the brief's base as well. Asked before every section session and after every
+  // session of either kind: no answer is accepted about anything but what was measured here.
+  //
+  // THE BRIEF AS WELL, WHETHER OR NOT IT IS A CHANGED PATH (round 5): the reviewer reads its acceptance criteria from that file,
+  // so it is compared with what the loop wrote every time, exactly as it was before the review began.
+  //
+  // GIT'S NAMES FIRST, THE TEXT ONLY IF THEY AGREE (round 5): a candidate whose entries are no longer the ones measured has
+  // changed, and none of its files is read to find that out; so a path added since, which the refusals above would have
+  // kept from being read, is not read here either.
+  const entriesAtStart = candidateDigest(before.identity.entries);
+  const moved = (): string | null => {
+    if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';
+    const at = sys.exec('git', ['-C', root, 'rev-parse', 'HEAD']);
+    if (at.code !== 0 || at.stdout.trim() !== baseHead) return 'the base commit is no longer the one the brief names';
+    const now = identify();
+    if (!now.ok || candidateDigest(now.identity.entries) !== entriesAtStart) return 'the candidate changed';
+    const again = measure(now.identity.entries);
+    if (again.notPlain.length > 0) return 'a changed path can no longer be shown to be a regular file inside the repository';
+    return again.assigned === assigned ? null : 'the candidate changed';
+  };
+  const review = adapter.review.bind(adapter);
+  const earlier = input.earlierFindings ?? [];
+
+  /**
+   * ONE REVIEW SESSION, AND EVERYTHING THAT IS CHECKED ABOUT ONE: the candidate unchanged after it, the outcome, the read
+   * credit, the denials, the verdict line. A single-session review is one of these; a sectioned review is one per section,
+   * each with its own nonce. `retryable` is offered per session, exactly as Card 55 set it.
+   */
+  type SessionResult =
+    | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly text: string; readonly counted: string | null }
+    | { readonly ok: false; readonly problems: readonly string[]; readonly retryable?: true; readonly candidateDigest?: string; readonly assignedDigest?: string; readonly counted: string | null };
+  const session = (instruction: string, nonce: string): SessionResult => {
+    const outcome = review(sys, worker, input.brief, instruction);
+
+    // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
+    // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
+    // caller can hold the repeat to it. Both streams, always: an answer on the error stream is still an answer (RRO-08).
+    const everything = outcome.kind === 'refused' ? '' : `${outcome.stdout}\n${outcome.stderr}`;
+    const lost = (): { readonly retryable?: true; readonly candidateDigest?: string; readonly assignedDigest?: string } =>
+      answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest, assignedDigest: assigned };
+
+    // WHAT THE ADAPTER COUNTED, for the person reading a refusal (Card 62). ONE channel in (`reviewDiagnostics`, beside the
+    // outcome, whatever its kind) and ONE way out (`refuse`, which every refusal after the dispatch goes through). The line is
+    // rebuilt from validated numbers. Nothing reads it: no decision below, and no decision about asking again.
+    const counted = reviewDiagnosticsLine(outcome.reviewDiagnostics);
+    const refuse = (problem: string, again: { readonly retryable?: true; readonly candidateDigest?: string; readonly assignedDigest?: string } = {}) =>
+      ({ ok: false as const, problems: counted === null ? [problem] : [problem, counted], counted, ...again });
+
+    const after = identify();
+    if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
+      return refuse(`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`);
+    }
+    if (outcome.kind !== 'completed') {
+      const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
+      // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
+      // counted (the run did not finish) and not replaced. A refusal is the adapter's own judgement and is never asked again.
+      return refuse(`the reviewer '${worker.workerId}' ${why}`, outcome.kind === 'timedOut' ? lost() : {});
+    }
+    if (outcome.exitCode !== 0) return refuse(`the reviewer '${worker.workerId}' exited ${outcome.exitCode}`);
+    const turns = reviewerTurns(outcome.stdout);
+    if (turns === null || turns < 2) {
+      return refuse(`the reviewer '${worker.workerId}' did not show that it read anything, which is not a review`);
+    }
+    // DENIAL METADATA THAT CANNOT BE READ IS NOT "NO DENIALS" (structured review RRO-11). A CLI that reports no list denied
+    // none; one that reports something other than a list has said something this loop cannot count, so the review is neither
+    // credited nor asked for again.
+    const denialField = structuredField(outcome.stdout, 'permission_denials');
+    if (denialField !== undefined && !Array.isArray(denialField)) {
+      return refuse(`the reviewer '${worker.workerId}' reported its denied tool attempts in a form that cannot be read, so whether it was steered cannot be established`);
+    }
+    const denials = reviewerDenials(outcome.stdout);
+    if (denials > 0) {
+      const denied = deniedNames(reviewerDenialNames(outcome.stdout));
+      // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
+      // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
+      // discarded). A reviewer denied twice or more in one review is never asked again.
+      return refuse(
+        `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`,
+        denials === 1 ? lost() : {},
+      );
+    }
+    const text = reviewerText(outcome.stdout);
+    const parsed = parseReviewerVerdict(text, nonce);
+    if (!parsed.ok) return refuse(parsed.problem, lost());
+    return { ok: true, verdict: parsed.verdict, reviews: parsed.reviews, findings: parsed.findings, text, counted };
+  };
+
+  /** The ONE record of a review, single-session or sectioned, bound to the candidate named before the first dispatch. */
+  const write = (
+    nonce: string,
+    verdict: ReviewVerdict,
+    reviewsPerformed: readonly string[],
+    findings: readonly ReviewFinding[],
+    sections?: readonly SectionRecord[],
+    log?: readonly string[],
+  ): IndependentReviewResult => {
+    const record: ReviewerRecord = {
+      schemaVersion: '1',
+      sessionId: subject.sessionId,
+      phaseId: subject.phaseId,
+      implementerWorkerId: input.implementer.workerId,
+      implementerKind: input.implementer.kind,
+      reviewerWorkerId: worker.workerId,
+      reviewerKind: worker.kind,
+      providerDistinct: worker.kind !== input.implementer.kind,
+      baseHead: subject.baseHead,
+      candidateDigest: subject.candidateDigest,
+      nonce,
+      reviewsRequested: requested,
+      reviewsPerformed,
+      verdict,
+      findings,
+      recordedAt: input.now,
+      ...(sections !== undefined ? { sections } : {}),
+    };
+    const problems = reviewerRecordProblems(record, subject, nonce);
+    if (problems.length > 0) return { ok: false, problems, ...(log !== undefined ? { log } : {}) };
+    // THE RECORD IS WRITTEN WHERE IT IS NAMED AND NOWHERE ELSE (structured review round 10). A write follows a link and
+    // replaces every name a hard-linked file has, so the record's place is looked at for itself, immediately before the
+    // write and whether or not that path is one of the candidate's: real folders down to it, and there either nothing or a
+    // regular file with no other name. Otherwise nothing is written and nothing is credited.
+    if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(root, reviewerPath(root, input.sessionId))) {
+      return { ok: false, problems: ["the reviewer record's place is not a plain file inside the repository (a link, a file with a second name, or a folder on the way that is one); no record is written and nothing is credited"], ...(log !== undefined ? { log } : {}) };
+    }
+    const written = writeReviewerRecord(sys, root, record);
+    return { ok: true, record, recordSha256: createHash('sha256').update(written, 'utf8').digest('hex'), ...(log !== undefined ? { log } : {}) };
+  };
+
+  // HOW LARGE THE CANDIDATE IS decides whether the review is one session or sections (Card 69).
+  const plan = planReviewSections(sized);
+
+  if (plan.sectioned === false) {
+    if (input.earlierFromSections === true) {
+      const cut = earlier.filter((f) => f.summary.length > EARLIER_SUMMARY_SHOWN).length;
+      if (earlier.length > EARLIER_FINDINGS_SHOWN || cut > 0) {
+        return {
+          ok: false,
+          problems: [`the earlier review was made in sections and left ${earlier.length} finding(s), ${cut} of them longer than the ${EARLIER_SUMMARY_SHOWN} characters one session is shown; the candidate is now small enough for one session, which is shown at most ${EARLIER_FINDINGS_SHOWN} and would not see them whole, so no review is asked for and no finding is dropped`],
+        };
+      }
+    }
+    const nonce = input.nonce ?? randomBytes(16).toString('hex');
+    const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);
+    if (one.ok) {
+      // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
+      // is of the base, the session's own two records and the text on disk as well, for a first attempt and a repeat alike.
+      const after = moved();
+      if (after !== null) return { ok: false, problems: [`${after} while it was being reviewed; the review is discarded and nothing is credited`, ...(one.counted === null ? [] : [one.counted])] };
+      return write(nonce, one.verdict, one.reviews, one.findings);
+    }
+    const { counted: _counted, ...refused } = one;
+    return refused;
+  }
+  if (plan.sectioned === 'refused') return { ok: false, problems: [plan.problem] };
+  // A REPEAT IS OF A SINGLE SESSION, ALWAYS (round 3). Only a single-session attempt is ever offered again by the caller: a
+  // sectioned review spends its repeats inside itself and its result is never retryable. So a repeat that would be cut into
+  // sections is not the review that was first asked for, whatever made it so, and it is refused here before any section.
+  if (repeat) {
+    return { ok: false, problems: ['the repeat of a review that was one session would now be a review in sections; that is not the same review, so none is asked for'] };
+  }
+  if (unsized.length > 0) {
+    return { ok: false, problems: [`the candidate is large enough to be reviewed in sections, and ${unsized.length} changed path(s) could not be read to be measured (${unsized.slice(0, 3).map((p) => inert(p, 200)).join(', ')}${unsized.length > 3 ? ', ...' : ''}); no section can be told to read them in full`] };
+  }
+
+  // A SECTIONED REVIEW. One logical review and one result: every section must end with a verdict on the candidate named
+  // above, or nothing is credited and nothing is offered again (a section's own repeat was already spent here).
+  const total = plan.sections.length;
+  const log: string[] = [`  independent review in ${total} sections (the candidate's files total more than the bound one session is given)`];
+  const sectionNonce = (key: string, attempt: number): string =>
+    input.nonce === undefined ? randomBytes(16).toString('hex') : createHash('sha256').update(`${input.nonce}:${key}:${attempt}`).digest('hex').slice(0, 32);
+  const done: { readonly record: SectionRecord; readonly findings: readonly ReviewFinding[] }[] = [];
+  for (const [i, section] of plan.sections.entries()) {
+    const place = { index: i + 1, total };
+    const named = `section '${section.key}' (${place.index} of ${total})`;
+    let got: Extract<SessionResult, { ok: true }> | null = null;
+    let nonce = '';
+    for (let attempt = 1; attempt <= 2 && got === null; attempt += 1) {
+      const halted = input.haltCheck?.() ?? null;
+      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };
+      // THE SAME CANDIDATE ON THE SAME BASE, BEFORE EVERY SESSION AS WELL AS AFTER IT: no section is asked about anything else.
+      const before = moved();
+      if (before !== null) {
+        return { ok: false, problems: [`${before} before ${named} was asked for; the sections of one review are all of the same candidate on the same base, so nothing is credited`], log };
+      }
+      nonce = sectionNonce(section.key, attempt);
+      const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier);
+      if (instruction.length > SECTION_INSTRUCTION_MAX) {
+        return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
+      }
+      const one = session(instruction, nonce);
+      const after = moved();
+      // What the adapter counted for this dispatch stays with the refusal, once (consultation, point G). It decides nothing.
+      if (after !== null) return { ok: false, problems: [`${after} while ${named} was being reviewed; its answer is discarded and nothing is credited`, ...(one.counted === null ? [] : [`${named}: ${one.counted}`])], log };
+      if (one.ok) {
+        got = one;
+      } else if (attempt === 1 && one.retryable === true) {
+        // CARD 55, PER SECTION: one more, of the same candidate (the session checks that itself), only when no answer was given.
+        for (const p of one.problems) log.push(`  ${named} not obtained (first attempt): ${p}`);
+        log.push(`  asking for ${named} once more, of the same candidate; no correction is spent`);
+      } else {
+        return { ok: false, problems: one.problems.map((p) => `${named}: ${p}`), log };
+      }
+    }
+    if (got === null) return { ok: false, problems: [`${named} was not obtained`], log };
+    // A FINDING OF A SECTION SAYS WHAT IT FOUND (structured review round 13). The findings of a rejecting sectioned review
+    // REPLACE the earlier ones in the runner, and a STILL_OPEN disposition hands an earlier objection on to one of them; so a
+    // finding with no summary would carry an objection forward as nothing, for the implementer and for the next reviewer.
+    // The verdict parser accepts a missing summary as empty (unchanged for a single session); a section is refused for it.
+    const blank = got.findings.findIndex((f) => f.summary.trim() === '');
+    if (blank !== -1) {
+      return { ok: false, problems: [`${named}: finding ${blank + 1} of the section has no summary; a finding that says nothing cannot be corrected or answered for, so the section is not accepted`, ...(got.counted === null ? [] : [`${named}: ${got.counted}`])], log };
+    }
+    const disposed = parseSectionDispositions(got.text, nonce, earlier.length, got.findings.length);
+    if (!disposed.ok) return { ok: false, problems: [`${named}: ${disposed.problem}`, ...(got.counted === null ? [] : [`${named}: ${got.counted}`])], log };
+    const renamed = sectionFindings(section.key, got.findings);
+    // The loop writes both names: the earlier finding's own id beside its handle, and the id it gave the carrying finding.
+    const dispositions: FindingDisposition[] = disposed.dispositions.map((d) => ({
+      handle: earlierHandle(d.earlier),
+      id: (earlier[d.earlier] as ReviewFinding).id,
+      status: d.status,
+      reason: d.reason,
+      ...(d.finding !== undefined ? { finding: (renamed[d.finding] as ReviewFinding).id } : {}),
+    }));
+    done.push({
+      record: { key: section.key, kind: section.kind, paths: section.paths, nonce, verdict: got.verdict, reviewsPerformed: got.reviews, findingIds: renamed.map((f) => f.id), dispositions },
+      findings: renamed,
+    });
+    log.push(`  ${named}: ${got.verdict}${renamed.length === 0 ? '' : ` (${renamed.map((f) => `${f.severity} ${f.id}`).join(', ')})`}`);
+  }
+  // EVERY EARLIER FINDING MUST HAVE BEEN ANSWERED IN SUBSTANCE BY SOME SECTION. "Not in my section" from all of them is no answer.
+  const undisposed = undisposedFindings(earlier.length, done.map((d) => d.record.dispositions));
+  if (undisposed.length > 0) {
+    const named = undisposed.map((u) => `${earlierHandle(u)} ${inert((earlier[u] as ReviewFinding).id, 120)}`).join(', ');
+    return { ok: false, problems: [`no section said what became of ${undisposed.length} earlier finding(s) (${named}): each called it out of its scope; the review is not complete`], log };
+  }
+  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));
+  return write(
+    input.nonce ?? randomBytes(16).toString('hex'),
+    aggregateVerdict(done.map((d) => d.record.verdict)),
+    performed,
+    done.flatMap((d) => d.findings),
+    done.map((d) => d.record),
+    log,
+  );
 }
