@@ -389,6 +389,7 @@ Both are design phases. Each needs a design doc and a card to Murad before build
 - **Phase:** `TEAM-BUILD-DESIGN`, after the demo and `LOOP-SPEED`. Card before build and before merge.
 - **Provenance:** comments `7958843841` and the 16:00 GMT team-working note on issue #14.
 - **Standing rule now in use (23 Dec 2026, comment `7984200215`).** Before more fix-review rounds on a phase, the three seats discuss, agree the design, numbered acceptance invariants and an explicit stopping rule, then split work by expertise with cross-review. A finding outside the contract blocks only with a four-part counterexample and a failing reproduction; anything else is a follow-up. Full text: blueprint §5.2.
+- **Serial loop replaced (24 Dec 2026, comment `8030989562`).** Status: adopted, in use by hand on issue #14. Licence: none, the team's own process. Phase: Card 69 stage 1 and the demo path now; `TEAM-BUILD-DESIGN` and the forum later. Per phase there is one contract post, one parallel review by Codex and Gemini, one joint triage against a five-part blocking bar, one fix batch and one delta verification, ending APPROVED or BLOCKED. BLOCKED needs Murad's decision; nobody starts another review cycle. Full text: blueprint §5.2.
 
 ### 37. Loop speed (`LOOP-SPEED`)
 - **Status:** planned. Murad said "yes" at about 15:53 GMT to carding it once the demo finishes.
