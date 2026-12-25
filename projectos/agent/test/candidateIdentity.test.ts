@@ -234,3 +234,186 @@ describe('phase and current-state records remain part of the reviewed candidate'
     rmSync(root, { recursive: true, force: true });
   });
 });
+
+/* ------------------------------------------------------------------------------------------------
+ * Contract 5, LOSSLESS-NAMING: every name exactly as Git holds it, against a real Git.
+ * --------------------------------------------------------------------------------------------- */
+
+function gitOut(root: string, ...args: string[]): string {
+  return execFileSync(GIT as string, ['-C', root, ...args], { stdio: 'pipe', encoding: 'utf8' });
+}
+
+function named(root: string) {
+  const r = computeCandidateIdentity(sys, root);
+  if (!r.ok) throw new Error(`identity refused: ${r.problems.join('; ')}`);
+  return r.identity;
+}
+
+/**
+ * How main named a candidate before contract 5, for names Git does not escape: the newline form, trimmed, a rename read
+ * from its arrow. Kept here only as the yardstick for N3 (an already-nameable candidate keeps its entries and digest).
+ */
+function namedAsBefore(root: string): { digest: string; entries: { path: string; state: string; blob: string | null; mode: string }[] } {
+  const paths = new Set<string>();
+  for (const raw of gitOut(root, 'status', '--porcelain', '--untracked-files=all').split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (line.trim() === '') continue;
+    const rest = line.slice(2).trim();
+    if (/[RC]/.test(line.slice(0, 2)) && rest.includes(' -> ')) for (const side of rest.split(' -> ')) paths.add(side);
+    else paths.add(rest);
+  }
+  const sorted = [...paths].sort();
+  const modes = new Map<string, string>();
+  for (const record of gitOut(root, 'ls-files', '--stage', '-z', '--', ...sorted).split('\0')) {
+    const tab = record.indexOf('\t');
+    if (tab !== -1) modes.set(record.slice(tab + 1), record.slice(0, record.indexOf(' ')));
+  }
+  const entries = sorted.map((path) => {
+    const present = sys.exists(`${root}/${path}`);
+    return { path, state: present ? 'present' : 'deleted', blob: present ? gitOut(root, 'hash-object', '-t', 'blob', '--', path).trim() : null, mode: modes.get(path) ?? '100644' };
+  });
+  return { digest: candidateDigest(entries as never), entries };
+}
+
+describe('[contract 5] a name is carried exactly, whatever it holds', () => {
+  it('a name outside ASCII, with Git told to escape such names: named as it is, and its bytes are the identity\u2019s', () => {
+    const root = repo();
+    git(root, 'config', 'core.quotePath', 'true');
+    writeFileSync(join(root, 'caf\u00e9 \u65e5\u672c.txt'), 'one\n');
+    // What the old form printed for this file is the escaped spelling the candidate could not be named from.
+    expect(gitOut(root, 'status', '--porcelain', '--untracked-files=all')).toContain('\\303\\251');
+    const first = named(root);
+    expect(first.entries.map((e) => e.path)).toEqual(['caf\u00e9 \u65e5\u672c.txt']);
+    expect(first.entries[0]?.state).toBe('present');
+    expect(first.entries[0]?.blob).toBe(gitOut(root, 'hash-object', '-t', 'blob', '--', 'caf\u00e9 \u65e5\u672c.txt').trim());
+    writeFileSync(join(root, 'caf\u00e9 \u65e5\u672c.txt'), 'two\n');
+    expect(named(root).digest).not.toBe(first.digest);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a tracked name outside ASCII keeps the mode the index records, and a deletion of it is named', () => {
+    const root = repo();
+    writeFileSync(join(root, 'r\u00e9sum\u00e9.sh'), 'echo\n');
+    git(root, 'add', '--', 'r\u00e9sum\u00e9.sh');
+    git(root, 'update-index', '--chmod=+x', '--', 'r\u00e9sum\u00e9.sh');
+    git(root, 'commit', '--quiet', '-m', 'tracked');
+    writeFileSync(join(root, 'r\u00e9sum\u00e9.sh'), 'echo changed\n');
+    expect(named(root).entries).toEqual([expect.objectContaining({ path: 'r\u00e9sum\u00e9.sh', state: 'present', mode: '100755' })]);
+    rmSync(join(root, 'r\u00e9sum\u00e9.sh'));
+    expect(named(root).entries).toEqual([{ path: 'r\u00e9sum\u00e9.sh', state: 'deleted', blob: null, mode: '100755' }]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a name with spaces inside and at the front is not trimmed', () => {
+    const root = repo();
+    writeFileSync(join(root, ' lead and middle.txt'), 'x\n');
+    expect(named(root).entries.map((e) => e.path)).toEqual([' lead and middle.txt']);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform === 'win32')('names this platform cannot hold on Windows: a quote, a backslash, a star, a trailing space, a newline', () => {
+    const root = repo();
+    const names = ['a"b.txt', 'a\\b.txt', '*.txt', 'trail.txt ', 'two\nlines.txt'];
+    for (const n of names) writeFileSync(join(root, n), `${n}\n`);
+    const id = named(root);
+    expect(id.entries.map((e) => e.path)).toEqual([...names].sort());
+    expect(id.entries.every((e) => e.state === 'present' && e.blob !== null)).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a name that is also a pattern names one file: the mode of the file the pattern would match is not taken', () => {
+    const root = repo();
+    writeFileSync(join(root, 'a1.txt'), 'the file a pattern would match\n');
+    writeFileSync(join(root, 'a[1].txt'), 'the file that is named\n');
+    git(root, 'add', '--', 'a1.txt', ':(literal)a[1].txt');
+    // The NAMED file is the executable one, so its own record must be the one read: the default mode would be wrong.
+    git(root, '--literal-pathspecs', 'update-index', '--chmod=+x', '--', 'a[1].txt');
+    git(root, 'commit', '--quiet', '-m', 'two files');
+    writeFileSync(join(root, 'a[1].txt'), 'changed\n');
+    expect(named(root).entries).toEqual([expect.objectContaining({ path: 'a[1].txt', state: 'present', mode: '100755' })]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a STAGED rename is one record with two names, and both are entries', () => {
+    const root = repo();
+    writeFileSync(join(root, 'old name.txt'), 'a line\nanother line\nand a third\n');
+    git(root, 'add', '--', 'old name.txt');
+    git(root, 'commit', '--quiet', '-m', 'file');
+    git(root, 'mv', '--', 'old name.txt', 'n\u00e9w name.txt');
+    expect(gitOut(root, 'status', '--porcelain', '-z')).toMatch(/^R  /);
+    expect(named(root).entries.map((e) => `${e.path}:${e.state}`)).toEqual(['n\u00e9w name.txt:present', 'old name.txt:deleted']);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a STAGED copy is one record with two names, and both are entries', () => {
+    const root = repo();
+    git(root, 'config', 'status.renames', 'copies');
+    const body = Array.from({ length: 40 }, (_v, i) => `line ${i}\n`).join('');
+    writeFileSync(join(root, 'source.txt'), body);
+    git(root, 'add', '--', 'source.txt');
+    git(root, 'commit', '--quiet', '-m', 'source');
+    writeFileSync(join(root, 'copy.txt'), body);
+    writeFileSync(join(root, 'source.txt'), `${body}one more line\n`);
+    git(root, 'add', '--', 'copy.txt', 'source.txt');
+    expect(gitOut(root, 'status', '--porcelain', '-z').split('\0').some((f) => f.startsWith('C  '))).toBe(true);
+    expect(named(root).entries.map((e) => `${e.path}:${e.state}`)).toEqual(['copy.txt:present', 'source.txt:present']);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('an UNMERGED path has no one recorded mode, so the candidate is not named', () => {
+    const root = repo();
+    git(root, 'checkout', '--quiet', '-b', 'other');
+    writeFileSync(join(root, 'base.txt'), 'theirs\n');
+    git(root, 'commit', '--quiet', '-am', 'theirs');
+    git(root, 'checkout', '--quiet', 'work');
+    writeFileSync(join(root, 'base.txt'), 'ours\n');
+    git(root, 'commit', '--quiet', '-am', 'ours');
+    try {
+      git(root, 'merge', '--quiet', 'other');
+    } catch {
+      // The conflict is the point.
+    }
+    expect(gitOut(root, 'status', '--porcelain', '-z')).toMatch(/^UU base\.txt\0/);
+    const r = computeCandidateIdentity(sys, root);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.problems.join(' ')).toContain('an unmerged path');
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('[N3] a candidate that could be named before is named the same: entries and digest', () => {
+    const root = repo();
+    mkdirSync(join(root, 'src', 'deep'), { recursive: true });
+    writeFileSync(join(root, 'src', 'kept.ts'), 'kept\n');
+    writeFileSync(join(root, 'src', 'gone.ts'), 'gone\n');
+    writeFileSync(join(root, 'src', 'moved.ts'), 'moved one\nmoved two\nmoved three\n');
+    writeFileSync(join(root, 'run.sh'), 'echo\n');
+    git(root, 'add', '--', 'src', 'run.sh');
+    git(root, 'update-index', '--chmod=+x', '--', 'run.sh');
+    git(root, 'commit', '--quiet', '-m', 'files');
+    writeFileSync(join(root, 'src', 'kept.ts'), 'kept, changed\n');
+    writeFileSync(join(root, 'run.sh'), 'echo changed\n');
+    rmSync(join(root, 'src', 'gone.ts'));
+    git(root, 'mv', '--', 'src/moved.ts', 'src/arrived.ts');
+    writeFileSync(join(root, 'src', 'deep', 'new.ts'), 'new\n');
+    writeFileSync(join(root, 'staged.txt'), 'staged\n');
+    git(root, 'add', '--', 'staged.txt');
+    const now = named(root);
+    const before = namedAsBefore(root);
+    expect(now.entries).toEqual(before.entries);
+    expect(now.digest).toBe(before.digest);
+    expect(now.entries.map((e) => e.path)).toEqual(['run.sh', 'src/arrived.ts', 'src/deep/new.ts', 'src/gone.ts', 'src/kept.ts', 'src/moved.ts', 'staged.txt']);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('[C5-CODEX-F02] a drift line shows an unusual name quoted', () => {
+  it.each<[string, string]>([
+    ['src/plain.ts', 'added since review: src/plain.ts'],
+    ['src/two\nlines.ts', 'added since review: "src/two\\nlines.ts"'],
+    ['src/my file.ts', 'added since review: "src/my file.ts"'],
+    ['src/caf\u00e9.ts', 'added since review: "src/caf\u00e9.ts"'],
+    ['src/a\u001b[31m.ts', 'added since review: "src/a\\u001b[31m.ts"'],
+  ])('%j', (path, line) => {
+    expect(describeCandidateDrift([], [{ path, state: 'present', blob: 'a'.repeat(40), mode: '100644' }])).toEqual([line]);
+  });
+});

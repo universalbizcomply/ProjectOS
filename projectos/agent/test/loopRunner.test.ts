@@ -13,7 +13,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gatekeeperRequestDigest } from '@projectos/core';
 import { nodeInteractivePort } from '../src/loop/gatekeeperHandoff.js';
-import { candidateDigest } from '../src/loop/candidateIdentity.js';
+import { candidateDigest, candidateStatusPaths } from '../src/loop/candidateIdentity.js';
 import { evidenceDigest } from '../src/loop/gatekeeperTurn.js';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -208,6 +208,13 @@ function world(opts: WorldOpts = {}) {
       if (key.includes('status --porcelain')) return { code: 0, stdout: key.includes('-z') ? (opts.status?.() ?? '').split('\n').join('\0') : (opts.status?.() ?? ''), stderr: '' };
       // The write grant asks git whether a granted path is ignored (1 = not ignored) and what it tracks.
       if (key.includes('check-ignore')) return { code: 1, stdout: '', stderr: '' };
+      if (key.includes('ls-files --stage')) {
+        // An honest index: a record for each asked path the status (as this world, or a test's wrapper round it, answers
+        // it) calls tracked and not staged for deletion.
+        const listed = candidateStatusPaths(sys.exec('git', ['-C', ROOT, 'status', '--porcelain', '-z', '--untracked-files=all']).stdout);
+        const indexed = new Set(listed.ok ? listed.paths.filter((p) => listed.inIndex.get(p) === true) : []);
+        return { code: 0, stdout: args.slice(args.indexOf('--') + 1).filter((p) => indexed.has(p)).map((p) => `100644 ${'c'.repeat(40)} 0\t${p}\0`).join(''), stderr: '' };
+      }
       if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
       if (key.includes('diff --name-only')) return { code: 0, stdout: 'src/x.ts\n', stderr: '' };
       // The validators are pinned to the brief's base commit (FINISH-WRITEPATHS1A): git lists and shows them.

@@ -98,14 +98,18 @@ function reviewWorld(initial: readonly (readonly [string, string])[], opts: { re
     gitCalls.push(key);
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${HEAD}\n`, stderr: '' };
     if (key.includes('status --porcelain')) {
-      const stdout = dirty.map(([code, path]) => `${code} ${path}`).join('\n');
+      const stdout = dirty.map(([code, path]) => `${code} ${path}\0`).join('');
       return { code: 0, stdout, stderr: '' };
     }
     if (key.includes('hash-object')) {
       const paths = args.slice(args.indexOf('--') + 1);
       return { code: 0, stdout: paths.map((_p, i) => i.toString(16).padStart(40, '0')).join('\n'), stderr: '' };
     }
-    if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
+    if (key.includes('ls-files')) {
+      // A path has an index record unless it is untracked or staged for deletion, as the status says.
+      const indexed = new Set(dirty.filter(([code]) => code !== '??' && !code.startsWith('D')).map(([, path]) => path));
+      return { code: 0, stdout: args.slice(args.indexOf('--') + 1).filter((p) => indexed.has(p)).map((p) => `100644 ${'c'.repeat(40)} 0\t${p}\0`).join(''), stderr: '' };
+    }
     return { code: 1, stdout: '', stderr: `unexpected: ${key}` };
   };
   const sys: System = {

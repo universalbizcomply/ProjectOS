@@ -18,6 +18,7 @@ import {
   LOCAL_CANDIDATE_GIT_VERBS,
   LOCAL_CANDIDATE_TRAILER,
   commitLocalCandidate,
+  isPlainRelativePath,
 } from '../src/loop/localCandidateCommit.js';
 import { GATEKEEPER_LEDGER_REL } from '../src/loop/gatekeeperConfig.js';
 import { candidateDigest, computeCandidateIdentity } from '../src/loop/candidateIdentity.js';
@@ -675,5 +676,22 @@ describe('F2: the final push boundary is exactly the reviewed ancestry', () => {
     expect(git(w.root, 'rev-parse', 'origin/work').trim()).toBe(w.head);
     const range = git(w.root, 'rev-list', `${w.head}..${reviewed.commit}`).trim().split(/\r?\n/);
     expect(range).toEqual([reviewed.commit]);
+  });
+});
+
+describe('[contract 5] the names this route commits', () => {
+  it.each<[string, boolean]>([
+    ['src/a.ts', true],
+    ['src/a[1].ts', true],
+    ['src/my file.ts', false],
+    ['src/caf\u00e9.ts', false],
+    [`src${String.fromCharCode(92)}a.ts`, false],
+    [`..${String.fromCharCode(92)}outside.ts`, false],
+    ['../outside.ts', false],
+    ['-flag', false],
+    ['C:/x', false],
+    ['', false],
+  ])('%j: %s', (path, plain) => {
+    expect(isPlainRelativePath(path)).toBe(plain);
   });
 });

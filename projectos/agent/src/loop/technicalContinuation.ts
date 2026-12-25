@@ -319,6 +319,45 @@ export function executeAuthorisedContinuation(
   }
 }
 
+/** A whole object id, in either of Git's two formats. */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** One `git diff-tree --raw -z` record's first field: old mode, new mode, old id, new id, one status letter. */
+const STAGED_RECORD = /^:[0-7]{6} [0-7]{6} (?:[0-9a-f]{40}|[0-9a-f]{64}) ((?:[0-9a-f]{40}|[0-9a-f]{64})) ([AMDT])$/;
+
+/**
+ * Why a tree is not the reviewed candidate on top of the reviewed base, or null when it is.
+ *
+ * Every path in which the tree differs from the base must be one of the candidate's, holding the content that was reviewed
+ * (or gone, when that is what was reviewed). A candidate path in which the tree does not differ from the base changes
+ * nothing in the commit and is let be. Both sides are objects, so the answer cannot go stale.
+ */
+function treeMismatch(sys: System, root: string, base: string, tree: string, candidate: CandidateIdentity): string | null {
+  const r = sys.exec('git', ['-C', root, 'diff-tree', '-r', '--raw', '-z', '--no-renames', '--no-abbrev', base, tree]);
+  if (r.code !== 0) return 'what is staged could not be read';
+  if (r.stdout === '') return null;
+  if (!r.stdout.endsWith('\0')) return 'what is staged could not be read exactly';
+  const fields = r.stdout.slice(0, -1).split('\0');
+  if (fields.length % 2 !== 0) return 'what is staged could not be read exactly';
+  const reviewed = new Map(candidate.entries.map((e) => [e.path, e]));
+  for (let i = 0; i < fields.length; i += 2) {
+    const m = STAGED_RECORD.exec(String(fields[i]));
+    const path = String(fields[i + 1]);
+    if (m === null || path === '') return 'what is staged could not be read exactly';
+    const entry = reviewed.get(path);
+    if (entry === undefined) return `${JSON.stringify(path)} is staged and is not part of the reviewed candidate`;
+    const removed = m[2] === 'D';
+    if (removed !== (entry.state === 'deleted')) return `${JSON.stringify(path)} is not staged in the state that was reviewed`;
+    if (!removed && m[1] !== entry.blob) return `${JSON.stringify(path)} is staged with content that was not reviewed`;
+  }
+  return null;
+}
+
+/** A candidate path this step commits: printable ASCII and spaces only, and no backslash (a separator on Windows). */
+export function isCommittableName(path: string): boolean {
+  return path !== '' && [...path].every((c) => c >= ' ' && c <= '~' && c !== '\\');
+}
+
 /**
  * Stage exactly the reviewed candidate and commit it.
  *
@@ -339,13 +378,27 @@ function doCommit(
     return refuse(['the candidate is empty — there is nothing to commit, and an empty commit is not a continuation']);
   }
 
+  // ONLY NAMES THIS STEP IS PROVEN FOR (contract 5, accepted residual C5-R1). The candidate is now named exactly whatever
+  // its file names hold, so a name can reach here that the older evidence list spells differently and that no end-to-end
+  // commit has been shown for. Such a candidate is reviewed, and its commit stays a person's until that is proven.
+  const unusual = paths.filter((p) => !isCommittableName(p));
+  if (unusual.length > 0) {
+    return refuse([
+      `the commit was not made: ${unusual.length} changed path(s) have a name outside printable ASCII, or with a backslash ` +
+        `(${unusual.slice(0, 3).map((p) => JSON.stringify(p)).join(', ')}${unusual.length > 3 ? ', ...' : ''})`,
+      'ProjectOS reviews such a candidate but does not commit it itself; commit it by hand, or rename the file(s)',
+    ]);
+  }
+
   // THE EMERGENCY STOP, IMMEDIATELY BEFORE THE IRREVERSIBLE ACT. Asked at entry too; asked again here
   // because a fetch and a candidate re-derivation sit in between, and the stop is judged when it executes.
   const stoppedBeforeCommit = platformStopRefusal(sys, request.platformStopStateDir, STOP_BEFORE_ACT);
   if (stoppedBeforeCommit !== null) return refuse(['the commit was not made: the emergency stop is engaged', ...stoppedBeforeCommit]);
   // `--all` is NOT used. It would sweep in anything that became dirty since the identity was taken,
   // which is precisely the drift the identity exists to detect.
-  const staged = sys.exec('git', ['-C', root, 'add', '--', ...paths]);
+  // LITERAL PATHSPECS, on the add and on every reset (contract 5): a candidate path is a file name, never a pattern. Without it a
+  // file named like a glob or with pathspec magic stages, commits or resets OTHER files - outside what was reviewed.
+  const staged = sys.exec('git', ['--literal-pathspecs', '-C', root, 'add', '--', ...paths]);
   if (staged.code !== 0) {
     return refuse([`the reviewed candidate could not be staged: ${(staged.stderr || '').trim()}`], false);
   }
@@ -363,16 +416,44 @@ function doCommit(
     `Reviewed candidate ${candidate.digest}.\n` +
     `Base ${request.decision.subjectCommit}.\n`;
 
-  const committed = sys.exec('git', [...PROJECTOS_COMMIT_IDENTITY, '-C', root, 'commit', '-m', message, '--', ...paths]);
-  if (committed.code !== 0) {
-    // PUT THE INDEX BACK, FOR THESE PATHS ONLY. `add` succeeded or the commit could not have been
-    // attempted, so a failure here leaves the candidate staged and the next ordinary commit would
-    // sweep it in. Same remedy `planDecision.ts` applies for the same reason.
-    sys.exec('git', ['-C', root, 'reset', '--quiet', '--', ...paths]);
+  // WHAT IS COMMITTED IS A TREE THAT WAS CHECKED, AND NO OTHER (critic finding C5-CODEX-01, both rounds).
+  //
+  // A literal path still takes in everything BENEATH it: a reviewed file replaced by a folder between the last look and the
+  // `add` stages that folder's files, which nobody reviewed and whose names this step may refuse. And an index that was
+  // checked can be staged into again before a second command commits it. So the index is written ONCE into a tree - an
+  // object that cannot change - and it is the TREE that is compared with the reviewed candidate, the tree that is
+  // committed, and the branch is moved to that commit only if it still stands where the review found it. Nothing reads the
+  // worktree or the index again after the tree is made; whatever is staged later stays staged and uncommitted.
+  const unstage = (): void => {
+    sys.exec('git', ['--literal-pathspecs', '-C', root, 'reset', '--quiet', '--', ...paths]);
+  };
+  const base = request.decision.subjectCommit;
+  const tree = sys.exec('git', ['-C', root, 'write-tree']);
+  const treeId = tree.stdout.trim();
+  if (tree.code !== 0 || !OBJECT_ID.test(treeId)) {
+    unstage();
+    return refuse(['the commit was not made: what was staged could not be written as a tree, and the index was restored for those paths'], false);
+  }
+  const stagedProblem = treeMismatch(sys, root, base, treeId, candidate);
+  if (stagedProblem !== null) {
+    unstage();
+    return refuse(['the commit was not made: what was staged is not the reviewed candidate, and the index was restored for those paths', stagedProblem], false);
+  }
+  const made = sys.exec('git', [...PROJECTOS_COMMIT_IDENTITY, '-C', root, 'commit-tree', treeId, '-p', base, '-m', message]);
+  const commitId = made.stdout.trim();
+  // THE BRANCH MOVES ONLY FROM THE REVIEWED BASE: `update-ref <ref> <new> <old>` is refused by Git if HEAD is anywhere else.
+  const moved =
+    made.code === 0 && OBJECT_ID.test(commitId)
+      ? sys.exec('git', ['-C', root, 'update-ref', '-m', `commit: ${request.context.phaseId} technical continuation`, 'HEAD', commitId, base])
+      : made;
+  if (moved.code !== 0 || !OBJECT_ID.test(commitId)) {
+    // PUT THE INDEX BACK, FOR THESE PATHS ONLY. `add` succeeded, so a failure here leaves the candidate staged and the
+    // next ordinary commit would sweep it in. Same remedy `planDecision.ts` applies for the same reason.
+    unstage();
     return refuse(
       [
         'the continuation could not be committed, and the index was restored for those paths',
-        ((committed.stderr || '').trim() || committed.stdout.trim()).slice(0, 400),
+        ((moved.stderr || '').trim() || moved.stdout.trim()).slice(0, 400),
       ],
       false,
     );
