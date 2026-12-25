@@ -2598,11 +2598,13 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('LOW finding(s) are not offered for acceptance: the candidate changed while its checks ran or after them');
+    // Contract 3 (I1): no candidate could be recorded as checked, so no question about it is put at all.
+    expect(text).toContain('no question is put to the gatekeeper: no candidate was recorded as checked for this attempt');
     expect(text).not.toContain('gatekeeper accepted');
-    // The review runs first now, so it did run; what matters is that the passing checks are not carried to other bytes.
-    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain('the checks reported as passing are not of the candidate now in the checkout');
     expect(r.stop?.acceptableLow).toBeUndefined();
+    expect(sys.writes.filter((w) => w.includes('GKREQ-'))).toEqual([]);
   });
 
   /** Card 28a: an account is bound by its digest when it is judged, so a later change to it is an integrity failure, not a new account. */
@@ -2839,9 +2841,11 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('the candidate changed while its checks ran or after them');
+    // Contract 3 (I1): the entries captured into the question are not the candidate the checks ran on, so it is not asked.
+    expect(text).toContain('no question is put to the gatekeeper: the candidate is not the one the checks ran on');
     expect(text).not.toContain('gatekeeper accepted');
-    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(sys.writes.filter((w) => w.includes('GKREQ-'))).toEqual([]);
   });
 
   /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */
@@ -4924,7 +4928,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     ['a decision about another project', (_h, _e, d) => { d['projectId'] = 'another-project'; }, 'does not name this request (projectId differs)'],
     ['a decision about another phase', (_h, _e, d) => { d['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not name this request (phaseId differs)'],
     ['a decision about another commit', (_h, _e, d) => { d['subjectCommit'] = 'e'.repeat(40); }, 'does not name this request (subjectCommit differs)'],
-    ['a path count that is not the number of entries', (_h, e) => { (e['candidate'] as Handoff)['pathCount'] = 99; }, 'are not the ones its candidate digest names'],
+    ['a path count that is not the number of entries', (_h, e) => { (e['candidate'] as Handoff)['pathCount'] = 99; }, 'are not the beginning of the candidate its digest names'],
     ['entries that are not the ones the digest names', (_h, e) => { const c = e['candidate'] as { entries: unknown[]; pathCount: number }; c.entries = c.entries.slice(1); c.pathCount = c.entries.length; }, 'are not the ones its candidate digest names'],
     ['evidence that does not say which checks passed', (_h, e) => { delete (e['currentFailure'] as Handoff)['passingChecks']; }, 'does not say which checks passed for this phase'],
     ['evidence of checks for another phase', (_h, e) => { (e['currentFailure'] as Handoff)['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not say which checks passed for this phase'],
