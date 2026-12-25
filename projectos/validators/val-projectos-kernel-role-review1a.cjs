@@ -153,6 +153,14 @@ const MUTATIONS = [
     from: "if (!briefIsTheLoops()) {", to: "if (false) {" },
   { name: "brief-moved-not-rechecked", rule: "RR-17", rel: REVIEW_REL,
     from: "    if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';", to: "    if (false) return 'the brief on disk is no longer the one the loop wrote';" },
+  { name: "brief-guard-polarity-flipped", rule: "RR-17", rel: REVIEW_REL,
+    from: "if (!briefIsTheLoops()) {\n    return { ok: false, problems: ['the brief on disk is not the one", to: "if (briefIsTheLoops()) {\n    return { ok: false, problems: ['the brief on disk is not the one" },
+  { name: "brief-guard-refusal-passes", rule: "RR-17", rel: REVIEW_REL,
+    from: "if (!briefIsTheLoops()) {\n    return { ok: false, problems: ['the brief on disk is not the one", to: "if (!briefIsTheLoops()) {\n    return { ok: true, problems: ['the brief on disk is not the one" },
+  { name: "brief-moved-guard-refusal-passes", rule: "RR-17", rel: REVIEW_REL,
+    from: "    if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';", to: "    if (!briefIsTheLoops()) return null;" },
+  { name: "brief-moved-guard-polarity-flipped", rule: "RR-17", rel: REVIEW_REL,
+    from: "    if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';", to: "    if (briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';" },
   { name: "brief-link-not-refused", rule: "RR-17", rel: REVIEW_REL,
     from: "(sys.regularFileWithin?.(root, input.brief.records.briefPath) ?? true) && sys.readText", to: "(sys.regularFileWithin?.(root, input.brief.records.briefPath) ?? true) || sys.readText" },
   { name: "denials-not-refused", rule: "RR-17", rel: REVIEW_REL,
@@ -325,7 +333,8 @@ function check(raw) {
   }
   if (!review.includes("if (paths.length > REVIEW_PATHS_SHOWN) {") ||
       !/const briefIsTheLoops = \(\): boolean =>\s*\(sys\.regularFileWithin\?\.\(root, input\.brief\.records\.briefPath\) \?\? true\) && sys\.readText\(input\.brief\.records\.briefPath\) === `\$\{JSON\.stringify\(input\.brief, null, 2\)\}\\n`;/.test(review) ||
-      !review.includes("if (!briefIsTheLoops()) {") ||
+      !review.includes("if (!briefIsTheLoops()) {\n    return { ok: false, problems: ['the brief on disk is not the one the loop wrote for this run, so the reviewer would judge against other criteria'] };") ||
+      !review.includes("if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';") ||
       (review.match(/briefIsTheLoops\(\)/g) || []).length !== 2 ||
       !review.includes("if (turns === null || turns < 2) {") ||
       !review.includes("const denials = reviewerDenials(outcome.stdout);\n    if (denials > 0) {")) {
@@ -366,6 +375,11 @@ function selfTest(raw) {
     const text = raw[m.rel];
     if (text === null || !text.includes(m.from)) {
       errors.push(`RR-M: mutation '${m.name}' no longer applies to ${m.rel}; update the mutation with the rule`);
+      continue;
+    }
+    // The anchor must be unique in the file, or the mutation may land on a different occurrence than the one it names.
+    if (text.split(m.from).length !== 2) {
+      errors.push(`RR-M: mutation '${m.name}' anchor occurs ${text.split(m.from).length - 1} times in ${m.rel}; it must occur exactly once`);
       continue;
     }
     const fired = check({ ...raw, [m.rel]: text.replace(m.from, m.to) }).map(([rule]) => rule);

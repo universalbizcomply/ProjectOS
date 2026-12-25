@@ -870,10 +870,14 @@ function check() {
   const dispatchBriefAt = runner15.indexOf("      store.writeBrief(sys, root, sessionId, brief);\n    }");
   // The brief-write guard now also carries `reviewOnly === null` (a review-only pass writes no brief); the dry-run
   // guard is pinned as the guard itself, not as adjacency to its definition, which now sits many lines above it.
+  // The order is pinned as well: definition < guarded brief write < dry-run return < invocation write.
+  const defAt = runner15.indexOf("const dryRun = options.dryRun === true;");
+  const briefGuardAt = runner15.indexOf("if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
   if (!/const dryRun = options\.dryRun === true;/.test(runner15) ||
       !/if \(!dryRun && reviewOnly === null\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
       (runner15.match(/store\.writeBrief\(/g) || []).length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
-      dryAt < 0 || invocationAt < 0 || dryAt > invocationAt) {
+      dryAt < 0 || invocationAt < 0 || dryAt > invocationAt ||
+      defAt < 0 || briefGuardAt < defAt || dryAt < briefGuardAt) {
     E("TR-3: a dry run writes the brief, or no longer returns before the invocation record is written");
   }
   // TR-4 (D3): the receipt's question scope is a closed list read from the committed, approving receipt,
@@ -952,6 +956,15 @@ const TRUTH_MUTATIONS = [
   { name: "dry-run-reaches-the-dispatch-brief", rule: "TR-3", rel: RUNNER_REL,
     from: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);",
     to: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);\n  if (dryRun) store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "dry-run-definition-inverted", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;",
+    to: "  const dryRun = options.dryRun === undefined;" },
+  { name: "dry-run-return-above-brief-guard", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;",
+    to: "  const dryRun = options.dryRun === true;\n  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');\n    return { ok: true, lines, phaseId, sessionId, stop: null, attempts: 0 };\n  }" },
+  { name: "invocation-written-before-dry-run-return", rule: "TR-3", rel: RUNNER_REL,
+    from: "  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');",
+    to: "  writeInvocation(sys, root, {});\n  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');" },
   // TR-4
   { name: "funding-line-always-covers-closure", rule: "TR-4", rel: RECEIPTS_REL,
     from: "  return scope.questionKinds.includes('closure')\n",

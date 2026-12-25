@@ -111,7 +111,7 @@ const TESTS = {
   ],
 };
 
-const PIN = {
+const PIN_TABLE = {
   // DW-1
   doorStateParam: "export function openProposalDoor(sys: System, root: string, caller: ProposalDoorCaller, findingsText: string | null, state?: SkillStatePorts,",
   skillStateParam: "function skillEntry(sys: System, root: string, caller: ProposalDoorCaller, one: FindingsSkillRequest, state?: SkillStatePorts,",
@@ -125,9 +125,10 @@ const PIN = {
   afterChecks: "const storeAfterChecks = storeGuardNow();",
   validating: "state: 'VALIDATING',",
   // `evidence` and `checks` are declared with `let` above the loop and ASSIGNED here (each occurs once: DW-2 checks it).
-  evidenceWritten: "evidence = withStoredContext(",
+  // Each anchor starts at the line (the newline and the statement's own indentation), so `xevidence = ...` cannot match.
+  evidenceWritten: "\n    evidence = withStoredContext(",
   loopStart: "let approvedGrantOnRetry = false;\n  for (;;) {",
-  checksStart: "checks = withPinnedValidators(",
+  checksStart: "\n    checks = withPinnedValidators(",
   refusedBranch: "const refused: LoopStop = described.stop;",
   dryRun: "if (dryRun) {",
   doorSequence: "const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(",
@@ -202,6 +203,19 @@ const PIN = {
   runnerLines: "lines.push(...door.lines);",
 };
 
+// V6: every PIN a check consumes must be a defined, non-empty pin, on EVERY access path (`has`, `includes`, `indexOf`,
+// `split`, `search`, a mutation table, a template), not only through `has`. A missing entry fails loudly here.
+const PIN = new Proxy(PIN_TABLE, {
+  get(table, name) {
+    if (typeof name !== "string") return undefined;
+    const value = table[name];
+    if (typeof value !== "string" || value === "") {
+      throw new Error(`DW-0: PIN.${name} is missing or empty; a pin a check consumes must be a non-empty string`);
+    }
+    return value;
+  },
+});
+
 const PROPOSE_NAMES = /\b(?:proposeMemoryWrite|proposeSkill|importSkill|approveMemoryProposal|rejectMemoryProposal|reviewAndPromoteSkill|rejectSkillProposal|writeMemoryEntries|writeMemoryProvenance|applyMemoryProposal)\b/;
 const DOOR_CALL = /(?<![.\w])openProposalDoor\(/g;
 
@@ -213,7 +227,11 @@ const MUTATIONS = [
   { name: "the-state-names-no-checkout", rule: "DW-1", rel: RUNNER, from: PIN.checkoutPort, to: "checkout: () => null," },
   { name: "the-state-names-no-state-directory", rule: "DW-1", rel: RUNNER, from: PIN.stateDirPort, to: "stateDir: null," },
   // DW-2
-  { name: "the-door-runs-before-the-checks", rule: "DW-2", rel: RUNNER, from: PIN.checksStart, to: "const doorEarly = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    " + PIN.checksStart },
+  { name: "the-door-runs-before-the-checks", rule: "DW-2", rel: RUNNER, from: PIN.checksStart, to: "\n    const doorEarly = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);" + PIN.checksStart },
+  { name: "evidence-assignment-renamed", rule: "DW-2", rel: RUNNER, from: "    evidence = withStoredContext(", to: "    xevidence = withStoredContext(" },
+  { name: "checks-assignment-renamed", rule: "DW-2", rel: RUNNER, from: "    checks = withPinnedValidators(", to: "    xchecks = withPinnedValidators(" },
+  { name: "duplicate-evidence-assignment", rule: "DW-2", rel: RUNNER, from: "    store.writeEvidence(sys, root, evidence);", to: "    evidence = withStoredContext(evidence, null);\n    store.writeEvidence(sys, root, evidence);" },
+  { name: "duplicate-checks-assignment", rule: "DW-2", rel: RUNNER, from: "    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;", to: "    checks = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => []);\n    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;" },
   { name: "the-door-runs-after-the-evidence", rule: "DW-2", rel: RUNNER, from: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {", to: "const doorLate = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {" },
   { name: "the-door-is-called-twice-an-attempt", rule: "DW-2", rel: RUNNER, from: "    storeGuardCurrent = door.baseline;\n", to: "    storeGuardCurrent = door.baseline;\n    void openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n" },
   // DW-3
@@ -521,6 +539,11 @@ function selfTest(raw) {
     const text = raw[m.rel] === null || raw[m.rel] === undefined ? null : raw[m.rel].replace(/\r\n/g, "\n");
     if (text === null || !text.includes(m.from)) {
       errors.push(`DW-M: mutation '${m.name}' no longer applies to ${m.rel}; update the mutation with the rule`);
+      continue;
+    }
+    // The anchor must be unique in the file, or the mutation may land on a different occurrence than the one it names.
+    if (text.split(m.from).length !== 2) {
+      errors.push(`DW-M: mutation '${m.name}' anchor occurs ${text.split(m.from).length - 1} times in ${m.rel}; it must occur exactly once`);
       continue;
     }
     const mutated = applyMutation(text, m);
