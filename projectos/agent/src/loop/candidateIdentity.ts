@@ -35,8 +35,8 @@
  * claim the checkout cannot support. On a `core.filemode=true` checkout the index mode moves with the
  * bit and the identity moves with it.
  *
- * THE BOUNDARY IS DERIVED, NEVER SUPPLIED. It is whatever git reports as changed — the same
- * `porcelainPaths` parse the observation and the evidence collector already share. There is no
+ * THE BOUNDARY IS DERIVED, NEVER SUPPLIED. It is whatever git reports as changed, read in git's
+ * NUL-separated form so every name is exact (`candidateStatusPaths`, contract 5). There is no
  * parameter through which a caller could name a different set, because the set of files that would be
  * committed is not a matter of opinion, and "unrelated drift" needs no separate check: a path that
  * appears or disappears changes the sorted list and therefore the digest.
@@ -79,6 +79,7 @@ import {
 } from './gatekeeperConfig.js';
 import { WORK_RECORD_REL } from './workRecord.js';
 import { GATEKEEPER_INTERACTIVE_REL, INTERACTIVE_RECORD_FILENAME } from './gatekeeperHandoff.js';
+import { MAX_STATUS_PATHS } from '../context/contextStoreGuard.js';
 import {
   CANDIDATE_IDENTITY_SCHEMA_VERSION,
   type CandidateEntry,
@@ -193,51 +194,129 @@ function git(sys: System, root: string, args: readonly string[], run?: Candidate
  * READ FROM THE INDEX, which is what a commit would carry forward for a path whose content changed.
  * A path absent from this map is untracked, and takes git's own default for a new file.
  */
-function indexModes(sys: System, root: string, paths: readonly string[], run?: CandidateGit): ReadonlyMap<string, string> | null {
+function indexModes(
+  sys: System,
+  root: string,
+  paths: readonly string[],
+  inIndex: ReadonlyMap<string, boolean>,
+  run?: CandidateGit,
+): ReadonlyMap<string, string> | null {
   const modes = new Map<string, string>();
   if (paths.length === 0) return modes;
-  const r = git(sys, root, ['ls-files', '--stage', '-z', '--', ...paths], run);
+  // LITERAL PATHSPECS (contract 5): a candidate path is a file name, never a pattern. Without this a name such as `a[1].txt`
+  // or `*.ts` is matched as a glob: its own mode is missed (and the default taken), or other files' modes are answered.
+  const r = git(sys, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...paths], run);
   // A lookup that did not work is not an empty answer (critic finding C3-CODEX-04): every mode would become the default.
   if (!r.ok) return null;
-  for (const record of r.out.split('\0')) {
+  // THE ANSWER MUST BE THE ONE THE STATUS IMPLIES (critic finding C5-CODEX-02). A path the status calls tracked has a
+  // record and a path it calls untracked or staged for deletion has none; an answer that is empty, or short by whole
+  // records, would otherwise give a tracked executable the default mode and name a different candidate as this one.
+  const agrees = (): boolean => paths.every((p) => inIndex.get(p) === undefined || inIndex.get(p) === modes.has(p));
+  if (r.out === '') return agrees() ? modes : null;
+  // EVERY RECORD IS READ OR NONE IS (contract 5). A record skipped because it was not understood is a tracked path given
+  // the default mode; an answer cut short is the same for every path after the cut.
+  if (!r.out.endsWith('\0')) return null;
+  const asked = new Set(paths);
+  for (const record of r.out.slice(0, -1).split('\0')) {
     // `<mode> <object> <stage>\t<path>`
-    const tab = record.indexOf('\t');
-    if (tab === -1) continue;
-    const mode = record.slice(0, record.indexOf(' '));
-    const path = record.slice(tab + 1).replace(/\\/g, '/');
-    if (mode !== '' && path !== '') modes.set(path, mode);
+    const m = INDEX_RECORD.exec(record);
+    if (m === null) return null;
+    const mode = String(m[1]);
+    const path = String(m[3]);
+    // AN UNMERGED PATH HAS NO ONE MODE: stages 1 to 3 each carry their own, and which a commit would record is not yet
+    // decided. And a path that was not asked about is an answer to a different question.
+    if (m[2] !== '0' || !asked.has(path) || modes.has(path)) return null;
+    if (!INDEX_MODES.includes(mode)) return null;
+    modes.set(path, mode);
   }
-  return modes;
+  return agrees() ? modes : null;
 }
 
+/** One `git ls-files --stage -z` record: a six-digit octal mode, an object id, a stage, a tab, the path exactly. */
+const INDEX_RECORD = /^([0-7]{6}) (?:[0-9a-f]{40}|[0-9a-f]{64}) ([0-3])\t([\s\S]+)$/;
+
+/** The modes a Git index entry can carry: a file, an executable file, a link, a submodule (critic finding C5-CODEX-04). */
+const INDEX_MODES: readonly string[] = ['100644', '100755', '120000', '160000'];
+
+/** A whole object id, in either of Git's two formats (critic finding C5-CODEX-05). */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
- * The paths `git status --porcelain` names, for the candidate: both sides of a rename or copy, and apart from them the
- * names Git printed in escaped form, which are not read back.
+ * The two status letters of a porcelain v1 record, as Git prints them and no other way (critic finding C5-CODEX-03):
+ * untracked, ignored, one of the seven unmerged pairs, or the pairs of Git's own table - a change in the worktree only;
+ * a change in the index with the worktree the same, modified, type-changed or deleted; or a deletion from the index.
+ * `DM` or `RR`, each letter of which Git does print, is not among them.
  */
-export function statusPaths(porcelain: string): { readonly paths: readonly string[]; readonly escaped: readonly string[] } {
-  const paths: string[] = [];
-  const escaped: string[] = [];
-  /** One name from the start of `text`: quoted as Git quotes, or plain up to `stop` when given. */
-  const field = (text: string, stop: string | null): { name: string; rest: string } => {
-    if (text.startsWith('"')) {
-      let i = 1;
-      while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-      const inner = text.slice(1, i);
-      if (inner.includes('\\')) escaped.push(text.slice(0, i + 1));
-      return { name: inner, rest: text.slice(i + 1) };
+const STATUS_PAIR = /^(?:\?\?|!!|DD|AU|UD|UA|DU|AA|UU| [MTDARC]|[MTARC][ MTD]|D )$/;
+const UNMERGED_PAIR = /^(?:DD|AU|UD|UA|DU|AA|UU)$/;
+
+/** The character a decoder leaves where the bytes were not valid UTF-8. */
+const REPLACEMENT = '\uFFFD';
+
+export type StatusPathsResult =
+  | {
+      readonly ok: true;
+      readonly paths: readonly string[];
+      /** Whether the status says the path has an index entry. A path absent from the map is one it does not settle. */
+      readonly inIndex: ReadonlyMap<string, boolean>;
     }
-    const at = stop === null ? -1 : text.indexOf(stop);
-    return at === -1 ? { name: text, rest: '' } : { name: text.slice(0, at), rest: text.slice(at) };
+  | { readonly ok: false; readonly why: string };
+
+/**
+ * The paths `git status --porcelain=v1 -z` names, EXACTLY (contract 5, LOSSLESS-NAMING).
+ *
+ * The NUL-separated form is the one in which Git writes a name as it holds it: no quoting, no escapes, and nothing a
+ * name could contain that ends a record early. Both sides of a rename or copy are the candidate's. Nothing is trimmed
+ * and nothing is rewritten: a backslash is a character of the name, as it is to Git.
+ *
+ * AND ANYTHING NOT UNDERSTOOD IS A REFUSAL: an answer that does not end where a record ends, a record without its two
+ * status letters, letters Git does not print, an empty name, a rename without its other side, or a name whose bytes were
+ * not valid UTF-8 (the runner decodes as UTF-8, and two different undecodable names would otherwise read alike).
+ */
+export function candidateStatusPaths(output: string): StatusPathsResult {
+  if (output === '') return { ok: true, paths: [], inIndex: new Map() };
+  if (!output.endsWith('\0')) return { ok: false, why: 'the answer does not end at the end of a record' };
+  const fields = output.slice(0, -1).split('\0');
+  const paths: string[] = [];
+  const inIndex = new Map<string, boolean>();
+  const unsettled = new Set<string>();
+  /** What one record says about one path; two records that disagree settle nothing. */
+  const say = (path: string, has: boolean | null): void => {
+    if (has === null || unsettled.has(path) || (inIndex.has(path) && inIndex.get(path) !== has)) {
+      unsettled.add(path);
+      inIndex.delete(path);
+    } else inIndex.set(path, has);
   };
-  for (const raw of porcelain.split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    if (line.trim().length === 0) continue;
-    const moved = /[RC]/.test(line.slice(0, 2));
-    const first = field(line.slice(2).trim(), moved ? ' -> ' : null);
-    paths.push(first.name.replace(/\\/g, '/'));
-    if (moved && first.rest.startsWith(' -> ')) paths.push(field(first.rest.slice(4), null).name.replace(/\\/g, '/'));
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = String(fields[index]);
+    const status = field.slice(0, 2);
+    if (field.length < 4 || field[2] !== ' ' || !STATUS_PAIR.test(status)) {
+      return { ok: false, why: `record ${paths.length + 1} is not a status record` };
+    }
+    const x = status[0] as string;
+    const y = status[1] as string;
+    const moved = (c: string): boolean => c === 'R' || c === 'C';
+    const path = field.slice(3);
+    paths.push(path);
+    // IN THE INDEX OR NOT, AS THE LETTERS SAY: untracked is not; staged for deletion is not; everything else is. An
+    // UNMERGED path is in the index too, at stages the mode lookup refuses - so an answer with no record for it is not
+    // taken for a path at the default mode (critic finding C5-CODEX-02, second round).
+    say(path, status === '??' || status === '!!' ? false : x !== 'D' || UNMERGED_PAIR.test(status));
+    if (moved(x) || moved(y)) {
+      index += 1;
+      const from = fields[index];
+      if (from === undefined || from === '') return { ok: false, why: `record ${paths.length} is a rename or copy without its other side` };
+      paths.push(from);
+      // The name a staged rename left is gone from the index; the source of a staged copy is still there. A rename or
+      // copy seen only in the worktree settles nothing about its source.
+      say(from, x === 'R' ? false : x === 'C' ? true : null);
+    }
+    if (paths.length > MAX_STATUS_PATHS) return { ok: false, why: `more than ${MAX_STATUS_PATHS} changed paths` };
   }
-  return { paths, escaped };
+  if (paths.some((p) => p.includes(REPLACEMENT))) {
+    return { ok: false, why: 'a changed path has a name that is not valid UTF-8, which cannot be carried exactly' };
+  }
+  return { ok: true, paths, inIndex };
 }
 
 /**
@@ -258,10 +337,9 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
   // contents do. `-uall` lists every untracked file individually. Found by the nested-directory test,
   // which existed precisely because "the boundary is not only the top level" is easy to assume.
   //
-  // THE FLAG IS THIS FUNCTION'S, NOT THE PARSER'S. `porcelainPaths` is shared with `observeRepository`
-  // and `collectEvidence`, which have their own reasons for the summary form; only the call here needs
-  // every file.
-  const status = git(sys, root, ['status', '--porcelain', '--untracked-files=all'], run);
+  // THE FLAG IS THIS FUNCTION'S. `observeRepository` and `collectEvidence` have their own reasons for the
+  // summary form; only the call here needs every file.
+  const status = git(sys, root, ['status', '--porcelain', '-z', '--untracked-files=all'], run);
   if (!status.ok) {
     return {
       ok: false,
@@ -274,19 +352,13 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
 
   // SUBTRACTED HERE, ONCE, WHERE THE BOUNDARY IS FORMED. Doing it later would mean the digest and
   // the entry list could disagree about what the candidate is.
-  // EVERY PATH A RECORD NAMES, AND NO NAME READ BACK WRONG (critic finding C3-CODEX-03). A rename or copy names two paths
-  // and both are the candidate's: the one that arrived and the one that left. And a name Git prints in escaped form
-  // (non-ASCII under `core.quotePath`, a quote, a backslash, a control character) cannot be read back from this output
-  // exactly, so a candidate that holds one is not named at all, rather than named as if that file were absent.
-  const listed = statusPaths(status.out);
-  if (listed.escaped.length > 0) {
-    return {
-      ok: false,
-      problems: [
-        `${listed.escaped.length} changed path(s) have a name Git reports in escaped form (${listed.escaped.slice(0, 3).join(', ')}), ` +
-          'which cannot be read back exactly, so the candidate cannot be named',
-      ],
-    };
+  // EVERY PATH A RECORD NAMES, EXACTLY AS GIT HOLDS IT (critic finding C3-CODEX-03, then contract 5). A rename or copy
+  // names two paths and both are the candidate's: the one that arrived and the one that left. The answer is read in Git's
+  // NUL-separated form, so an unusual name (non-ASCII, a quote, a backslash, a space at either end) is simply a name; and
+  // an answer that is not well formed names nothing, rather than a candidate with something missing.
+  const listed = candidateStatusPaths(status.out);
+  if (!listed.ok) {
+    return { ok: false, problems: [`Git's list of changed paths could not be read exactly (${listed.why}), so the candidate cannot be named`] };
   }
   const paths = [...new Set(listed.paths)].filter((p) => !isAskingRecord(p)).sort();
   if (paths.length === 0) {
@@ -316,7 +388,12 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
         ],
       };
     }
-    const lines = hashed.out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+    // ONE WHOLE OBJECT ID FOR EACH PATH, AND NOTHING ELSE (critic finding C5-CODEX-05): a line that is not an id is not
+    // a digest of anything, and a blank line dropped would let a short answer count as a full one.
+    const lines = hashed.out.replace(/\r?\n$/, '').split(/\r?\n/);
+    if (lines.some((l) => !OBJECT_ID.test(l))) {
+      return { ok: false, problems: ['git answered the content hashes with something that is not a list of object ids, so the candidate cannot be named'] };
+    }
     if (lines.length !== present.length) {
       return {
         ok: false,
@@ -329,9 +406,14 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
     present.forEach((p, i) => blobs.set(p, String(lines[i])));
   }
 
-  const modes = indexModes(sys, root, paths, run);
+  const modes = indexModes(sys, root, paths, listed.inIndex, run);
   if (modes === null) {
-    return { ok: false, problems: ['the modes Git records for the changed paths could not be read, so the candidate cannot be named'] };
+    return {
+      ok: false,
+      problems: [
+        'the modes Git records for the changed paths could not be read exactly (a failed or malformed answer, one that does not agree with the list of changed paths, or an unmerged path), so the candidate cannot be named',
+      ],
+    };
   }
   const entries: CandidateEntry[] = paths.map((path) => {
     const isDeleted = deleted.includes(path);
@@ -372,15 +454,18 @@ export function describeCandidateDrift(
   const before = new Map(reviewed.map((e) => [e.path, e]));
   const after = new Map(current.map((e) => [e.path, e]));
   const lines: string[] = [];
+  // A plain name is shown as it is; any other is shown quoted, so a newline or an escape in a name cannot write a line of
+  // its own into a refusal (critic follow-up C5-CODEX-F02).
+  const show = (path: string): string => (/^[\x21-\x7e]+$/.test(path) && !path.includes('\\') && !path.includes('"') ? path : JSON.stringify(path));
   for (const [path, e] of after) {
     const was = before.get(path);
-    if (was === undefined) lines.push(`added since review: ${path}`);
-    else if (was.blob !== e.blob) lines.push(`content changed since review: ${path}`);
-    else if (was.state !== e.state) lines.push(`state changed since review: ${path} (${was.state} -> ${e.state})`);
-    else if (was.mode !== e.mode) lines.push(`mode changed since review: ${path} (${was.mode} -> ${e.mode})`);
+    if (was === undefined) lines.push(`added since review: ${show(path)}`);
+    else if (was.blob !== e.blob) lines.push(`content changed since review: ${show(path)}`);
+    else if (was.state !== e.state) lines.push(`state changed since review: ${show(path)} (${was.state} -> ${e.state})`);
+    else if (was.mode !== e.mode) lines.push(`mode changed since review: ${show(path)} (${was.mode} -> ${e.mode})`);
   }
   for (const path of before.keys()) {
-    if (!after.has(path)) lines.push(`no longer part of the candidate: ${path}`);
+    if (!after.has(path)) lines.push(`no longer part of the candidate: ${show(path)}`);
   }
   return lines;
 }

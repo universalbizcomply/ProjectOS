@@ -132,6 +132,11 @@ export function resumeWorld(opts: { readonly writePaths?: readonly string[]; rea
       if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${head}\n`, stderr: '' };
       if (key.includes('remote get-url origin')) return { code: 0, stdout: `https://github.com/${String(realConfig()['repo'])}.git\n`, stderr: '' };
       if (key.includes('check-ignore')) return { code: 1, stdout: '', stderr: '' };
+      if (key.includes('ls-files --stage')) {
+        // A path the status calls tracked (and not staged for deletion) has its index record.
+        const indexed = new Set(Object.entries(tracked).filter(([, code]) => !code.startsWith('D')).map(([path]) => path));
+        return { code: 0, stdout: args.slice(args.indexOf('--') + 1).filter((p) => indexed.has(p)).map((p) => `100644 ${'c'.repeat(40)} 0\t${p}\0`).join(''), stderr: '' };
+      }
       if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
       if (key.includes('diff --name-only')) return { code: 0, stdout: 'src/x.ts\n', stderr: '' };
       if (key.includes(`ls-tree -r -z --name-only ${HEAD} -- projectos/validators`)) return { code: 0, stdout: `projectos/validators/${VALIDATOR}.cjs\0`, stderr: '' };

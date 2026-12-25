@@ -127,12 +127,13 @@ function removeQuietly(dir: string | null): void {
  * at COMMIT time says so while the operator is looking, and nothing narrower than the evidence
  * charset can ever be recorded and then stuck.
  */
-function isPlainRelativePath(path: string): boolean {
+export function isPlainRelativePath(path: string): boolean {
   return (
     path !== '' &&
     !path.startsWith('/') &&
     !path.startsWith('-') &&
-    [...path].every((c) => c === '/' || (c >= '!' && c <= '~')) &&
+    // No backslash (contract 5): it is ASCII-graphic, but on Windows it is a separator, and names are no longer rewritten.
+    [...path].every((c) => c === '/' || (c >= '!' && c <= '~' && c !== '\\')) &&
     !/^[A-Za-z]:/.test(path) &&
     !path.split('/').some((s) => s === '' || s === '.' || s === '..')
   );

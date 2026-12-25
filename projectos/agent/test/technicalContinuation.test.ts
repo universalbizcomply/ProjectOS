@@ -17,16 +17,18 @@
  * Created in PROJECTOS-AUTOMATIC-TECHNICAL-CONTINUATION1A.
  */
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { nodeSystem, resolveBoundGit } from '../src/system.js';
 import { engagePlatformStop } from '../src/loop/platformStop.js';
 import { computeCandidateIdentity, describeCandidateDrift } from '../src/loop/candidateIdentity.js';
+import { WORK_RECORD_REL } from '../src/loop/workRecord.js';
 import {
   runTechnicalContinuation,
   executeAuthorisedContinuation,
+  isCommittableName,
   refusesUnderCurrentPlan,
   type ContinuationContext,
   type ContinuationRequest,
@@ -436,6 +438,317 @@ describe('[PLATFORM-STOP] a stop engaged after continuation entry refuses the gi
     expect(refusalOf(pushed)).toContain('the push was not made: the emergency stop is engaged');
     expect(git(w.origin, 'rev-parse', 'work').trim()).toBe(w.head);
     rmSync(dir, { recursive: true, force: true });
+    cleanup(w);
+  });
+});
+
+/*
+ * Contract 5 (LOSSLESS-NAMING). The candidate is named whatever its file names hold, so this step meets names it never
+ * met before: one that is also a pattern, and one outside printable ASCII.
+ */
+describe('[contract 5] the commit step treats a candidate path as a file name', () => {
+  it('a name that is also a pattern commits that one file: the dirty record the pattern matches is left alone', () => {
+    const w = world();
+    // An asking record, tracked and then changed: dirty, and never part of the candidate.
+    mkdirSync(join(w.root, '.projectops'), { recursive: true });
+    writeFileSync(join(w.root, WORK_RECORD_REL), '{"state":"one"}\n');
+    git(w.root, 'add', '--', WORK_RECORD_REL);
+    git(w.root, 'commit', '--quiet', '-m', 'record');
+    git(w.root, 'push', '--quiet', 'origin', 'work:work');
+    writeFileSync(join(w.root, WORK_RECORD_REL), '{"state":"two"}\n');
+    // The candidate: one new file whose path, read as a pattern, is the record's path.
+    mkdirSync(join(w.root, '[.]projectops'), { recursive: true });
+    writeFileSync(join(w.root, '[.]projectops', 'work.v1.json'), 'reviewed\n');
+    const req = request(w, 'commit');
+    expect(req.decision.reviewedEntries?.map((e) => e.path)).toEqual(['[.]projectops/work.v1.json']);
+    const out = executeUnderRealGrant(w, req);
+    if (out.kind !== 'DONE') throw new Error(refusalOf(out));
+    expect(git(w.root, 'show', '--name-only', '--format=', 'HEAD').trim().split(/\r?\n/)).toEqual(['[.]projectops/work.v1.json']);
+    // The record is still changed and still uncommitted and unstaged.
+    expect(git(w.root, 'status', '--porcelain', '--', ':(literal).projectops/work.v1.json')).toBe(` M ${WORK_RECORD_REL}\n`);
+    cleanup(w);
+  });
+
+  /** The executor under a real grant, with every Git call passing through `through` first. */
+  function executeThrough(w: World, through: (args: readonly string[], real: () => ReturnType<typeof sys.exec>) => ReturnType<typeof sys.exec>) {
+    const exec = sys.exec.bind(sys);
+    const spied = { ...sys, exec: ((cmd: string, args: readonly string[], options?: never) => through(args, () => exec(cmd, args, options))) as typeof sys.exec };
+    const c = computeCandidateIdentity(sys, w.root);
+    if (!c.ok) throw new Error('unreachable');
+    const req = request(w, 'commit');
+    const head = git(w.root, 'rev-parse', 'HEAD').trim();
+    const verdict = authoriseTechnicalContinuation({
+      action: 'commit',
+      context: { projectId: req.context.projectId, phaseId: req.context.phaseId, programmeId: req.context.programmeId, root: w.root, currentBranch: 'work', expectedBranch: 'work', currentHead: head, currentCandidate: c.identity },
+      decision: req.decision,
+      delegation: req.delegation,
+      ownerOnlyActions: [],
+    });
+    if (!verdict.authorised) throw new Error(verdict.reasons.join('; '));
+    return executeAuthorisedContinuation(spied, verdict.grant, req, { candidate: c.identity, head, lines: [] });
+  }
+
+  it('asks Git for literal path matching on the add, then commits one checked tree and moves the branch from the reviewed base only', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const calls: string[][] = [];
+    const out = executeThrough(w, (args, real) => { calls.push([...args]); return real(); });
+    expect(out.kind).toBe('DONE');
+    const adds = calls.filter((a) => a.includes('add'));
+    expect(adds).toHaveLength(1);
+    expect(adds[0]).toContain('--literal-pathspecs');
+    expect(adds[0]?.slice(adds[0].indexOf('--') + 1)).toEqual(['base.txt']);
+    // No `git commit`: that would read the index (and, with a path, the worktree) again after the check.
+    expect(calls.filter((a) => a.includes('commit'))).toEqual([]);
+    const verb = (a: readonly string[]): string => ['add', 'write-tree', 'diff-tree', 'commit-tree', 'update-ref'].find((v) => a.includes(v)) ?? '';
+    expect(calls.map(verb).filter((x) => x !== '')).toEqual(['add', 'write-tree', 'diff-tree', 'commit-tree', 'update-ref']);
+    // One tree: the one written is the one compared, and the one committed on the reviewed base.
+    const treeId = git(w.root, 'rev-parse', 'HEAD^{tree}').trim();
+    const compared = calls.find((a) => a.includes('diff-tree')) ?? [];
+    const made = calls.find((a) => a.includes('commit-tree')) ?? [];
+    const moved = calls.find((a) => a.includes('update-ref')) ?? [];
+    expect(compared.slice(-2)).toEqual([w.head, treeId]);
+    expect(made.slice(made.indexOf('commit-tree') + 1, made.indexOf('commit-tree') + 4)).toEqual([treeId, '-p', w.head]);
+    expect(moved.slice(-3)).toEqual(['HEAD', git(w.root, 'rev-parse', 'HEAD').trim(), w.head]);
+    expect(git(w.root, 'rev-parse', 'HEAD~1').trim()).toBe(w.head);
+    expect(git(w.root, 'status', '--porcelain').trim()).toBe('');
+    expect(git(w.root, 'log', '-1', '--format=%an <%ae>|%s').trim()).toContain('technical continuation');
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01] a reviewed file replaced by a folder just before staging: its files are not committed', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'report'), 'reviewed\n');
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('add')) {
+        rmSync(join(w.root, 'report'));
+        mkdirSync(join(w.root, 'report'));
+        writeFileSync(join(w.root, 'report', 'caf\u00e9.txt'), 'never reviewed\n');
+      }
+      return real();
+    });
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('what was staged is not the reviewed candidate');
+    expect(refusalOf(out)).toContain('is staged and is not part of the reviewed candidate');
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01] a reviewed file rewritten just before staging: the other content is not committed', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('add')) writeFileSync(join(w.root, 'base.txt'), 'base\nsomething else entirely\n');
+      return real();
+    });
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('"base.txt" is staged with content that was not reviewed');
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01] something already staged that is no part of the candidate: nothing is committed', () => {
+    const w = world();
+    mkdirSync(join(w.root, '.projectops'), { recursive: true });
+    writeFileSync(join(w.root, WORK_RECORD_REL), '{"state":"one"}\n');
+    git(w.root, 'add', '--', WORK_RECORD_REL);
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const out = executeThrough(w, (_args, real) => real());
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain(`${JSON.stringify(WORK_RECORD_REL)} is staged and is not part of the reviewed candidate`);
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    // The reviewed path was unstaged again; what the owner had staged is still staged.
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe(WORK_RECORD_REL);
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01, second round] a file staged after the tree was checked is not in the commit: it stays staged', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const late = (at: string) => (args: readonly string[], real: () => ReturnType<typeof sys.exec>) => {
+      if (args.includes(at)) {
+        writeFileSync(join(w.root, 'caf\u00e9.txt'), 'never reviewed\n');
+        git(w.root, 'add', '--', 'caf\u00e9.txt');
+      }
+      return real();
+    };
+    // Staged between the check and the commit, and between the commit and the branch moving: neither reaches the commit.
+    const out = executeThrough(w, late('commit-tree'));
+    if (out.kind !== 'DONE') throw new Error(refusalOf(out));
+    expect(git(w.root, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe('base.txt');
+    expect(git(w.root, '-c', 'core.quotePath=false', 'diff', '--cached', '--name-only').trim()).toBe('caf\u00e9.txt');
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01, second round] a file staged between the tree being written and its check is in neither', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('diff-tree')) {
+        writeFileSync(join(w.root, 'late.txt'), 'never reviewed\n');
+        git(w.root, 'add', '--', 'late.txt');
+      }
+      return real();
+    });
+    if (out.kind !== 'DONE') throw new Error(refusalOf(out));
+    expect(git(w.root, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe('base.txt');
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('late.txt');
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01, second round] the branch is moved only from the reviewed base: a HEAD that moved meanwhile is left where it is', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    let elsewhere = '';
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('update-ref')) {
+        // Somebody else commits on this branch in the last moment.
+        elsewhere = git(w.root, '-c', 'user.name=Other', '-c', 'user.email=other@example.invalid', 'commit-tree', git(w.root, 'rev-parse', 'HEAD^{tree}').trim(), '-p', w.head, '-m', 'elsewhere').trim();
+        git(w.root, 'update-ref', 'HEAD', elsewhere, w.head);
+      }
+      return real();
+    });
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('the continuation could not be committed, and the index was restored for those paths');
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(elsewhere);
+    cleanup(w);
+  });
+
+  it('[C5-CODEX-01, second round] an index that cannot be written as a tree: nothing is committed', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    for (const answer of [{ code: 1, stdout: '', stderr: 'fatal' }, { code: 1, stdout: `${'a'.repeat(40)}\n`, stderr: 'fatal' }, { code: 0, stdout: 'not an id\n', stderr: '' }]) {
+      const out = executeThrough(w, (args, real) => (args.includes('write-tree') ? answer : real()));
+      expect(out.kind).toBe('REFUSED');
+      expect(refusalOf(out)).toContain('could not be written as a tree');
+      expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+      expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
+    }
+    cleanup(w);
+  });
+
+  it('[Gemini follow-up] a tree that cannot be compared, or whose comparison is not well formed: nothing is committed', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const reviewed = git(w.root, 'hash-object', '--', 'base.txt').trim();
+    // A whole record for the reviewed content, cut one character past the name's end with no end of record after it.
+    const cutShort = `:100644 100644 ${'0'.repeat(40)} ${reviewed} M\0base.txtX`;
+    for (const answer of [{ code: 1, stdout: '', stderr: 'fatal' }, { code: 0, stdout: 'garbage', stderr: '' }, { code: 0, stdout: cutShort, stderr: '' }, { code: 0, stdout: 'garbage\0base.txt\0', stderr: '' }, { code: 0, stdout: ':100644 100644 x y M\0', stderr: '' }]) {
+      const out = executeThrough(w, (args, real) => (args.includes('diff-tree') ? answer : real()));
+      expect(out.kind).toBe('REFUSED');
+      expect(refusalOf(out)).toContain('what was staged is not the reviewed candidate');
+      expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+      expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
+    }
+    cleanup(w);
+  });
+
+  it('[Gemini follow-up] a reviewed file deleted just before staging: its removal is not committed as if reviewed', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'base.txt'), 'base\nreviewed change\n');
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('add')) rmSync(join(w.root, 'base.txt'));
+      return real();
+    });
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('"base.txt" is not staged in the state that was reviewed');
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    cleanup(w);
+  });
+
+  it('[C5-GEMINI-01] a commit that fails is rolled back with literal path matching: the pattern-shaped name is unstaged and nothing else is', () => {
+    const w = world();
+    mkdirSync(join(w.root, '[.]projectops'), { recursive: true });
+    writeFileSync(join(w.root, '[.]projectops', 'work.v1.json'), 'reviewed\n');
+    const resets: string[][] = [];
+    const out = executeThrough(w, (args, real) => {
+      if (args.includes('commit-tree')) return { code: 1, stdout: '', stderr: 'the commit failed' };
+      if (args.includes('reset')) resets.push([...args]);
+      return real();
+    });
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('the continuation could not be committed, and the index was restored for those paths');
+    expect(resets).toHaveLength(1);
+    expect(resets[0]).toContain('--literal-pathspecs');
+    expect(resets[0]?.slice(resets[0].indexOf('--') + 1)).toEqual(['[.]projectops/work.v1.json']);
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    cleanup(w);
+  });
+
+  it.each<[string, boolean]>([
+    ['a.txt', true],
+    ['my file.txt', true],
+    [' ~', true],
+    ['a[1].txt', true],
+    ['dir/a"b.txt', true],
+    ['', false],
+    ['caf\u00e9.txt', false],
+    ['a\nb.txt', false],
+    ['a\tb.txt', false],
+    ['a\u001bb.txt', false],
+    ['a\u007fb.txt', false],
+    [`a${String.fromCharCode(92)}b.txt`, false],
+  ])('[C5-GEMINI-02] a name this step commits, %j: %s', (path, committable) => {
+    expect(isCommittableName(path)).toBe(committable);
+  });
+
+  it('[C5-GEMINI-02] a candidate with a backslash or a newline in a name is refused before Git is asked to stage anything', () => {
+    for (const name of [`src${String.fromCharCode(92)}a.ts`, 'src/a\nb.ts']) {
+      const calls: string[][] = [];
+      // A Git that answers every question up to the commit step, for a checkout holding one untracked file of that name.
+      const fake = {
+        ...sys,
+        exists: (at: string) => at.startsWith('/repo'),
+        exec: (_cmd: string, args: readonly string[]) => {
+          calls.push([...args]);
+          const key = args.join(' ');
+          if (key.includes('rev-list --count')) return { code: 0, stdout: '0\n', stderr: '' };
+          if (key.includes('status --porcelain')) return { code: 0, stdout: `?? ${name}\0`, stderr: '' };
+          if (key.includes('hash-object')) return { code: 0, stdout: `${'a'.repeat(40)}\n`, stderr: '' };
+          if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
+          if (key.includes('fetch') || key.includes('rev-parse')) return { code: 0, stdout: `${'c'.repeat(40)}\n`, stderr: '' };
+          return { code: 1, stdout: '', stderr: `not expected: ${key}` };
+        },
+      } as unknown as typeof sys;
+      const named = computeCandidateIdentity(fake, '/repo');
+      if (!named.ok) throw new Error(named.problems.join('; '));
+      expect(named.identity.entries.map((e) => e.path)).toEqual([name]);
+      const out = executeAuthorisedContinuation(
+        fake,
+        { action: 'commit' } as never,
+        { action: 'commit', context: { root: '/repo', phaseId: PHASE, expectedRemote: 'origin', expectedBranch: 'work' }, decision: { decisionId: 'D', subjectCommit: 'c'.repeat(40) } } as never,
+        { candidate: named.identity, head: 'c'.repeat(40), lines: [] },
+      );
+      expect(refusalOf(out)).toContain('have a name outside printable ASCII, or with a backslash');
+      expect(calls.filter((a) => ['add', 'write-tree', 'commit-tree', 'update-ref', 'commit', 'reset'].some((v) => a.includes(v)))).toEqual([]);
+    }
+  });
+
+  it('a name with a space is committed as it is', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'my new file.txt'), 'reviewed\n');
+    const out = executeUnderRealGrant(w, request(w, 'commit'));
+    if (out.kind !== 'DONE') throw new Error(refusalOf(out));
+    expect(git(w.root, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe('my new file.txt');
+    cleanup(w);
+  });
+
+  it('[C5-R1] a name outside printable ASCII is reviewed but not committed here: refused before anything is staged', () => {
+    const w = world();
+    writeFileSync(join(w.root, 'plain.txt'), 'reviewed\n');
+    writeFileSync(join(w.root, 'caf\u00e9.txt'), 'reviewed\n');
+    const req = request(w, 'commit');
+    expect(req.decision.reviewedEntries?.map((e) => e.path)).toEqual(['caf\u00e9.txt', 'plain.txt']);
+    const out = executeUnderRealGrant(w, req);
+    expect(out.kind).toBe('REFUSED');
+    expect(refusalOf(out)).toContain('the commit was not made: 1 changed path(s) have a name outside printable ASCII, or with a backslash');
+    expect(refusalOf(out)).toContain('"caf\u00e9.txt"');
+    expect(out.kind === 'REFUSED' && out.nothingAttempted).toBe(true);
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(git(w.root, 'diff', '--cached', '--name-only').trim()).toBe('');
     cleanup(w);
   });
 });

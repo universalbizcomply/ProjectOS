@@ -616,7 +616,12 @@ function check() {
       !/export const PROJECTOS_COMMIT_EMAIL = 'projectos-implementer@projectos\.invalid';/.test(technical) ||
       !/const PROJECTOS_COMMIT_IDENTITY: readonly string\[\] = \['-c', `user\.name=\$\{PROJECTOS_COMMIT_NAME\}`, '-c', `user\.email=\$\{PROJECTOS_COMMIT_EMAIL\}`\];/.test(technical) ||
       (technical.match(/\.\.\.PROJECTOS_COMMIT_IDENTITY, /g) || []).length !== 2 ||
-      (technical.match(/'commit', '-m'/g) || []).length !== 2) {
+      // Contract 5: the technical continuation commits one checked tree (`commit-tree`), the records commit is `commit`;
+      // each is made under the identity, and there is no third.
+      (technical.match(/'commit', '-m'/g) || []).length !== 1 ||
+      !/\[\.\.\.PROJECTOS_COMMIT_IDENTITY, '--literal-pathspecs', '-C', root, 'commit', '-m', message, '--', \.\.\.dirty\]/.test(technical) ||
+      (technical.match(/'commit-tree'/g) || []).length !== 1 ||
+      !/\[\.\.\.PROJECTOS_COMMIT_IDENTITY, '-C', root, 'commit-tree', treeId, '-p', base, '-m', message\]/.test(technical)) {
     E("MP-7: a ProjectOS commit can carry the checkout's (owner's) identity");
   }
   if (/--all|--force|-A'|'\.'/.test(ownFn) || !/\['--literal-pathspecs', '-C', root, 'add', '--', \.\.\.dirty\]/.test(ownFn) ||

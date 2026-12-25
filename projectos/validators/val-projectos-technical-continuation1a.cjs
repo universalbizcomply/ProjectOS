@@ -510,10 +510,13 @@ function localCandidateRules(loopRunner) {
   if (!/const unattendedHostRoute = \(\): boolean => \{[\s\S]{0,160}g\.mode === 'unattended' && g\.hostReview !== undefined/.test(loopRunner)) {
     E("the local candidate commit is no longer confined to the unattended route with a composed Host review");
   }
-  if (!/if \(!unattendedHostRoute\(\)\) return null;\s*const made = commitLocalCandidate\(sys, root, phaseId\);/.test(loopRunner)) {
+  // Between the guard and the call there may be comment lines and the one line that takes the checked candidate
+  // (contract 3: the commit is held to it). No other statement, so the call is still unreachable off the route.
+  if (!/if \(!unattendedHostRoute\(\)\) return null;(?:\s*\/\/[^\n]*)*\s*const held = checkedWork;\s*const made = commitLocalCandidate\(sys, root, phaseId, /.test(loopRunner)) {
     E("the local candidate commit is reachable without the unattended-route guard");
   }
-  const iRecord = loopRunner.indexOf("const localCandidate = recordLocalCandidate();");
+  // Contract 3: the local candidate is recorded only when the gate found no drift; it is still recorded here or not at all.
+  const iRecord = loopRunner.indexOf("const localCandidate = gateDrift === null ? recordLocalCandidate() : null;");
   const iSeal = loopRunner.indexOf("candidate: candidateEvidence(),");
   if (iRecord === -1 || iSeal === -1 || iRecord > iSeal) {
     E("the local candidate is not recorded BEFORE the reviewed candidate is sealed");

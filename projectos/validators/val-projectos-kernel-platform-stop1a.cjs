@@ -264,7 +264,7 @@ const PIN = {
   honestAsk: "const haltedBeforeCommit = platformStopRefusal(sys, platformStopDirOf(ctx), STOP_AFTER_ASK);",
   honestClose: "const haltedBeforeClose = platformStopRefusal(sys, platformStopDirOf(ctx), STOP_AFTER_OWNER_COMMIT);",
   // PS-17
-  actCommit: /const stoppedBeforeCommit = platformStopRefusal\(sys, request\.platformStopStateDir, STOP_BEFORE_ACT\);\s*if \(stoppedBeforeCommit !== null\) return refuse\([^\n]*\n\s*const staged = sys\.exec\('git', \['-C', root, 'add', '--', \.\.\.paths\]\);/,
+  actCommit: /const stoppedBeforeCommit = platformStopRefusal\(sys, request\.platformStopStateDir, STOP_BEFORE_ACT\);\s*if \(stoppedBeforeCommit !== null\) return refuse\([^\n]*\n\s*const staged = sys\.exec\('git', \['--literal-pathspecs', '-C', root, 'add', '--', \.\.\.paths\]\);/,
   actPush: /const stoppedBeforePush = platformStopRefusal\(sys, request\.platformStopStateDir, STOP_BEFORE_ACT\);\s*if \(stoppedBeforePush !== null\) return refuse\([^\n]*\n\s*const pushed = sys\.exec\('git', \['-C', root, 'push',/,
   actMerge: /const stoppedBeforeMerge = platformStopRefusal\(sys, request\.platformStopStateDir, STOP_BEFORE_ACT\);\s*if \(stoppedBeforeMerge !== null\) return refuse\([^\n]*\n\s*const merged = sys\.exec\('git', \[/,
   actRecordsEntry: /export function commitOwnRecords\(sys: System, request: OwnRecordsCommitRequest\): OwnRecordsOutcome \{\s*const stoppedAtEntry = platformStopRefusal\(sys, request\.platformStopStateDir\);\s*if \(stoppedAtEntry !== null\) \{/,

@@ -104,12 +104,13 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${opts.head?.() ?? HEAD}\n`, stderr: '' };
-    if (key.includes('status --porcelain')) return { code: 0, stdout: dirty.map((path) => ` M ${path}`).join('\n'), stderr: '' };
+    if (key.includes('status --porcelain')) return { code: 0, stdout: dirty.map((path) => ` M ${path}\0`).join(''), stderr: '' };
     if (key.includes('hash-object')) {
       const paths = args.slice(args.indexOf('--') + 1);
       return { code: 0, stdout: paths.map((p, i) => opts.hashOf?.(p.replace(/\\/g, '/')) ?? i.toString(16).padStart(40, '0')).join('\n'), stderr: '' };
     }
-    if (key.includes('ls-files')) return { code: 0, stdout: '', stderr: '' };
+    // Every changed path here is a modified tracked file, so each has its index record.
+    if (key.includes('ls-files')) return { code: 0, stdout: args.slice(args.indexOf('--') + 1).map((p) => `100644 ${'c'.repeat(40)} 0\t${p}\0`).join(''), stderr: '' };
     return { code: 1, stdout: '', stderr: `unexpected: ${key}` };
   };
   const sys: System = {
