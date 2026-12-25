@@ -197,3 +197,28 @@ Contract: #14 `8071038793`. The six pinning validators no longer count assignmen
 **Follow-ups.** F19 (halt path, PS-2 gaps, context-manager's comment stripper, the remaining text-position ordering checks, one lex per check) and F20 (compiler-enforced single assignment or the TypeScript parser in the validators; needs Murad's card).
 
 **Cost of disagreement:** 10 seat sessions (2 discussion, 2 critic, 2 delta, 2 root cause, 2 confirmation), 8 writer sessions, 2 failed cycles, no time waiting for Murad.
+
+## Remaining pins (F19, contract 8) — fix batch verified by Gemini; Codex's verification not obtained (usage limit)
+
+Contract: #14 `8075852117`. Validators only. The platform-stop validator pins the halt path of the sectioned review as rule PS-20 (the stop check passed to the review, the first halted return, the check before every section attempt, the refusal carrying `halted`, the result propagated) and the four refusal branches as their whole bodies. Boot-continue's ZT-2, ZT-3, MP-2b, MP-2c, BC-5 and TR-1 and door-wiring's DW-8 read code offsets, and context-manager strips comments with the scanner. Mutations killed: boot-continue 42, context-manager 315, kernel-followup 254, kernel-platform-stop 128, kernel-role-review 55, proposal-door-wiring 115.
+
+**What the contract did differently after contracts 6 and 7.** The blocking bar was written as two closed cases before any work (a concrete, compiler-accepted single edit using constructs the source already uses that defeats a named obligation; or a concrete violation of an invariant), with the delta limited to registered findings. Every added mutation carries the reachable state and the observable difference it changes (N3). Decoy mutations were added only after the decoy was shown to survive the validator as it was on main: five string decoys and one trailing-comment decoy did.
+
+**Review.** Critic pass on `421e2ab2`: both seats BLOCKED, with the same four halt-path findings (#14 `8076637816`).
+
+| Id | Finding | Disposition |
+|---|---|---|
+| C8-01 to C8-04 (Codex), C8-F2 to C8-F5 (Gemini) | PS-20 compared the ORDER of code offsets; a conditional spread or a conditional wrapper keeps the order and removes the stop check for ordinary reviews | corrected: each of H1 to H4 is an uninterrupted executable sequence, with the critics' edits kept as mutations |
+| C8-05, C8-F1 | The ZT-2 decoy mutation did not change behaviour in the state its comment named | corrected: the reservation moves after the commit and the push |
+| C8-06 | The receipts mutation could not spend a receipt with the subject it passed | corrected: it passes the runner's own evidence subject |
+| C8-07 | A mutation that makes a source unreadable was credited when the rule reporting it was already failing for a readable reason (four harnesses) | corrected: baseline unreadability is tracked apart from baseline failures; each harness has the proof |
+
+**Lesson.** An order of offsets does not show that a statement runs unconditionally; adjacency does. The other 18 of the 19 added mutations were judged live by both seats in the first pass.
+
+**Delta verification on `9cf1ef13`.** Gemini: APPROVE, its findings and FU-2 closed, no regression. Codex: no answer (subscription usage limit). Gemini also verified Codex's seven findings as a marked stand-in: all closed, no regression. That is recorded as a stand-in and does not replace Codex's own verification.
+
+**Declared and accepted by Gemini.** The two corrected mutations were checked by reading and compiling, not by execution. H1's sequence does not exclude a wrapper around all three adjacent properties together. No "guard closed early" mutation exists for the refusal branches (not accepted by the compiler). 43 of 89 clause-deletion entries are witness-only.
+
+**Follow-ups.** F21 (a source matter: the stop is not asked again when the remaining sections are all kept) and F22 (MP-2c's body, raw text to the scanner's locator in two validators, kernel-followup's unreadability baseline, one lex per check).
+
+**Cost of disagreement:** 7 seat sessions (2 discussion, 2 critic, 2 delta of which 1 answered, 1 stand-in), 4 writer sessions, 1 failed cycle, no time waiting for Murad before the merge card.
