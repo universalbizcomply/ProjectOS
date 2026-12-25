@@ -101,7 +101,7 @@ const MUTATIONS = [
   { name: "ignore-tree-drift", rule: "RR-4", rel: REVIEW_REL,
     from: "reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest", to: "false" },
   { name: "fixed-nonce", rule: "RR-4", rel: REVIEW_REL,
-    from: "randomBytes(16).toString('hex')", to: "'0'" },
+    from: "const nonce = input.nonce ?? randomBytes(16).toString('hex');", to: "const nonce = input.nonce ?? '0';" },
   { name: "no-independent-required", rule: "RR-5", rel: OUTCOME_REL,
     from: "if (independentReviews(input.brief.phase.requiredReviews).length === 0) {", to: "if (false) {" },
   { name: "approval-skips-reviews", rule: "RR-6", rel: APPROVAL_REL,
@@ -150,7 +150,13 @@ const MUTATIONS = [
   { name: "partial-review", rule: "RR-17", rel: REVIEW_REL,
     from: "if (paths.length > REVIEW_PATHS_SHOWN) {", to: "if (false) {" },
   { name: "brief-not-reverified", rule: "RR-17", rel: REVIEW_REL,
-    from: "if (sys.readText(input.brief.records.briefPath) !== `${JSON.stringify(input.brief, null, 2)}\\n`) {", to: "if (false) {" },
+    from: "if (!briefIsTheLoops()) {", to: "if (false) {" },
+  { name: "brief-moved-not-rechecked", rule: "RR-17", rel: REVIEW_REL,
+    from: "    if (!briefIsTheLoops()) return 'the brief on disk is no longer the one the loop wrote';", to: "    if (false) return 'the brief on disk is no longer the one the loop wrote';" },
+  { name: "brief-link-not-refused", rule: "RR-17", rel: REVIEW_REL,
+    from: "(sys.regularFileWithin?.(root, input.brief.records.briefPath) ?? true) && sys.readText", to: "(sys.regularFileWithin?.(root, input.brief.records.briefPath) ?? true) || sys.readText" },
+  { name: "denials-not-refused", rule: "RR-17", rel: REVIEW_REL,
+    from: "    if (denials > 0) {", to: "    if (denials > 99) {" },
   { name: "turns-fail-open", rule: "RR-17", rel: REVIEW_REL,
     from: "if (turns === null || turns < 2) {", to: "if (turns === 1) {" },
   { name: "pass-any-verdict", rule: "RR-18", rel: ROLES_REL,
@@ -176,7 +182,16 @@ const MUTATIONS = [
   { name: "guard-reads-required", rule: "RR-18", rel: RUNNER_REL,
     from: "creditedAtLastDecision = turnFacts.reviewsRecorded;", to: "creditedAtLastDecision = required;" },
   { name: "no-seal-check", rule: "RR-18", rel: RUNNER_REL,
-    from: "if (reviewerRecord !== null && !candidateStillReviewed(sys, root, reviewerRecord)) {", to: "if (false) {" },
+    from: "if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {", to: "if (false) {" },
+  { name: "seal-candidate-side-removed", rule: "RR-18", rel: RUNNER_REL,
+    from: "(!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null", to: "(false || (reviewOnly !== null" },
+  { name: "seal-review-only-side-removed", rule: "RR-18", rel: RUNNER_REL,
+    from: "(!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {",
+    to: "(!candidateStillReviewed(sys, root, reviewerRecord))) {" },
+  { name: "verdict-parsed-from-raw-stdout", rule: "RR-4", rel: REVIEW_REL,
+    from: "const text = reviewerText(outcome.stdout);", to: "const text = outcome.stdout;" },
+  { name: "verdict-not-bound-to-nonce", rule: "RR-4", rel: REVIEW_REL,
+    from: "const parsed = parseReviewerVerdict(text, nonce);", to: "const parsed = parseReviewerVerdict(text, '');" },
   { name: "nonzero-exit-accepted", rule: "RR-18", rel: REVIEW_REL,
     from: "if (outcome.exitCode !== 0) return", to: "if (false) return" },
   { name: "reviewer-not-denied", rule: "RR-14", rel: ADAPTER_REL,
@@ -251,8 +266,8 @@ function check(raw) {
     E("RR-3", "roleBindingProblems no longer refuses the implementer as reviewer, or a reviewer with write grants");
   }
   if (!review.includes("reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest") ||
-      !review.includes("randomBytes(16).toString('hex')") ||
-      !review.includes("parseReviewerVerdict(reviewerText(outcome.stdout), nonce)") ||
+      !review.includes("const nonce = input.nonce ?? randomBytes(16).toString('hex');") ||
+      !/const text = reviewerText\(outcome\.stdout\);\s*const parsed = parseReviewerVerdict\(text, nonce\);/.test(review) ||
       !review.includes("reviewerRecordProblems(record, subject, nonce)")) {
     E("RR-4", "the review is no longer bound to a fresh nonce, the unchanged candidate and a checked record");
   }
@@ -309,9 +324,11 @@ function check(raw) {
     E("RR-16", "a grant with nested or unbalanced parentheses is not refused for implementers and reviewers");
   }
   if (!review.includes("if (paths.length > REVIEW_PATHS_SHOWN) {") ||
-      !review.includes("if (sys.readText(input.brief.records.briefPath) !== `${JSON.stringify(input.brief, null, 2)}\\n`) {") ||
+      !/const briefIsTheLoops = \(\): boolean =>\s*\(sys\.regularFileWithin\?\.\(root, input\.brief\.records\.briefPath\) \?\? true\) && sys\.readText\(input\.brief\.records\.briefPath\) === `\$\{JSON\.stringify\(input\.brief, null, 2\)\}\\n`;/.test(review) ||
+      !review.includes("if (!briefIsTheLoops()) {") ||
+      (review.match(/briefIsTheLoops\(\)/g) || []).length !== 2 ||
       !review.includes("if (turns === null || turns < 2) {") ||
-      !review.includes("if (reviewerDenials(outcome.stdout) > 0) {")) {
+      !review.includes("const denials = reviewerDenials(outcome.stdout);\n    if (denials > 0) {")) {
     E("RR-17", "the review may cover part of the change, read a rewritten brief, or pass without evidence of reading");
   }
   const BODIES = [
@@ -326,7 +343,7 @@ function check(raw) {
     [CLOSURE_REL, "read.value.sessionId !== sessionId || read.value.baseHead !== base ||"],
     [CLOSURE_REL, "read.value.reviewerWorkerId === read.value.implementerWorkerId"],
     [RUNNER_REL, "creditedAtLastDecision = turnFacts.reviewsRecorded;"],
-    [RUNNER_REL, "if (reviewerRecord !== null && !candidateStillReviewed(sys, root, reviewerRecord)) {"],
+    [RUNNER_REL, "if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {"],
     [REVIEW_REL, "if (outcome.exitCode !== 0) return"],
   ];
   for (const [rel, text] of BODIES) {

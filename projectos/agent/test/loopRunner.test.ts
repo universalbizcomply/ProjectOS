@@ -2354,6 +2354,41 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.stop?.code).not.toBe('CONTINUATION_READY');
   });
 
+  /**
+   * The same rule where it matters most (contract 6): a LOW-only residual, every check passing on the second attempt and a
+   * gatekeeper ready to accept it. A LOW alone no longer sends the work back (Card 54), so the first attempt's check fails, in a
+   * phase that approves a write path, to
+   * cause the second attempt. Were the first attempt's attestation read for the second, the residual would be accepted.
+   */
+  it('an attestation from an earlier attempt does not stand in for a later one, so a LOW-only acceptance is never reached (Card 26)', () => {
+    let runs = 0;
+    const sys = world({
+      files: unresolvedFindings(SESSION, ['L1'], 'LOW'),
+      workerAttestsOnce: true,
+      writePaths: [FIXTURE],
+      validatorExits: () => {
+        runs += 1;
+        return runs === 1 ? 1 : 0;
+      },
+    });
+    const { registry, calls } = fakeAdapter();
+    const r = runLoop(sys, ROOT, {
+      adapters: registry,
+      expectedDecider: 'ChatGPT',
+      gatekeeper: interactiveGatekeeper('APPROVED_TO_PROCEED', 'accept the residual LOW findings and continue'),
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const text = r.lines.join(String.fromCharCode(10));
+    // The first attempt attested and its check failed; the second did not attest, and the first one's attestation was not there to be read for it.
+    expect(calls.length).toBeGreaterThan(1);
+    expect(runs).toBe(1);
+    expect(sys.read(`${ROOT}/.projectops/execution/${SESSION}.effects.json`)).toBeNull();
+    expect(text).not.toContain('gatekeeper accepted');
+    expect(r.stop?.code).toBe('EFFECTS_NOT_ATTESTED');
+    expect(r.stop?.acceptableLow).toBeUndefined();
+  });
+
   /** Owner Card 28a: each attempt's own account, judged as the worker returns. */
   const accountOf = (n: number) => attemptEffectsPath(ROOT, SESSION, n);
   const recordOf = (sys: { read: (p: string) => string | null }, n: number) => JSON.parse(String(sys.read(attemptRecordPath(ROOT, SESSION, n)))) as { judged: { attested: boolean; recovered: boolean; protectedEffects: string[] } | null };

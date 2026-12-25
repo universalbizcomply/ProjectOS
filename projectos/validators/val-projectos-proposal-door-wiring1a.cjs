@@ -124,9 +124,10 @@ const PIN = {
   // DW-2 / DW-8
   afterChecks: "const storeAfterChecks = storeGuardNow();",
   validating: "state: 'VALIDATING',",
-  evidenceWritten: "const evidence = withStoredContext(",
+  // `evidence` and `checks` are declared with `let` above the loop and ASSIGNED here (each occurs once: DW-2 checks it).
+  evidenceWritten: "evidence = withStoredContext(",
   loopStart: "let approvedGrantOnRetry = false;\n  for (;;) {",
-  checksStart: "const checks: readonly CheckResult[] = withPinnedValidators(",
+  checksStart: "checks = withPinnedValidators(",
   refusedBranch: "const refused: LoopStop = described.stop;",
   dryRun: "if (dryRun) {",
   doorSequence: "const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(",
@@ -359,7 +360,11 @@ function code(raw) {
 }
 
 const count = (text, needle) => text.split(needle).length - 1;
-const has = (text, ...needles) => needles.every((n) => text.includes(n));
+// A missing PIN entry must fail loudly, not search the source for the text "undefined" (V6).
+const has = (text, ...needles) => needles.every((n) => {
+  if (typeof n !== "string" || n === "") throw new Error("DW-0: a PIN entry is not a defined non-empty string");
+  return text.includes(n);
+});
 const positions = (text, re) => [...text.matchAll(re)].map((m) => m.index);
 
 /** The body of a function or block that starts at `start`: up to the next top-level `\n}\n`. */
@@ -408,7 +413,8 @@ function check(raw) {
   const evidenceAt = runner.indexOf(PIN.evidenceWritten);
   const loopAt = runner.indexOf(PIN.loopStart);
   if (calls.length !== 1) E("DW-2", `the loop calls the door ${calls.length} times, not once`);
-  if (judged < 0 || validating < 0 || evidenceAt < 0 || loopAt < 0) E("DW-2", "an anchor of the attempt (the post-checks judgement, the VALIDATING state, the evidence record or the loop) moved");
+  // The evidence and checks anchors are assignments now; each must occur exactly once, or the ordering below means nothing.
+  if (judged < 0 || validating < 0 || evidenceAt < 0 || loopAt < 0 || runner.split(PIN.evidenceWritten).length !== 2 || runner.split(PIN.checksStart).length !== 2) E("DW-2", "an anchor of the attempt (the post-checks judgement, the VALIDATING state, the evidence record or the loop) moved");
   else if (calls.some((at) => !(at > judged && at < validating && at < evidenceAt))) E("DW-2", "the door is not called after the post-checks store judgement and before the evidence is written");
   if (!runner.includes(PIN.doorSequence) || !runner.includes(PIN.retaken) || !runner.includes(PIN.runnerLines)) E("DW-2", "the door is not followed by the re-baseline and the outcome lines, in one step");
 

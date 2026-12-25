@@ -9,7 +9,7 @@
  * copy, which the rule must refuse. A mutation counts only when its OWN rule fires. Mutations are named after the BODY of the rule
  * they break.
  *
- *   CM-1  "just one more option"                      run.ts changes by exactly one option and its import: the diff to the base is pinned as text
+ *   CM-1  "just one more option"                      run.ts carries the one envelope option (inside its review-only conditional) and its import, and no context wiring
  *   CM-2  "the request says which project"            retrieval is keyed on the admitted envelope's tenant, domain and project, and on nothing else
  *   CM-3  "it is only a note"                         a stored text is gated (threat, hidden text, credential, size by characters and bytes) before it is shown
  *   CM-4  "newest first"                              items are ranked by provenance against the current head; an index hit is a claim with no proof
@@ -31,7 +31,7 @@
  *   CM-20 "the ledger is just a file"                 review round 1: ledger outside the tree, guard baseline, checkout binding, committed first, decisions gated, relative pointer, screens
  *   CM-21 "the last small things"                     review round 2: stale files swept, credential near-variants, no silent decisions, render-size cap, pointer root, ledger race, baseline before dispatch, fix texts
  *
- * Reads files and asks git for the base text of run.ts; runs nothing else.
+ * Reads files and asks git which files are tracked; runs nothing else.
  */
 
 const fs = require("fs");
@@ -40,7 +40,6 @@ const { spawnSync } = require("child_process");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const THIS_VALIDATOR = "val-projectos-context-manager1a";
-const BASE_COMMIT = "c71adc16";
 
 const CORE = "projectos/core/src/context";
 const AGENT = "projectos/agent/src/context";
@@ -125,22 +124,14 @@ function readFile(rel) {
   return fs.existsSync(abs) ? normalise(fs.readFileSync(abs, "utf8")) : null;
 }
 
-/** The text of run.ts at the base commit, or null when git cannot say. */
-function baseRunTs() {
-  const shown = spawnSync("git", ["-C", ROOT, "show", `${BASE_COMMIT}:${RUN_TS}`], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-  return shown.status === 0 && typeof shown.stdout === "string" ? normalise(shown.stdout) : null;
-}
-
-const RUN_IMPORT_FROM = "import { loadGovernedContext, refusalLines, runStartTenantRefusal, type GovernedContext } from '../governedContext.js';";
 const RUN_IMPORT_TO = "import { admittedRunEnvelopeOf, loadGovernedContext, refusalLines, runStartTenantRefusal, type GovernedContext } from '../governedContext.js';";
-const RUN_OPTION_FROM = "    platformStopStateDir: platformStopDirOf(ctx),\n    onWorkState,\n    workforce: true,";
-const RUN_OPTION_TO = "    platformStopStateDir: platformStopDirOf(ctx),\n    runEnvelope: admittedRunEnvelopeOf(ctx),\n    onWorkState,\n    workforce: true,";
-
-/** What run.ts must be: the base, with the import extended and ONE option added. Nothing else. */
-function expectedRunTs(base) {
-  if (!base.includes(RUN_IMPORT_FROM) || !base.includes(RUN_OPTION_FROM)) return null;
-  return base.replace(RUN_IMPORT_FROM, () => RUN_IMPORT_TO).replace(RUN_OPTION_FROM, () => RUN_OPTION_TO);
-}
+// The one envelope option, as it stands since the review-only entry: inside a conditional, so a review-only pass gets no envelope.
+const RUN_OPTION_LINE = "    ...(reviewOnly ? { reviewOnly: { requestId: reviewRequest, candidateDigest: reviewDigest } } : { runEnvelope: admittedRunEnvelopeOf(ctx) }),";
+const RUN_LOOP_HEADER = "const runLoopOnce = (): RunResult => runLoop(ctx.sys, ctx.root, {";
+// The runner's refusal of an envelope on a review-only pass: one of the four mentions of the envelope option (see CM-2).
+const RUNNER_REFUSAL_LINE = "      ...(options.runEnvelope !== undefined && options.runEnvelope !== null ? ['it shows no stored context to any worker'] : []),";
+// The ninth evidence write (CM-9): the evidence already through withStoredContext, spread with the reviewer record's digest.
+const EVIDENCE_SETTLED_LOW = "{\n          ...evidence,\n          reviewerSha256: reviewerRecordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }";
 
 const AUTHORITY_MODULE = /from\s+['"][^'"]*(?:closure|ownerOnly|ownerGate|gatekeeper|technicalContinuation|permissions|\/approval|approvalStore)[^'"]*['"]/;
 const PHASE_AUTHORITY = /\b(?:selectNextPhase|checkClosure|closurePrepare|closureRequest|decideContinuation|writePathGrants|grantedPaths|approvePhase|advancePhase|commitOwnRecords)\b/;
@@ -167,7 +158,7 @@ function modulesOf(text) {
   return start < 0 || end < 0 ? null : text.slice(start, end);
 }
 
-function textProblems(raw, base, tracked) {
+function textProblems(raw, tracked) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
   const key = code(raw[KEY]);
@@ -187,16 +178,29 @@ function textProblems(raw, base, tracked) {
   const claude = code(raw[CLAUDE]);
   const contextFiles = [...AGENT_FILES, ...CORE_FILES];
 
-  // CM-1: the diff to run.ts versus the base is pinned as text, and so is the line.
-  if (base === null) E("CM-1", `the text of ${RUN_TS} at ${BASE_COMMIT} could not be read from git, so the one-option diff cannot be proved`);
-  else {
-    const expected = expectedRunTs(base);
-    if (expected === null) E("CM-1", `${RUN_TS} at ${BASE_COMMIT} no longer holds the two lines this phase edits`);
-    else if (raw[RUN_TS] !== expected) E("CM-1", `${RUN_TS} is not the base with the import extended and the one option added: a line differs`);
-  }
-  if ((raw[RUN_TS].match(/runEnvelope: admittedRunEnvelopeOf\(ctx\),/g) ?? []).length !== 1) E("CM-1", "run.ts does not hold exactly one `runEnvelope: admittedRunEnvelopeOf(ctx),` line");
+  // CM-1: run.ts carries the one envelope option and its import, and no context wiring. RECORDED EXCEPTION (contract 6, issue #14
+  // comment 8069398326): the whole-file guarantee "run.ts changed by nothing but the one option since the base commit" is RETIRED.
+  // The review-only entry changed run.ts again (the option sits inside a conditional, and workforce is now !reviewOnly), so no
+  // whole-file diff can be pinned any more. A comment-only change to run.ts is therefore no longer caught here. In its place:
+  // (a) the import, (b) the one conditional line as it stands, inside the runLoop call, (c) the runner's refusal of an envelope on a
+  // review-only pass, and two negative pins: run.ts imports nothing from ../context/ and passes no contextPorts or contextStateDir.
   if (!raw[RUN_TS].includes(RUN_IMPORT_TO)) E("CM-1", "run.ts does not import admittedRunEnvelopeOf from governedContext");
+  if ((raw[RUN_TS].match(/runEnvelope: admittedRunEnvelopeOf\(ctx\)/g) ?? []).length !== 1 || !raw[RUN_TS].includes(RUN_OPTION_LINE)) E("CM-1", "run.ts does not hold exactly one envelope option, as the review-only conditional line `...(reviewOnly ? ... : { runEnvelope: admittedRunEnvelopeOf(ctx) }),`");
+  else {
+    const call = raw[RUN_TS].indexOf(RUN_LOOP_HEADER);
+    const close = call < 0 ? -1 : raw[RUN_TS].indexOf("\n  });", call);
+    const at = raw[RUN_TS].indexOf(RUN_OPTION_LINE);
+    if (call < 0 || close < 0 || at < call || at > close) E("CM-1", "the envelope option is not inside the runLoop call of run.ts");
+  }
   if (!/readonly runEnvelope\?: TaskEnvelope \| null \| undefined;/.test(raw[RUNNER])) E("CM-1", "runLoop's options do not carry the matching optional runEnvelope field");
+  {
+    const conflictsAt = raw[RUNNER].indexOf("const conflicts = [");
+    const refusedAt = raw[RUNNER].indexOf("if (conflicts.length > 0) return refused(['REFUSED (REVIEW_ONLY_NOT_COMBINABLE)");
+    const refusalAt = raw[RUNNER].indexOf(RUNNER_REFUSAL_LINE);
+    if (conflictsAt < 0 || refusedAt < 0 || refusalAt < conflictsAt || refusalAt > refusedAt) E("CM-1", "the runner does not refuse a run envelope on a review-only pass");
+  }
+  if (/(?:from\s+|import\s*\(\s*)['"]\.\.\/context(?:[/'"])/.test(code(raw[RUN_TS]))) E("CM-1", "run.ts imports from ../context: the runner wires stored context in, never run.ts");
+  if (/\b(?:contextPorts|contextStateDir)\b/.test(code(raw[RUN_TS]))) E("CM-1", "run.ts passes contextPorts or contextStateDir to runLoop");
 
   // CM-2: keyed on the admitted run envelope and nothing else.
   if (!/export function contextRetrievalKeyOf\(envelope: unknown, isProxy: unknown, nowIso: unknown\): ContextRetrievalKeyResult \{/.test(key)) E("CM-2", "the key is not made from (envelope, isProxy, now)");
@@ -221,7 +225,9 @@ function textProblems(raw, base, tracked) {
   if (!retrieval.includes("if (project !== key.project) {") || !retrieval.includes("failures.push({ id, code: 'CONTEXT_WRONG_PROJECT', blocking: false });")) E("CM-2", "a hit that names another project is not dropped and recorded");
   if (!runner.includes("const contextEnvelope = options.runEnvelope ?? null;")) E("CM-2", "the runner takes its envelope from somewhere other than the option run.ts passes");
   if (!runner.includes("envelope: contextEnvelope,")) E("CM-2", "the runner hands the manager an envelope it did not take from the option");
-  if ((runner.match(/runEnvelope/g) ?? []).length !== 2) E("CM-2", "the runner names the envelope option more than its field and its one read");
+  // Four mentions, each pinned by its shape: the field, the review-only refusal (two mentions on one line, both in its guard) and the one read.
+  if ((runner.match(/runEnvelope/g) ?? []).length !== 4) E("CM-2", "the runner names the envelope option more than its field, its review-only refusal and its one read");
+  if (!runner.includes(RUNNER_REFUSAL_LINE) || !runner.includes("readonly runEnvelope?: TaskEnvelope | null | undefined;")) E("CM-2", "a mention of the envelope option is not the field or the review-only refusal, or the refusal is not guarded");
 
   // CM-3: a stored text is gated before it is shown.
   if (!items.includes("const findings = scanForThreats(shown, 'strict');")) E("CM-3", "the strict threat scan is not run on what is shown");
@@ -303,7 +309,8 @@ function textProblems(raw, base, tracked) {
   if (!runContext.includes("if (recorded === null) return { ok: false, detail: 'the retrieval is not recorded, so no context file is placed' };")) E("CM-7", "a file is placed before the retrieval is recorded");
   if (!runContext.includes("const done = append('placed', attempt);\n      if (!done.ok) {\n        sys.removeFile(contextPath);\n        return done;\n      }")) E("CM-7", "a file whose placement was not recorded stays");
   const recordAt = after(runner, "const recorded = contextRun.record();");
-  const briefAt = after(runner, "if (!dryRun) store.writeBrief(sys, root, sessionId, brief);");
+  // The brief is written on a real run only: a dry run writes none, and a review-only pass checks the brief the session already wrote.
+  const briefAt = after(runner, "if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
   const prepareAt = after(runner, ": prepareRunContext(sys, root, {");
   if (!(prepareAt >= 0 && recordAt > prepareAt && briefAt > recordAt)) E("CM-7", "the retrieval is not recorded before the brief is written");
   if (!runner.includes("if (!recorded.ok) return refused([`REFUSED (CONTEXT_NOT_RECORDED): ${recorded.detail}, so no stored text is shown to a worker`]);")) E("CM-7", "a run whose retrieval cannot be recorded goes on");
@@ -335,12 +342,17 @@ function textProblems(raw, base, tracked) {
 
   // CM-9: the evidence names every stored item shown.
   const writes = [...runner.matchAll(/store\.writeEvidence\(sys, root, ([^;]*)\);/g)].map((match) => match[1].trim());
-  // Eight since owner Card 28a: an attempt that cannot be judged on its own account ends the run, with its evidence, before any check.
-  if (writes.length !== 8) E("CM-9", `the runner writes evidence in ${writes.length} places, not the eight it does`);
+  // Nine since owner Card 28a (an attempt that cannot be judged on its own account ends the run, with its evidence, before any check)
+  // and the accepted-LOW record of a settled residual, which spreads the evidence and names the reviewer record's digest.
+  if (writes.length !== 9) E("CM-9", `the runner writes evidence in ${writes.length} places, not the nine it does`);
   for (const arg of writes) {
-    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }" && arg !== "{\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }") E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
+    if (!arg.startsWith("withStoredContext(") && arg !== "evidence" && arg !== "{ ...evidence, reviewerSha256: reviewed.recordSha256 }" && arg !== "{\n          ...evidence,\n          reviewerSha256: reviewed.recordSha256,\n          ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),\n        }" && arg !== EVIDENCE_SETTLED_LOW) E("CM-9", `an evidence record is written without the stored context named in it: ${arg.slice(0, 60)}`);
   }
-  if (!runner.includes("const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context");
+  // The settled-LOW record is the ninth write: the evidence already carrying the stored context, spread with the reviewer's digest.
+  if (!runner.includes(`if (low === 'accepted') {\n        store.writeEvidence(sys, root, ${EVIDENCE_SETTLED_LOW});`)) E("CM-9", "the settled-LOW evidence record is not the one written when the residual is accepted");
+  // The evidence is assigned once with the stored context named in it (the only other assignment is a review-only pass's own record).
+  if (!runner.includes("evidence = withStoredContext(\n      {\n        ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }),\n        invocationId: invocation.invocationId,") || !runner.includes("      contextRun?.evidence() ?? null,\n    );\n    store.writeEvidence(sys, root, evidence);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context");
+  if ((runner.match(/(?<![\w.])evidence = /g) ?? []).length !== 2 || !runner.includes("evidence = reviewOnlyOn.evidence;")) E("CM-9", "the evidence is assigned somewhere other than the stored-context assignment and the review-only record");
   if (!runner.includes("return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);")) E("CM-9", "the stored context is not a key of the evidence");
   for (const field of ["shown: base.shown,", "withheld: base.withheld,", "omitted: base.omitted,", "decisions: base.decisions,", "fileHash: base.fileHash,", "placedAttempts: [...placed],", "ledger: recorded,", "ledgerNewest: newest,", "taintsRun: base.taintsRun,"]) {
     if (!runContext.includes(field)) E("CM-9", `the evidence does not carry ${field}`);
@@ -559,7 +571,11 @@ function textProblems(raw, base, tracked) {
     [PM_VALIDATOR, 'const MEMORY_CALL_SITES = { "projectos/agent/src/context/contextPorts.ts": ["readMemoryStore"] };'],
     [PK_VALIDATOR, 'const SKILL_CALL_SITES = { "projectos/agent/src/memory/proposalDoor.ts": ["listPendingSkillProposals", "proposeSkill"] };'],
   ];
-  for (const [rel, pin] of pins) if (!(raw[rel] ?? "").includes(pin)) E("CM-19", `${rel} no longer names exactly the call sites this phase adds`);
+  for (const [rel, pin] of pins) {
+    // A pin that is missing from the table fails here, rather than searching for the text "undefined".
+    if (typeof pin !== "string" || pin === "") E("CM-19", `the pin for ${rel} is missing from the table`);
+    else if (!(raw[rel] ?? "").includes(pin)) E("CM-19", `${rel} no longer names exactly the call sites this phase adds`);
+  }
   if (!/E\("PX-17", `\$\{rel\} calls the context rules/.test(raw[PX_VALIDATOR] ?? "")) E("CM-19", "PX-17 no longer refuses a call site outside the one this phase adds");
   if (!/E\("AP-29", `\$\{rel\} reaches/.test(raw[AP_VALIDATOR] ?? "")) E("CM-19", "AP-29 no longer refuses a call site outside the one this phase adds");
   if (!/E\("PM-16", `\$\{rel\} calls/.test(raw[PM_VALIDATOR] ?? "")) E("CM-19", "PM-16 no longer refuses a call site outside the one this phase adds");
@@ -574,17 +590,23 @@ function textProblems(raw, base, tracked) {
 const M = (name, rule, rel, from, to, also = []) => ({ name, rule, rel, from, to, also });
 
 const MUTATIONS = [
-  // CM-1
-  M("a-second-change-in-run-ts", "CM-1", RUN_TS, "    onWorkState,\n    workforce: true,", "    onWorkState,\n    workforce: true,\n    dryRun,"),
-  M("run-ts-gains-a-comment", "CM-1", RUN_TS, "    runEnvelope: admittedRunEnvelopeOf(ctx),", "    runEnvelope: admittedRunEnvelopeOf(ctx), // the owner approved this"),
-  M("the-envelope-option-is-gone", "CM-1", RUN_TS, "    runEnvelope: admittedRunEnvelopeOf(ctx),\n", GONE),
-  M("the-option-takes-the-context-not-the-envelope", "CM-1", RUN_TS, "runEnvelope: admittedRunEnvelopeOf(ctx),", "runEnvelope: ctx,"),
-  M("the-envelope-comes-from-a-flag", "CM-1", RUN_TS, "runEnvelope: admittedRunEnvelopeOf(ctx),", "runEnvelope: flags['envelope'] as never,"),
+  // CM-1 (the whole-file diff is retired, see the CM-1 checks: retired entries are named here by their reason, not kept)
+  //   RETIRED a-second-change-in-run-ts: no whole-file pin left to change (replaced by the review-branch override below).
+  //   RETIRED run-ts-gains-a-comment: a comment in run.ts is no longer caught; the recorded exception says so.
+  //   RETIRED another-line-of-run-ts-changes: its contextPorts line is kept as run-ts-passes-context-ports.
+  M("the-envelope-option-is-gone", "CM-1", RUN_TS, RUN_OPTION_LINE + "\n", GONE),
+  M("the-option-takes-the-context-not-the-envelope", "CM-1", RUN_TS, "{ runEnvelope: admittedRunEnvelopeOf(ctx) }", "{ runEnvelope: ctx }"),
+  M("the-envelope-comes-from-a-flag", "CM-1", RUN_TS, "{ runEnvelope: admittedRunEnvelopeOf(ctx) }", "{ runEnvelope: flags['envelope'] as never }"),
   M("the-import-is-not-extended", "CM-1", RUN_TS, "import { admittedRunEnvelopeOf, loadGovernedContext,", "import { loadGovernedContext,"),
-  M("run-ts-gains-an-import-line", "CM-1", RUN_TS, "import { runLoop, type RunResult } from '../loop/runner.js';", "import { runLoop, type RunResult } from '../loop/runner.js';\nimport { prepareRunContext } from '../context/contextRun.js';"),
-  M("the-option-is-given-twice", "CM-1", RUN_TS, "    runEnvelope: admittedRunEnvelopeOf(ctx),\n", "    runEnvelope: admittedRunEnvelopeOf(ctx),\n    runEnvelope: admittedRunEnvelopeOf(ctx),\n"),
+  M("run-ts-gains-a-context-import", "CM-1", RUN_TS, "import { runLoop, type RunResult } from '../loop/runner.js';", "import { runLoop, type RunResult } from '../loop/runner.js';\nimport { prepareRunContext } from '../context/contextRun.js';"),
+  M("the-option-is-given-twice", "CM-1", RUN_TS, RUN_OPTION_LINE, RUN_OPTION_LINE + "\n" + RUN_OPTION_LINE),
+  M("the-review-branch-carries-an-envelope", "CM-1", RUN_TS, "{ reviewOnly: { requestId: reviewRequest, candidateDigest: reviewDigest } }", "{ reviewOnly: { requestId: reviewRequest, candidateDigest: reviewDigest }, runEnvelope: admittedRunEnvelopeOf(ctx) }"),
+  M("the-option-is-outside-the-runloop-call", "CM-1", RUN_TS, RUN_LOOP_HEADER, RUN_LOOP_HEADER.replace("runLoop(ctx.sys, ctx.root, {", "runLoop(ctx.sys, ctx.root, {\n  });\n  const runLoopMoved = (): RunResult => runLoop(ctx.sys, ctx.root, {")),
+  M("the-runner-refusal-is-decided-before-its-conflicts", "CM-1", RUNNER, "    const conflicts = [\n", "    if (conflicts.length > 0) return refused(['REFUSED (REVIEW_ONLY_NOT_COMBINABLE): x']);\n    const conflicts = [\n"),
+  M("the-runner-refusal-is-removed", "CM-1", RUNNER, RUNNER_REFUSAL_LINE + "\n", GONE, ["CM-2"]),
   M("the-runner-loses-the-field", "CM-1", RUNNER, "readonly runEnvelope?: TaskEnvelope | null | undefined;", "readonly envelope?: TaskEnvelope | null | undefined;", ["CM-2"]),
-  M("another-line-of-run-ts-changes", "CM-1", RUN_TS, "const runLoopOnce = (): RunResult => runLoop(ctx.sys, ctx.root, {", "const runLoopOnce = (): RunResult => runLoop(ctx.sys, ctx.root, {\n    contextPorts: undefined,"),
+  M("run-ts-passes-context-ports", "CM-1", RUN_TS, RUN_LOOP_HEADER, RUN_LOOP_HEADER + "\n    contextPorts: undefined,"),
+  M("run-ts-passes-context-state-dir", "CM-1", RUN_TS, RUN_LOOP_HEADER, RUN_LOOP_HEADER + "\n    contextStateDir: undefined,"),
   // CM-2
   M("the-key-is-not-asked-of-the-envelope", "CM-2", MANAGER, "const keyed = contextRetrievalKeyOf(request.envelope, ports.isProxy, request.nowIso);", "const keyed = { ok: true as const, key: { envelopeId: 'x', tenant: String((request as never as { tenant: string }).tenant), domain: 'develop' as const, project: String((request as never as { project: string }).project) } };"),
   M("the-manager-reads-the-project-from-the-request", "CM-2", MANAGER, "const key = keyed.key;", "const key = { ...keyed.key, project: request.project };"),
@@ -604,6 +626,7 @@ const MUTATIONS = [
   M("the-envelope-is-read-twice", "CM-2", KEY, "const read = plainRecordOf(envelope, ENVELOPE_FIELDS);", "const read = { ok: true as const, value: envelope as Readonly<Record<string, unknown>> };"),
   M("the-key-carries-another-project", "CM-2", KEY, "tenant: run.tenant, domain: run.domain, project: run.project })", "tenant: run.tenant, domain: run.domain, project: String(run.scope[0]) })"),
   M("the-runner-takes-the-envelope-from-the-context", "CM-2", RUNNER, "const contextEnvelope = options.runEnvelope ?? null;", "const contextEnvelope = (context as never as { envelope: TaskEnvelope | null }).envelope ?? options.runEnvelope ?? null;"),
+  M("the-review-only-refusal-is-an-unguarded-read", "CM-2", RUNNER, RUNNER_REFUSAL_LINE, "      ...(options.runEnvelope === options.runEnvelope ? [] : []),", ["CM-1"]),
   M("retrieval-is-not-handed-the-key", "CM-2", MANAGER, "retrieveStoredContext(ports, key, { root: request.root,", "retrieveStoredContext(ports, { ...key, project: request.root }, { root: request.root,"),
   // CM-3
   M("the-threat-scan-is-the-loose-one", "CM-3", ITEMS, "scanForThreats(shown, 'strict')", "scanForThreats(shown, 'all')"),
@@ -634,7 +657,7 @@ const MUTATIONS = [
   M("an-index-hit-carries-a-proof", "CM-4", RETRIEVAL, "proof: null,\n    source: 'index',", "proof: {} as never,\n    source: 'index',"),
   M("an-index-hit-is-a-decision", "CM-4", RETRIEVAL, "kind: provenanceKindOfPath(path) ?? 'recollection',", "kind: 'committed-decision',"),
   M("a-stored-file-is-read-from-the-working-tree", "CM-4", RETRIEVAL, "const committed = readCommittedMemoryFile({ git: ports.git, fs: ports.fs }, root, path);\n  if (committed.ok)", "const committed = { ok: true as const, read: { path, kind: 'plan-memory' as const, text: ports.fs.readText(`${root}/${path}`) ?? '', proof: null as never } };\n  if (committed.ok)"),
-  M("a-committed-read-loses-its-proof", "CM-4", RETRIEVAL, "proof: committed.read.proof, source: 'committed'", "proof: null, source: 'committed'"),
+  M("a-committed-read-loses-its-proof", "CM-4", RETRIEVAL, "text: committed.read.text, proof: committed.read.proof, source: 'committed'", "text: committed.read.text, proof: null, source: 'committed'"),
   M("items-enter-the-thread-highest-first", "CM-4", MANAGER, "...[...metas].reverse().flatMap(", "...[...metas].flatMap("),
   M("items-are-shown-lowest-first", "CM-4", MANAGER, ".sort((a, b) => a.rank - b.rank);\n  const committed = ", ".sort((a, b) => b.rank - a.rank);\n  const committed = "),
   M("the-depended-on-decisions-are-not-read", "CM-4", RETRIEVAL, "for (const phase of phases) committedFile(", "for (const phase of []) committedFile("),
@@ -687,6 +710,7 @@ const MUTATIONS = [
   M("the-ledger-is-in-the-execution-directory", "CM-7", RUN_CONTEXT, "`${base}/context-ledger/ledger-", "`${base}/execution/ledger-", ["CM-20"]),
   M("a-file-is-placed-before-the-retrieval-is-recorded", "CM-7", RUN_CONTEXT, "if (recorded === null) return { ok: false, detail: 'the retrieval is not recorded, so no context file is placed' };", GONE),
   M("a-file-whose-placement-is-not-recorded-stays", "CM-7", RUN_CONTEXT, "const done = append('placed', attempt);\n      if (!done.ok) {\n        sys.removeFile(contextPath);\n        return done;\n      }", "const done = append('placed', attempt);\n      if (!done.ok) return done;"),
+  M("the-brief-is-written-without-the-review-only-guard", "CM-7", RUNNER, "if (!dryRun && reviewOnly === null) store.writeBrief(", "if (!dryRun) store.writeBrief("),
   M("the-retrieval-is-recorded-after-the-brief", "CM-7", RUNNER, "    const recorded = contextRun.record();\n    if (!recorded.ok) return refused([`REFUSED (CONTEXT_NOT_RECORDED): ${recorded.detail}, so no stored text is shown to a worker`]);\n", GONE, ["CM-20", "CM-21"]),
   M("a-run-whose-retrieval-is-not-recorded-goes-on", "CM-7", RUNNER, "if (!recorded.ok) return refused([`REFUSED (CONTEXT_NOT_RECORDED): ${recorded.detail}, so no stored text is shown to a worker`]);", "if (!recorded.ok) lines0.push('x');"),
   M("a-refused-context-does-not-refuse", "CM-7", RUNNER, "if (contextPrepared.kind === 'refused') return refused(contextPrepared.lines);", GONE),
@@ -694,7 +718,7 @@ const MUTATIONS = [
   // CM-8
   M("the-file-is-placed-unrecorded-by-the-runner", "CM-8", RUNNER, "const placed = contextRun === null ? ({ ok: true } as const) : contextRun.place(contextPlacements);", "const placed = { ok: true } as const;", ["CM-10"]),
   M("a-file-that-cannot-be-placed-does-not-stop-the-run", "CM-8", RUNNER, "stop = { code: 'SCOPE_DECISION', detail: `the stored context could not be placed, so no worker was dispatched: ${placed.detail}` };\n      break;", "lines.push(placed.detail);"),
-  M("the-file-is-removed-after-the-checks", "CM-8", RUNNER, "    } finally {\n      // The file is gone before anything asks what changed, so it is never in the changed paths and never in the candidate.\n      if (contextRun !== null) contextRetired = contextRun.retire();\n    }", "    } finally {\n    }\n    const retiredLate = (): void => { if (contextRun !== null) contextRetired = contextRun.retire(); };"),
+  M("the-file-is-removed-after-the-checks", "CM-8", RUNNER, "      if (contextRun !== null) contextRetired = contextRun.retire();\n    }", "    }\n    const retiredLate = (): void => { if (contextRun !== null) contextRetired = contextRun.retire(); };"),
   M("the-file-is-never-removed", "CM-8", RUNNER, "if (contextRun !== null) contextRetired = contextRun.retire();", "if (contextRun !== null) contextRetired = { ok: true };"),
   M("a-file-that-stays-does-not-stop-the-run", "CM-8", RUNNER, "if (!contextRetired.ok || !storeVerdict.ok) {", "if (!storeVerdict.ok) {"),
   M("the-brief-names-its-own-context-path", "CM-8", RUNNER, "{ ...briefRecords, contextPath: contextPathOf(root, sessionId) }", "{ ...briefRecords, contextPath: `${root}/.projectops/context.md` }"),
@@ -710,8 +734,14 @@ const MUTATIONS = [
   M("a-file-is-placed-unread", "CM-8", RUN_CONTEXT, "if (sys.readText(contextPath) !== result.fileText) {", "if (false) {"),
   M("a-removal-is-not-checked", "CM-8", RUN_CONTEXT, "return sys.exists(contextPath) ? { ok: false, detail: 'the context file is still there after it was removed' } : { ok: true };", "return { ok: true };"),
   // CM-9
-  M("a-stop-writes-evidence-without-the-context", "CM-9", RUNNER, "      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));\n      break;\n    }\n\n    // A worker that refused produces nothing to verify.", "      store.writeEvidence(sys, root, { ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId });\n      break;\n    }\n\n    // A worker that refused produces nothing to verify."),
-  M("the-checked-evidence-does-not-name-the-context", "CM-9", RUNNER, "const evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);", "const evidence = { ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId };"),
+  M("a-stop-writes-evidence-without-the-context", "CM-9", RUNNER, "${createdIgnored.join(', ')}`,\n      };\n      store.writeEvidence(sys, root, withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null));", "${createdIgnored.join(', ')}`,\n      };\n      store.writeEvidence(sys, root, { ...collectEvidence(sys, root, { sessionId, brief, checks: [] }), invocationId: invocation.invocationId });"),
+  M("the-checked-evidence-does-not-name-the-context", "CM-9", RUNNER, "      contextRun?.evidence() ?? null,\n    );\n    store.writeEvidence(sys, root, evidence);", "      null,\n    );\n    store.writeEvidence(sys, root, evidence);"),
+  M("the-settled-low-record-drops-the-stored-context", "CM-9", RUNNER, "        store.writeEvidence(sys, root, {\n          ...evidence,\n          reviewerSha256: reviewerRecordSha256,", "        store.writeEvidence(sys, root, {\n          ...collectEvidence(sys, root, { sessionId, brief, checks: [] }),\n          reviewerSha256: reviewerRecordSha256,"),
+  M("the-evidence-is-reassigned-without-the-context", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);", "    evidence = { ...evidence };\n    store.writeEvidence(sys, root, evidence);"),
+  M("the-candidate-evidence-is-not-written", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);\n", GONE, ["CM-8"]),
+  M("the-checked-evidence-is-another-assignment", "CM-9", RUNNER, "    evidence = withStoredContext(\n", "    evidence = withoutStoredContext(\n"),
+  M("the-settled-low-record-is-not-under-its-acceptance", "CM-9", RUNNER, "      if (low === 'accepted') {\n        store.writeEvidence(sys, root, {", "      if (low !== 'continue') {\n        store.writeEvidence(sys, root, {"),
+  M("the-review-only-evidence-is-retyped","CM-9", RUNNER, "evidence = reviewOnlyOn.evidence;", "evidence = reviewOnlyOn.evidence as ExecutionEvidence;"),
   M("the-stored-context-key-is-renamed", "CM-9", RUNNER, "({ ...evidence, storedContext: stored } as ExecutionEvidence)", "({ ...evidence, stored } as ExecutionEvidence)"),
   M("the-stored-context-is-not-a-key", "CM-9", RUNNER, "return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);", "return evidence;"),
   M("the-evidence-names-no-items", "CM-9", RUN_CONTEXT, "        shown: base.shown,\n", GONE),
@@ -888,13 +918,13 @@ const MUTATIONS = [
 
 const edit = (text, from, to) => text.replace(from, () => to);
 
-function selfTest(raw, base, tracked) {
+function selfTest(raw, tracked) {
   const errors = [];
   for (const m of MUTATIONS) {
     if (m.untracked !== undefined) {
       // A file git does not track: the same tree, with that one path taken out of the tracked set.
       if (tracked === null || !tracked.has(m.untracked)) errors.push(`CM-M: mutation '${m.name}' no longer applies: ${m.untracked} is not a tracked file`);
-      else if (!textProblems(raw, base, new Set([...tracked].filter((rel) => rel !== m.untracked))).some(([rule]) => rule === m.rule)) errors.push(`CM-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
+      else if (!textProblems(raw, new Set([...tracked].filter((rel) => rel !== m.untracked))).some(([rule]) => rule === m.rule)) errors.push(`CM-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;
     }
     const text = raw[m.rel];
@@ -902,8 +932,7 @@ function selfTest(raw, base, tracked) {
       errors.push(`CM-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
       continue;
     }
-    // A mutation of run.ts is judged against the real base; every other mutation is judged on the real tree.
-    const fired = [...new Set(textProblems({ ...raw, [m.rel]: edit(text, m.from, m.to) }, base, tracked).map(([rule]) => rule))].sort();
+    const fired = [...new Set(textProblems({ ...raw, [m.rel]: edit(text, m.from, m.to) }, tracked).map(([rule]) => rule))].sort();
     const wanted = [...new Set([m.rule, ...m.also])].sort();
     if (!fired.includes(m.rule)) errors.push(`CM-M: mutation '${m.name}' survived; ${m.rule} did not fire (${fired.join(", ") || "nothing"})`);
     else if (JSON.stringify(fired) !== JSON.stringify(wanted)) errors.push(`CM-M: mutation '${m.name}' wanted ${wanted.join(", ")} and fired ${fired.join(", ")}`);
@@ -931,10 +960,9 @@ function run() {
   const raw = readAll();
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== FINISH);
   if (missing.length > 0) return missing.map((rel) => `CM-16 ${RULE_NAMES["CM-16"]}: ${rel} is missing`);
-  const base = baseRunTs();
   const tracked = trackedFiles();
-  const problems = textProblems(raw, base, tracked).map(([, message]) => message);
-  return problems.length > 0 ? problems : selfTest(raw, base, tracked);
+  const problems = textProblems(raw, tracked).map(([, message]) => message);
+  return problems.length > 0 ? problems : selfTest(raw, tracked);
 }
 
 if (require.main === module) {
@@ -947,4 +975,4 @@ if (require.main === module) {
   console.log(`${THIS_VALIDATOR}: PASS (${Object.keys(RULE_NAMES).length} rules; ${MUTATIONS.length} named mutations killed)`);
 }
 
-module.exports = { run, selfTest, textProblems, readAll, MUTATIONS, RULE_NAMES, expectedRunTs };
+module.exports = { run, selfTest, textProblems, readAll, MUTATIONS, RULE_NAMES };
