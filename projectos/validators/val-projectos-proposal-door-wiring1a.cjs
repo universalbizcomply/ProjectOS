@@ -29,6 +29,13 @@
  * Each rule has a NAMED MUTATION; `selfTest` applies it in memory and counts it killed only when THAT rule fires. Comments are stripped first
  * (a mutation that only changes a comment is not a mutation). Reads files; runs nothing and calls no provider.
  */
+/*
+ * What a pin here promises (contract 6, issue #14; residual C6-R1). A text pin catches an edit written in the source's own
+ * style: the surrounding file's formatting and its direct-assignment form. Spelling variants that defeat a text pin
+ * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
+ * the test suite and the independent review of every governed change are what stand behind those. A conditional
+ * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ */
 
 const fs = require("fs");
 const path = require("path");
@@ -230,6 +237,8 @@ const MUTATIONS = [
   { name: "the-door-runs-before-the-checks", rule: "DW-2", rel: RUNNER, from: PIN.checksStart, to: "\n    const doorEarly = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);" + PIN.checksStart },
   { name: "evidence-assignment-renamed", rule: "DW-2", rel: RUNNER, from: "    evidence = withStoredContext(", to: "    xevidence = withStoredContext(" },
   { name: "checks-assignment-renamed", rule: "DW-2", rel: RUNNER, from: "    checks = withPinnedValidators(", to: "    xchecks = withPinnedValidators(" },
+  { name: "conditional-duplicate-evidence-assignment", rule: "DW-2", rel: RUNNER, from: "    store.writeEvidence(sys, root, evidence);", to: "    if (contextRun !== null) evidence = withStoredContext(evidence, null);\n    store.writeEvidence(sys, root, evidence);" },
+  { name: "conditional-duplicate-checks-assignment", rule: "DW-2", rel: RUNNER, from: "    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;", to: "    if (reviewOnly === null) checks = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => []);\n    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;" },
   { name: "duplicate-evidence-assignment", rule: "DW-2", rel: RUNNER, from: "    store.writeEvidence(sys, root, evidence);", to: "    evidence = withStoredContext(evidence, null);\n    store.writeEvidence(sys, root, evidence);" },
   { name: "duplicate-checks-assignment", rule: "DW-2", rel: RUNNER, from: "    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;", to: "    checks = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => []);\n    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;" },
   { name: "the-door-runs-after-the-evidence", rule: "DW-2", rel: RUNNER, from: "const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {", to: "const doorLate = openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);\n    const findings = store.parseFindingsText(recordSnapshot.findingsText, store.findingsPath(root, sessionId));\n    if (!findings.ok) {" },
@@ -432,7 +441,7 @@ function check(raw) {
   const loopAt = runner.indexOf(PIN.loopStart);
   if (calls.length !== 1) E("DW-2", `the loop calls the door ${calls.length} times, not once`);
   // The evidence and checks anchors are assignments now; each must occur exactly once, or the ordering below means nothing.
-  if (judged < 0 || validating < 0 || evidenceAt < 0 || loopAt < 0 || runner.split(PIN.evidenceWritten).length !== 2 || runner.split(PIN.checksStart).length !== 2) E("DW-2", "an anchor of the attempt (the post-checks judgement, the VALIDATING state, the evidence record or the loop) moved");
+  if (judged < 0 || validating < 0 || evidenceAt < 0 || loopAt < 0 || (runner.match(/(?<![\w.])evidence = withStoredContext\(/g) || []).length !== 1 || (runner.match(/(?<![\w.])checks = withPinnedValidators\(/g) || []).length !== 1) E("DW-2", "an anchor of the attempt (the post-checks judgement, the VALIDATING state, the evidence record or the loop) moved");
   else if (calls.some((at) => !(at > judged && at < validating && at < evidenceAt))) E("DW-2", "the door is not called after the post-checks store judgement and before the evidence is written");
   if (!runner.includes(PIN.doorSequence) || !runner.includes(PIN.retaken) || !runner.includes(PIN.runnerLines)) E("DW-2", "the door is not followed by the re-baseline and the outcome lines, in one step");
 

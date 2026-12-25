@@ -66,6 +66,13 @@
  * Each rule has a NAMED MUTATION; `selfTest` applies it in memory and counts it killed only when THAT
  * rule fires. Comments are stripped first. Reads files; runs nothing, calls no provider, runs no Codex.
  */
+/*
+ * What a pin here promises (contract 6, issue #14; residual C6-R1). A text pin catches an edit written in the source's own
+ * style: the surrounding file's formatting and its direct-assignment form. Spelling variants that defeat a text pin
+ * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
+ * the test suite and the independent review of every governed change are what stand behind those. A conditional
+ * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ */
 
 const fs = require("fs");
 const path = require("path");
@@ -670,7 +677,7 @@ const MUTATIONS = [
   { name: "rejection-budget-unbounded", rule: "RC-1", rel: RUNNER_REL, from: PIN.rejectBounded, to: "if (writeGrant.grants.length > 0 && reviewOnly === null) {" },
   { name: "review-only-rejection-corrected", rule: "RC-1", rel: RUNNER_REL, from: PIN.rejectBounded, to: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {" },
   { name: "rejection-correction-falls-through", rule: "RC-1", rel: RUNNER_REL, from: "            );\n            continue;\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;", to: "            );\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;" },
-  { name: "rejection-correction-continue-from-other-branch", rule: "RC-1", rel: RUNNER_REL, from: "            );\n            continue;\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;", to: "            );\n            if (reviewOnly === null) continue;\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;" },
+  { name: "rejection-correction-last-attempt-not-dispatched", rule: "RC-1", rel: RUNNER_REL, from: "            );\n            continue;\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;", to: "            );\n            if (attempts < MAX_CORRECTION_ATTEMPTS) continue;\n          }\n        }\n      } else {\n        reviewerProblems = reviewed.problems;" },
   { name: "rejection-correction-breaks-early", rule: "RC-1", rel: RUNNER_REL, from: "            correctionGrants = writeGrant.grants;\n", to: "            correctionGrants = writeGrant.grants;\n            break;\n" },
   { name: "rejection-correction-other-continue", rule: "RC-1", rel: RUNNER_REL, from: "            correctionGrants = writeGrant.grants;\n", to: "            correctionGrants = writeGrant.grants;\n            if (reviewOnly === null) continue;\n" },
   { name: "rejection-correction-breaks-before-count", rule: "RC-1", rel: RUNNER_REL, from: "            }\n            attempts += 1;\n", to: "            }\n            break;\n            attempts += 1;\n" },

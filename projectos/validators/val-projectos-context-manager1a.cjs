@@ -33,6 +33,13 @@
  *
  * Reads files and asks git which files are tracked; runs nothing else.
  */
+/*
+ * What a pin here promises (contract 6, issue #14; residual C6-R1). A text pin catches an edit written in the source's own
+ * style: the surrounding file's formatting and its direct-assignment form. Spelling variants that defeat a text pin
+ * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
+ * the test suite and the independent review of every governed change are what stand behind those. A conditional
+ * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ */
 
 const fs = require("fs");
 const path = require("path");
@@ -763,6 +770,7 @@ const MUTATIONS = [
   M("the-settled-low-record-drops-the-stored-context", "CM-9", RUNNER, "        store.writeEvidence(sys, root, {\n          ...evidence,\n          reviewerSha256: reviewerRecordSha256,", "        store.writeEvidence(sys, root, {\n          ...collectEvidence(sys, root, { sessionId, brief, checks: [] }),\n          reviewerSha256: reviewerRecordSha256,"),
   M("the-checked-evidence-is-written-without-the-context", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);", "    store.writeEvidence(sys, root, { ...evidence, storedContext: undefined });", ["CM-8"]),
   M("the-candidate-evidence-is-not-written", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);\n", GONE, ["CM-8"]),
+  M("the-evidence-is-assigned-a-third-time-without-the-context", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        evidence = collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
   M("the-checked-evidence-is-another-assignment", "CM-9", RUNNER, "    evidence = withStoredContext(\n", "    evidence = withoutStoredContext(\n"),
   M("the-settled-low-record-is-not-under-its-acceptance", "CM-9", RUNNER, "      if (low === 'accepted') {\n        store.writeEvidence(sys, root, {", "      if (low !== 'continue') {\n        store.writeEvidence(sys, root, {"),
   M("the-review-only-evidence-is-replaced", "CM-9", RUNNER, "evidence = reviewOnlyOn.evidence;", "evidence = collectEvidence(sys, root, { sessionId, brief, checks: [] });"),
