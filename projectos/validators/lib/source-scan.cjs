@@ -19,6 +19,15 @@
  * writesTo fails closed on any occurrence of the name that looks write-like and was neither recorded nor positively
  * classified as a non-write.
  *
+ * WHAT IS PROMISED (contract 7, residual C7-R1, agreed after two failed review cycles). This is a token scanner, not a
+ * parser, and it is not complete for TypeScript. The promise is one-sided: it must not MISS a write to a pinned
+ * identifier or an exit keyword in a pinned gap. An answer in the other direction turns a validator red on a harmless
+ * edit, and a person looks; that is accepted: a write or exit reported where there is none (a phantom), a fail-closed
+ * answer, or an internal error (always turned into { ok: false, why: 'internal error: ...' }). Under doubt the scanner
+ * reports or fails closed; it does not stay silent. Known phantoms, left as they are: a second defaulted type parameter
+ * in a nested generic function (`function f<T = string, x = number>()`) is reported as a write to x; so is a typed
+ * method parameter whose parenthesised type names the target (`class A { m(p: (x) = v) {} }`).
+ *
  * NOT SEEN THROUGH: aliases, helper functions, Object.assign, eval, dynamic property writes.
  *
  * Checked against the TypeScript compiler's own parse (a differential oracle kept outside the repository): token,
@@ -68,12 +77,17 @@ function bailAt(T, j, why) {
   const t = T[j];
   bail(why, t ? t.start : T.length ? T[T.length - 1].end : 0);
 }
+/** The one constructor of a classification context, so no entry point can leave a field out (contract 7, D2). */
+function newContext(text, lexed, name) {
+  return { text, T: lexed.tokens, name, writes: [], consumed: new Set(), ctrl: lexed.ctrlClose, known: new Set() };
+}
 function guard(fn) {
   try {
     return fn();
   } catch (e) {
     if (e instanceof Fail) return { ok: false, why: e.why, at: e.at };
-    throw e;
+    // Contract 7, D2: an internal error is never anything but a fail-closed answer (a caller reports it; it is not a kill).
+    return { ok: false, why: `internal error: ${e && e.message ? e.message : String(e)}`, at: 0 };
   }
 }
 
@@ -360,8 +374,9 @@ function executableIndexOf(text, snippet) {
 /** Every break, continue, return and throw keyword token whose span lies within [start, end). */
 function exitKeywordsIn(text, start, end) {
   return guard(() => {
-    const T = lex(text).tokens;
-    const cx = { text, T, name: '', writes: [], consumed: new Set() };
+    const lexed = lex(text);
+    const T = lexed.tokens;
+    const cx = newContext(text, lexed, '');
     const exits = [];
     T.forEach((t, k) => {
       if (t.kind !== 'keyword' || !EXIT_WORDS.has(t.value) || t.start < start || t.end > end) return;
@@ -370,8 +385,14 @@ function exitKeywordsIn(text, start, end) {
       if (isP(T[k + 1], '(')) {
         const q = matchingClose(T, k + 1);
         // a method named return(...) { ... } inside a class or object body; in a statement block it is an exit
-        const bodyCtx = contextOf(cx, innermostOpen(T, k));
-        if (isP(T[q + 1], '{') && bodyCtx !== 'block' && bodyCtx !== 'top' && bodyCtx !== 'expr') return;
+        // Contract 7, D3: under doubt the keyword is REPORTED. It is skipped only in an object literal or in a class,
+        // interface or enum body; a body of unknown kind reports the exit.
+        const open = innermostOpen(T, k);
+        const bodyCtx = contextOf(cx, open);
+        const memberBody = bodyCtx === 'object' || (isP(T[open], '{') && declarationBody(cx, open) !== null);
+        if (isP(T[q + 1], '{') && memberBody) return;
+        // a method signature with a return type (`return(): void`) in a type literal or member body, never in a statement block
+        if (isP(T[q + 1], ':') && bodyCtx !== 'block' && bodyCtx !== 'top') return;
       }
       exits.push({ keyword: t.value, start: t.start });
     });
@@ -405,7 +426,7 @@ function writesTo(text, name) {
     const lexed = lex(text);
     const T = lexed.tokens;
     // known: token indices positively classified as not writes (type positions, type aliases, type parameters)
-    const cx = { text, T, name, writes: [], consumed: new Set(), ctrl: lexed.ctrlClose, known: new Set() };
+    const cx = newContext(text, lexed, name);
     for (let k = 0; k < T.length; k++) {
       if (!(isKw(T[k], 'const') || isKw(T[k], 'let') || isKw(T[k], 'var'))) continue;
       // `x as const`, `y satisfies const`-style assertions and `<const T>` type parameters declare nothing.
@@ -751,7 +772,7 @@ function contextOf(cx, o) {
   // '{'
   if (prev === undefined) return 'block';
   if (isName(prev) || (prev.kind === 'keyword' && !TYPE_STOP.has(prev.value)) || isP(prev, ']') || isP(prev, '>') ||
-      isP(prev, '|') || isP(prev, '&')) {
+      isP(prev, '|') || isP(prev, '&') || prev.kind === 'string' || prev.kind === 'number') {
     if (returnTypeBody(cx, o)) return 'block';
   }
   if (isKw(prev, 'else') || isKw(prev, 'do') || isKw(prev, 'try') || isKw(prev, 'finally') || isKw(prev, 'catch')) return 'block';
@@ -1245,8 +1266,13 @@ function update(cx, k) {
     last = a;
   }
   if (target < 0) return;
+  // Contract 7, D4(b): a non-null assertion after the operand does not end it (`++x![0].n` updates a member, not x)
+  while (isP(T[last + 1], '!')) last++;
   const after = T[last + 1];
-  if (isMemberAccess(after) || isP(after, '[') || isP(after, '(')) return;
+  if (isMemberAccess(after) || isP(after, '[') || isP(after, '(')) {
+    cx.known.add(target); // positively a read of the base, so the safety net does not fail closed on it
+    return;
+  }
   if (T[target].value === cx.name) push(cx, T[target], 'update');
 }
 
@@ -1262,7 +1288,8 @@ function declarationBody(cx, o) {
       const before = T[j - 1];
       if (t.value === 'enum') return 'decl';
       const boundary = before === undefined || isP(before, ';') || isP(before, '}') || isP(before, '{') ||
-        isWord(before, 'declare') || isWord(before, 'abstract') || isKw(before, 'export') || isKw(before, 'default');
+        isWord(before, 'declare') || isWord(before, 'abstract') || isKw(before, 'export') || isKw(before, 'default') ||
+        asiBefore(cx, j); // contract 7, D4(c): a statement that ended at a line break with no semicolon
       return boundary ? 'decl' : 'expr';
     }
     if (isWord(t, 'interface')) return 'decl';
@@ -1292,7 +1319,7 @@ function runSelfTest() {
   const variants = (src) => (src.includes('\n') ? [src, src.replace(/\n/g, '\r\n')] : [src]);
   const formsOf = (src, name) => {
     const r = writesTo(src, name);
-    if (!r.ok) return 'FAIL';
+    if (!r.ok) return String(r.why).startsWith('internal error:') ? 'INTERNAL' : 'FAIL';
     for (const w of r.writes) if (src.slice(w.start, w.end) !== name) return 'BADSPAN';
     return r.writes.map((w) => w.form);
   };
@@ -1476,6 +1503,18 @@ function runSelfTest() {
     ['F2 non-null logical', 'evidence', 'evidence! ||= x;', ['logical']],
     ['F2 non-null compound', 'evidence', 'evidence! += 1;', ['compound']],
     ['C7-02 prefix increment after a control head', 'attempts', 'let attempts = 0;\nif (retry) ++attempts;', ['declaration', 'update']],
+    // Contract 7 root-cause corrections (D4). R2: an update of a member of a non-null-asserted base is not a write to the base.
+    ['R2 prefix update of an asserted member after a control head', 'checks', 'let checks = [{ count: 0 }];\nif (checks.length) ++checks![0].count;', ['declaration']],
+    ['R2 prefix update of a parenthesised asserted member', 'checks', 'let checks = [{ count: 0 }];\nif (checks.length) ++(checks)![0].count;', ['declaration']],
+    ['R2 prefix update of an asserted member', 'checks', 'let checks = [{ count: 0 }];\n++checks![0].count;', ['declaration']],
+    ['R2 prefix update of an asserted property', 'evidence', '++(evidence)!.foo;', []],
+    ['R2 postfix update of an asserted member', 'checks', 'let checks = [{ count: 0 }];\nchecks![0].count++;', ['declaration']],
+    ['R2 prefix update of an asserted name is still a write', 'attempts', 'let attempts = 0;\nif (retry) ++attempts!;', ['declaration', 'update']],
+    // R4: a class statement after a statement that ended at a line break; the pattern after it is a write.
+    ['R4 class statement after a line break, then a pattern', 'evidence', 'function g() {\nconst x = 1\nclass _X {}\n[evidence] = [val];\n}', ['destructuring-assign']],
+    ['R5 an assignment in a function with a literal return type is a write', 'evidence', "function f(): 'a' {\n  evidence = 1;\n  return 'a';\n}", ['assign']],
+    ['R5 an assignment in a function with a number literal return type is a write', 'evidence', 'function f(): 1 {\n  evidence = 1;\n  return 1;\n}', ['assign']],
+    ['R4 class expression after = on the previous line stays an expression', 'evidence', 'const c =\nclass _X {}\nevidence = 1;', ['assign']],
     ['C7-02 prefix decrement after a control head', 'attempts', 'let attempts = 0;\nif (retry) --attempts;', ['declaration', 'update']],
     ['C7-02 prefix increment after a control head with comments between', 'attempts', 'let attempts = 0;\nif (retry) /* c */ ++attempts;', ['declaration', 'update']],
     ['C7-02 prefix increment after a control head with a line comment', 'attempts', 'let attempts = 0;\nif (retry) // c\n --attempts;', ['declaration', 'update']],
@@ -1583,14 +1622,25 @@ function runSelfTest() {
     ['in a string or comment', '"return"; // break\n', []],
     ['break at the end', 'x = y ? z : w; break;', ['break']],
     ['F3 throw with a brace on the next line', 'throw (new Error(\'x\'))\n{}', ['throw']],
+    // Contract 7 root-cause corrections (D4). R1: a `return()` member of a type literal is not an exit, and does not throw.
+    ['R1 return member in a parameter type literal', 'const close = (it: { return(): void }): boolean => true;', []],
+    ['R1 typed method named return in a class', 'class A { return(): void {} }', []],
+    // R5: a literal return type; and a body of unknown kind reports the exit (D3).
+    ['R5 throw in a function with a string literal return type', "function f(): 'a' { throw (new Error('x'))\n{} }", ['throw']],
+    ['R5 throw in a function with a number literal return type', 'function f(): 1 { throw (new Error(\'x\'))\n{} }', ['throw']],
+    ['D3 object literal method named return stays excluded', 'const o = { return(x) { } };', []],
+    ['D3 a body of unknown kind reports the exit (template literal return type)', 'function f(): `a` { throw (new Error(\'x\'))\n{} }', ['throw']],
     ['F3 return with a brace on the next line', 'function f(x) { return (x)\n{} }', ['return']],
     ['F3 guarded throw with a brace on the next line', "if (attempts >= 0) throw (new Error('x'))\n{}", ['throw']],
     ['F4 exit after a regex with a quote in it', "for (const _ of /a|'/.exec('a') ?? []) { throw new Error('x'); } // ')", ['throw']],
   ];
   for (const [label, text, want] of X) {
     const r = exitKeywordsIn(text, 0, text.length);
-    expect(`exitKeywordsIn ${label}`, r.ok ? r.exits.map((e) => e.keyword) : 'FAIL', want);
+    expect(`exitKeywordsIn ${label}`, r.ok ? r.exits.map((e) => e.keyword) : String(r.why).startsWith('internal error:') ? 'INTERNAL' : 'FAIL', want);
   }
+  // D2: an internal error inside any entry point is a fail-closed answer, told apart from an ordinary one by its text.
+  expect('D2 an internal error is a fail-closed answer', guard(() => { throw new TypeError('boom'); }), { ok: false, why: 'internal error: boom', at: 0 });
+  expect('D2 an ordinary fail-closed answer is not an internal error', String(writesTo('const s = "abc', 'x').why).startsWith('internal error:'), false);
   const xr = exitKeywordsIn('return a; throw b;', 0, 9);
   expect('exitKeywordsIn honours the range', xr.ok ? xr.exits.map((e) => e.keyword) : 'FAIL', ['return']);
 

@@ -972,6 +972,8 @@ function check() {
   const defAt = codeOffset(runner15, "const dryRun = options.dryRun === true;");
   const briefGuardAt = codeOffset(runner15, "if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
   const briefWrites = executableIndexOf(runner15, "store.writeBrief(");
+  // Root-cause correction D4(f): a TR-3 lookup the scanner cannot read marks TR-3 unreadable (an error, never a kill).
+  if (!briefWrites.ok || !executableIndexOf(runner15, "const dryRun = options.dryRun === true;").ok) UNREADABLE_RULES.add("TR-3");
   if (!briefWrites.ok || briefWrites.offsets.length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
       dryAt < 0 || invocationAt < 0 || dryAt > invocationAt ||
       defAt < 0 || briefGuardAt < 0 || briefGuardAt < defAt || dryAt < briefGuardAt) {
@@ -1137,20 +1139,16 @@ const TRUTH_MUTATIONS = [
   { name: "rejection-regrant-in-review-only", rule: "BC-8n", rel: RUNNER_REL,
     from: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0 && reviewOnly === null) {",
     to: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {" },
-  // Contract 7 (F8): count-preserving SITE moves. Each keeps the write count and moves one named write site out of its place,
-  // so only the site loop can catch it. The values are unchanged (the sink holds the same values), so they are equivalent.
-  { name: "grant-declaration-write-moved-to-sink", rule: "BC-8n", rel: RUNNER_REL,
-    from: "  let writeGrantSpent = false;", to: "  const sink = { writeGrantSpent: false, approvedGrantOnRetry: false };\n  let writeGrantSpent = sink.writeGrantSpent;" },
-  { name: "retry-declaration-write-moved-to-sink", rule: "BC-8n", rel: RUNNER_REL, edits: [
-    { from: "  let writeGrantSpent = false;\n", to: "  const sink = { writeGrantSpent: false, approvedGrantOnRetry: false };\n  let writeGrantSpent = false;\n" },
-    { from: "  let approvedGrantOnRetry = false;", to: "  let approvedGrantOnRetry = sink.approvedGrantOnRetry;" },
+  // Contract 7 (F8, root-cause correction D4(e)): count-preserving SITE changes that change behaviour. Each keeps the write
+  // count, so only the site loop can catch it. The first makes the first dispatch look already spent, so it loses the approved
+  // write grant. The second leaves the declaration without a value and sets the flag right after the composition's reset, so
+  // the next dispatch carries an approved grant no retry earned.
+  { name: "grant-declaration-starts-spent", rule: "BC-8n", rel: RUNNER_REL,
+    from: "  let writeGrantSpent = false;", to: "  let writeGrantSpent = true;" },
+  { name: "retry-flag-set-after-reset-declaration-emptied", rule: "BC-8n", rel: RUNNER_REL, edits: [
+    { from: "  let approvedGrantOnRetry = false;", to: "  let approvedGrantOnRetry: boolean | undefined;" },
+    { from: GRANT_RESET, to: GRANT_RESET + "    approvedGrantOnRetry = true;\n" },
   ] },
-  { name: "composition-grant-resets-swapped", rule: "BC-8n", rel: RUNNER_REL,
-    from: "    writeGrantSpent = true;\n    approvedGrantOnRetry = false;\n",
-    to: "    approvedGrantOnRetry = false;\n    writeGrantSpent = true;\n" },
-  { name: "retry-grant-write-moved-below-attempts", rule: "BC-8n", rel: RUNNER_REL,
-    from: "    approvedGrantOnRetry = true;\n    attempts = decision.attempt;\n",
-    to: "    attempts = decision.attempt;\n    approvedGrantOnRetry = true;\n" },
   // Contract 7: extra writes to the two grant flags, in every token form, inserted after the composition's reset. Each one
   // changes the next dispatch's grant (the flag left true re-issues the approved grant; `writeGrantSpent` cleared makes the
   // next dispatch a first one again), on a path every correction loop reaches. None touches the text the other BC-8n checks
@@ -1248,6 +1246,8 @@ function proofF17() {
     { name: "proof-stale-anchor", rule: "TR-1", rel: CONTINUATION_REL, from: "no such text occurs in the continuation module", to: "" },
     { name: "proof-stale-anchor-on-red-rule", rule: "BC-8a", rel: WORKERS_REL, from: "no such text occurs in the workers seam", to: "" },
     { name: "proof-duplicate-anchor", rule: "TR-3", rel: RUNNER_REL, from: "store.writeBrief(sys, root, sessionId, brief);", to: "" },
+    // The write scan alone cannot classify this (an assignment inside an array literal); the text still lexes, so only BC-8n's own flag can report it.
+    { name: "proof-unreadable-write-scan", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET, to: GRANT_RESET + "    const probeList = [writeGrantSpent = false];\n" },
     { name: "proof-unreadable-source", rule: "TR-3", rel: RUNNER_REL, from: "if (dryRun) {\n    lines.push('DRY RUN", to: "const unreadableProbe = 'open;\n  if (dryRun) {\n    lines.push('DRY RUN" },
   ];
   // The unreadable probe runs FIRST: it leaves its flag set until the next check() resets it, so a reset that is missing
@@ -1268,6 +1268,8 @@ function proofF17() {
     if (d.killed.includes("proof-red-rule-mutation")) problems.push("a mutation of the failing rule is credited as killed");
     if (d.killed.includes("proof-unreadable-source")) problems.push("a mutated source the scanner cannot read is credited as killed");
     if (!reported("proof-unreadable-source", "made the source unreadable")) problems.push("an unreadable mutated source is not reported");
+    if (d.killed.includes("proof-unreadable-write-scan")) problems.push("a write scan that fails closed is credited as killed");
+    if (!reported("proof-unreadable-write-scan", "made the source unreadable")) problems.push("a write scan that fails closed is not reported");
     if (!d.killed.includes("awaiting-closure-denies-continuation") && !reported("awaiting-closure-denies-continuation", "no longer applies")) {
       problems.push("a mutation of an unrelated rule is not killed");
     }
@@ -1275,6 +1277,18 @@ function proofF17() {
     if (applyEdits("abcdef", [["ab", "X"], ["ef", "Y"]]).text !== "XcdY") problems.push("two edits are not applied to the pristine text together");
     // A probe that survives is a proof failure too (its own line names it).
     problems.push(...d.errors.filter((e) => e.includes(" survived;")));
+    // Root-cause correction D4(f): with BC-8n already failing (an extra write to a grant flag), an unreadable TR-3
+    // mutation must still be reported as unreadable, through TR-3's own flag, and never credited.
+    MUTATED = { ...(saved ?? {}), [RUNNER_REL]: read(RUNNER_REL).replace(/\r\n/g, "\n").replace(GRANT_RESET, GRANT_RESET + "    approvedGrantOnRetry=true;\n") };
+    const redGrant = ruleSet(check());
+    if (!redGrant.has("BC-8n") || redGrant.has("TR-3")) problems.push("the second edited copy does not make BC-8n alone fail");
+    else {
+      const d2 = selfTestDetail([probes[0]], redGrant);
+      if (d2.killed.includes("proof-unreadable-source")) problems.push("an unreadable TR-3 mutation is credited as killed while BC-8n is failing");
+      if (!d2.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable"))) {
+        problems.push("an unreadable TR-3 mutation is not reported while BC-8n is failing");
+      }
+    }
     return problems.map((p) => `TR-PROOF: ${p}`);
   } finally {
     MUTATED = saved;
