@@ -11,7 +11,18 @@
  * self-test. Where a construct cannot be classified with certainty, the answer is { ok: false, why, at } (fail closed),
  * never a guess. Offsets index the text exactly as given, so CRLF and LF inputs both work.
  *
+ * FAILS CLOSED ON: a slash after a closing brace (division or regex is not decidable from tokens); a cast or type
+ * assertion around the target of a write that names the target; an assignment inside an object or array literal
+ * (`{ k: x = v }`, `[x = v]` outside a pattern target); class, interface or enum property initialisers that look like
+ * a write; a type-parameter default that is not in a closed generic list; a name followed by a typed default in a
+ * body whose kind cannot be told apart; unicode escapes and characters that are not TypeScript source. A safety net in
+ * writesTo fails closed on any occurrence of the name that looks write-like and was neither recorded nor positively
+ * classified as a non-write.
+ *
  * NOT SEEN THROUGH: aliases, helper functions, Object.assign, eval, dynamic property writes.
+ *
+ * Checked against the TypeScript compiler's own parse (a differential oracle kept outside the repository): token,
+ * comment, write and exit answers agree on every TypeScript file of the repository and on generated programs.
  */
 
 const LINE_END = /[\n\r\u2028\u2029]/;
@@ -85,12 +96,18 @@ function regexAllowed(tokens, ctrlClose) {
       if (t.value === '}') return null;
       if (t.value === ')') return ctrlClose.has(k);
       if (t.value === ']' || t.value === '++' || t.value === '--') return false;
-      // `x!` is a TypeScript non-null assertion (a binary `!` does not exist), so the slash after it divides
-      if (t.value === '!') return !(k > 0 && endsOperand(tokens[k - 1]));
+      // `x!` is a TypeScript non-null assertion (a binary `!` does not exist), so the slash after it divides. The
+      // `!` after the `)` of a control head (`if (c) !/re/.test(s)`) is a prefix operator, so a regex follows it.
+      if (t.value === '!') {
+        const p = k > 0 ? tokens[k - 1] : undefined;
+        return !(p !== undefined && endsOperand(p) && !(isP(p, ')') && ctrlClose.has(k - 1)));
+      }
       return true;
     case 'keyword':
       return !VALUE_KEYWORDS.has(t.value);
     case 'identifier':
+      // `of` inside a for head (`for (const m of /re/.exec(s))`) is the keyword; elsewhere it is a name
+      if (t.forOf) return true;
       return OPERAND_WORDS.has(t.value);
     case 'template':
       return t.value.endsWith('${');
@@ -104,7 +121,7 @@ function regexAllowed(tokens, ctrlClose) {
  * regex, punct), the comments ({ start, end }) and the indices of `)` tokens that close an if/while/for/with head.
  * Template chunks include their delimiters: "`a${" , "}b${" , "}c`" or a whole "`d`".
  */
-function lex(text) {
+function lexRaw(text) {
   const n = text.length;
   const tokens = [];
   const comments = [];
@@ -238,6 +255,9 @@ function lex(text) {
       for (let l; (l = identLength(text, j, false)) > 0; j += l);
       const word = text.slice(i, j);
       emit(!hashed && KEYWORDS.has(word) ? 'keyword' : 'identifier', i, j);
+      if (!hashed && word === 'of' && parens.length && parens[parens.length - 1].forHead) {
+        tokens[tokens.length - 1].forOf = true;
+      }
       continue;
     }
     let p = PUNCTUATORS.find((cand) => text.startsWith(cand, i));
@@ -246,14 +266,37 @@ function lex(text) {
     if (p === '{' && substitutions.length) substitutions[substitutions.length - 1]++;
     if (p === '}' && substitutions.length) substitutions[substitutions.length - 1]--;
     if (p === '(') {
+      // `(` after if/while/for/with, or after `for await`, opens a head whose closing `)` ends a statement head
       const last = tokens[tokens.length - 1];
-      parens.push(last !== undefined && last.kind === 'keyword' && CONTROL_HEADS.has(last.value));
+      const before = tokens[tokens.length - 2];
+      const forHead = (last !== undefined && last.kind === 'keyword' && last.value === 'for') ||
+        (last !== undefined && last.kind === 'identifier' && last.value === 'await' &&
+          before !== undefined && before.kind === 'keyword' && before.value === 'for');
+      const ctrl = forHead || (last !== undefined && last.kind === 'keyword' && CONTROL_HEADS.has(last.value));
+      parens.push({ ctrl, forHead });
     }
-    if (p === ')' && parens.pop()) ctrlClose.add(tokens.length);
+    if (p === ')') {
+      const top = parens.pop();
+      if (top && top.ctrl) ctrlClose.add(tokens.length);
+    }
     emit('punct', i, i + p.length);
   }
   if (substitutions.length) bail('unterminated template substitution', n);
   return { tokens, comments, ctrlClose };
+}
+
+// The lex of the most recent texts, so the validators' repeated calls on one large source lex it once. A failed lex
+// throws and is not cached. The result is read-only to every caller.
+const LEX_CACHE = new Map();
+const LEX_CACHE_MAX = 8;
+function lex(text) {
+  let hit = LEX_CACHE.get(text);
+  if (hit === undefined) {
+    hit = lexRaw(text);
+    if (LEX_CACHE.size >= LEX_CACHE_MAX) LEX_CACHE.delete(LEX_CACHE.keys().next().value);
+    LEX_CACHE.set(text, hit);
+  }
+  return hit;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -318,6 +361,7 @@ function executableIndexOf(text, snippet) {
 function exitKeywordsIn(text, start, end) {
   return guard(() => {
     const T = lex(text).tokens;
+    const cx = { text, T, name: '', writes: [], consumed: new Set() };
     const exits = [];
     T.forEach((t, k) => {
       if (t.kind !== 'keyword' || !EXIT_WORDS.has(t.value) || t.start < start || t.end > end) return;
@@ -325,7 +369,9 @@ function exitKeywordsIn(text, start, end) {
       if (isP(T[k + 1], ':')) return; // { return: 1 }
       if (isP(T[k + 1], '(')) {
         const q = matchingClose(T, k + 1);
-        if (isP(T[q + 1], '{')) return; // a method named return(...) { ... }
+        // a method named return(...) { ... } inside a class or object body; in a statement block it is an exit
+        const bodyCtx = contextOf(cx, innermostOpen(T, k));
+        if (isP(T[q + 1], '{') && bodyCtx !== 'block' && bodyCtx !== 'top' && bodyCtx !== 'expr') return;
       }
       exits.push({ keyword: t.value, start: t.start });
     });
@@ -356,8 +402,10 @@ function writesTo(text, name) {
     if (typeof name !== 'string' || !/^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u.test(name)) {
       bail('the name is not a plain identifier', 0);
     }
-    const T = lex(text).tokens;
-    const cx = { text, T, name, writes: [], consumed: new Set() };
+    const lexed = lex(text);
+    const T = lexed.tokens;
+    // known: token indices positively classified as not writes (type positions, type aliases, type parameters)
+    const cx = { text, T, name, writes: [], consumed: new Set(), ctrl: lexed.ctrlClose, known: new Set() };
     for (let k = 0; k < T.length; k++) {
       if (!(isKw(T[k], 'const') || isKw(T[k], 'let') || isKw(T[k], 'var'))) continue;
       // `x as const`, `y satisfies const`-style assertions and `<const T>` type parameters declare nothing.
@@ -365,6 +413,8 @@ function writesTo(text, name) {
       if (isKw(T[k + 1], 'enum')) continue; // const enum
       declaration(cx, k);
     }
+    // `type Name = ...` declares a type: its name is not a value
+    for (let k = 0; k + 1 < T.length; k++) if (isWord(T[k], 'type') && isName(T[k + 1])) cx.known.add(k + 1);
     forHeads(cx);
     // Outermost patterns first: an outer pattern's own `=` comes after its inner patterns, so reverse order consumes
     // each inner default exactly once.
@@ -372,6 +422,7 @@ function writesTo(text, name) {
       if (isP(T[k], '=') && !cx.consumed.has(k)) patternAssignment(cx, k);
     }
     for (let k = 0; k < T.length; k++) simpleTarget(cx, k);
+    unclassifiedWriteCheck(cx);
     const byStart = new Map();
     for (const w of cx.writes) byStart.set(w.start, w);
     const writes = [...byStart.values()].sort((a, b) => a.start - b.start);
@@ -413,6 +464,14 @@ function asiBefore(cx, j) {
   const cur = cx.T[j];
   return j > 0 && cur !== undefined && endsOperand(prev) && startsStatement(cur) &&
     LINE_END.test(cx.text.slice(prev.end, cur.start));
+}
+
+// Type operators that take a type after them, and `extends` that continues a conditional type on the next line.
+const TYPE_OPERATORS = new Set(['readonly', 'keyof', 'unique', 'infer', 'asserts', 'typeof', 'new', 'abstract', 'extends']);
+/** A line break inside a type does not end it when the previous token is a type operator or the next is `extends`. */
+function typeContinues(prev, cur) {
+  if (prev !== undefined && (prev.kind === 'identifier' || prev.kind === 'keyword') && TYPE_OPERATORS.has(prev.value)) return true;
+  return isKw(cur, 'extends');
 }
 
 function matchingClose(T, o) {
@@ -507,6 +566,16 @@ function skipExpr(cx, j) {
   return j;
 }
 
+/** skipType that answers -1 instead of failing closed: for a guess about the shape of a paren group. */
+function softSkipType(cx, j, stopAtArrow = false) {
+  try {
+    return skipType(cx, j, stopAtArrow);
+  } catch (e) {
+    if (e instanceof Fail) return -1;
+    throw e;
+  }
+}
+
 /** Index just past a type annotation that starts at j: at `=` (initialiser), `,` / `;` or a statement break. */
 function skipType(cx, j, stopAtArrow = false) {
   const T = cx.T;
@@ -514,8 +583,9 @@ function skipType(cx, j, stopAtArrow = false) {
   let angle = 0;
   while (j < T.length) {
     const t = T[j];
-    if (depth === 0 && angle === 0 && asiBefore(cx, j)) return j;
+    if (depth === 0 && angle === 0 && asiBefore(cx, j) && !typeContinues(T[j - 1], t)) return j;
     if (stopAtArrow && depth === 0 && angle === 0 && isP(t, '=>')) return j;
+    if (isName(t)) cx.known.add(j); // a name inside a type is not a value
     if (t.kind === 'punct') {
       const v = t.value;
       if (v === '(' || v === '[' || v === '{') depth++;
@@ -671,7 +741,8 @@ function contextOf(cx, o) {
       // not told apart from a method or a ternary, so it fails closed. A ternary branch `c ? (a = 1) : y` is an
       // expression, and `c ? (a = 1) : (y) => z` fails closed.
       if (isName(prev) || isP(prev, '>')) return 'ambiguous';
-      if (isP(T[skipType(cx, q + 2, true)], '=>')) return isP(prev, '?') ? 'ambiguous' : 'param';
+      const arrowAt = softSkipType(cx, q + 2, true);
+      if (arrowAt >= 0 && isP(T[arrowAt], '=>')) return isP(prev, '?') ? 'ambiguous' : 'param';
       return 'expr';
     }
     if (isP(prev, '>')) return 'ambiguous'; // f<T>(...) and similar
@@ -683,7 +754,7 @@ function contextOf(cx, o) {
       isP(prev, '|') || isP(prev, '&')) {
     if (returnTypeBody(cx, o)) return 'block';
   }
-  if (isKw(prev, 'else') || isKw(prev, 'do') || isKw(prev, 'try') || isKw(prev, 'finally')) return 'block';
+  if (isKw(prev, 'else') || isKw(prev, 'do') || isKw(prev, 'try') || isKw(prev, 'finally') || isKw(prev, 'catch')) return 'block';
   if (isP(prev, '=>') || isP(prev, ')') || isP(prev, ';') || isP(prev, '}')) return 'block';
   if (isWord(prev, 'static')) return 'block';
   // `label: {` inside a block is a labelled block (runner.ts: `work: {`). After a colon anywhere else it is an
@@ -792,17 +863,39 @@ function returnTypeBody(cx, o) {
   for (let j = o - 1; j >= 0; j--) {
     const t = T[j];
     if (isCloser(t)) {
-      if (depth === 0 && isP(t, ')')) return isP(T[j + 1], ':');
+      // a `)` followed by `=>` closes a parameter list of a function type inside the return type
+      if (depth === 0 && isP(t, ')') && !isP(T[j + 1], '=>')) return isP(T[j + 1], ':');
       depth++;
     } else if (isOpener(t)) {
       if (depth === 0) return false;
       depth--;
     } else if (depth === 0) {
-      const typeToken = isName(t) || (t.kind === 'keyword' && !TYPE_STOP.has(t.value)) ||
-        (t.kind === 'punct' && ['|', '&', '<', '>', '>>', '>>>', '.', '?', ':', '[', ']'].includes(t.value)) ||
+      const typeToken = (isName(t) && !TYPE_STOP.has(t.value)) || (t.kind === 'keyword' && !TYPE_STOP.has(t.value)) ||
+        (t.kind === 'punct' && ['|', '&', '<', '>', '>>', '>>>', '.', '?', ':', '[', ']', '=>'].includes(t.value)) ||
         t.kind === 'string' || t.kind === 'number';
       if (!typeToken) return false;
     }
+  }
+  return false;
+}
+
+/**
+ * Whether the name token at idx sits in a parameter's type annotation, possibly inside a parenthesised group of the
+ * type (`(x: (name) = v)`): walking back to the parameter list's own `(`, a `:` comes before any `,`.
+ */
+function inParamAnnotationOf(cx, idx) {
+  const T = cx.T;
+  let o = innermostOpen(T, idx);
+  while (o >= 0 && isP(T[o], '(') && contextOf(cx, o) !== 'param') o = innermostOpen(T, o);
+  if (o < 0 || !isP(T[o], '(') || contextOf(cx, o) !== 'param') return false;
+  let depth = 0;
+  for (let j = idx - 1; j > o; j--) {
+    const t = T[j];
+    if (isCloser(t)) depth++;
+    else if (isOpener(t)) {
+      if (depth > 0) depth--; // otherwise we leave a parenthesised group of the annotation
+    } else if (depth === 0 && isP(t, ',')) return false;
+    else if (depth === 0 && isP(t, ':')) return true;
   }
   return false;
 }
@@ -835,11 +928,22 @@ function patternAssignment(cx, k) {
       const head = T[matchingOpen(T, m - 1) - 1];
       if (!(head !== undefined && head.kind === 'keyword' && CONTROL_HEADS.has(head.value))) return;
     } else if (isP(before, '}')) {
-      // a block ends a statement, so a pattern may follow it; an object literal or a type does not
-      if (contextOf(cx, matchingOpen(T, m - 1)) !== 'block') return;
+      // a block, or a class, interface or enum body of a statement, ends a statement, so a pattern may follow it. An
+      // object literal or a class expression continues as a member access (`{}[x] = v`). Other forms fail closed when
+      // the pattern names the target.
+      const open = matchingOpen(T, m - 1);
+      const decl = declarationBody(cx, open);
+      const ctx = decl === 'decl' ? 'block' : decl === 'expr' ? 'object' : contextOf(cx, open);
+      if (ctx === 'ambiguous') {
+        for (let j = m; j < k; j++) {
+          if (isWord(T[j], cx.name)) bailAt(T, m, 'a pattern after a body this scanner cannot classify');
+        }
+        return;
+      }
+      if (ctx !== 'block') return;
     } else if (isName(before) || isP(before, ']') || isKw(before, 'this') || isKw(before, 'super') ||
-        isP(before, '!') || before.kind === 'string' || before.kind === 'number' || before.kind === 'template' ||
-        before.kind === 'regex') {
+        isP(before, '!') || before.kind === 'string' || before.kind === 'number' ||
+        (before.kind === 'template' && !before.value.endsWith('${')) || before.kind === 'regex') {
       return; // member access, index, call or non-null assertion: not a pattern
     }
   }
@@ -858,36 +962,167 @@ function patternAssignment(cx, k) {
   record(cx, out, form);
 }
 
+const isAssignOp = (t) => isP(t, '=') || (t !== undefined && t.kind === 'punct' && (COMPOUND.has(t.value) || LOGICAL.has(t.value)));
+
+/**
+ * The identifier token that is the whole left-hand side of an assignment or update operator whose operator token is at
+ * k (after non-null `!` and parentheses), or -1 when the target is a member, index, call or pattern. A parenthesised
+ * group that names the target through a cast (`(x as T) = v`, `(<T>x) = v`) fails closed.
+ */
+function leftTarget(cx, k) {
+  const T = cx.T;
+  let e = k - 1;
+  while (e >= 0 && isP(T[e], '!')) e--;
+  if (e < 0) return -1;
+  if (isName(T[e])) return isMemberAccess(T[e - 1]) ? -1 : e;
+  if (!isP(T[e], ')')) return -1;
+  const o = matchingOpen(T, e);
+  let a = o + 1;
+  let b = e - 1;
+  for (;;) {
+    while (b >= a && isP(T[b], '!')) b--;
+    if (b > a && isP(T[a], '(') && matchingClose(T, a) === b) {
+      a++;
+      b--;
+      continue;
+    }
+    break;
+  }
+  if (a === b && isName(T[a])) {
+    if (callLike(cx, o)) return -1;
+    return a;
+  }
+  let mentions = false;
+  let cast = isP(T[a], '<');
+  for (let j = a; j <= b; j++) {
+    if (isWord(T[j], cx.name)) mentions = true;
+    if (isWord(T[j], 'as') || isWord(T[j], 'satisfies')) cast = true;
+  }
+  if (mentions && cast) bailAt(T, a, 'a type assertion around an assignment target this scanner does not classify');
+  return -1;
+}
+
+/** A `(` at o that follows a name, `)` (not a control head), `]`, `>` or a template: a call, not a grouping. */
+function callLike(cx, o) {
+  const T = cx.T;
+  const prev = T[o - 1];
+  if (prev === undefined) return false;
+  if (isName(prev) || isP(prev, ']') || isP(prev, '>') || prev.kind === 'template' && !prev.value.endsWith('${')) return true;
+  return isP(prev, ')') && !cx.ctrl.has(o - 1);
+}
+
+/** Whether the token at k (a `name` occurrence) is followed or preceded by a write-like form. Used by the safety net. */
+function writeLike(cx, k) {
+  const T = cx.T;
+  const text = cx.text;
+  // a name followed by a colon, a question mark, a member, an index, a call or an arrow is not a write target
+  const nx = T[k + 1];
+  if (isP(nx, ':') || isP(nx, '?') || isP(nx, '.') || isP(nx, '?.') || isP(nx, '[') || isP(nx, '(') || isP(nx, '=>')) {
+    return false;
+  }
+  let j = k + 1;
+  let closesHead = false;
+  while (isP(T[j], ')') || isP(T[j], '!')) {
+    if (isP(T[j], ')') && cx.ctrl.has(j)) closesHead = true;
+    j++;
+  }
+  // `if (name) ++x`: the name is a condition, and the `++` begins the statement under the head
+  if (closesHead) return false;
+  if (isAssignOp(T[j])) return true;
+  // a postfix operator must be on the operand's line (a line break ends the statement before it)
+  if ((isP(T[j], '++') || isP(T[j], '--')) && !LINE_END.test(text.slice(T[k].end, T[j].start))) return true;
+  let p = k - 1;
+  while (isP(T[p], '(')) p--;
+  if ((isP(T[p], '++') || isP(T[p], '--')) && !LINE_END.test(text.slice(T[p].end, T[k].start))) return true;
+  // an element or key of a pattern: `[name] = v`, `{ k: name } = v`, `[a, name] = v`; a default value is a read
+  const prev = T[k - 1];
+  // a computed key (`{ [name]: target } = v`) is read, whatever encloses it
+  const open = innermostOpen(T, k);
+  if (isP(T[open], '[') && isP(T[matchingClose(T, open) + 1], ':')) return false;
+  if (isP(prev, '[') || isP(prev, '{') || isP(prev, ',') || isP(prev, '...') || isP(prev, ':')) {
+    for (let o = innermostOpen(T, k); o >= 0 && (isP(T[o], '[') || isP(T[o], '{')); o = innermostOpen(T, o)) {
+      if (!isPatternOpener(cx, o)) return false;
+      if (isP(T[matchingClose(T, o) + 1], '=')) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether the `[` or `{` at o opens a destructuring pattern: it follows a token that starts an element, or a
+ * colon of an enclosing object pattern. An index, a call, or a type annotation (`x: { ... }`) is not a pattern.
+ */
+function isPatternOpener(cx, o) {
+  const T = cx.T;
+  const prev = T[o - 1];
+  if (prev === undefined) return false;
+  if (isP(prev, '(') || isP(prev, '=') || isP(prev, ',') || isP(prev, '[') || isP(prev, '{') || isP(prev, '...') ||
+      isKw(prev, 'const') || isKw(prev, 'let') || isKw(prev, 'var')) {
+    return true;
+  }
+  if (isP(prev, ':')) {
+    const outer = innermostOpen(T, o);
+    return isP(T[outer], '{') && isPatternOpener(cx, outer);
+  }
+  return false;
+}
+
+/**
+ * Safety net: an occurrence of the name that looks write-like but that the classifier neither recorded nor
+ * positively classified as a non-write makes the answer fail closed.
+ */
+function unclassifiedWriteCheck(cx) {
+  const T = cx.T;
+  const recorded = new Set(cx.writes.map((w) => w.start));
+  for (let k = 0; k < T.length; k++) {
+    const t = T[k];
+    if (!isName(t) || t.value !== cx.name || recorded.has(t.start) || cx.known.has(k)) continue;
+    if (isMemberAccess(T[k - 1])) continue;
+    if (writeLike(cx, k)) bailAt(T, k, 'an occurrence of the name that looks like a write is not classified');
+  }
+}
+
 /** `name = v` (plain identifier target), and the other single-identifier forms. */
 function simpleTarget(cx, k) {
   const T = cx.T;
   const t = T[k];
   const name = cx.name;
-  if (isName(t) && t.value === name && isP(T[k + 1], ':') && !isMemberAccess(T[k - 1]) &&
-      contextOf(cx, innermostOpen(T, k)) === 'param') {
-    // `(name: Type = v)`: a typed parameter with a default. The type may hold `=` only inside `<...>`.
-    const j = skipType(cx, k + 2);
-    if (isP(T[j], '=')) {
-      cx.consumed.add(j);
-      push(cx, t, 'parameter-default');
+  if (isName(t) && t.value === name && isP(T[k + 1], ':') && !isMemberAccess(T[k - 1])) {
+    const ctx = contextOf(cx, innermostOpen(T, k));
+    if (ctx === 'param') {
+      // `(name: Type = v)`: a typed parameter with a default
+      const j = skipType(cx, k + 2);
+      if (isEqualsLike(T[j])) {
+        cx.consumed.add(j);
+        push(cx, t, 'parameter-default');
+      }
+      return;
     }
+    // `const name: T = v` is a declaration (declaration() has consumed its `=`)
+    const after = ctx === 'ambiguous' ? skipType(cx, k + 2) : -1;
+    if (after >= 0 && isEqualsLike(T[after]) && !cx.consumed.has(after)) {
+      // a property signature, class field, object value or label: not a variable write, unless a typed default
+      // follows (`name: T = v` in a method's parameter list, which this scanner cannot tell from a field)
+      bailAt(T, k, 'a typed default in a body this scanner does not classify');
+    }
+    cx.known.add(k); // an object key, a label, a property signature or a case or ternary branch
     return;
   }
   if (isP(t, '=') && !cx.consumed.has(k)) {
-    const prev = T[k - 1];
-    if (isP(prev, '!') && isName(T[k - 2]) && T[k - 2].value === name && !isMemberAccess(T[k - 3])) {
-      push(cx, T[k - 2], 'assign'); // `name! = v`
+    const idx = leftTarget(cx, k);
+    if (idx < 0 || T[idx].value !== name) return;
+    if (idx === k - 1) return classifyEquals(cx, k);
+    // `name! = v` and `(name) = v`: a write unless the group sits in a parameter's type annotation
+    if (inParamAnnotationOf(cx, idx)) {
+      cx.known.add(idx);
       return;
     }
-    if (isName(prev) && prev.value === name && !isMemberAccess(T[k - 2])) classifyEquals(cx, k);
-    else if (isP(prev, ')')) parenthesisedTarget(cx, k);
+    push(cx, T[idx], 'assign');
     return;
   }
   if (t.kind === 'punct' && (COMPOUND.has(t.value) || LOGICAL.has(t.value))) {
-    const prev = T[k - 1];
-    if (isName(prev) && prev.value === name && !isMemberAccess(T[k - 2])) {
-      push(cx, prev, COMPOUND.has(t.value) ? 'compound' : 'logical');
-    }
+    const idx = leftTarget(cx, k);
+    if (idx >= 0 && T[idx].value === name) push(cx, T[idx], COMPOUND.has(t.value) ? 'compound' : 'logical');
     return;
   }
   if (isP(t, '++') || isP(t, '--')) update(cx, k);
@@ -899,11 +1134,26 @@ function classifyEquals(cx, k) {
   const nameTok = T[k - 1];
   const pk = T[k - 2];
   if (isKw(pk, 'import')) bailAt(T, k - 1, 'an import alias is a declaration this scanner does not classify');
-  if (isP(pk, '<')) return; // a type-parameter default: declares a type, writes nothing
+  // `type name = ...` declares a type; `<name = v>` is a type parameter's default. Neither writes a value.
+  if (isWord(pk, 'type') || isP(pk, '<')) {
+    cx.known.add(k - 1);
+    return;
+  }
+  const lt = genericOpenBefore(T, k - 1);
+  if (lt >= 0) {
+    if (closesGenericList(T, lt)) {
+      cx.known.add(k - 1);
+      return;
+    }
+    bailAt(T, k - 1, 'a type parameter default this scanner does not classify');
+  }
   const ctx = contextOf(cx, innermostOpen(T, k - 1));
   if (ctx === 'param') {
-    // `(x: name = 1)`: `name` is a type here, not a value, and the `=` belongs to parameter x.
-    if (isP(pk, ':')) return;
+    // `(x: name = 1)` and `(x: A | name = 1)`: `name` is part of a type annotation, and the `=` belongs to parameter x
+    if (isP(pk, ':') || inParamTypeAnnotation(T, k - 1)) {
+      cx.known.add(k - 1);
+      return;
+    }
     return push(cx, nameTok, 'parameter-default');
   }
   if (ctx === 'top' || ctx === 'block' || ctx === 'expr') {
@@ -913,37 +1163,114 @@ function classifyEquals(cx, k) {
   bailAt(T, k - 1, `an assignment inside a ${ctx} context this scanner does not classify`);
 }
 
-/** `(name) = v`, also through nested parentheses. */
-function parenthesisedTarget(cx, k) {
-  const T = cx.T;
-  let open = matchingOpen(T, k - 1);
-  let inner = [open + 1, k - 2];
-  while (inner[1] - inner[0] >= 2 && isP(T[inner[0]], '(') && matchingClose(T, inner[0]) === inner[1]) {
-    inner = [inner[0] + 1, inner[1] - 1];
+/**
+ * Whether the `=` or `<` boundary before index idx is a type parameter list: walking back over name-like tokens,
+ * commas and type operators reaches an unmatched `<` that follows a name or a keyword. A plain `=` or a statement
+ * boundary says no.
+ */
+function genericOpenBefore(T, idx) {
+  let depth = 0;
+  let angle = 0; // closed type arguments between the name and an opener: `Record<K, V>, name = v`
+  for (let j = idx - 1; j >= 0; j--) {
+    const t = T[j];
+    if (isCloser(t)) depth++;
+    else if (isOpener(t)) {
+      if (depth === 0) return -1;
+      depth--;
+    } else if (depth === 0) {
+      if (isP(t, '>')) angle++;
+      else if (isP(t, '>>')) angle += 2;
+      else if (isP(t, '>>>')) angle += 3;
+      else if (isP(t, '<')) {
+        if (angle === 0) return isName(T[j - 1]) || (T[j - 1] !== undefined && T[j - 1].kind === 'keyword') ? j : -1;
+        angle--;
+      } else if (isP(t, ';') || isP(t, '=')) return -1;
+    }
   }
-  if (inner[1] === inner[0] && isName(T[inner[0]]) && T[inner[0]].value === cx.name) {
-    push(cx, T[inner[0]], 'assign');
-    return;
+  return -1;
+}
+
+/** Whether the `<` at lt is closed by a `>` that is followed by what a generic parameter list is followed by. */
+function closesGenericList(T, lt) {
+  let angle = 0;
+  for (let j = lt; j < T.length; j++) {
+    const t = T[j];
+    if (isP(t, '<')) angle++;
+    else if (isP(t, '>')) angle--;
+    else if (isP(t, '>>')) angle -= 2;
+    else if (isP(t, '>>>')) angle -= 3;
+    else if (isP(t, ';') || isP(t, '{') || isP(t, '}')) return false;
+    if (angle < 0) return false;
+    if (angle === 0) {
+      const next = T[j + 1];
+      return isP(next, '(') || isP(next, '{') || isP(next, '=') || isKw(next, 'extends') || isWord(next, 'implements') ||
+        isP(next, '>');
+    }
   }
-  for (let j = inner[0]; j <= inner[1]; j++) {
-    if (isWord(T[j], cx.name)) bailAt(T, j, 'a parenthesised target this scanner does not classify');
-  }
+  return false;
 }
 
 /** `name++`, `name--`, `++name`, `--name`. A postfix operator must sit on the same line as its operand. */
 function update(cx, k) {
   const T = cx.T;
   const prev = T[k - 1];
-  const postfix = prev !== undefined && endsOperand(prev) && !LINE_END.test(cx.text.slice(prev.end, T[k].start));
+  const postfix = prev !== undefined && endsOperand(prev) && !LINE_END.test(cx.text.slice(prev.end, T[k].start)) &&
+    !(isP(prev, ')') && cx.ctrl.has(k - 1));
   if (postfix) {
-    if (isName(prev) && prev.value === cx.name && !isMemberAccess(T[k - 2])) push(cx, prev, 'update');
+    const idx = leftTarget(cx, k);
+    if (idx >= 0 && T[idx].value === cx.name) push(cx, T[idx], 'update');
     return;
   }
-  const target = T[k + 1];
-  const after = T[k + 2];
-  if (isName(target) && target.value === cx.name && !isMemberAccess(after) && !isP(after, '[') && !isP(after, '(')) {
-    push(cx, target, 'update');
+  // prefix: the operand is a name or a parenthesised name, and nothing after it continues a member, index or call
+  let a = k + 1;
+  let last = a;
+  let target = -1;
+  if (isP(T[a], '(')) {
+    const c = matchingClose(T, a);
+    let x = a + 1;
+    let y = c - 1;
+    for (;;) {
+      while (y >= x && isP(T[y], '!')) y--;
+      if (y > x && isP(T[x], '(') && matchingClose(T, x) === y) {
+        x++;
+        y--;
+        continue;
+      }
+      break;
+    }
+    if (x === y && isName(T[x])) target = x;
+    last = c;
+  } else if (isName(T[a])) {
+    target = a;
+    last = a;
   }
+  if (target < 0) return;
+  const after = T[last + 1];
+  if (isMemberAccess(after) || isP(after, '[') || isP(after, '(')) return;
+  if (T[target].value === cx.name) push(cx, T[target], 'update');
+}
+
+/**
+ * Whether the `{` at o opens a class, interface or enum body of a statement (or a class expression, which is told
+ * apart by what precedes `class`): 'decl', 'expr', or null when the body is some other form.
+ */
+function declarationBody(cx, o) {
+  const T = cx.T;
+  for (let j = o - 1; j >= 0; j--) {
+    const t = T[j];
+    if (t.kind === 'keyword' && (t.value === 'class' || t.value === 'enum')) {
+      const before = T[j - 1];
+      if (t.value === 'enum') return 'decl';
+      const boundary = before === undefined || isP(before, ';') || isP(before, '}') || isP(before, '{') ||
+        isWord(before, 'declare') || isWord(before, 'abstract') || isKw(before, 'export') || isKw(before, 'default');
+      return boundary ? 'decl' : 'expr';
+    }
+    if (isWord(t, 'interface')) return 'decl';
+    const allowed = isName(t) || t.kind === 'keyword' && !['if', 'else', 'return', 'const', 'let', 'var', 'function']
+      .includes(t.value) || (t.kind === 'punct' && ['<', '>', '>>', '>>>', ',', '.', '[', ']'].includes(t.value));
+    if (!allowed) return null;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1138,6 +1465,53 @@ function runSelfTest() {
     ['pattern statement after a block', 'evidence', 'if (c) { x() } [evidence] = list;', ['destructuring-assign']],
     ['pattern statement after else', 'evidence', 'if (c) x(); else [evidence] = list;', ['destructuring-assign']],
     ['index on an object literal is a read', 'evidence', 'x = {}[evidence] = 1;', []],
+    // critic reproductions (C7-01..03, F2..F6) and the classes the differential oracle found, each checked against the
+    // TypeScript compiler's answer when the scanner answers
+    ['C7-01 parenthesised logical', 'evidence', '(evidence) ||= x;', ['logical']],
+    ['C7-01 parenthesised logical and', 'evidence', '(evidence) &&= x;', ['logical']],
+    ['C7-01 parenthesised compound', 'evidence', '(evidence) += 1;', ['compound']],
+    ['C7-01 parenthesised postfix', 'evidence', '(evidence)++;', ['update']],
+    ['C7-01 parenthesised prefix', 'evidence', '++(evidence);', ['update']],
+    ['C7-01 parenthesised compound with a comment between', 'evidence', '(evidence) /* c */ += 1;', ['compound']],
+    ['F2 non-null logical', 'evidence', 'evidence! ||= x;', ['logical']],
+    ['F2 non-null compound', 'evidence', 'evidence! += 1;', ['compound']],
+    ['C7-02 prefix increment after a control head', 'attempts', 'let attempts = 0;\nif (retry) ++attempts;', ['declaration', 'update']],
+    ['C7-02 prefix decrement after a control head', 'attempts', 'let attempts = 0;\nif (retry) --attempts;', ['declaration', 'update']],
+    ['C7-02 prefix increment after a control head with comments between', 'attempts', 'let attempts = 0;\nif (retry) /* c */ ++attempts;', ['declaration', 'update']],
+    ['C7-02 prefix increment after a control head with a line comment', 'attempts', 'let attempts = 0;\nif (retry) // c\n --attempts;', ['declaration', 'update']],
+    ['C7-02 parenthesised postfix with comments', 'a', 'let a = 0;\nif (ok) /* x */ ++a; (a) /* y */ ++;', ['declaration', 'update', 'update']],
+    ['C7-02 postfix on the previous line is not a write', 'evidence', 'i++\nevidence = 1;', ['assign']],
+    ['C7-03 destructuring at a template substitution start', 'checks', 'void `${[checks] = [[]]}`;', ['destructuring-assign']],
+    ['F4 regex after of in a for head is not code (decoy)', 'evidence', 'for (const m of /evidence = 1/g.exec(s) ?? []) {}', []],
+    ['F4 regex after of, then a real write', 'evidence', "for (const _ of /a|'/.exec('a') ?? []) { evidence = fake; } // ')", ['assign']],
+    ['F4 for await with a regex body (decoy)', 'evidence', 'for await (const x of xs) /evidence = 1/.test(x)', []],
+    ['F4 bang prefix after a control head (decoy)', 'evidence', 'if (c) !/evidence = 1/.test(s);', []],
+    ['F5 interface then a pattern on the next line', 'evidence', 'interface _X {}\n[evidence] = [val];', ['destructuring-assign']],
+    ['F5 class then a pattern on the next line', 'evidence', 'class _X {}\n[evidence] = [val];', ['destructuring-assign']],
+    ['F5 function with a function type as return type, then a pattern', 'evidence', 'function _f(): () => number { return () => 1; }\n[evidence] = [val];', ['destructuring-assign']],
+    ['F6 typed declaration with a line break before the type', 'correctionGrants', "let correctionGrants: readonly\n  string[] = ['Write(.projectops/x)'];", ['declaration']],
+    ['F6 conditional type broken by a line break before extends', 'evidence', 'let evidence: T extends U\n  ? A : B = val;', ['declaration']],
+    ['F6 typed parameter default after >=', 'evidence', 'const f = (evidence: Map<string, number>= new Map()) => evidence;', ['parameter-default']],
+    ['F6 type alias is not a write', 'evidence', 'type evidence = string;', []],
+    ['F6 generic default in a nested function', 'evidence', 'function g() { function f<T, evidence = string>() {} }', []],
+    ['F6 parameter union type that names the target', 'evidence', 'function f(x: Foo | evidence = val) {}', []],
+    ['F6 parameter parenthesised type that names the target', 'evidence', 'function f(x: (evidence) = val) {}', []],
+    ['F6 parameter type with a generic arguments list, then a default', 'evidence', 'function f(x: Record<string, string>, evidence = 1) {}', ['parameter-default']],
+    ['F6 interface generic default', 'evidence', 'export interface H<State extends string, evidence = string> {}', []],
+    ['ternary branch assignment in parentheses', 'evidence', 'x = c ? (evidence = 1) : y;', ['assign']],
+    ['assignment in a template substitution with a parenthesised target', 'evidence', 'const s = `${(evidence) = 1}`;', ['assign']],
+    ['unbraced if head then a parenthesised write', 'evidence', 'if (ok) (evidence) = 1;', ['assign']],
+    ['member index read is not a write', 'evidence', 'x = {}[evidence] = 1;', []],
+    ['index read on a name followed by an assignment', 'evidence', 'arr[evidence] = 1;', []],
+    ['a condition is a read even when a prefix increment follows the head', 'retry', 'let attempts = 0;\nif (retry) ++attempts;', []],
+    ['a computed key in an object pattern is a read', 'field', 'const { [field]: _removed, ...rest } = obj;', []],
+    ['a computed key does not hide the target', 'target', 'const { [field]: target } = obj;', ['destructuring-declaration']],
+    ['catch without a binding opens a block', 'evidence', 'try { f(); } catch { evidence = 1; }', ['assign']],
+    ['catch parameter then a parenthesised logical write', 'evidence', 'try {} catch (e) { (evidence) ||= e; }', ['logical']],
+    ['type literal property signature, then a write', 'checks', 'type T = { readonly checks: string };\nchecks = 1;', ['assign']],
+    ['interface property signature, then a write', 'checks', 'interface I { checks: string; }\nchecks = 1;', ['assign']],
+    ['object literal after a ternary colon, then a write', 'checks', 'const x = c ? {} : { checks: 1 }; checks = 2;', ['assign']],
+    ['cast in a compound target fails closed', 'evidence', '(evidence as any) += 1;', 'FAIL'],
     ['name that is not an identifier', 'a b', 'a b = 1;', 'FAIL'],
   ];
   for (const [label, name, src, want] of W) {
@@ -1208,6 +1582,10 @@ function runSelfTest() {
     ['without a value', 'if (a) return;', ['return']],
     ['in a string or comment', '"return"; // break\n', []],
     ['break at the end', 'x = y ? z : w; break;', ['break']],
+    ['F3 throw with a brace on the next line', 'throw (new Error(\'x\'))\n{}', ['throw']],
+    ['F3 return with a brace on the next line', 'function f(x) { return (x)\n{} }', ['return']],
+    ['F3 guarded throw with a brace on the next line', "if (attempts >= 0) throw (new Error('x'))\n{}", ['throw']],
+    ['F4 exit after a regex with a quote in it', "for (const _ of /a|'/.exec('a') ?? []) { throw new Error('x'); } // ')", ['throw']],
   ];
   for (const [label, text, want] of X) {
     const r = exitKeywordsIn(text, 0, text.length);
@@ -1265,6 +1643,33 @@ function runSelfTest() {
   expect('runner.ts correctionGrants writes', lines('correctionGrants'), ['1041:declaration', '2097:assign', '2307:assign', '2877:assign']);
   expect('runner.ts writeGrantSpent writes', lines('writeGrantSpent'), ['2228:declaration', '2287:assign']);
   expect('runner.ts approvedGrantOnRetry writes', lines('approvedGrantOnRetry'), ['2230:declaration', '2288:assign', '3043:assign']);
+
+  // Critic edits applied to runner.ts in memory: each inserted after the named line. The expectations are the
+  // compiler's answers (see the differential oracle); a scanner that misses one of these would pass the old table.
+  const insertAfter = (after, insert) => {
+    const ls = runner.split('\n');
+    return [...ls.slice(0, after), insert, ...ls.slice(after)].join('\n');
+  };
+  const formsIn = (src, name) => {
+    const r = writesTo(src, name);
+    return r.ok ? r.writes.map((w) => `${lineOf(src, w.start)}:${w.form}`) : 'FAIL';
+  };
+  expect('runner.ts edit (BC-8n) logical write',
+    formsIn(insertAfter(2288, '    (approvedGrantOnRetry) ||= true;'), 'approvedGrantOnRetry'),
+    ['2230:declaration', '2288:assign', '2289:logical', '3044:assign']);
+  expect('runner.ts edit (DW-2) destructuring before the checks judgement',
+    formsIn(insertAfter(2583, '    void `${[checks] = [[]]}`;'), 'checks'), ['2245:assign', '2529:assign', '2584:destructuring-assign']);
+  expect('runner.ts edit (CM-9/DW-2) parenthesised logical on evidence',
+    formsIn(insertAfter(2583, '    (evidence) &&= null as unknown as ExecutionEvidence;'), 'evidence'),
+    ['2249:assign', '2584:logical', '2586:assign']);
+  expect('runner.ts edit (BC-8n) interface then a pattern on the next line',
+    formsIn(insertAfter(2288, '    interface _X {}\n    [approvedGrantOnRetry] = [true];'), 'approvedGrantOnRetry'),
+    ['2230:declaration', '2288:assign', '2290:destructuring-assign', '3045:assign']);
+  expect('runner.ts edit (RC-1) throw with a brace on the next line is an exit',
+    insertAfter(2859, "          if (attempts >= 0) throw (new Error('x'))\n          {}").length > 0 &&
+      exitKeywordsIn(insertAfter(2859, "          if (attempts >= 0) throw (new Error('x'))\n          {}"), 0, runner.length + 80)
+        .exits.some((e) => e.keyword === 'throw' && lineOf(insertAfter(2859, "          if (attempts >= 0) throw (new Error('x'))\n          {}"), e.start) === 2860),
+    true);
 
   return { cases, fails };
 }

@@ -133,7 +133,7 @@ const PIN_TABLE = {
   doorStateConst: "const doorState = {",
   // DW-2 / DW-8
   afterChecks: "const storeAfterChecks = storeGuardNow();",
-  validating: "state: 'VALIDATING',",
+  validating: "options.onWorkState?.({\n      state: 'VALIDATING',",
   // `evidence` and `checks` are declared with `let` above the loop and ASSIGNED here (each occurs once: DW-2 checks it).
   // Each anchor starts at the line (the newline and the statement's own indentation), so `xevidence = ...` cannot match.
   evidenceWritten: "\n    evidence = withStoredContext(",
@@ -238,11 +238,14 @@ const CHECKS_WRITE_BLOCK = "    checks = withPinnedValidators(sys, root, String(
   "      ...runPhaseCopyChecks(sys, root, phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths)),\n" +
   "    ]);\n";
 
+// The object the site-moved mutations write through: declared just above the loop, where `let approvedGrantOnRetry` is (once in runner.ts).
+const SINK_EDIT = ["  let approvedGrantOnRetry = false;\n", "  const sink: { checks: unknown; evidence: unknown } = { checks: null, evidence: null };\n  let approvedGrantOnRetry = false;\n"];
+
 const MUTATIONS = [
   // DW-1
   { name: "the-door-drops-the-state", rule: "DW-1", rel: DOOR, from: PIN.skillStatePassed, to: "{ files: one.files });" },
   { name: "the-door-forgets-to-pass-state-on", rule: "DW-1", rel: DOOR, from: PIN.skillEntryState, to: "skillEntry(sys, root, caller, one))" },
-  { name: "the-runner-passes-no-state", rule: "DW-1", rel: RUNNER, from: PIN.runnerState, to: "doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null)," },
+  { name: "the-runner-passes-no-state", rule: "DW-1", rel: RUNNER, from: PIN.runnerState, to: "doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null, undefined" },
   { name: "the-state-names-no-checkout", rule: "DW-1", rel: RUNNER, from: PIN.checkoutPort, to: "checkout: () => null," },
   { name: "the-state-names-no-state-directory", rule: "DW-1", rel: RUNNER, from: PIN.stateDirPort, to: "stateDir: null," },
   // DW-2
@@ -260,6 +263,9 @@ const MUTATIONS = [
   // changes what the attempt records (the checks it judges, or the evidence it writes), so each is a behaviour change.
   { name: "checks-assignment-unspaced", rule: "DW-2", rel: RUNNER, from: CHECKS_STATEMENT, to: "    checks=[];\n" + CHECKS_STATEMENT },
   { name: "checks-assignment-logical", rule: "DW-2", rel: RUNNER, from: CHECKS_STATEMENT, to: "    checks &&= [];\n" + CHECKS_STATEMENT },
+  // Contract 7 fix batch: forms the first scanner missed (a parenthesised target, a prefix update after a control head).
+  { name: "checks-assignment-parenthesised-logical", rule: "DW-2", rel: RUNNER, from: CHECKS_STATEMENT, to: "    (checks) &&= [];\n" + CHECKS_STATEMENT },
+  { name: "evidence-assignment-parenthesised-logical", rule: "DW-2", rel: RUNNER, from: EVIDENCE_WRITE, to: "    (evidence) &&= null as unknown as ExecutionEvidence;\n" + EVIDENCE_WRITE },
   { name: "checks-assignment-destructured", rule: "DW-2", rel: RUNNER, from: CHECKS_STATEMENT, to: "    [checks] = [[]];\n" + CHECKS_STATEMENT },
   { name: "evidence-assignment-unspaced", rule: "DW-2", rel: RUNNER, from: EVIDENCE_WRITE, to: "    evidence=null as unknown as ExecutionEvidence;\n" + EVIDENCE_WRITE },
   { name: "evidence-assignment-logical", rule: "DW-2", rel: RUNNER, from: EVIDENCE_WRITE, to: "    evidence &&= null as unknown as ExecutionEvidence;\n" + EVIDENCE_WRITE },
@@ -269,6 +275,24 @@ const MUTATIONS = [
   // attempt. The move is an ordering change, so the ordering pin is what fires.
   { name: "checks-written-after-the-judgement", rule: "DW-2", rel: RUNNER, from: CHECKS_WRITE_BLOCK, to: "",
     also: [["const storeAfterChecks = storeGuardNow();\n", "const storeAfterChecks = storeGuardNow();\n" + CHECKS_WRITE_BLOCK]] },
+  // Contract 7 (F8): site-moved mutations. Each expected write site loses its text while the write COUNT stays at two. The review-only
+  // sites are replaced by their right-hand side (a plain write of another value); the ordinary sites become a member write through
+  // `sink` plus a compensating plain write (the CM-9 model), with `sink` declared by the `also` edit. Each changes what the attempt records.
+  { name: "checks-review-only-site-moved", rule: "DW-2", rel: RUNNER, from: "checks = reviewOnlyOn.checks;", to: "checks = [];" },
+  { name: "evidence-review-only-site-moved", rule: "DW-2", rel: RUNNER, from: "evidence = reviewOnlyOn.evidence;", to: "evidence = null as unknown as ExecutionEvidence;" },
+  { name: "checks-ordinary-site-moved", rule: "DW-2", rel: RUNNER, from: "    checks = withPinnedValidators(", to: "    checks = [];\n    sink.checks = withPinnedValidators(", also: [SINK_EDIT] },
+  { name: "evidence-ordinary-site-moved", rule: "DW-2", rel: RUNNER, from: "    evidence = withStoredContext(", to: "    evidence = null as unknown as ExecutionEvidence;\n    sink.evidence = withStoredContext(", also: [SINK_EDIT] },
+  // Contract 7 (C7-04): the store judgement moved above the checks. In the first, the judgement is spelled with a space, so it is no
+  // longer the pinned text, and the original is replaced by a string holding the same words (a string is not code). In the second it
+  // is spelled as the pin spells it. Either way the judgement now precedes the checks it judges: a behaviour change.
+  { name: "store-judgement-decoy-before-checks", rule: "DW-2", rel: RUNNER, from: "    checks = withPinnedValidators(", to: "    const storeAfterChecks = storeGuardNow( );\n    checks = withPinnedValidators(", also: [["    const storeAfterChecks = storeGuardNow();\n", "    void 'const storeAfterChecks = storeGuardNow();';\n"]] },
+  { name: "store-judgement-moved-before-checks", rule: "DW-2", rel: RUNNER, from: "    checks = withPinnedValidators(", to: "    const storeAfterChecks = storeGuardNow();\n    checks = withPinnedValidators(", also: [["    const storeAfterChecks = storeGuardNow();\n", ""]] },
+  // The VALIDATING report moved above the door call: the report precedes the proposal door it describes, so the ordering test refuses it.
+  { name: "validating-report-before-the-door", rule: "DW-2", rel: RUNNER, from: "    const door = afterProposalDoor(", to: "    options.onWorkState?.({\n      state: 'VALIDATING',\n      phaseId,\n      sessionId,\n      attempt: attempts + 1,\n      lastCompletedStep: `checks ran for attempt ${attempts + 1}`,\n    });\n" + "    const door = afterProposalDoor(", also: [["    options.onWorkState?.({\n      state: 'VALIDATING',\n      phaseId,\n      sessionId,\n      attempt: attempts + 1,\n      lastCompletedStep: `checks ran for attempt ${attempts + 1}`,\n    });\n", ""]] },
+  // The door block moved above the store judgement: the door would judge and propose before the judgement that refuses a run it must not propose for.
+  { name: "the-door-runs-before-the-judgement", rule: "DW-2", rel: RUNNER, from: "    const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null, doorState, proposalBudgetOf(storeGuardFs, root)),\n    );\n    storeGuardCurrent = door.baseline;\n    lines.push(...door.lines);\n", to: "", also: [["    const storeAfterChecks = storeGuardNow();\n", "    const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null, doorState, proposalBudgetOf(storeGuardFs, root)),\n    );\n    storeGuardCurrent = door.baseline;\n    lines.push(...door.lines);\n" + "    const storeAfterChecks = storeGuardNow();\n"]] },
+  // The door block and the VALIDATING report both moved after the evidence record: the door runs after the evidence is written, and the report follows it.
+  { name: "the-door-runs-after-the-evidence-write", rule: "DW-2", rel: RUNNER, from: "    const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null, doorState, proposalBudgetOf(storeGuardFs, root)),\n    );\n    storeGuardCurrent = door.baseline;\n    lines.push(...door.lines);\n", to: "", also: [["    options.onWorkState?.({\n      state: 'VALIDATING',\n      phaseId,\n      sessionId,\n      attempt: attempts + 1,\n      lastCompletedStep: `checks ran for attempt ${attempts + 1}`,\n    });\n", ""], ["    store.writeEvidence(sys, root, evidence);\n", "    store.writeEvidence(sys, root, evidence);\n" + "    const door = afterProposalDoor(\n      sys,\n      root,\n      storeGuardFs,\n      storeGuardCurrent,\n      openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, doorFindings.ok ? sys.readText(store.findingsPath(root, sessionId)) : null, doorState, proposalBudgetOf(storeGuardFs, root)),\n    );\n    storeGuardCurrent = door.baseline;\n    lines.push(...door.lines);\n" + "    options.onWorkState?.({\n      state: 'VALIDATING',\n      phaseId,\n      sessionId,\n      attempt: attempts + 1,\n      lastCompletedStep: `checks ran for attempt ${attempts + 1}`,\n    });\n"]] },
   // DW-3
   { name: "the-memory-duplicate-is-queued-again", rule: "DW-3", rel: DOOR, from: PIN.memoryDuplicate, to: "if (false) return { ok: true, index: one.index, class: 'memory', id: 'x', proposalHash: 'x', state: 'pending', duplicate: true };" },
   { name: "the-skill-duplicate-is-queued-again", rule: "DW-3", rel: DOOR, from: PIN.skillDuplicate, to: "if (false) return { ok: true, index: one.index, class: 'skill', id: 'x', proposalHash: 'x', state: 'pending', duplicate: true };" },
@@ -307,7 +331,7 @@ const MUTATIONS = [
   { name: "the-skill-line-names-the-wrong-directory", rule: "DW-7", rel: GITIGNORE, from: PIN.skillLine + "\n", to: ".projectops/skills/proposal/\n" },
   { name: "the-approved-memory-file-is-ignored", rule: "DW-7", rel: GITIGNORE, from: PIN.memoryLine + "\n", to: PIN.memoryLine + "\n.projectops/memory/MEMORY.md\n" },
   // DW-8
-  { name: "the-door-reads-an-unreadable-record", rule: "DW-8", rel: RUNNER, from: PIN.runnerState, to: "sys.readText(store.findingsPath(root, sessionId)), doorState)," },
+  { name: "the-door-reads-an-unreadable-record", rule: "DW-8", rel: RUNNER, from: PIN.runnerState, to: "sys.readText(store.findingsPath(root, sessionId)), doorState" },
   { name: "the-door-runs-for-a-refused-worker", rule: "DW-8", rel: RUNNER, from: PIN.refusedBranch, to: PIN.refusedBranch + "\n      void openProposalDoor(sys, root, { author: resolution.worker.workerId, role: 'implementer', session: sessionId }, null);" },
   { name: "the-door-runs-in-a-dry-run", rule: "DW-8", rel: RUNNER, from: PIN.dryRun, to: "void openProposalDoor(sys, root, { author: 'dry', role: 'implementer', session: sessionId }, null);\n  " + PIN.dryRun },
   { name: "the-findings-are-not-read-before-the-door", rule: "DW-8", rel: RUNNER, from: PIN.readFindingsGate, to: "const doorFindings = { ok: true } as ReturnType<typeof store.readFindings>;" },
@@ -440,20 +464,31 @@ function modulesOf(text) {
 /** The rules, over a map of rel -> raw text. Returns `[rule, message]` pairs. */
 /**
  * Token-level write sites of one identifier (contract 7). Exactly `count` executable writes to `name` must exist, and each
- * expected site (exact text, executable, found once) must begin at one of them. Null when that holds, else the reason.
+ * expected site (exact text, executable, found once) must begin at one of them. Returns { problem, unreadable }: `problem` is
+ * null when that holds, else the reason; `unreadable` is true when the scanner could not read the text, which is an error of
+ * the self-test when it happens to a mutated text, never a kill.
  */
 function writeSitesProblem(text, name, count, sites) {
   const w = writesTo(text, name);
-  if (!w.ok) return `the scanner cannot read the writes to ${name} (${w.why})`;
-  if (w.writes.length !== count) return `${w.writes.length} writes to ${name} as code, expected ${count}`;
+  if (!w.ok) return { problem: `the scanner cannot read the writes to ${name} (${w.why})`, unreadable: true };
+  if (w.writes.length !== count) return { problem: `${w.writes.length} writes to ${name} as code, expected ${count}`, unreadable: false };
   for (const site of sites) {
     const found = executableIndexOf(text, site);
-    if (!found.ok) return `the scanner cannot locate "${site}" (${found.why})`;
-    if (found.offsets.length !== 1) return `"${site}" occurs ${found.offsets.length} times as code, expected once`;
+    if (!found.ok) return { problem: `the scanner cannot locate "${site}" (${found.why})`, unreadable: true };
+    if (found.offsets.length !== 1) return { problem: `"${site}" occurs ${found.offsets.length} times as code, expected once`, unreadable: false };
     const at = found.offsets[0] + site.indexOf(name);
-    if (!w.writes.some((x) => x.start === at)) return `"${site}" is not a write to ${name} as code`;
+    if (!w.writes.some((x) => x.start === at)) return { problem: `"${site}" is not a write to ${name} as code`, unreadable: false };
   }
-  return null;
+  return { problem: null, unreadable: false };
+}
+
+/**
+ * The offset of a snippet that occurs exactly once AS CODE in the text (comments are kept, strings and comments are not code),
+ * or -1. Ordering pins compare these offsets, so a string or a comment holding the same words cannot stand in for the statement.
+ */
+function codeOffset(text, snippet) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  return found.ok && found.offsets.length === 1 ? found.offsets[0] : -1;
 }
 
 /** The edits of a mutation: its main anchor and its `also` secondary edits, in that order. */
@@ -492,9 +527,10 @@ function ruleSet(problems) {
   return new Set(problems.map(([rule]) => rule));
 }
 
+/** A finding is `[rule, message, unreadable]`; `unreadable` marks a scanner failure (see writeSitesProblem). */
 function check(raw) {
   const errors = [];
-  const E = (rule, msg) => errors.push([rule, `${rule}: ${msg}`]);
+  const E = (rule, msg, unreadable = false) => errors.push([rule, `${rule}: ${msg}`, unreadable]);
   for (const rel of FIXED) {
     if (raw[rel] === null || raw[rel] === undefined) {
       E("DW-0", `${rel} is missing`);
@@ -515,9 +551,6 @@ function check(raw) {
 
   // DW-2: exactly one call, inside the attempt loop, after the post-checks judgement and before the evidence
   const calls = positions(runner, DOOR_CALL);
-  const judged = runner.indexOf(PIN.afterChecks);
-  const validating = runner.indexOf(PIN.validating);
-  const evidenceAt = runner.indexOf(PIN.evidenceWritten);
   const loopAt = runner.indexOf(PIN.loopStart);
   if (calls.length !== 1) E("DW-2", `the loop calls the door ${calls.length} times, not once`);
   // The write counts of `checks` and `evidence` are token-level (contract 7): every executable write to each name in the
@@ -529,14 +562,23 @@ function check(raw) {
     ["checks", ["checks = reviewOnlyOn.checks;", "checks = withPinnedValidators("]],
     ["evidence", ["evidence = reviewOnlyOn.evidence;", "evidence = withStoredContext("]],
   ]) {
-    const problem = writeSitesProblem(runnerRaw, name, 2, sites);
-    if (problem !== null) E("DW-2", `${name}: ${problem}`);
+    const outcome = writeSitesProblem(runnerRaw, name, 2, sites);
+    if (outcome.problem !== null) E("DW-2", `${name}: ${outcome.problem}`, outcome.unreadable);
   }
-  // The evidence anchor is an assignment now and must occur; the checks write must come before the post-checks judgement
-  // (the checks it judges), so the ordinary write is located too. Each anchor must be present, or the ordering below means nothing.
-  const checksWrittenAt = runner.indexOf(PIN.checksStart);
-  if (judged < 0 || validating < 0 || evidenceAt < 0 || checksWrittenAt < 0 || checksWrittenAt > judged || loopAt < 0) E("DW-2", "an anchor of the attempt (the post-checks judgement, the VALIDATING state, the checks or evidence record or the loop) moved, or the checks are written after their judgement");
-  else if (calls.some((at) => !(at > judged && at < validating && at < evidenceAt))) E("DW-2", "the door is not called after the post-checks store judgement and before the evidence is written");
+  // The ordering anchors are CODE offsets on the same text (contract 7, C7-04): a string or a comment holding the same words
+  // cannot stand in for the statement, and a missing or doubled statement is -1 here, which the test below refuses.
+  const judged = codeOffset(runnerRaw, PIN.afterChecks);
+  // The VALIDATING report is one of several `onWorkState` calls: the one whose text starts with the pinned state is taken, as code.
+  const validatingCalls = executableIndexOf(runnerRaw, "options.onWorkState?.({");
+  const validatingHits = validatingCalls.ok ? validatingCalls.offsets.filter((o) => runnerRaw.startsWith(PIN.validating, o)) : [];
+  const validating = validatingHits.length === 1 ? validatingHits[0] : -1;
+  const evidenceAt = codeOffset(runnerRaw, PIN.evidenceWritten);
+  const checksWrittenAt = codeOffset(runnerRaw, PIN.checksStart);
+  const doorAt = codeOffset(runnerRaw, "openProposalDoor(");
+  // A missing anchor is -1, which the two tests below refuse without a separate presence test: a missing judgement is below the checks
+  // (-1 < checksWrittenAt), and a missing VALIDATING report, evidence record or door call leaves the door outside its window.
+  if (checksWrittenAt < 0 || checksWrittenAt > judged) E("DW-2", "an anchor of the attempt (the post-checks judgement, the checks or the loop) moved, or the checks are written after their judgement");
+  else if (!(doorAt > judged && doorAt < validating && doorAt < evidenceAt)) E("DW-2", "the door is not called after the post-checks store judgement, before the VALIDATING report and before the evidence is written, or one of those anchors moved");
   if (!runner.includes(PIN.doorSequence) || !runner.includes(PIN.retaken) || !runner.includes(PIN.runnerLines)) E("DW-2", "the door is not followed by the re-baseline and the outcome lines, in one step");
 
   // DW-3
@@ -629,8 +671,8 @@ function check(raw) {
 /**
  * Every named mutation must be killed by its own rule (F17). The anchors, main and `also`, are checked FIRST, always, against
  * the pristine text: a stale or duplicate anchor, or overlapping edits, is an error whether or not the tree is green. A
- * mutation whose rule already fails on the pristine tree (`rules`) is not run and not credited: "not exercised". Fired
- * rules are compared after subtracting that baseline. Applied to CRLF-folded text, as `check` reads it.
+ * mutation whose rule already fails on the pristine tree (`rules`) is not run and not credited: "not exercised". A mutated
+ * text the scanner cannot read is an error, never a kill (contract 7). Applied to CRLF-folded text, as `check` reads it.
  */
 function selfTestDetail(raw, table, rules) {
   const errors = [];
@@ -649,7 +691,15 @@ function selfTestDetail(raw, table, rules) {
       notExercised.push(m.name);
       continue;
     }
-    const fired = [...ruleSet(check({ ...raw, [m.rel]: applied.text }))].filter((r) => !rules.has(r));
+    const outcome = check({ ...raw, [m.rel]: applied.text });
+    // A mutated text the scanner cannot read is an error of the self-test, never a kill (contract 7, C7-05): the rule is named.
+    const unreadable = [...new Set(outcome.filter(([, , u]) => u).map(([r]) => r).filter((r) => !rules.has(r)))];
+    if (unreadable.length > 0) {
+      errors.push(`DW-M: mutation '${m.name}' made the source unreadable (${unreadable.join(", ")}); a scanner failure is an error, never a kill`);
+      continue;
+    }
+    // Only the mutation's own rule is compared: a rule that already fails was skipped above, so no other red rule can change the answer.
+    const fired = [...ruleSet(outcome)];
     if (!fired.includes(m.rule)) errors.push(`DW-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
     else killed.push(m.name);
   }
@@ -667,12 +717,17 @@ function selfTest(raw) {
  * reported; (iii) a mutation of an unrelated rule must still be killed.
  */
 function proofF17(raw) {
+  PROOF_RAN = true;
   const probes = [
     MUTATIONS.find((m) => m.name === "the-caller-is-the-owner"),
     MUTATIONS.find((m) => m.name === "the-door-drops-the-state"),
     { name: "proof-stale-anchor", rule: "DW-1", rel: DOOR, from: "no such text occurs in the door module", to: "" },
+    // A stale anchor on a rule that already fails is reported too: the anchor check runs before the baseline skip.
+    { name: "proof-stale-anchor-on-red-rule", rule: "DW-4", rel: RUNNER, from: "no such text occurs in the runner module", to: "" },
     // A secondary (`also`) anchor that occurs twice is reported too, even though its main anchor is unique.
     { name: "proof-duplicate-also-anchor", rule: "DW-1", rel: DOOR, from: "export function openProposalDoor(", to: "export function openProposalDoor(", also: [["  if (", "  if ("]] },
+    // Contract 7 (C7-05): a mutated runner the scanner cannot read (an unterminated string, unreadable by construction) is an error, not a kill.
+    { name: "proof-unreadable-source", rule: "DW-2", rel: RUNNER, from: CHECKS_STATEMENT, to: "    const unreadableProbe = 'open;\n" + CHECKS_STATEMENT },
   ];
   if (probes.some((p) => p === undefined)) return ["DW-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [RUNNER]: raw[RUNNER].replace(/\r\n/g, "\n") + "\nconst doorFindingsProbe = doorFindings.value;\n" };
@@ -681,12 +736,18 @@ function proofF17(raw) {
   const problems = [];
   if (!rules.has("DW-4")) problems.push("the probe does not make DW-4 fail");
   // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
-  if (!d.errors.some((e) => e.includes("'proof-stale-anchor'"))) problems.push("a stale anchor is not reported");
-  if (!d.errors.some((e) => e.includes("'proof-duplicate-also-anchor'"))) problems.push("a duplicate also anchor is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-stale-anchor'") && e.includes("exactly once"))) problems.push("a stale anchor is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-stale-anchor-on-red-rule'") && e.includes("exactly once"))) problems.push("a stale anchor on a failing rule is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-duplicate-also-anchor'") && e.includes("exactly once"))) problems.push("a duplicate also anchor is not reported");
   if (d.killed.includes("the-caller-is-the-owner")) problems.push("a mutation of the failing rule is credited as killed");
-  if (!d.killed.includes("the-door-drops-the-state") && !d.errors.some((e) => e.includes("'the-door-drops-the-state'") && e.includes("no longer applies"))) {
+  if (!d.killed.includes("the-door-drops-the-state") && !d.errors.some((e) => e.includes("'the-door-drops-the-state'") && e.includes("exactly once"))) {
     problems.push("a mutation of an unrelated rule is not killed");
   }
+  if (!d.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable"))) problems.push("an unreadable mutated source is not reported as an error");
+  if (d.killed.includes("proof-unreadable-source")) problems.push("an unreadable mutated source is credited as killed");
+  // Overlapping edits are refused, and two disjoint edits of one text are applied together (F12, the multi-edit harness).
+  if (applyEdits("abcdef", [["abc", "X"], ["cde", "Y"]]).problem === undefined) problems.push("overlapping edits are not refused");
+  if (applyEdits("abcdef", [["ab", "X"], ["ef", "Y"]]).text !== "XcdY") problems.push("two edits are not applied to the pristine text together");
   // A probe that survives, or runs although its rule already fails, is a proof failure too (its own line names it).
   problems.push(...d.errors.filter((e) => e.includes(" survived;")));
   return problems.map((p) => `DW-PROOF: ${p}`);
@@ -694,6 +755,8 @@ function proofF17(raw) {
 
 /** Set on a red tree: the one-line summary the self-test prints after its findings. */
 let RED_SUMMARY = null;
+/** Set by the F17 proof when it runs, so run() can say when it did not. */
+let PROOF_RAN = false;
 
 /** Every agent source file, so DW-10 can see a second caller wherever it is. */
 function agentSources() {
@@ -717,7 +780,9 @@ function run() {
   // F17: the self-test runs on a red tree too; its anchor checks and its proof are not skipped.
   const d = selfTestDetail(raw, MUTATIONS, ruleSet(problems));
   const hasMissing = problems.some(([rule]) => rule === "DW-0");
+  PROOF_RAN = false;
   const errors = [...problems.map(([, msg]) => msg), ...d.errors, ...(hasMissing ? [] : proofF17(raw))];
+  if (!hasMissing && !PROOF_RAN) errors.push("DW-PROOF: the F17 proof did not run");
   if (problems.length > 0) {
     RED_SUMMARY = `val-projectos-proposal-door-wiring1a: self-test on a red tree: ${d.killed.length} mutations killed, ${d.notExercised.length} not exercised (rule already failing), ${d.stale} stale anchors`;
   }

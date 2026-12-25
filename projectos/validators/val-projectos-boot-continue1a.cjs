@@ -193,6 +193,8 @@ const TESTS = {
 
 /** In-memory replacements for named files, set only while `selfTest` applies one named mutation. */
 let MUTATED = null;
+/** The rules that `check` found unreadable by the scanner in the text it last checked (contract 7, C7-05). */
+let UNREADABLE_RULES = new Set();
 
 function read(rel) {
   if (MUTATED !== null && Object.prototype.hasOwnProperty.call(MUTATED, rel)) return MUTATED[rel];
@@ -259,16 +261,33 @@ function fnBody(src, name) {
  */
 function writeSitesProblem(text, name, count, sites) {
   const w = writesTo(text, name);
-  if (!w.ok) return `the scanner cannot read the writes to ${name} (${w.why})`;
-  if (w.writes.length !== count) return `${w.writes.length} writes to ${name} as code, expected ${count}`;
+  if (!w.ok) return { problem: `the scanner cannot read the writes to ${name} (${w.why})`, unreadable: true };
+  if (w.writes.length !== count) return { problem: `${w.writes.length} writes to ${name} as code, expected ${count}`, unreadable: false };
   for (const site of sites) {
     const found = executableIndexOf(text, site);
-    if (!found.ok) return `the scanner cannot locate "${site}" (${found.why})`;
-    if (found.offsets.length !== 1) return `"${site}" occurs ${found.offsets.length} times as code, expected once`;
+    if (!found.ok) return { problem: `the scanner cannot locate "${site}" (${found.why})`, unreadable: true };
+    if (found.offsets.length !== 1) return { problem: `"${site}" occurs ${found.offsets.length} times as code, expected once`, unreadable: false };
     const at = found.offsets[0] + site.indexOf(name);
-    if (!w.writes.some((x) => x.start === at)) return `"${site}" is not a write to ${name} as code`;
+    if (!w.writes.some((x) => x.start === at)) return { problem: `"${site}" is not a write to ${name} as code`, unreadable: false };
   }
-  return null;
+  return { problem: null, unreadable: false };
+}
+
+/**
+ * The offset of a snippet that occurs exactly once AS CODE, or -1. The snippet is trimmed to its first token: the scanner takes
+ * token-bounded snippets only. Ordering pins compare these offsets, so a string or a comment cannot stand in for a statement.
+ */
+function codeOffset(text, snippet) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  return found.ok && found.offsets.length === 1 ? found.offsets[0] : -1;
+}
+
+/** The code offset of a snippet that occurs as code exactly once where the text at that offset starts with `prefix`, or -1. */
+function codeOffsetWhere(text, snippet, prefix) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  if (!found.ok) return -1;
+  const at = found.offsets.filter((o) => text.startsWith(prefix, o));
+  return at.length === 1 ? at[0] : -1;
 }
 
 /** F17. The edits of a mutation: its `edits` when it has them (a multi-edit move), else its single `from`/`to`. */
@@ -308,6 +327,7 @@ function ruleSet(problems) {
 }
 
 function check() {
+  UNREADABLE_RULES = new Set();
   const errors = [];
   const E = (m) => errors.push(m);
   const files = {};
@@ -538,8 +558,9 @@ function check() {
     ["writeGrantSpent", 2, ["let writeGrantSpent = false;", "writeGrantSpent = true;"]],
     ["approvedGrantOnRetry", 3, ["let approvedGrantOnRetry = false;", "writeGrantSpent = true;\n    approvedGrantOnRetry = false;", "approvedGrantOnRetry = true;\n    attempts = decision.attempt;"]],
   ]) {
-    const problem = writeSitesProblem(runnerRaw, name, count, sites);
-    if (problem !== null) E(`BC-8n: the grant flag ${name} is written other than the approved way: ${problem}`);
+    const outcome = writeSitesProblem(runnerRaw, name, count, sites);
+    if (outcome.unreadable) UNREADABLE_RULES.add("BC-8n");
+    if (outcome.problem !== null) E(`BC-8n: the grant flag ${name} is written other than the approved way: ${outcome.problem}`);
   }
   if (!/const approvedDue = !writeGrantSpent \|\| approvedGrantOnRetry;\s*const attemptGrants = \[\.\.\.\(approvedDue \? writeGrant\.grants : \[\]\), \.\.\.correctionGrants\];\s*writeGrantSpent = true;\s*approvedGrantOnRetry = false;/.test(runner) ||
       !/approvedGrantOnRetry = true;\s*attempts = decision\.attempt;/.test(runner) ||
@@ -939,21 +960,21 @@ function check() {
   }
   // TR-3 (D5): a dry run writes no brief, and returns before the invocation record is written.
   const runner15 = files[RUNNER_REL];
-  const dryAt = runner15.search(/if \(dryRun\) \{\s*lines\.push\('DRY RUN: nothing was written and no worker was started\.'\);\s*return \{ ok: true,/);
+  // Contract 7 (C7-04): every position is a CODE offset. A comment or a string copy of a statement is not the statement,
+  // so it cannot stand in for it (a text search would take the first copy it finds).
+  const dryAt = codeOffsetWhere(runner15, "if (dryRun) {", "if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');");
   // The invocation record is written inside the `reviewOnly !== null ? ... : writeInvocation(...)` ternary now.
-  const invocationAt = runner15.indexOf("writeInvocation(sys, root, {");
+  const invocationAt = codeOffset(runner15, "writeInvocation(sys, root, {");
   // Owner Card 28a: the brief is written again before every dispatch, naming that attempt's own account; a dry run returns long before.
-  const dispatchBriefAt = runner15.indexOf("      store.writeBrief(sys, root, sessionId, brief);\n    }");
-  // The brief-write guard now also carries `reviewOnly === null` (a review-only pass writes no brief); the dry-run
-  // guard is pinned as the guard itself, not as adjacency to its definition, which now sits many lines above it.
-  // The order is pinned as well: definition < guarded brief write < dry-run return < invocation write.
-  const defAt = runner15.indexOf("const dryRun = options.dryRun === true;");
-  const briefGuardAt = runner15.indexOf("if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
-  if (!/const dryRun = options\.dryRun === true;/.test(runner15) ||
-      !/if \(!dryRun && reviewOnly === null\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
-      (runner15.match(/store\.writeBrief\(/g) || []).length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
+  const dispatchBriefAt = codeOffset(runner15, "store.writeBrief(sys, root, sessionId, brief);\n    }");
+  // The brief-write guard carries `reviewOnly === null` (a review-only pass writes no brief); the order is pinned:
+  // definition < guarded brief write < dry-run return < invocation write. The write count is a code count too.
+  const defAt = codeOffset(runner15, "const dryRun = options.dryRun === true;");
+  const briefGuardAt = codeOffset(runner15, "if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
+  const briefWrites = executableIndexOf(runner15, "store.writeBrief(");
+  if (!briefWrites.ok || briefWrites.offsets.length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
       dryAt < 0 || invocationAt < 0 || dryAt > invocationAt ||
-      defAt < 0 || briefGuardAt < defAt || dryAt < briefGuardAt) {
+      defAt < 0 || briefGuardAt < 0 || briefGuardAt < defAt || dryAt < briefGuardAt) {
     E("TR-3: a dry run writes the brief, or no longer returns before the invocation record is written");
   }
   // TR-4 (D3): the receipt's question scope is a closed list read from the committed, approving receipt,
@@ -1096,6 +1117,13 @@ const TRUTH_MUTATIONS = [
   { name: "closure-wait-drops-broker-response-id", rule: "ZT-4", rel: CLOSURE_REL,
     from: "    ...(obtained.provenance === INSTALLATION_BROKER_PROVENANCE ? { providerResponseId: safeProviderResponseId(obtained.providerResponseId) } : {}),\n",
     to: "" },
+  // Contract 7 (C7-04): a STRING copy of the brief guard sits above the dry-run return, and the real guard is moved below it.
+  // The scanned text keeps string literals (only comments are blanked), so a text search takes the copy and passes; the
+  // code-token offsets do not match inside a string, so they find the real guard after the return. The executable write count is still 2.
+  { name: "brief-guard-string-decoy-before-dry-return", rule: "TR-3", rel: RUNNER_REL, edits: [
+    { from: BRIEF_GUARD_LINE + "\n", to: "" },
+    { from: DRY_RETURN_BLOCK, to: "  const guardNote = 'if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);';\n" + DRY_RETURN_BLOCK + BRIEF_GUARD_LINE + "\n" },
+  ] },
   // BC-8n (owner, 2026-10-30: "Yes, reword it (Recommended)")
   { name: "approved-grant-reaches-gatekeeper-correction", rule: "BC-8n", rel: RUNNER_REL,
     from: "correctionGrants = authorised.correction.grants;",
@@ -1109,6 +1137,20 @@ const TRUTH_MUTATIONS = [
   { name: "rejection-regrant-in-review-only", rule: "BC-8n", rel: RUNNER_REL,
     from: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0 && reviewOnly === null) {",
     to: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {" },
+  // Contract 7 (F8): count-preserving SITE moves. Each keeps the write count and moves one named write site out of its place,
+  // so only the site loop can catch it. The values are unchanged (the sink holds the same values), so they are equivalent.
+  { name: "grant-declaration-write-moved-to-sink", rule: "BC-8n", rel: RUNNER_REL,
+    from: "  let writeGrantSpent = false;", to: "  const sink = { writeGrantSpent: false, approvedGrantOnRetry: false };\n  let writeGrantSpent = sink.writeGrantSpent;" },
+  { name: "retry-declaration-write-moved-to-sink", rule: "BC-8n", rel: RUNNER_REL, edits: [
+    { from: "  let writeGrantSpent = false;\n", to: "  const sink = { writeGrantSpent: false, approvedGrantOnRetry: false };\n  let writeGrantSpent = false;\n" },
+    { from: "  let approvedGrantOnRetry = false;", to: "  let approvedGrantOnRetry = sink.approvedGrantOnRetry;" },
+  ] },
+  { name: "composition-grant-resets-swapped", rule: "BC-8n", rel: RUNNER_REL,
+    from: "    writeGrantSpent = true;\n    approvedGrantOnRetry = false;\n",
+    to: "    approvedGrantOnRetry = false;\n    writeGrantSpent = true;\n" },
+  { name: "retry-grant-write-moved-below-attempts", rule: "BC-8n", rel: RUNNER_REL,
+    from: "    approvedGrantOnRetry = true;\n    attempts = decision.attempt;\n",
+    to: "    attempts = decision.attempt;\n    approvedGrantOnRetry = true;\n" },
   // Contract 7: extra writes to the two grant flags, in every token form, inserted after the composition's reset. Each one
   // changes the next dispatch's grant (the flag left true re-issues the approved grant; `writeGrantSpent` cleared makes the
   // next dispatch a first one again), on a path every correction loop reaches. None touches the text the other BC-8n checks
@@ -1123,6 +1165,11 @@ const TRUTH_MUTATIONS = [
     to: GRANT_RESET + "    writeGrantSpent=false;\n" },
   { name: "write-grant-spent-cleared-logical", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET,
     to: GRANT_RESET + "    writeGrantSpent &&= false;\n" },
+  // Contract 7 fix batch: forms the first scanner missed (a parenthesised target, a prefix update after a control head).
+  { name: "approved-grant-flag-set-parenthesised-logical", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET,
+    to: GRANT_RESET + "    (approvedGrantOnRetry) ||= true;\n" },
+  { name: "write-grant-spent-cleared-parenthesised-logical", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET,
+    to: GRANT_RESET + "    (writeGrantSpent) &&= false;\n" },
   { name: "write-grant-spent-cleared-destructured", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET,
     to: GRANT_RESET + "    [writeGrantSpent] = [false];\n" },
   { name: "broker-class-not-in-core", rule: "ZT-4", rel: CORE_MODE_REL,
@@ -1157,10 +1204,17 @@ function selfTestDetail(table, rules) {
     const saved = MUTATED;
     MUTATED = { ...(saved ?? {}), [m.rel]: applied.text };
     let fired;
+    let unreadable;
     try {
-      fired = [...ruleSet(check())].filter((r) => !rules.has(r));
+      const outcome = check();
+      fired = [...ruleSet(outcome)].filter((r) => !rules.has(r));
+      unreadable = [...UNREADABLE_RULES].filter((r) => !rules.has(r));
     } finally {
       MUTATED = saved;
+    }
+    if (unreadable.length > 0) {
+      errors.push(`TR-M: mutation '${m.name}' made the source unreadable to the scanner (${unreadable.join(", ")}); that is an error, never a kill`);
+      continue;
     }
     if (!fired.includes(m.rule)) errors.push(`TR-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
     else if (fired.length !== 1) errors.push(`TR-M: mutation '${m.name}' is killed by more than ${m.rule}: ${fired.join(", ")}`);
@@ -1174,17 +1228,31 @@ function selfTest(table = TRUTH_MUTATIONS) {
   return selfTestDetail(table, ruleSet(check())).errors;
 }
 
+/** Set by proofF17 when it runs, so run() can tell a proof that did not run from one that passed. */
+let PROOF_RAN = false;
+/** The files the proof's probes edit. A missing one is reported, never a crash (F11). */
+const PROOF_SOURCES = [WORKERS_REL, CONTINUATION_REL, RUNNER_REL];
+
 /**
  * F17 proof, inside the self-test, on an in-memory copy (no file is changed). (i) A rule made to fail by an edit (a second
- * committed-grant name in the workers seam makes BC-8a fail) must leave its own mutation NOT credited; (ii) a stale anchor
- * must be reported; (iii) a mutation of an unrelated rule must still be killed.
+ * committed-grant name in the workers seam makes BC-8a fail) must leave its own mutation NOT credited; (ii) a stale anchor,
+ * on a red rule too, and a duplicate anchor must be reported; (iii) a mutation of an unrelated rule must still be killed;
+ * (iv) a mutated source the scanner cannot read is an error, not a kill; (v) overlapping edits are refused and two edits
+ * are applied together.
  */
 function proofF17() {
+  PROOF_RAN = true;
   const probes = [
     { name: "proof-red-rule-mutation", rule: "BC-8a", rel: WORKERS_REL, from: "export function toolGrantProblems(", to: "export function toolGrantProblems(" },
     TRUTH_MUTATIONS.find((m) => m.name === "awaiting-closure-denies-continuation"),
     { name: "proof-stale-anchor", rule: "TR-1", rel: CONTINUATION_REL, from: "no such text occurs in the continuation module", to: "" },
+    { name: "proof-stale-anchor-on-red-rule", rule: "BC-8a", rel: WORKERS_REL, from: "no such text occurs in the workers seam", to: "" },
+    { name: "proof-duplicate-anchor", rule: "TR-3", rel: RUNNER_REL, from: "store.writeBrief(sys, root, sessionId, brief);", to: "" },
+    { name: "proof-unreadable-source", rule: "TR-3", rel: RUNNER_REL, from: "if (dryRun) {\n    lines.push('DRY RUN", to: "const unreadableProbe = 'open;\n  if (dryRun) {\n    lines.push('DRY RUN" },
   ];
+  // The unreadable probe runs FIRST: it leaves its flag set until the next check() resets it, so a reset that is missing
+  // makes the probes after it report an unreadable source that is not theirs.
+  probes.unshift(probes.pop());
   const saved = MUTATED;
   MUTATED = { ...(saved ?? {}), [WORKERS_REL]: read(WORKERS_REL).replace(/\r\n/g, "\n") + "\nconst committedSourceGrants = [];\n" };
   try {
@@ -1193,17 +1261,31 @@ function proofF17() {
     const d = selfTestDetail(probes, rules);
     const problems = [];
     // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
-    if (!d.errors.some((e) => e.includes("'proof-stale-anchor'"))) problems.push("a stale anchor is not reported");
+    const reported = (name, text) => d.errors.some((e) => e.includes(`'${name}'`) && e.includes(text));
+    if (!reported("proof-stale-anchor", "exactly once")) problems.push("a stale anchor is not reported");
+    if (!reported("proof-stale-anchor-on-red-rule", "exactly once")) problems.push("a stale anchor on a failing rule is not reported");
+    if (!reported("proof-duplicate-anchor", "exactly once")) problems.push("a duplicate anchor is not reported");
     if (d.killed.includes("proof-red-rule-mutation")) problems.push("a mutation of the failing rule is credited as killed");
-    if (!d.killed.includes("awaiting-closure-denies-continuation") && !d.errors.some((e) => e.includes("'awaiting-closure-denies-continuation'") && e.includes("no longer applies"))) {
+    if (d.killed.includes("proof-unreadable-source")) problems.push("a mutated source the scanner cannot read is credited as killed");
+    if (!reported("proof-unreadable-source", "made the source unreadable")) problems.push("an unreadable mutated source is not reported");
+    if (!d.killed.includes("awaiting-closure-denies-continuation") && !reported("awaiting-closure-denies-continuation", "no longer applies")) {
       problems.push("a mutation of an unrelated rule is not killed");
     }
-    // A probe that survives, or runs although its rule already fails, is a proof failure too (its own line names it).
+    if (applyEdits("abcdef", [["abc", "X"], ["cde", "Y"]]).problem === undefined) problems.push("overlapping edits are not refused");
+    if (applyEdits("abcdef", [["ab", "X"], ["ef", "Y"]]).text !== "XcdY") problems.push("two edits are not applied to the pristine text together");
+    // A probe that survives is a proof failure too (its own line names it).
     problems.push(...d.errors.filter((e) => e.includes(" survived;")));
     return problems.map((p) => `TR-PROOF: ${p}`);
   } finally {
     MUTATED = saved;
   }
+}
+
+/** The F17 proof, or one line when a probe's source is missing (the proof cannot run on it). */
+function proofF17Gated() {
+  const missing = PROOF_SOURCES.filter((rel) => read(rel) === null);
+  if (missing.length > 0) return [`TR-PROOF: the proof cannot run: ${missing.join(", ")} is missing`];
+  return proofF17();
 }
 
 /** Set on a red tree: the one-line summary the self-test prints after its findings. */
@@ -1215,7 +1297,24 @@ function run() {
   if (problems.length > 0) {
     RED_SUMMARY = `val-projectos-boot-continue1a: self-test on a red tree: ${d.killed.length} mutations killed, ${d.notExercised.length} not exercised (rule already failing), ${d.stale} stale anchors`;
   }
-  return [...problems, ...d.errors, ...proofF17()];
+  PROOF_RAN = false;
+  const proof = proofF17Gated();
+  const hasMissing = PROOF_SOURCES.some((rel) => read(rel) === null);
+  const didNotRun = !hasMissing && !PROOF_RAN ? ["TR-PROOF: the F17 proof did not run"] : [];
+  // F11: a missing probe source is one reported line, never a throw.
+  const missingCase = [];
+  for (const rel of PROOF_SOURCES) {
+    const saved = MUTATED;
+    MUTATED = { ...(saved ?? {}), [rel]: null };
+    try {
+      if (!proofF17Gated().some((e) => e.includes("is missing"))) missingCase.push(`TR-PROOF: a missing ${rel} is not reported by the proof`);
+    } catch (err) {
+      missingCase.push(`TR-PROOF: the proof threw on a missing ${rel}: ${err.message}`);
+    } finally {
+      MUTATED = saved;
+    }
+  }
+  return [...problems, ...d.errors, ...proof, ...didNotRun, ...missingCase];
 }
 
 if (require.main === module) {

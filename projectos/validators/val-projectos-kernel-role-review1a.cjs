@@ -387,8 +387,8 @@ function ruleSet(problems) {
 /**
  * Every named mutation must be killed by its own rule (F17). The anchor is checked FIRST, always, against the CRLF-folded
  * pristine text: a stale or duplicate anchor is an error whether or not the tree is green. A mutation whose rule already
- * fails on the pristine tree (`rules`) is not run and not credited: "not exercised". Fired rules are compared after
- * subtracting that baseline.
+ * fails on the pristine tree (`rules`) is not run and not credited: "not exercised". Only the mutation's own rule is
+ * compared with what fires: a rule that already fails was skipped above, so no other red rule can change the answer.
  */
 function selfTestDetail(raw, table, rules) {
   const errors = [];
@@ -396,23 +396,19 @@ function selfTestDetail(raw, table, rules) {
   const notExercised = [];
   let stale = 0;
   for (const m of table) {
-    const text = raw[m.rel] === null || raw[m.rel] === undefined ? null : raw[m.rel].replace(/\r\n/g, "\n");
-    if (text === null || !text.includes(m.from)) {
+    // A missing file reads as the text "null", which holds no anchor.
+    const text = String(raw[m.rel]).replace(/\r\n/g, "\n");
+    const occurrences = text.split(m.from).length - 1;
+    if (occurrences !== 1) {
       stale += 1;
-      errors.push(`RR-M: mutation '${m.name}' no longer applies to ${m.rel}; update the mutation with the rule`);
-      continue;
-    }
-    // The anchor must be unique in the file, or the mutation may land on a different occurrence than the one it names.
-    if (text.split(m.from).length !== 2) {
-      stale += 1;
-      errors.push(`RR-M: mutation '${m.name}' anchor occurs ${text.split(m.from).length - 1} times in ${m.rel}; it must occur exactly once`);
+      errors.push(`RR-M: mutation '${m.name}' no longer applies exactly once to ${m.rel} (occurs ${occurrences} times); update the mutation with the rule`);
       continue;
     }
     if (rules.has(m.rule)) {
       notExercised.push(m.name);
       continue;
     }
-    const fired = [...ruleSet(check({ ...raw, [m.rel]: text.replace(m.from, () => m.to) }))].filter((r) => !rules.has(r));
+    const fired = [...ruleSet(check({ ...raw, [m.rel]: text.replace(m.from, () => m.to) }))];
     if (!fired.includes(m.rule)) errors.push(`RR-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
     else killed.push(m.name);
   }
@@ -434,7 +430,12 @@ function proofF17(raw) {
     MUTATIONS.find((m) => m.name === "raw-worker-list"),
     MUTATIONS.find((m) => m.name === "no-independent-required"),
     { name: "proof-stale-anchor", rule: "RR-1", rel: ROLES_REL, from: "no such text occurs in the roles module", to: "" },
+    // A stale anchor on a rule that already fails is reported too: the anchor check runs before the baseline skip.
+    { name: "proof-stale-anchor-on-red-rule", rule: "RR-2", rel: RUNNER_REL, from: "no such text occurs in the runner module", to: "" },
+    // A duplicate anchor (it occurs twice in the roles module) is reported; the edit is a no-op so nothing else can answer.
+    { name: "proof-duplicate-anchor", rule: "RR-1", rel: ROLES_REL, from: "  readonly phaseId: string;", to: "  readonly phaseId: string;" },
   ];
+  PROOF_RAN = true;
   if (probes.some((p) => p === undefined)) return ["RR-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [RUNNER_REL]: raw[RUNNER_REL].replace(/\r\n/g, "\n") + "\nconst probeReviews = { reviewsRecorded: findings.value.reviews };\n" };
   const rules = ruleSet(check(red));
@@ -442,7 +443,9 @@ function proofF17(raw) {
   const problems = [];
   if (!rules.has("RR-2")) problems.push("the probe does not make RR-2 fail");
   // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
-  if (!d.errors.some((e) => e.includes("'proof-stale-anchor'"))) problems.push("a stale anchor is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-stale-anchor'") && e.includes("exactly once"))) problems.push("a stale anchor is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-stale-anchor-on-red-rule'"))) problems.push("a stale anchor on a failing rule is not reported");
+  if (!d.errors.some((e) => e.includes("'proof-duplicate-anchor'") && e.includes("exactly once"))) problems.push("a duplicate anchor is not reported");
   if (d.killed.includes("raw-worker-list")) problems.push("a mutation of the failing rule is credited as killed");
   if (!d.killed.includes("no-independent-required") && !d.errors.some((e) => e.includes("'no-independent-required'") && e.includes("no longer applies"))) {
     problems.push("a mutation of an unrelated rule is not killed");
@@ -454,6 +457,8 @@ function proofF17(raw) {
 
 /** Set on a red tree: the one-line summary the self-test prints after its findings. */
 let RED_SUMMARY = null;
+/** Set by the F17 proof when it runs, so run() can say when it did not. */
+let PROOF_RAN = false;
 
 function run() {
   const raw = {};
@@ -462,7 +467,9 @@ function run() {
   // F17: the self-test runs on a red tree too; its anchor checks and its proof are not skipped.
   const d = selfTestDetail(raw, MUTATIONS, ruleSet(problems));
   const hasMissing = problems.some(([rule]) => rule === "RR-0");
+  PROOF_RAN = false;
   const errors = [...problems.map(([, msg]) => msg), ...d.errors, ...(hasMissing ? [] : proofF17(raw))];
+  if (!hasMissing && !PROOF_RAN) errors.push("RR-PROOF: the F17 proof did not run");
   // CRLF (contract 7): the same sources with CRLF line ends must give the same check and self-test answers as LF.
   if (!hasMissing) {
     const crlf = {};

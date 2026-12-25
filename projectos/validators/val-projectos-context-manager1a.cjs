@@ -793,6 +793,8 @@ const MUTATIONS = [
   M("the-evidence-is-destructured-into-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        [evidence] = [collectEvidence(sys, root, { sessionId, brief, checks })];\n        reviewerRecord = reviewed.record;"),
   M("the-evidence-is-destructured-by-key-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        ({ e: evidence } = { e: collectEvidence(sys, root, { sessionId, brief, checks }) });\n        reviewerRecord = reviewed.record;"),
   M("the-evidence-is-logically-assigned-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        evidence &&= collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
+  // Contract 7 fix batch: forms the first scanner missed (a parenthesised target, a prefix update after a control head).
+  M("the-evidence-is-assigned-a-third-time-through-parentheses", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        (evidence) &&= collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
   // The checked assignment becomes a member write, `sink.evidence = ...`: the whole-expression pin still matches as text, the count
   // stays two because a destructuring write replaces it at the reviewed branch, so only the site check can refuse it.
   MX("the-checked-evidence-is-written-to-a-sink", "CM-9", RUNNER, [
@@ -1042,7 +1044,8 @@ function selfTest(raw, tracked, table = MUTATIONS) {
       continue;
     }
     const probs = textProblems(source.raw, source.tracked);
-    const broken = probs.find((p) => p[2] === true);
+    // Only a rule that is not already failing on the pristine source can report an unreadable mutation (F10).
+    const broken = probs.find((p) => p[2] === true && !baseline.has(p[0]));
     if (broken !== undefined) {
       // The scanner could not read the mutated source: an error of the self-test, never a kill.
       unreadable.push(m.name);
@@ -1088,18 +1091,35 @@ const PROOF_TABLE = [
   { ...M("f17-unreadable-source", "CM-9", RUNNER, "    evidence = withStoredContext(\n", "    evidence = withStoredContext('\n"), want: "unreadable" },
 ];
 
-function f17Proof(raw, tracked) {
-  const red = { ...raw, [FINISH]: String(raw[FINISH] ?? "").split("Existing code found").join("Existing code lost") };
-  const { st } = judge(red, tracked, PROOF_TABLE);
-  const errors = [];
-  for (const p of PROOF_TABLE) {
+// The second proof (F10): the pristine runner fails closed in the scanner, so CM-9 is in the baseline and its scanner error is
+// pristine, not the mutation's. An unrelated mutation is still killed, and a CM-9 mutation is not exercised.
+const PRISTINE_BROKEN_SITE = "    evidence = withStoredContext(\n";
+const PROOF_TABLE_BROKEN = [
+  { ...M("f17-unrelated-beside-unreadable-baseline", "CM-12", KEY, "import { plainListOf, plainRecordOf } from '../memory/memoryShapes.js';", "import { plainListOf, plainRecordOf } from '../memory/memoryShapes.js';\nimport { types } from 'node:util';"), want: "killed" },
+  { ...M("f17-baseline-rule-beside-unreadable", "CM-9", RUN_CONTEXT, "        withheld: base.withheld,\n", GONE), want: "notExercised" },
+];
+
+function proofOutcomes(st, table, errors) {
+  let ran = 0;
+  for (const p of table) {
+    ran += 1;
     const got = st.unreadable.includes(p.name) ? "unreadable"
       : st.stale.includes(p.name) ? "stale"
         : st.notExercised.includes(p.name) ? "notExercised"
           : st.killed.includes(p.name) ? "killed" : "nothing";
     if (got !== p.want) errors.push(`CM-M: mutation '${p.name}' survived the F17 proof: expected ${p.want}, got ${got}`);
   }
-  return errors;
+  return ran;
+}
+
+/** The in-memory F17 proof: its errors, and how many of its cases were evaluated (the caller checks that all of them were). */
+function f17Proof(raw, tracked) {
+  const errors = [];
+  const red = { ...raw, [FINISH]: String(raw[FINISH] ?? "").split("Existing code found").join("Existing code lost") };
+  const ran = proofOutcomes(judge(red, tracked, PROOF_TABLE).st, PROOF_TABLE, errors);
+  const pristineBroken = { ...raw, [RUNNER]: raw[RUNNER].replace(PRISTINE_BROKEN_SITE, "    evidence = withStoredContext('\n") };
+  const ranBroken = proofOutcomes(judge(pristineBroken, tracked, PROOF_TABLE_BROKEN).st, PROOF_TABLE_BROKEN, errors);
+  return { errors, ran: ran + ranBroken };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1115,24 +1135,43 @@ function readAll() {
   return raw;
 }
 
-function run() {
+// The full judgement (check problems, the self-test and the F17 proof), read once per process. The aggregate runners take
+// run(), an array of error strings; the CLI reads this detail for its summary line.
+let detailMemo = null;
+function runDetail() {
+  if (detailMemo !== null) return detailMemo;
   const raw = readAll();
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== FINISH);
-  if (missing.length > 0) return { errors: missing.map((rel) => `CM-16 ${RULE_NAMES["CM-16"]}: ${rel} is missing`), st: null };
+  if (missing.length > 0) {
+    detailMemo = { errors: missing.map((rel) => `CM-16 ${RULE_NAMES["CM-16"]}: ${rel} is missing`), st: null };
+    return detailMemo;
+  }
   const tracked = trackedFiles();
   const { problems, st } = judge(raw, tracked, MUTATIONS);
-  const selfTestErrors = [...tableProblems(MUTATIONS), ...st.errors, ...f17Proof(raw, tracked)];
-  return { errors: [...problems, ...selfTestErrors], st };
+  const proof = f17Proof(raw, tracked);
+  const expectedProbes = PROOF_TABLE.length + PROOF_TABLE_BROKEN.length;
+  const selfTestErrors = [...tableProblems(MUTATIONS), ...st.errors, ...proof.errors];
+  if (proof.ran !== expectedProbes) selfTestErrors.push(`CM-M: the F17 proof did not run all its cases (${proof.ran} of ${expectedProbes})`);
+  detailMemo = { errors: [...problems, ...selfTestErrors], st };
+  return detailMemo;
+}
+
+/** The aggregate contract (validate-all.cjs, cached-runner.cjs): an array of error strings. */
+function run() {
+  return runDetail().errors;
 }
 
 if (require.main === module) {
-  const result = run();
-  if (result.errors.length > 0) {
-    result.errors.forEach((error) => console.error(`FAIL: ${error}`));
+  const result = runDetail();
+  // The self-test of the contract itself: run() must stay an array of error strings, or the aggregate runners crash on it.
+  const contract = Array.isArray(run()) ? [] : ["CM-M: run() did not return an array of error strings (validate-all.cjs requires one)"];
+  const errors = [...result.errors, ...contract];
+  if (errors.length > 0) {
+    errors.forEach((error) => console.error(`FAIL: ${error}`));
     if (result.st !== null) {
       console.error(`${THIS_VALIDATOR}: self-test on a red tree: ${result.st.killed.length} mutations killed, ${result.st.notExercised.length} not exercised (rule already failing), ${result.st.stale.length} stale anchors`);
     }
-    console.error(`${THIS_VALIDATOR}: ${result.errors.length} error(s)`);
+    console.error(`${THIS_VALIDATOR}: ${errors.length} error(s)`);
     process.exit(1);
   }
   console.log(`${THIS_VALIDATOR}: PASS (${Object.keys(RULE_NAMES).length} rules; ${result.st.killed.length} named mutations killed)`);
