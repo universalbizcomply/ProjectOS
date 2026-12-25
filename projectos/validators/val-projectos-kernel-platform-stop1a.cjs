@@ -29,6 +29,7 @@
  *   PS-17 "the entry check is enough"               — and a stop engaged mid-step lets the commit or push through
  *   PS-18 "replace the damaged record, then write"  — and a failed write drops a standing stop
  *   PS-19 "the environment names the directory"     — and one variable points the stop at an empty folder
+ *   PS-20 "the sectioned review asks the stop once"  — and a stop engaged mid-review is not asked before the next section
  *
  * Each rule has a NAMED MUTATION; `selfTest` applies it in memory and counts it killed only when THAT
  * rule fires. Comments are stripped first. Reads files; runs nothing.
@@ -43,6 +44,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { executableIndexOf } = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const STOP_REL = "projectos/agent/src/loop/platformStop.ts";
@@ -58,7 +60,8 @@ const GK_REL = "projectos/agent/src/loop/gatekeeperConfig.ts";
 const TC_REL = "projectos/agent/src/loop/technicalContinuation.ts";
 const BRIDGE_REL = "projectos/agent/src/mcp/bridge.ts";
 const SIDECAR_REL = "projectos/control-center/sidecar/host.mjs";
-const SOURCES = [STOP_REL, STOPCMD_REL, CLI_REL, RUNNER_REL, RUN_REL, CLOSURE_REL, PHASE_REL, PLAN_REL, RECONCILE_REL, GK_REL, TC_REL, BRIDGE_REL, SIDECAR_REL];
+const INDEP_REL = "projectos/agent/src/loop/independentReview.ts";
+const SOURCES = [STOP_REL, STOPCMD_REL, CLI_REL, RUNNER_REL, RUN_REL, CLOSURE_REL, PHASE_REL, PLAN_REL, RECONCILE_REL, GK_REL, TC_REL, BRIDGE_REL, SIDECAR_REL, INDEP_REL];
 
 const TESTS = {
   "projectos/agent/test/platformStop.test.ts": [
@@ -147,7 +150,9 @@ const PIN_TABLE = {
   // PS-2
   runnerEntry: /export function runLoop\(sys: System, root: string, options: RunOptions = \{\}\): RunResult \{\s*const stopDir = options\.platformStopStateDir;\s*const stoppedAtEntry = platformStopRefusal\(sys, stopDir\);\s*if \(stoppedAtEntry !== null\) return refused\(stoppedAtEntry\);\s*const contextResult = loadGovernedContext\(sys, root\);/,
   runnerDispatch: new RegExp(String.raw`const haltedDispatch = ${SITE};\s*if \(haltedDispatch !== null\) return haltMidRun\(haltedDispatch, attempts\);\s*options\.onWorkState\?\.\(\{\s*state: 'WAITING_AI',`),
-  runnerConsult: new RegExp(String.raw`const consultGatekeeper = \(candidate: LoopStop, evidenceText: string\): 'retry' \| 'proceed' \| null => \{\s*const haltedReview = ${SITE};\s*if \(haltedReview !== null\) \{[\s\S]{0,300}?return null;\s*\}`),
+  // PS-2 refusal bodies (contract 8, P2): the whole refusal as written, guard to closing brace, whitespace flexible and nothing
+  // else between its statements. A call inserted in the branch, or a brace moved so the return leaves the guard, breaks the match.
+  runnerConsult: new RegExp(String.raw`const consultGatekeeper = \(candidate: LoopStop, evidenceText: string\): 'retry' \| 'proceed' \| null => \{\s*const haltedReview = ${SITE};\s*if \(haltedReview !== null\) \{\s*lines\.push\('  the reviewer was not asked: the platform stop is engaged, so nothing was spent', \.\.\.haltedReview\.map\(\(l\) => \`    \$\{l\}\`\)\);\s*return null;\s*\}`),
   runnerCandidate: new RegExp(String.raw`const recordLocalCandidate = \(\): Record<string, unknown> \| null => \{\s*const haltedCandidate = ${SITE};\s*if \(haltedCandidate !== null\) \{\s*localCandidateRefusal = haltedCandidate;\s*return \{ available: false,`),
   // The reviewer is started through the local `dispatchReview` wrapper, which calls runIndependentReview; the stop is asked
   // immediately before the first wrapper call, and again immediately before the one retry call (runnerRetry).
@@ -156,9 +161,9 @@ const PIN_TABLE = {
   runnerRetry: new RegExp(String.raw`const haltedRetry = ${SITE};\s*if \(haltedRetry !== null\) return haltMidRun\(haltedRetry, attempts\);\s*lines\.push\('  asking for the independent review once more, of the same candidate; no correction is spent'\);\s*reviewed = dispatchReview\(reviewed\.candidateDigest, reviewed\.assignedDigest\);`),
   // The first wrapper call is the initial dispatch, made unconditionally right after the wrapper it calls.
   runnerFirstDispatch: /\}\);\s*let reviewed = dispatchReview\(\);/,
-  runnerDegraded: new RegExp(String.raw`const degradedContinuation = \(candidate: LoopStop, cause: GatekeeperUnavailabilityCause\): DegradedOutcome => \{\s*const haltedDegraded = ${SITE};\s*if \(haltedDegraded !== null\) \{[\s\S]{0,300}?return \{ kind: 'REFUSED', reasons: haltedDegraded \};`),
-  runnerReceipts: /const payForPendingOwnerGates = \(\): boolean => \{\s*if \(platformStopRefusal\(sys, stopDir\) !== null\) \{[\s\S]{0,200}?return false;\s*\}/,
-  runnerContinuation: new RegExp(String.raw`const runContinuation = \(\): ContinuationResult => \{\s*const haltedContinuation = ${SITE};\s*if \(haltedContinuation !== null\) \{[\s\S]{0,300}?return \{ kind: 'REFUSED',`),
+  runnerDegraded: new RegExp(String.raw`const degradedContinuation = \(candidate: LoopStop, cause: GatekeeperUnavailabilityCause\): DegradedOutcome => \{\s*const haltedDegraded = ${SITE};\s*if \(haltedDegraded !== null\) \{\s*lines\.push\('  degraded mode REFUSED: the platform stop is engaged; nothing was authorised and no grant was spent'\);\s*return \{ kind: 'REFUSED', reasons: haltedDegraded \};\s*\}`),
+  runnerReceipts: /const payForPendingOwnerGates = \(\): boolean => \{\s*if \(platformStopRefusal\(sys, stopDir\) !== null\) \{\s*lines\.push\('  no owner receipt was spent: the platform stop is engaged'\);\s*return false;\s*\}/,
+  runnerContinuation: new RegExp(String.raw`const runContinuation = \(\): ContinuationResult => \{\s*const haltedContinuation = ${SITE};\s*if \(haltedContinuation !== null\) \{\s*lines\.push\('  no technical continuation: the platform stop is engaged', \.\.\.haltedContinuation\.map\(\(l\) => \`    \$\{l\}\`\)\);\s*return \{ kind: 'REFUSED', detail: 'the platform stop is engaged, so nothing was committed or pushed' \};\s*\}`),
   runnerFinal: new RegExp(String.raw`const haltedAtEnd = ${SITE};\s*if \(haltedAtEnd !== null\) \{\s*return haltMidRun\(`),
   runnerHalt: /const haltMidRun = \(refusal: readonly string\[\], attempt: number\): RunResult => \{\s*options\.onWorkState\?\.\(\{\s*state: 'BLOCKED',[\s\S]{0,300}?ownerRequired: true,\s*\}\);\s*return refused\(\[\.\.\.lines, \.\.\.refusal\]\);/,
   runnerExecutorDir: "platformStopStateDir: stopDir,",
@@ -296,6 +301,45 @@ const PIN_TABLE = {
   osAgrees: "return sameStopPath(derived, configured) ? derived : null;",
   osDefaultDir: "if (!('platformStopStateDir' in ctx)) return defaultPlatformStopStateDir();",
   osDefaultParam: "stateDir: string | null | undefined = defaultPlatformStopStateDir(),",
+  // PS-20 (contract 8, P1): the sectioned review's stop. Each anchor is code (the scanner), so a string or comment cannot stand in.
+  haltCheckRunner: "haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),",
+  reviewObject: "runIndependentReview(sys, root, {",
+  dispatchOpen: "const dispatchReview = (expectedCandidateDigest?: string, expectedAssignedDigest?: string) =>",
+  firstCall: "let reviewed = dispatchReview();",
+  haltedReturn: "if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);",
+  retryBranch: "if (!reviewed.ok && reviewed.retryable === true && reviewed.candidateDigest !== undefined) {",
+  sectionLoop: "for (const [i, section] of plan.sections.entries()) {",
+  sectionSession: "const one = session(instruction, nonce);",
+  afterAttemptHead: "if (got === null) return { ok: false, problems: [",
+  afterAttempt: "if (got === null) return { ok: false, problems: [`${named} was not obtained`], log };",
+  // Contract 8 (P1, H1-H4): each UNINTERRUPTED executable sequence, matched by sequenceAt on comment-blanked text. The parts are
+  // consecutive statements with whitespace only between them, so a conditional wrapper, a brace or an extra token breaks the match.
+  // H1: the spread before the stop check, the check, and the spread after it, in the review object of the first dispatch.
+  haltSequence: [
+    "...(reviewOnlyOn !== null && keptSectionsDir !== null ? { keptSections: { dir: keptSectionsDir } } : {}),",
+    "haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),",
+    "...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),",
+  ],
+  // H2: the first dispatch, its log line, and the first halted return, with nothing between them.
+  firstSequence: [
+    "let reviewed = dispatchReview();",
+    "if (reviewed.log !== undefined) lines.push(...reviewed.log);",
+    "if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);",
+  ],
+  // H3: the attempt loop's opening, the stop check, and its refusal, with nothing between them.
+  attemptSequence: [
+    "for (let attempt = 1; attempt <= 2 && got === null; attempt += 1) {",
+    "const halted = input.haltCheck?.() ?? null;",
+    "if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };",
+  ],
+  // H4: the result is returned from `try`, and `finally` holds the one cleanup statement and nothing else.
+  finallySequence: [
+    "return sectioned();",
+    "} finally {",
+    "if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);",
+    "}",
+  ],
+  tryHead: /\btry \{\s*$/,
 };
 
 // V6: every PIN a check consumes must be a defined, non-empty pin, on EVERY access path (`.test`, `.includes`, `.indexOf`,
@@ -338,6 +382,28 @@ const MUTATIONS = [
   { name: "runner-continuation-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedContinuation = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedContinuation = null as readonly string[] | null;" },
   { name: "runner-final-deleted", rule: "PS-2", rel: RUNNER_REL, from: "  const haltedAtEnd = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "  const haltedAtEnd = null as readonly string[] | null;" },
   { name: "runner-halt-reported-as-success", rule: "PS-2", rel: RUNNER_REL, from: "    return refused([...lines, ...refusal]);", to: "    return { ok: true, lines, phaseId, sessionId, stop: null, attempts: attempt };" },
+  // P2 (contract 8): the four refusal branches, one inserted call each. Reachable state for each: the platform stop is engaged
+  // when the branch is entered. Before: the branch logs and returns; nothing is spent. After: the inserted statement runs under
+  // the stop, and its named effect is the difference. Each inserted statement is compiler-valid in its scope (TypeScript, strict:
+  // no new diagnostic). The complete shape pins also refuse a brace moved so the return leaves the guard. That form was tried as a
+  // mutation and is NOT added: it fails the compiler (after the unconditional return, the code that follows loses its narrowing),
+  // and the brief adds it only where it is compiler-accepted.
+  // Reachable: the stop is engaged when the reviewer is asked. Before: return null, no review. After: the branch runs `git fetch`
+  // from origin under the stop (an external contact), then returns null. (A paid reviewer turn cannot be called here: its
+  // input is built after the guard, so the fetch stands in for an external effect in the branch.)
+  { name: "consult-branch-fetches-origin", rule: "PS-2", rel: RUNNER_REL, from: "      lines.push('  the reviewer was not asked: the platform stop is engaged, so nothing was spent', ...haltedReview.map((l) => `    ${l}`));\n      return null;", to: "      lines.push('  the reviewer was not asked: the platform stop is engaged, so nothing was spent', ...haltedReview.map((l) => `    ${l}`));\n      sys.exec('git', ['-C', root, 'fetch', 'origin']);\n      return null;" },
+  // Reachable: a stop engaged while degraded mode is asked. Before: refused, no grant spent. After: a commit is made under the stop
+  // (standing in for the authority commit a degraded grant records), then refused. The commit moves HEAD under the stop.
+  { name: "degraded-branch-commits-under-stop", rule: "PS-2", rel: RUNNER_REL, from: "      lines.push('  degraded mode REFUSED: the platform stop is engaged; nothing was authorised and no grant was spent');\n      return { kind: 'REFUSED', reasons: haltedDegraded };", to: "      lines.push('  degraded mode REFUSED: the platform stop is engaged; nothing was authorised and no grant was spent');\n      sys.exec('git', ['-C', root, 'commit', '--allow-empty', '-m', 'degraded grant under a stop']);\n      return { kind: 'REFUSED', reasons: haltedDegraded };" },
+  // Reachable: a stop engaged while a technical owner gate is pending, its receipt committed and ANSWERED, bound to the subject the runner
+  // waits on (the live HEAD on a fresh wait, as waitingSubject resolves it). Before: the branch returns false and the receipt stays unspent.
+  // After: the branch resolves the same subject, plan owner and unpaid technical gates that the runner resolves further down, and runs
+  // consumeAnsweredOwnerGates under the stop, which writes the spent record for that receipt. Both lookups are guarded, so a state with no
+  // subject or no committed plan owner runs nothing. (The one-line 'HEAD' subject of the earlier form could never match a receipt, so it spent nothing.)
+  { name: "receipts-branch-consumes-under-stop", rule: "PS-2", rel: RUNNER_REL, from: "      lines.push('  no owner receipt was spent: the platform stop is engaged');\n      return false;", to: "      lines.push('  no owner receipt was spent: the platform stop is engaged');\n      const stoppedPending = brief.phase.requiredOwnerGates.filter((g) => (TECHNICAL_ACTIONS as readonly string[]).includes(g)).filter((g) => !paidOwnerGates.has(g));\n      const stoppedSubject = waitingSubject(stoppedPending);\n      const stoppedPlanOwner = committedGovernanceOwner(sys, root, context.planPath);\n      if (stoppedSubject !== null && stoppedPlanOwner !== null) {\n        consumeAnsweredOwnerGates(sys, root, { projectId: context.projectId, phaseId, requiredOwnerGates: stoppedPending, evidenceSubjectHead: stoppedSubject, planOwner: stoppedPlanOwner, alreadyConsumedDecisionIds: [...paidOwnerGates.values()] }, sys.now());\n      }\n      return false;" },
+  // Reachable: a stop engaged at the continuation step. Before: REFUSED, nothing pushed. After: `git push origin HEAD` runs under the stop, so a
+  // branch reaches the remote while the stop stands (an external effect the stop does not reverse).
+  { name: "continuation-pushes-under-stop", rule: "PS-2", rel: RUNNER_REL, from: "      return { kind: 'REFUSED', detail: 'the platform stop is engaged, so nothing was committed or pushed' };", to: "      sys.exec('git', ['-C', root, 'push', 'origin', 'HEAD']);\n      return { kind: 'REFUSED', detail: 'the platform stop is engaged, so nothing was committed or pushed' };" },
   // PS-3
   { name: "closure-prepare-deleted", rule: "PS-3", rel: CLOSURE_REL, from: "export function closurePrepare(ctx: CommandContext, flags: Flags): CommandResult {\n  const { sys, root } = ctx;\n", to: "export function closurePrepare(ctx: CommandContext, flags: Flags): CommandResult {\n  const { sys, root } = ctx;\n  return closureStatus(ctx, flags);\n" },
   { name: "closure-request-before-ask-deleted", rule: "PS-3", rel: CLOSURE_REL, from: "  const haltedBeforeAsk = platformStopRefusal(sys, platformStopDirOf(ctx));", to: "  const haltedBeforeAsk = null as readonly string[] | null;" },
@@ -441,6 +507,79 @@ const MUTATIONS = [
   { name: "environment-names-the-directory", rule: "PS-19", rel: STOP_REL, from: "  return sameStopPath(derived, configured) ? derived : null;", to: "  return configured;" },
   { name: "environment-home", rule: "PS-19", rel: STOP_REL, from: "    home = os.userInfo().homedir;", to: "    home = os.homedir();" },
   { name: "check-defaults-to-environment", rule: "PS-19", rel: STOP_REL, from: "  stateDir: string | null | undefined = defaultPlatformStopStateDir(),\n  consequence", to: "  stateDir: string | null | undefined = nodeInstallationStateDir(),\n  consequence" },
+  // PS-20 (contract 8, P1). A sectioned review is run by runIndependentReview, one session per section and one repeat of a section.
+  // Reachable state for every mutation below: the review is sectioned and the stop engages after section 1 has been kept.
+  // Before: the stop is asked before section 2's session, a halt is returned as `halted`, and the run halts with nothing credited.
+  // The mutation's difference is named in each comment.
+  // Reachable: the review is sectioned; a stop engages after the first section. Before: the object given to runIndependentReview carries
+  // haltCheck, which is asked before each section session. After: the property is gone, so section 2 starts its session under the stop.
+  { name: "halt-check-not-passed", rule: "PS-20", rel: RUNNER_REL, from: "          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),\n", to: "" },
+  // Reachable: the same state. Before: haltCheck returns the stop's refusal once the stop is engaged. After: it returns null, so the stop is
+  // never seen by the sectioned review and section 2 starts its session under the stop.
+  { name: "halt-check-constant-null", rule: "PS-20", rel: RUNNER_REL, from: "haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),", to: "haltCheck: () => null," },
+  // Reachable: the first dispatch of the sectioned review returns the stop's refusal (ok: false, halted set, not retryable). Before: the run
+  // halts (haltMidRun) on that refusal. After: the return is gone, so the refusal falls to the ordinary review-failure path below.
+  { name: "first-halted-return-removed", rule: "PS-20", rel: RUNNER_REL, from: "      if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);\n      // ONE MORE,", to: "      // ONE MORE," },
+  // Reachable: the same first-dispatch refusal, and the retry branch is not entered (a halted result is not retryable). Before: halts at the
+  // first return. After: the return sits inside the retry branch, which such a result never enters, so the refusal is not honoured.
+  { name: "first-halted-return-moved-into-retry", rule: "PS-20", rel: RUNNER_REL, edits: [
+    { from: "      if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);\n      // ONE MORE,", to: "      // ONE MORE," },
+    { from: "        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "        if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);\n        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);" },
+  ] },
+  // Reachable: the stop engages before section 2 (it is engaged once section 1 is kept). Before: the check precedes section 2's session, so
+  // the run halts with no worker started for section 2. After: the check is placed after section 2's session of the same attempt, so a
+  // worker session runs under the stop; the halt follows and nothing is credited, but the dispatch has happened.
+  { name: "section-check-after-session", rule: "PS-20", rel: INDEP_REL, edits: [
+    { from: "      const halted = input.haltCheck?.() ?? null;\n      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };\n", to: "" },
+    { from: "      const one = session(instruction, nonce);\n", to: "      const one = session(instruction, nonce);\n      const halted = input.haltCheck?.() ?? null;\n      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };\n" },
+  ] },
+  // Reachable: the stop engages before section 2's session. Before: the refusal returns and the session is never dispatched. After: the check's
+  // refusal is logged and the loop goes on, so a worker session starts under the stop.
+  { name: "section-check-result-ignored", rule: "PS-20", rel: INDEP_REL, from: "      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };", to: "      if (halted !== null) log.push(`  the review was stopped before ${named}; the stop is not honoured`);" },
+  // Reachable: a section's first attempt returns with no answer, so attempt 2 runs, and the stop engages during attempt 1. Before: the check runs
+  // before each attempt, so attempt 2 is refused. After: the check runs once, before the attempt loop, so attempt 2 starts its session under the stop.
+  { name: "section-check-hoisted-above-attempts", rule: "PS-20", rel: INDEP_REL, edits: [
+    { from: "      const halted = input.haltCheck?.() ?? null;\n", to: "" },
+    { from: "    let got: Extract<SessionResult, { ok: true }> | null = null;\n", to: "    const halted = input.haltCheck?.() ?? null;\n    let got: Extract<SessionResult, { ok: true }> | null = null;\n" },
+  ] },
+  // Reachable: the stop engages before section 2. Before: the refusal carries `halted`, and the runner halts on it (haltMidRun). After: the
+  // refusal has no `halted`, so the runner takes its ordinary review-failure branch (REVIEW_OUTSTANDING, the review's problems as the reason)
+  // and the run is not halted by the stop at that point.
+  { name: "halted-dropped-from-refusal", rule: "PS-20", rel: INDEP_REL, from: ", halted, log };", to: ", log };" },
+  // Reachable: the stop engages before section 2, and the review is sectioned. Before: `return sectioned();` passes the result, halted included, to
+  // the runner. After: the result is re-wrapped without `halted`, so the runner treats the stop as an ordinary failure.
+  { name: "sectioned-result-rewrapped-without-halted", rule: "PS-20", rel: INDEP_REL, from: "    return sectioned();", to: "    const result = sectioned();\n    if (!result.ok) return { ok: false, problems: result.problems, ...(result.log === undefined ? {} : { log: result.log }) };\n    return result;" },
+  // Contract 8 (P1, H1). Reachable: an ORDINARY sectioned review (reviewOnlyOn null, so the conditional spread is false), and the stop engages
+  // after section 1. Before: the review object carries haltCheck, which is asked before section 2's session. After: the property sits in a
+  // conditional spread that is empty here, so section 2 starts its session under the stop. Compiler-accepted (the spread is typed as optional).
+  { name: "halt-check-conditional-spread", rule: "PS-20", rel: RUNNER_REL, from: "          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),\n", to: "          ...(reviewOnlyOn !== null ? {\n          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),\n          } : {}),\n" },
+  // Contract 8 (P1, H2). Reachable: an ORDINARY sectioned review whose first dispatch returns the stop's refusal (ok false, halted set, not
+  // retryable). Before: the run halts (haltMidRun) on that refusal. After: the return is taken only in a review-only pass, so an ordinary
+  // review's refusal falls through to the ordinary review-failure path. Compiler-accepted.
+  { name: "first-halted-return-conditional", rule: "PS-20", rel: RUNNER_REL, from: "      if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);\n      // ONE MORE,", to: "      if (reviewOnlyOn !== null)\n      if (!reviewed.ok && reviewed.halted !== undefined) return haltMidRun(reviewed.halted, attempts);\n      // ONE MORE," },
+  // Contract 8 (P1, H3). Reachable: section 1's attempt 1 gives no answer (retryable), so attempt 2 runs, and the stop engages during attempt 1.
+  // Before: the check runs before each attempt, so attempt 2 is refused and nothing is dispatched under the stop. After: the check runs on
+  // attempt 1 only, so attempt 2 starts its reviewer session under the stop. Compiler-accepted (`attempt` is the loop's counter).
+  { name: "section-check-attempt-one-only", rule: "PS-20", rel: INDEP_REL, from: "      const halted = input.haltCheck?.() ?? null;\n      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };\n", to: "      if (attempt === 1) {\n      const halted = input.haltCheck?.() ?? null;\n      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };\n      }\n" },
+  // Contract 8 (P1, H4, Codex). Reachable: a sectioned review halted by the stop (its result carries halted). Before: `return sectioned();`
+  // hands the halted result to the runner, which halts. After: the `finally` return replaces the pending result, since a return in finally
+  // overrides a return in try, so the runner sees a plain failure and the halt is lost. It is the same for every successful review, which
+  // would be reported as a failure. Compiler-accepted.
+  { name: "sectioned-finally-returns-failure", rule: "PS-20", rel: INDEP_REL, from: "    if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);\n", to: "    if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);\n    return { ok: false, problems: ['the sectioned review failed'] };\n" },
+  // Contract 8 (P1, H4, Gemini). Reachable: an ordinary sectioned review (no kept sections, keptDir null) halted by the stop before section 2.
+  // Before: `return sectioned();` passes the halted result on. After: the result is re-wrapped without `halted` on that path only, so the
+  // runner takes its ordinary review-failure branch instead of halting on the stop. Compiler-accepted.
+  { name: "sectioned-result-rewrapped-when-not-kept", rule: "PS-20", rel: INDEP_REL, from: "    return sectioned();", to: "    if (keptDir !== null) return sectioned();\n    const res = sectioned();\n    return res.ok ? res : { ok: false, problems: res.problems, ...(res.log === undefined ? {} : { log: res.log }) };" },
+  // Contract 8 (P1, H1). Reachable: an ORDINARY sectioned review (reviewOnlyOn null), the stop engaged after section 1. Before: haltCheck is the stop's
+  // check, asked before section 2. After: a later conditional spread in the same object sets haltCheck to a check that never refuses, so section 2
+  // starts its session under the stop. The H1 sequence is untouched (the spread sits after the pinned three), so only the count of `haltCheck` as
+  // code refuses it. (An unconditional spread of the same property is a compile error, TS2783, so the override is conditional.) Compiler-accepted.
+  { name: "halt-check-overridden-by-later-spread", rule: "PS-20", rel: RUNNER_REL, from: "          ...(expectedAssignedDigest !== undefined ? { expectedAssignedDigest } : {}),\n", to: "          ...(expectedAssignedDigest !== undefined ? { expectedAssignedDigest } : {}),\n          ...(reviewOnlyOn === null ? { haltCheck: () => null } : {}),\n" },
+  // Contract 8 (P1, H4). Reachable: any sectioned review. Before: `sectioned()` runs once, and its result is returned from `try`. After: a call
+  // placed before `try` runs the whole sectioned review (its reviewer sessions) and its result is discarded, then the review runs again, so every
+  // section is dispatched twice. The `try {` head, the `return sectioned();` line and the finally sequence are all unchanged, so only the count
+  // of `sectioned(` as code refuses it. Compiler-accepted.
+  { name: "sectioned-called-twice", rule: "PS-20", rel: INDEP_REL, from: "  try {\n    return sectioned();", to: "  void sectioned();\n  try {\n    return sectioned();" },
 ];
 
 function read(rel) {
@@ -500,9 +639,105 @@ const has = (src, pin) => {
 };
 const all = (src, pins) => pins.every((p) => has(src, p));
 
+/**
+ * The rules the scanner could not read in the text the last `check` was given (contract 8, N4), keyed `rule@source`: the rule that
+ * reported the unreadability and the source it was reading. Reset by every `check`.
+ */
+let UNREADABLE = new Set();
+/** The source name of each comment-blanked text the last `check` scanned, keyed by its text. */
+let SOURCE_OF = new Map();
+
+/** Records that the scanner could not read `text` for `rule`. */
+function markUnreadable(rule, text) {
+  UNREADABLE.add(`${rule}@${SOURCE_OF.get(text) ?? "unknown"}`);
+}
+
+/**
+ * The offset of a snippet that occurs exactly once AS CODE, or -1. A scanner failure marks `rule` unreadable (an error, never a
+ * kill) and is never turned into a silent answer. Ordering pins compare these offsets, so a string or comment cannot stand in.
+ */
+function codeOffset(rule, text, snippet) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  if (!found.ok) {
+    markUnreadable(rule, text);
+    return -1;
+  }
+  return found.offsets.length === 1 ? found.offsets[0] : -1;
+}
+
+/** Every code offset of a snippet; a scanner failure marks `rule` unreadable and yields no offsets. */
+function codeOffsets(rule, text, snippet) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  if (!found.ok) {
+    markUnreadable(rule, text);
+    return [];
+  }
+  return found.offsets;
+}
+
+/** The code offset of a snippet that occurs as code exactly once where the text at that offset starts with `prefix`, or -1. */
+function codeOffsetWhere(rule, text, snippet, prefix) {
+  const found = executableIndexOf(text, snippet.trimStart());
+  if (!found.ok) {
+    markUnreadable(rule, text);
+    return -1;
+  }
+  const at = found.offsets.filter((o) => text.startsWith(prefix, o));
+  return at.length === 1 ? at[0] : -1;
+}
+
+/**
+ * An UNINTERRUPTED executable sequence (contract 8, P1): the first part occurs once as code, and every later part follows the one
+ * before it with whitespace only between them. The text is comment-blanked (code()), so a comment between two statements is
+ * whitespace and does not break the sequence; a conditional wrapper, a brace or any other token between two parts does.
+ * Returns the offset of each part, or null when the sequence is not there. A scanner failure marks `rule` unreadable.
+ */
+function sequenceAt(rule, text, parts) {
+  const first = codeOffset(rule, text, parts[0]);
+  if (first < 0) return null;
+  const escape = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${parts.map((p) => `(${escape(p)})`).join("\\s*")}`, "d");
+  const m = pattern.exec(text.slice(first));
+  if (m === null) return null;
+  return m.indices.slice(1).map((ix) => first + ix[0]);
+}
+
+/** True when every offset was found (none is -1) and they strictly increase. */
+const inOrder = (offsets) => offsets.every((o) => o >= 0) && offsets.every((o, i) => i === 0 || offsets[i - 1] < o);
+
+/** The edits of a mutation: its `edits` when it has them (a multi-edit move), else its single `from`/`to`. */
+const editsOf = (m) => m.edits ?? [{ from: m.from, to: m.to }];
+
+/**
+ * Applies the edits to the PRISTINE text. Each anchor must occur exactly once in it, and no two may overlap; otherwise
+ * `{ problem }`, which the self-test reports as a stale mutation (never applied, never credited).
+ */
+function applyEdits(text, edits) {
+  const spans = [];
+  for (const e of edits) {
+    const n = text.split(e.from).length - 1;
+    if (n !== 1) return { problem: `occurs ${n} times` };
+    const at = text.indexOf(e.from);
+    spans.push({ at, end: at + e.from.length, to: e.to });
+  }
+  spans.sort((a, b) => a.at - b.at);
+  for (let k = 1; k < spans.length; k += 1) {
+    if (spans[k].at < spans[k - 1].end) return { problem: "two anchors overlap" };
+  }
+  let out = "";
+  let pos = 0;
+  for (const s of spans) {
+    out += text.slice(pos, s.at) + s.to;
+    pos = s.end;
+  }
+  return { text: out + text.slice(pos) };
+}
+
 /** The rules, over a map of rel -> raw text. Returns `[rule, message]` pairs. */
 function check(raw) {
   const errors = [];
+  UNREADABLE = new Set();
+  SOURCE_OF = new Map();
   const E = (rule, msg) => errors.push([rule, `${rule}: ${msg}`]);
   const src = {};
   for (const rel of SOURCES) {
@@ -511,6 +746,7 @@ function check(raw) {
       return errors;
     }
     src[rel] = code(raw[rel]);
+    SOURCE_OF.set(src[rel], rel);
   }
   const stopSrc = src[STOP_REL];
   const cmd = src[STOPCMD_REL];
@@ -656,6 +892,60 @@ function check(raw) {
       !fnSpan(stopSrc, "controlCenterVerbRefusal").includes(PIN.osDefaultParam) || /os\.homedir\(/.test(stopSrc)) {
     E("PS-19", "the stop's directory can be chosen by an environment variable rather than derived from the operating system");
   }
+  // PS-20 (contract 8, P1): a sectioned review asks the platform stop before every section session, and before every repeat of
+  // one (Card 69). The check sits in the section's attempt loop, before that attempt's session; a halt is returned as `halted`,
+  // credited with nothing; the run halts on it (the first return after the first dispatch, and the repeat's); and the review's
+  // result reaches the run unchanged. Every position is a code offset from the scanner.
+  const indep = src[INDEP_REL];
+  // H1 (contract 8): the stop check is a property of the review object of the first dispatch, and the spread before it, the
+  // check and the spread after it are one uninterrupted sequence (so no conditional spread can hold the check). The identifier
+  // `haltCheck` occurs exactly once as code between that object's opening and the first call: no later spread can override it.
+  const dispatchAt = [
+    codeOffset("PS-20", runner, PIN.dispatchOpen),
+    codeOffset("PS-20", runner, PIN.reviewObject),
+    codeOffset("PS-20", runner, PIN.haltCheckRunner),
+    codeOffset("PS-20", runner, PIN.firstCall),
+  ];
+  if (!inOrder(dispatchAt)) E("PS-20", "a sectioned review is not asked the platform stop inside the object of its dispatch, before its first call");
+  const haltSeq = sequenceAt("PS-20", runner, PIN.haltSequence);
+  const haltIdentifierAt = codeOffsets("PS-20", runner, "haltCheck").filter((o) => o > dispatchAt[1] && o < dispatchAt[3]);
+  if (haltSeq === null || haltSeq[1] !== dispatchAt[2] || haltIdentifierAt.length !== 1) {
+    E("PS-20", "the stop check is not an unconditional property of the sectioned review's object (a conditional spread, or a second `haltCheck`, holds it)");
+  }
+  // H2 (contract 8): the first dispatch, its log line and the first halted return are one uninterrupted sequence, and the repeat's
+  // return follows the repeat's branch. The SECOND return is DEFENSIVE (unreachable today: a repeat that would be sectioned is refused
+  // before any section). It is pinned by the count only, and declared witness-only in the clause-deletion run.
+  const haltedReturns = codeOffsets("PS-20", runner, PIN.haltedReturn);
+  const firstSeq = sequenceAt("PS-20", runner, PIN.firstSequence);
+  const retryAt = codeOffset("PS-20", runner, PIN.retryBranch);
+  if (!(haltedReturns.length === 2 && firstSeq !== null && inOrder([firstSeq[0], firstSeq[2], retryAt, haltedReturns[1] ?? -1]))) {
+    E("PS-20", "a sectioned review's halt is not returned straight after the first dispatch and before the repeat, or its repeat's return is missing");
+  }
+  // H3 (contract 8): the attempt loop's opening, the stop check and its refusal are one uninterrupted sequence, inside the section
+  // loop and before the section's session, and the next statement after the attempt loop follows all of them.
+  const attemptAt = sequenceAt("PS-20", indep, PIN.attemptSequence);
+  const sectionChain = attemptAt !== null && inOrder([
+    codeOffset("PS-20", indep, PIN.sectionLoop),
+    attemptAt[0] ?? -1,
+    attemptAt[1] ?? -1,
+    attemptAt[2] ?? -1,
+    codeOffset("PS-20", indep, PIN.sectionSession),
+    codeOffsetWhere("PS-20", indep, PIN.afterAttemptHead, PIN.afterAttempt),
+  ]);
+  if (!sectionChain) {
+    E("PS-20", "a sectioned review is not asked the platform stop before every section attempt's session, or its refusal does not carry the halt");
+  }
+  // H4 (contract 8): `return sectioned();` is the one result of the review, returned from `try`; `finally` holds the one cleanup
+  // statement and nothing else. `sectioned(` is counted as code: its definition is `const sectioned = (...) =>`, which holds no
+  // such text, so the count is the calls, and there must be exactly one.
+  const finallyAt = sequenceAt("PS-20", indep, PIN.finallySequence);
+  const sectionedCalls = codeOffsets("PS-20", indep, "sectioned(");
+  if (finallyAt === null || !PIN.tryHead.test(indep.slice(0, finallyAt[0])) || sectionedCalls.length !== 1) {
+    E("PS-20", "a sectioned review's result is not passed up to the run unchanged (it is not the one return of try, with finally holding only the cleanup)");
+  }
+  for (const key of UNREADABLE) {
+    E(key.slice(0, key.indexOf("@")), "the scanner cannot read the source, so this rule cannot be checked (an error, never a kill)");
+  }
   return errors;
 }
 
@@ -675,20 +965,33 @@ function selfTestDetail(raw, table, rules) {
   const killed = [];
   const notExercised = [];
   let stale = 0;
+  // Contract 8, N4: what the scanner cannot read ON THE BASELINE is not a new unreadability. Only a source that becomes unreadable
+  // because of the mutation (a key absent from this baseline set) is refused, whatever other rules already fail.
+  check(raw);
+  const baselineUnreadable = new Set(UNREADABLE);
   for (const m of table) {
     // A missing file reads as the text "null", which holds no anchor.
     const text = String(raw[m.rel]);
-    const occurrences = text.split(m.from).length - 1;
-    if (occurrences !== 1) {
+    const applied = applyEdits(text, editsOf(m));
+    if (applied.problem !== undefined) {
       stale += 1;
-      errors.push(`PS-M: mutation '${m.name}' no longer applies exactly once to ${m.rel} (occurs ${occurrences} times); update the mutation with the rule`);
+      errors.push(`PS-M: mutation '${m.name}' no longer applies exactly once to ${m.rel} (${applied.problem}); update the mutation with the rule`);
       continue;
     }
     if (rules.has(m.rule)) {
       notExercised.push(m.name);
       continue;
     }
-    const fired = [...ruleSet(check({ ...raw, [m.rel]: text.replace(m.from, () => m.to) }))];
+    const problems = check({ ...raw, [m.rel]: applied.text });
+    // A source the mutation makes unreadable to the scanner is an error, never a kill (contract 8, N4), reported before any rule
+    // is compared, and whether or not another rule already fails on the baseline.
+    const newlyUnreadable = [...UNREADABLE].filter((key) => !baselineUnreadable.has(key));
+    if (newlyUnreadable.length > 0) {
+      const named = newlyUnreadable.map((key) => key.replace("@", " on ")).join(", ");
+      errors.push(`PS-M: mutation '${m.name}' made the source unreadable to the scanner (${named}); that is an error, never a kill`);
+      continue;
+    }
+    const fired = [...ruleSet(problems)];
     if (!fired.includes(m.rule)) errors.push(`PS-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
     else killed.push(m.name);
   }
@@ -707,6 +1010,7 @@ function selfTest(raw) {
  */
 function proofF17(raw) {
   PROOF_RAN = true;
+  const UNREADABLE_PROBE = { name: "proof-unreadable-halt-source", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    let got: Extract<SessionResult, { ok: true }> | null = null;\n    const unreadableProbe = 'open;" };
   const probes = [
     MUTATIONS.find((m) => m.name === "environment-home"),
     MUTATIONS.find((m) => m.name === "cli-gate-removed"),
@@ -715,6 +1019,9 @@ function proofF17(raw) {
     { name: "proof-stale-anchor-on-red-rule", rule: "PS-19", rel: STOP_REL, from: "no such text occurs in the platform stop module", to: "" },
     // A duplicate anchor (it occurs twice in the command line module) is reported; the edit is a no-op so nothing else can answer.
     { name: "proof-duplicate-anchor", rule: "PS-1", rel: CLI_REL, from: "      return sub === undefined || sub === 'status';", to: "      return sub === undefined || sub === 'status';" },
+    // An unreadable source (contract 8, N4): an unterminated string makes the halt path's source unreadable to the scanner. PS-20 is
+    // then marked unreadable, the probe is reported and never credited, and the same probe is reported while PS-19 already fails.
+    UNREADABLE_PROBE,
   ];
   if (probes.some((p) => p === undefined)) return ["PS-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [STOP_REL]: raw[STOP_REL] + "\nconst probeDirectory = os.homedir();\n" };
@@ -730,6 +1037,45 @@ function proofF17(raw) {
   if (!d.killed.includes("cli-gate-removed") && !d.errors.some((e) => e.includes("'cli-gate-removed'") && e.includes("no longer applies"))) {
     problems.push("a mutation of an unrelated rule is not killed");
   }
+  // Unreadable source (N4): with PS-19 already failing (the red copy above), the unreadable probe is reported, and never credited.
+  if (d.killed.includes("proof-unreadable-halt-source")) problems.push("a mutated source the scanner cannot read is credited as killed");
+  if (!d.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
+    problems.push("an unreadable mutated source is not reported while another rule fails");
+  }
+  // The same probe on the pristine tree (no other rule failing) is reported too, and never credited.
+  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE], ruleSet(check(raw)));
+  if (quiet.killed.includes("proof-unreadable-halt-source")) problems.push("an unreadable mutated source is credited as killed on the pristine tree");
+  if (!quiet.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
+    problems.push("an unreadable mutated source is not reported on the pristine tree");
+  }
+  // C8-07 (contract 8, N4, Codex): a probe that makes a source unreadable is NOT credited when its own rule already fails on the baseline
+  // for a readable reason. The baseline is red because the stop check returns null (PS-20, readable). The probe is a PS-2 edit that leaves
+  // an unterminated string in the consult guard, so the scanner cannot read the runner: PS-20 reports that, and the probe is not credited.
+  const redCallback = { ...raw, [RUNNER_REL]: raw[RUNNER_REL].replace("haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),", () => "haltCheck: () => null,") };
+  const unreadableGuard = { name: "proof-unreadable-on-red-rule", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedReview = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedReview = 'open;" };
+  const redRules = ruleSet(check(redCallback));
+  if (!redRules.has("PS-20")) problems.push("the callback probe does not make PS-20 fail");
+  const dRed = selfTestDetail(redCallback, [unreadableGuard], redRules);
+  if (dRed.killed.includes("proof-unreadable-on-red-rule")) problems.push("a probe that makes the source unreadable is credited while its rule already fails for a readable reason");
+  if (!dRed.errors.some((e) => e.includes("'proof-unreadable-on-red-rule'") && e.includes("made the source unreadable"))) {
+    problems.push("an unreadable probe is not reported while PS-20 already fails for a readable reason");
+  }
+  // The baseline's own unreadability is a baseline error and is NOT newly unreadable: here the indep source is unreadable on the baseline
+  // (an unterminated string), and a PS-2 probe on the runner (readable both before and after) is judged by its own rule and killed.
+  const unreadableBaseline = { ...raw, [INDEP_REL]: raw[INDEP_REL].replace("    let got: Extract<SessionResult, { ok: true }> | null = null;", () => "    let got: Extract<SessionResult, { ok: true }> | null = null;\n    const unreadableBaseline = 'open;") };
+  const baseRules = ruleSet(check(unreadableBaseline));
+  const candidate = MUTATIONS.find((m) => m.name === "runner-candidate-deleted");
+  const dBase = selfTestDetail(unreadableBaseline, [candidate], baseRules);
+  if (!check(unreadableBaseline).some(([, msg]) => msg.includes("the scanner cannot read the source"))) problems.push("the baseline probe is not unreadable");
+  if (!dBase.killed.includes("runner-candidate-deleted")) problems.push("a probe on a readable source is not judged by its own rule while another source is unreadable on the baseline");
+  // By source (N4): the key is the rule AND the source. A probe that makes the RUNNER unreadable for PS-20 is new, although the INDEP source
+  // is unreadable for PS-20 on the baseline; a key of the rule alone would call it baseline and credit it.
+  const dSource = selfTestDetail(unreadableBaseline, [unreadableGuard], baseRules);
+  if (dSource.killed.includes("proof-unreadable-on-red-rule")) problems.push("an unreadable source is credited because another source is unreadable for the same rule on the baseline (keys are not by source)");
+  if (!dSource.errors.some((e) => e.includes("'proof-unreadable-on-red-rule'") && e.includes("made the source unreadable"))) problems.push("a newly unreadable source is not reported when the same rule is unreadable on another source");
+  // Multi-edit mutations (contract 8): overlapping anchors are refused, and two non-overlapping edits are applied to the pristine text together.
+  if (applyEdits("abcdef", [{ from: "abc", to: "X" }, { from: "cde", to: "Y" }]).problem === undefined) problems.push("overlapping edits are not refused");
+  if (applyEdits("abcdef", [{ from: "ab", to: "X" }, { from: "ef", to: "Y" }]).text !== "XcdY") problems.push("two edits are not applied to the pristine text together");
   // A probe that survives, or runs although its rule already fails, is a proof failure too (its own line names it).
   problems.push(...d.errors.filter((e) => e.includes(" survived;")));
   return problems.map((p) => `PS-PROOF: ${p}`);
