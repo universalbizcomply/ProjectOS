@@ -485,10 +485,16 @@ function writeSitesProblem(text, name, count, sites) {
 /**
  * The offset of a snippet that occurs exactly once AS CODE in the text (comments are kept, strings and comments are not code),
  * or -1. Ordering pins compare these offsets, so a string or a comment holding the same words cannot stand in for the statement.
+ * Contract 8 (N4): when the scanner cannot read the text, `onUnreadable` is called and -1 is returned; the caller marks its rule
+ * unreadable (an error, never a kill), so -1 is never read as "not found" silently.
  */
-function codeOffset(text, snippet) {
+function codeOffset(text, snippet, onUnreadable) {
   const found = executableIndexOf(text, snippet.trimStart());
-  return found.ok && found.offsets.length === 1 ? found.offsets[0] : -1;
+  if (!found.ok) {
+    onUnreadable();
+    return -1;
+  }
+  return found.offsets.length === 1 ? found.offsets[0] : -1;
 }
 
 /** The edits of a mutation: its main anchor and its `also` secondary edits, in that order. */
@@ -551,13 +557,18 @@ function check(raw) {
 
   // DW-2: exactly one call, inside the attempt loop, after the post-checks judgement and before the evidence
   const calls = positions(runner, DOOR_CALL);
-  const loopAt = runner.indexOf(PIN.loopStart);
   if (calls.length !== 1) E("DW-2", `the loop calls the door ${calls.length} times, not once`);
   // The write counts of `checks` and `evidence` are token-level (contract 7): every executable write to each name in the
   // runner, not only the ordinary assignment. Each has two today: the review-only pass's assignment (`= reviewOnlyOn.checks`,
   // `= reviewOnlyOn.evidence`) and the ordinary attempt's (`= withPinnedValidators(`, `= withStoredContext(`), the two
   // right-hand-side anchors below. The declarations (`let checks: ...;`) have no initialiser and write nothing.
   const runnerRaw = raw[RUNNER].replace(/\r\n/g, "\n");
+  // Contract 8 (B2, N4): DW-2 and DW-8 read their ordering anchors as CODE offsets on runnerRaw (comments and strings kept, so a string
+  // copy of a statement is never code). A lookup the scanner cannot read marks its rule unreadable; it is never read as "not found".
+  const readable = { "DW-2": true, "DW-8": true };
+  const codeAt = (rule, snippet) => codeOffset(runnerRaw, snippet, () => {
+    readable[rule] = false;
+  });
   for (const [name, sites] of [
     ["checks", ["checks = reviewOnlyOn.checks;", "checks = withPinnedValidators("]],
     ["evidence", ["evidence = reviewOnlyOn.evidence;", "evidence = withStoredContext("]],
@@ -567,17 +578,22 @@ function check(raw) {
   }
   // The ordering anchors are CODE offsets on the same text (contract 7, C7-04): a string or a comment holding the same words
   // cannot stand in for the statement, and a missing or doubled statement is -1 here, which the test below refuses.
-  const judged = codeOffset(runnerRaw, PIN.afterChecks);
+  const judged = codeAt("DW-2", PIN.afterChecks);
   // The VALIDATING report is one of several `onWorkState` calls: the one whose text starts with the pinned state is taken, as code.
   const validatingCalls = executableIndexOf(runnerRaw, "options.onWorkState?.({");
+  if (!validatingCalls.ok) readable["DW-2"] = false;
   const validatingHits = validatingCalls.ok ? validatingCalls.offsets.filter((o) => runnerRaw.startsWith(PIN.validating, o)) : [];
   const validating = validatingHits.length === 1 ? validatingHits[0] : -1;
-  const evidenceAt = codeOffset(runnerRaw, PIN.evidenceWritten);
-  const checksWrittenAt = codeOffset(runnerRaw, PIN.checksStart);
-  const doorAt = codeOffset(runnerRaw, "openProposalDoor(");
+  const evidenceAt = codeAt("DW-2", PIN.evidenceWritten);
+  const checksWrittenAt = codeAt("DW-2", PIN.checksStart);
+  // The door's calls as code (contract 8, B2): exactly one is the door DW-2 places; DW-8 reads the same list.
+  const doorCalls = executableIndexOf(runnerRaw, "openProposalDoor(");
+  if (!doorCalls.ok) readable["DW-2"] = false;
+  const doorAt = doorCalls.ok && doorCalls.offsets.length === 1 ? doorCalls.offsets[0] : -1;
   // A missing anchor is -1, which the two tests below refuse without a separate presence test: a missing judgement is below the checks
   // (-1 < checksWrittenAt), and a missing VALIDATING report, evidence record or door call leaves the door outside its window.
-  if (checksWrittenAt < 0 || checksWrittenAt > judged) E("DW-2", "an anchor of the attempt (the post-checks judgement, the checks or the loop) moved, or the checks are written after their judgement");
+  if (!readable["DW-2"]) E("DW-2", "the scanner cannot read the runner, so the door's place in the attempt is not judged", true);
+  else if (checksWrittenAt < 0 || checksWrittenAt > judged) E("DW-2", "an anchor of the attempt (the post-checks judgement, the checks or the loop) moved, or the checks are written after their judgement");
   else if (!(doorAt > judged && doorAt < validating && doorAt < evidenceAt)) E("DW-2", "the door is not called after the post-checks store judgement, before the VALIDATING report and before the evidence is written, or one of those anchors moved");
   if (!runner.includes(PIN.doorSequence) || !runner.includes(PIN.retaken) || !runner.includes(PIN.runnerLines)) E("DW-2", "the door is not followed by the re-baseline and the outcome lines, in one step");
 
@@ -608,13 +624,19 @@ function check(raw) {
 
   // DW-8
   if (!runner.includes(PIN.runnerState) || !runner.includes(PIN.readFindingsGate)) E("DW-8", "the door is not given a null record when the loop cannot read the findings record");
-  const checksAt = runner.indexOf(PIN.checksStart);
-  const refusedAt = runner.indexOf(PIN.refusedBranch);
-  const dryAt = runner.indexOf(PIN.dryRun);
-  if (refusedAt < 0 || checksAt < 0 || dryAt < 0 || loopAt < 0) E("DW-8", "an anchor (the refused-worker branch, the checks, the dry run or the loop) moved");
+  // The refused-worker branch, the dry run and the loop are code offsets; the checks are DW-2's code offset (the same text), and the
+  // door's calls are DW-2's executable list. A lookup the scanner cannot read is unreadable for DW-8, never a pass.
+  const refusedAt = codeAt("DW-8", PIN.refusedBranch);
+  const dryAt = codeAt("DW-8", PIN.dryRun);
+  const loopAt = codeAt("DW-8", PIN.loopStart);
+  const doorCallsAt = doorCalls.ok ? doorCalls.offsets : [];
+  if (!readable["DW-8"]) E("DW-8", "the scanner cannot read the runner, so the refused-worker branch, the dry run and the loop are not judged", true);
+  else if (refusedAt < 0 || checksWrittenAt < 0 || dryAt < 0 || loopAt < 0) E("DW-8", "an anchor (the refused-worker branch, the checks, the dry run or the loop) moved");
   else {
-    if (calls.some((at) => at >= refusedAt && at < checksAt)) E("DW-8", "the door is called on a worker that refused");
-    if (calls.some((at) => at < loopAt || at < dryAt)) E("DW-8", "the door is called before the loop starts, where a dry run has already ended");
+    // The refusal window is [refusedAt, checksWrittenAt); an empty or reversed window would judge no refused worker at all.
+    if (!(refusedAt < checksWrittenAt)) E("DW-8", "the refused-worker branch does not come before the checks, so the refusal window is empty");
+    if (doorCallsAt.some((at) => at >= refusedAt && at < checksWrittenAt)) E("DW-8", "the door is called on a worker that refused");
+    if (doorCallsAt.some((at) => at < loopAt || at < dryAt)) E("DW-8", "the door is called before the loop starts, where a dry run has already ended");
   }
 
   // DW-9
@@ -744,6 +766,8 @@ function proofF17(raw) {
     problems.push("a mutation of an unrelated rule is not killed");
   }
   if (!d.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable"))) problems.push("an unreadable mutated source is not reported as an error");
+  // Contract 8 (N4): DW-8's code-offset lookups are unreadable too, with DW-4 already failing, and the report names DW-8.
+  if (!d.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable") && /\bDW-8\b/.test(e))) problems.push("an unreadable runner is not reported as unreadable for DW-8 while DW-4 is failing");
   if (d.killed.includes("proof-unreadable-source")) problems.push("an unreadable mutated source is credited as killed");
   // Overlapping edits are refused, and two disjoint edits of one text are applied together (F12, the multi-edit harness).
   if (applyEdits("abcdef", [["abc", "X"], ["cde", "Y"]]).problem === undefined) problems.push("overlapping edits are not refused");

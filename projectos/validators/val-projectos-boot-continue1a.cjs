@@ -276,18 +276,37 @@ function writeSitesProblem(text, name, count, sites) {
 /**
  * The offset of a snippet that occurs exactly once AS CODE, or -1. The snippet is trimmed to its first token: the scanner takes
  * token-bounded snippets only. Ordering pins compare these offsets, so a string or a comment cannot stand in for a statement.
+ * Contract 8 (N4): when the scanner cannot read the text, `rule` is marked unreadable. The -1 is then never read as "not
+ * found": check() reports the rule as unreadable, and a mutation that makes it so is an error, never a kill.
  */
-function codeOffset(text, snippet) {
+function codeOffset(text, snippet, rule) {
   const found = executableIndexOf(text, snippet.trimStart());
-  return found.ok && found.offsets.length === 1 ? found.offsets[0] : -1;
+  if (!found.ok) {
+    UNREADABLE_RULES.add(rule);
+    return -1;
+  }
+  return found.offsets.length === 1 ? found.offsets[0] : -1;
 }
 
-/** The code offset of a snippet that occurs as code exactly once where the text at that offset starts with `prefix`, or -1. */
-function codeOffsetWhere(text, snippet, prefix) {
+/** The code offset of a snippet that occurs as code exactly once where the text at that offset starts with `prefix`, or -1 (see codeOffset). */
+function codeOffsetWhere(text, snippet, prefix, rule) {
   const found = executableIndexOf(text, snippet.trimStart());
-  if (!found.ok) return -1;
+  if (!found.ok) {
+    UNREADABLE_RULES.add(rule);
+    return -1;
+  }
   const at = found.offsets.filter((o) => text.startsWith(prefix, o));
   return at.length === 1 ? at[0] : -1;
+}
+
+/**
+ * The text from the code offset of `from` up to the code offset of `to`, or null when either boundary is missing or they are not
+ * in that order (contract 8, B1: BC-5 and TR-1 slice only between two code boundaries, both read as code, the first before the second).
+ */
+function codeSlice(text, from, to, rule) {
+  const a = codeOffset(text, from, rule);
+  const b = codeOffset(text, to, rule);
+  return a >= 0 && b > a ? text.slice(a, b) : null;
 }
 
 /** F17. The edits of a mutation: its `edits` when it has them (a multi-edit move), else its single `from`/`to`. */
@@ -398,7 +417,8 @@ function check() {
   // (5) A SELECTION STOP IS A RESULT, AND NONE OF THEM CONTINUES.
   const continuation = files[CONTINUATION_REL];
   const may = fnBody(continuation, "mayContinueAfter") || "";
-  const selBranch = may.slice(may.indexOf("if (sel !== null)"), may.indexOf("if (!attempt.ok)"));
+  // Contract 8 (B1): the slice runs between two CODE boundaries, in order; a missing or unreadable one leaves it empty (BC-5a).
+  const selBranch = codeSlice(may, "if (sel !== null)", "if (!attempt.ok)", "BC-5") || "";
   if (selBranch.length === 0) E("BC-5a: selection stops are no longer answered before the refusal branch");
   if (/continue: true/.test(selBranch)) E("BC-5b: a selection stop can continue the programme");
   if (!/sel\.phaseStatus === 'awaiting_closure'/.test(selBranch)) E("BC-5c: AWAITING_CLOSURE is no longer limited to a phase recorded awaiting_closure");
@@ -695,11 +715,16 @@ function check() {
       !/const reserved = \['commit', 'push'\]\.filter\(\(a\) => ownerOnly\.includes\(a\)\);\s*if \(reserved\.length > 0\) \{\s*return \{ kind: 'RESERVED'/.test(ownFn)) {
     E("MP-2a: ProjectOS commits its records when the phase or the constitutional floor reserves commit or push");
   }
-  const foreignAt = ownFn.search(/const foreign = dirty\.filter\(\(p\) => p\.endsWith\('\/'\) \|\| !request\.isOwnRecord\(p\)\);\s*if \(foreign\.length > 0\) \{\s*return refuseNow\(/);
-  const addAt = ownFn.indexOf("'add'");
-  if (foreignAt < 0 || addAt < 0 || foreignAt > addAt) E("MP-2b: a records commit can carry a path that is not one of the caller's records");
-  const aheadAt = ownFn.search(/if \(m\[1\] !== '0' \|\| m\[2\] !== '0'\) \{/);
-  if (aheadAt < 0 || addAt < 0 || aheadAt > addAt) E("MP-2c: a records commit can be made on a head the remote does not already hold");
+  // Contract 8 (B1): CODE offsets. The filter, its refusal and the staging statement are read from their executable prefixes
+  // (the full snippets hold string tokens, which the scanner does not match); `staged` is the executable anchor for 'add'.
+  const stagedAt = (rule) => codeOffsetWhere(ownFn, "const staged = sys.exec(", "const staged = sys.exec('git', ['--literal-pathspecs', '-C', root, 'add', '--', ...dirty]);", rule);
+  const foreignAt = codeOffsetWhere(ownFn, "const foreign = dirty.filter((p) => p.endsWith(", "const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));", "MP-2b");
+  const foreignIfAt = codeOffsetWhere(ownFn, "if (foreign.length > 0) {", "if (foreign.length > 0) {\n    return refuseNow(", "MP-2b");
+  const addAt = stagedAt("MP-2b");
+  if (foreignAt < 0 || foreignIfAt < foreignAt || addAt < 0 || foreignIfAt > addAt) E("MP-2b: a records commit can carry a path that is not one of the caller's records");
+  const aheadAt = codeOffsetWhere(ownFn, "if (m[1] !==", "if (m[1] !== '0' || m[2] !== '0') {", "MP-2c");
+  const addAtFor2c = stagedAt("MP-2c");
+  if (aheadAt < 0 || addAtFor2c < 0 || aheadAt > addAtFor2c) E("MP-2c: a records commit can be made on a head the remote does not already hold");
   if (!/const parent = git\(sys, root, \['rev-parse', 'HEAD~1'\]\);\s*if \(!parent\.ok \|\| parent\.out !== head\.out\) \{/.test(ownFn) ||
       !/const upstream = `refs\/remotes\/\$\{expectedRemote\}\/\$\{expectedBranch\}`;/.test(ownFn)) {
     E("MP-2f: the records push can carry a commit other than the records commit, or reads a shadowable remote ref");
@@ -826,8 +851,9 @@ function check() {
   // is read only for those kinds, from the committed delegation by the one reader.
   const technical13 = files[TECHNICAL_REL];
   const ownRecords = fnBody(technical13, "commitOwnRecords") || "";
-  const reservedAt = ownRecords.indexOf("if (reserved.length > 0)");
-  const grantAt = ownRecords.indexOf("if (CLOSURE_COMMIT_KINDS.includes(request.kind) && request.closureCommit?.granted !== true) {");
+  // Contract 8 (B1): both positions are CODE offsets, so a string copy of either statement cannot stand in for it.
+  const reservedAt = codeOffset(ownRecords, "if (reserved.length > 0)", "ZT-2");
+  const grantAt = codeOffset(ownRecords, "if (CLOSURE_COMMIT_KINDS.includes(request.kind) && request.closureCommit?.granted !== true) {", "ZT-2");
   if (reservedAt < 0 || grantAt < reservedAt || !/const CLOSURE_COMMIT_KINDS: readonly OwnRecordsKind\[\] = \['closure-decision', 'post-close'\];/.test(technical13) ||
       !/closureCommit\?\.granted !== true\) \{\s*return \{\s*kind: 'RESERVED',/.test(ownRecords) ||
       !/\.\.\.\(CLOSURE_COMMIT_KINDS\.includes\(kind\) \? \{ closureCommit: resolveClosureCommitDelegation\(sys, root, programme\) \} : \{\}\),/.test(fnBody(technical13, "commitOwnRecordsFor") || "")) {
@@ -844,8 +870,9 @@ function check() {
   // ZT-3: the one non-owner identity the commit check accepts is exactly the one passed, name AND email,
   // and only when passed; every other implementer-shaped identity is still refused after it.
   const identityFn = fnBody(zt[CLOSURE_WAIT_REL], "ownerCommitIdentityProblems") || "";
-  const exceptionAt = identityFn.indexOf("if (delegatedCommitter !== null && identity.name === delegatedCommitter.name && identity.email === delegatedCommitter.email) {");
-  const implementerAt = identityFn.indexOf("if (isImplementerName(identity.name) || isImplementerName(identity.email)) {");
+  // Contract 8 (B1): both positions are CODE offsets (a string copy of the exception cannot stand in for it).
+  const exceptionAt = codeOffset(identityFn, "if (delegatedCommitter !== null && identity.name === delegatedCommitter.name && identity.email === delegatedCommitter.email) {", "ZT-3");
+  const implementerAt = codeOffset(identityFn, "if (isImplementerName(identity.name) || isImplementerName(identity.email)) {", "ZT-3");
   if (exceptionAt < 0 || implementerAt < exceptionAt || !/delegatedCommitter: DelegatedCommitter \| null = null,/.test(identityFn)) {
     E("ZT-3: the owner-commit check accepts a non-owner identity other than exactly the granted ProjectOS one");
   }
@@ -943,7 +970,7 @@ function check() {
   }
   // TR-1: the awaiting-closure line is true whether or not the closure route carries on and closes the phase.
   const may15 = fnBody(files[CONTINUATION_REL], "mayContinueAfter") || "";
-  const sel15 = may15.slice(may15.indexOf("if (sel !== null)"), may15.indexOf("if (!attempt.ok)"));
+  const sel15 = codeSlice(may15, "if (sel !== null)", "if (!attempt.ok)", "TR-1") || "";
   if (/never continued through/.test(files[CONTINUATION_REL]) ||
       !sel15.includes("'the programme loop does not close it itself: the next step is the existing closure route, whose own gates decide whether closure carries on or stops for the owner',")) {
     E("TR-1: the awaiting-closure line denies the closure that the closure route may carry on to");
@@ -962,15 +989,15 @@ function check() {
   const runner15 = files[RUNNER_REL];
   // Contract 7 (C7-04): every position is a CODE offset. A comment or a string copy of a statement is not the statement,
   // so it cannot stand in for it (a text search would take the first copy it finds).
-  const dryAt = codeOffsetWhere(runner15, "if (dryRun) {", "if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');");
+  const dryAt = codeOffsetWhere(runner15, "if (dryRun) {", "if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');", "TR-3");
   // The invocation record is written inside the `reviewOnly !== null ? ... : writeInvocation(...)` ternary now.
-  const invocationAt = codeOffset(runner15, "writeInvocation(sys, root, {");
+  const invocationAt = codeOffset(runner15, "writeInvocation(sys, root, {", "TR-3");
   // Owner Card 28a: the brief is written again before every dispatch, naming that attempt's own account; a dry run returns long before.
-  const dispatchBriefAt = codeOffset(runner15, "store.writeBrief(sys, root, sessionId, brief);\n    }");
+  const dispatchBriefAt = codeOffset(runner15, "store.writeBrief(sys, root, sessionId, brief);\n    }", "TR-3");
   // The brief-write guard carries `reviewOnly === null` (a review-only pass writes no brief); the order is pinned:
   // definition < guarded brief write < dry-run return < invocation write. The write count is a code count too.
-  const defAt = codeOffset(runner15, "const dryRun = options.dryRun === true;");
-  const briefGuardAt = codeOffset(runner15, "if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
+  const defAt = codeOffset(runner15, "const dryRun = options.dryRun === true;", "TR-3");
+  const briefGuardAt = codeOffset(runner15, "if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);", "TR-3");
   const briefWrites = executableIndexOf(runner15, "store.writeBrief(");
   // Root-cause correction D4(f): a TR-3 lookup the scanner cannot read marks TR-3 unreadable (an error, never a kill).
   if (!briefWrites.ok || !executableIndexOf(runner15, "const dryRun = options.dryRun === true;").ok) UNREADABLE_RULES.add("TR-3");
@@ -1023,6 +1050,8 @@ function check() {
     }
     for (const n of needles) if (!t.includes(n)) E(`BC-9: ${rel} no longer proves "${n}"`);
   }
+  // Contract 8 (N4): a rule whose lookup the scanner could not read is an error in its own right, never a silent -1.
+  for (const rule of UNREADABLE_RULES) E(`${rule}: the scanner cannot read the source for this rule, so it is not judged`);
   return errors;
 }
 
@@ -1173,6 +1202,47 @@ const TRUTH_MUTATIONS = [
   { name: "broker-class-not-in-core", rule: "ZT-4", rel: CORE_MODE_REL,
     from: "  'InstallationBrokerProviderAnswer',\n] as const;",
     to: "] as const;" },
+  // Contract 8 (B1). Each decoy mutation removes or moves the REAL statement and leaves a string copy where the old text search
+  // found it. Each survives the pre-change validator (checked by its own probe) and is killed by its own rule once the check
+  // reads code offsets. Runtime difference named in each comment.
+  // ZT-2: the reservation block moves below the closure grant, and a string copy stays above it. Reachable: a phase whose
+  // owner gates reserve commit, in a checkout whose committed delegation grants closure-decision-commit. Before: RESERVED, nothing
+  // committed. After: the closure decision is committed by ProjectOS although the owner reserved commit.
+  { name: "reserved-check-after-closure-grant-string-decoy", rule: "ZT-2", rel: TECHNICAL_REL, edits: [
+    { from: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));\n  if (reserved.length > 0) {\n    return { kind: 'RESERVED', reasons: [`${reserved.join(' and ')} stay with the owner for ${request.phaseId}, so ProjectOS commits none of its records`] };\n  }\n",
+      to: "  const reservedNote = 'if (reserved.length > 0)';\n" },
+    { from: "  const label = KIND_LABEL[request.kind];\n",
+      to: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));\n  if (reserved.length > 0) {\n    return { kind: 'RESERVED', reasons: [`${reserved.join(' and ')} stay with the owner for ${request.phaseId}, so ProjectOS commits none of its records`] };\n  }\n  const label = KIND_LABEL[request.kind];\n" },
+  ] },
+  // ZT-3: the one granted exception is removed (a string copy of its condition stays above the implementer rejection). Reachable:
+  // the closure decision committed under the granted ProjectOS identity (name and email exactly as passed). Before: accepted
+  // (no problems). After: refused as implementer-shaped, so the owner-commit check does not stand in for the owner.
+  { name: "granted-committer-exception-removed-string-decoy", rule: "ZT-3", rel: CLOSURE_WAIT_REL, edits: [
+    { from: "  if (delegatedCommitter !== null && identity.name === delegatedCommitter.name && identity.email === delegatedCommitter.email) {\n    return [];\n  }\n",
+      to: "  const exceptionNote = 'if (delegatedCommitter !== null && identity.name === delegatedCommitter.name && identity.email === delegatedCommitter.email) {';\n" },
+  ] },
+  // MP-2b: the refusal for a path that is not a record is removed (a template copy of the filter and its refusal stays above the
+  // staging, which keeps MP-2g's filter text). Reachable: an uncommitted non-record change in the checkout when the records commit
+  // is attempted. Before: refused, nothing staged. After: that path is staged and committed with the records.
+  { name: "foreign-path-refusal-removed-string-decoy", rule: "MP-2b", rel: TECHNICAL_REL, edits: [
+    { from: "  const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));\n  if (foreign.length > 0) {\n    return refuseNow([`the checkout holds uncommitted changes that are not ${label.refusal}, so ProjectOS commits nothing`, ...foreign.map((p) => `  ${p}`)]);\n  }\n",
+      to: "  const foreignNote = `const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));\n  if (foreign.length > 0) {\n    return refuseNow(`;\n" },
+  ] },
+  // MP-2c: the ahead-or-behind refusal is removed (a template copy of its condition stays above the staging). Reachable: a local
+  // HEAD that is ahead of its remote branch (commits not pushed). Before: refused, nothing staged or committed. After: the records
+  // are committed on that unpushed head.
+  { name: "ahead-behind-refusal-removed-string-decoy", rule: "MP-2c", rel: TECHNICAL_REL, edits: [
+    { from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n",
+      to: "  const aheadNote = `if (m[1] !== '0' || m[2] !== '0') {`;\n" },
+  ] },
+  // BC-5: the programme-continue answer of every OTHER selection stop (owner decision, blocked phase, defect) gains `continue: true`
+  // after a string copy of the refusal boundary, which ends the inspected slice early. The copy is a reasons line, so it is printed too.
+  // Reachable: a selection stop other than AWAITING_CLOSURE and PROGRAMME_COMPLETE (for instance PHASE_BLOCKED). Before: the programme
+  // stops (STOPPED or REFUSED). After: the programme runs the next phase. The stop is then not an owner stop.
+  { name: "selection-stop-continues-string-decoy", rule: "BC-5b", rel: CONTINUATION_REL, edits: [
+    { from: "      continue: false,\n      end: ownersStop ? 'STOPPED' : 'REFUSED',\n      reasons: [\n        `selection stopped: ${sel.code}`,\n        sel.detail,\n        'the programme does not continue past a stop; it is either the owner\\'s decision or a defect',\n      ],\n",
+      to: "      end: ownersStop ? 'STOPPED' : 'REFUSED',\n      reasons: [\n        `selection stopped: ${sel.code}`,\n        sel.detail,\n        'the programme does not continue past a stop; it is either the owner\\'s decision or a defect',\n        'if (!attempt.ok)',\n      ],\n      continue: true,\n" },
+  ] },
 ];
 
 /**
@@ -1248,6 +1318,10 @@ function proofF17() {
     { name: "proof-duplicate-anchor", rule: "TR-3", rel: RUNNER_REL, from: "store.writeBrief(sys, root, sessionId, brief);", to: "" },
     // The write scan alone cannot classify this (an assignment inside an array literal); the text still lexes, so only BC-8n's own flag can report it.
     { name: "proof-unreadable-write-scan", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET, to: GRANT_RESET + "    const probeList = [writeGrantSpent = false];\n" },
+    // Contract 8 (N4): a converted ZT-3 lookup the scanner cannot read is reported as unreadable, through ZT-3's own flag, while BC-8a is failing.
+    { name: "proof-unreadable-converted-rule", rule: "ZT-3", rel: CLOSURE_WAIT_REL, from: "): readonly string[] {\n  if (identity === null) {", to: "): readonly string[] {\n  const unreadableConverted = 'open;\n  if (identity === null) {" },
+    // Contract 8 (N4): an unreadable lookup made by codeOffsetWhere (MP-2b's executable prefix) is reported through its rule's own flag.
+    { name: "proof-unreadable-where-lookup", rule: "MP-2b", rel: TECHNICAL_REL, from: "  const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));", to: "  const unreadableWhere = 'open;\n  const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));" },
     { name: "proof-unreadable-source", rule: "TR-3", rel: RUNNER_REL, from: "if (dryRun) {\n    lines.push('DRY RUN", to: "const unreadableProbe = 'open;\n  if (dryRun) {\n    lines.push('DRY RUN" },
   ];
   // The unreadable probe runs FIRST: it leaves its flag set until the next check() resets it, so a reset that is missing
@@ -1270,6 +1344,10 @@ function proofF17() {
     if (!reported("proof-unreadable-source", "made the source unreadable")) problems.push("an unreadable mutated source is not reported");
     if (d.killed.includes("proof-unreadable-write-scan")) problems.push("a write scan that fails closed is credited as killed");
     if (!reported("proof-unreadable-write-scan", "made the source unreadable")) problems.push("a write scan that fails closed is not reported");
+    if (d.killed.includes("proof-unreadable-where-lookup")) problems.push("an unreadable codeOffsetWhere lookup is credited as killed while BC-8a is failing");
+    if (!reported("proof-unreadable-where-lookup", "made the source unreadable") || !reported("proof-unreadable-where-lookup", "MP-2b")) problems.push("an unreadable codeOffsetWhere lookup is not reported as MP-2b while BC-8a is failing");
+    if (d.killed.includes("proof-unreadable-converted-rule")) problems.push("an unreadable converted ZT-3 lookup is credited as killed while BC-8a is failing");
+    if (!reported("proof-unreadable-converted-rule", "made the source unreadable")) problems.push("an unreadable converted ZT-3 lookup is not reported while BC-8a is failing");
     if (!d.killed.includes("awaiting-closure-denies-continuation") && !reported("awaiting-closure-denies-continuation", "no longer applies")) {
       problems.push("a mutation of an unrelated rule is not killed");
     }
