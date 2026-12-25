@@ -58,6 +58,8 @@ export interface ReviewOnlyGround {
   readonly candidateDigest: string;
   /** The recorded candidate as a review names it (`reviewedDigest`): the review is held to this, at every dispatch. */
   readonly reviewedCandidateDigest: string;
+  /** The checked candidate the request carried (contract 3), proven against the checkout; null on a request recorded before it existed. */
+  readonly checkedCandidate: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null;
 }
 
 export type ReviewOnlyGroundResult =
@@ -95,6 +97,21 @@ function readRecord(sys: System, root: string, path: string, what: string): { re
 const strings = (v: unknown): readonly string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as readonly string[]) : null);
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && new Set(a).size === a.length && a.every((x) => b.includes(x));
 
+/** Is this a checked candidate as the loop records one: a digest, a whole path count and a whole attempt number, and nothing else? */
+function wellFormedChecked(value: unknown): value is { digest: string; pathCount: number; attempt: number } {
+  if (!isObject(value)) return false;
+  const keys = Object.keys(value).sort().join(',');
+  return (
+    keys === 'attempt,digest,pathCount' &&
+    typeof value['digest'] === 'string' &&
+    /^sha256:[0-9a-f]{64}$/.test(value['digest']) &&
+    Number.isInteger(value['pathCount']) &&
+    (value['pathCount'] as number) >= 0 &&
+    Number.isInteger(value['attempt']) &&
+    (value['attempt'] as number) >= 1
+  );
+}
+
 export function reviewOnlyGround(
   sys: System,
   root: string,
@@ -107,6 +124,8 @@ export function reviewOnlyGround(
     readonly head: string;
     /** The session's brief, as it is on disk and already shown to be the loop's own. */
     readonly brief: WorkerBrief;
+    /** The exact paths the loop itself writes between an attempt's checks and its gate; the checked candidate is the work without them. */
+    readonly lifecyclePaths: ReadonlySet<string>;
     /** The checks this phase and project require, by id. */
     readonly expectedCheckIds: readonly string[];
   },
@@ -187,17 +206,29 @@ export function reviewOnlyGround(
   if (!isObject(recorded) || recorded['available'] !== true || entries === null || typeof recorded['digest'] !== 'string') {
     return no(`the gate request ${requestId} names no candidate, so there is nothing to hold the checkout to`);
   }
-  if (!entries.every((e) => isObject(e) && typeof e['path'] === 'string') || recorded['pathCount'] !== entries.length || candidateDigest(entries as readonly CandidateEntry[]) !== recorded['digest']) {
+  // THE CHECKED CANDIDATE, WHEN THE REQUEST CARRIES ONE (contract 3). Only its ABSENCE selects the rule every earlier request
+  // was recorded under, which stays exactly as it was. Present, it must be whole and well formed; anything else refuses.
+  const bound = Object.prototype.hasOwnProperty.call(evidence, 'checkedCandidate');
+  const checkedField = bound ? evidence['checkedCandidate'] : null;
+  if (bound && !wellFormedChecked(checkedField)) {
+    return no(`the gate request ${requestId} carries a checked candidate that is not a digest, a path count and an attempt; nothing is taken from it`);
+  }
+  const checked = bound ? (checkedField as { digest: string; pathCount: number; attempt: number }) : null;
+  const pathCount = recorded['pathCount'];
+  // With the binding, the listed entries may be a preview of a larger candidate: the full digest and the full count decide,
+  // and step 5 proves both against the checkout's own complete entries. Without it every entry must be listed, as before.
+  const preview = checked !== null && typeof pathCount === 'number' && Number.isInteger(pathCount) && pathCount > entries.length;
+  if (!entries.every((e) => isObject(e) && typeof e['path'] === 'string') || (!preview && (pathCount !== entries.length || candidateDigest(entries as readonly CandidateEntry[]) !== recorded['digest']))) {
     return no(`the candidate entries in the gate request ${requestId} are not the ones its candidate digest names`);
   }
   if (recorded['digest'] !== input.request.candidateDigest) {
     return no(`the gate request ${requestId} recorded candidate ${recorded['digest']}, and the digest named for this pass is ${input.request.candidateDigest}`);
   }
-  const paths = (entries as readonly Record<string, unknown>[]).map((e) => e['path'] as string);
+  let paths = (entries as readonly Record<string, unknown>[]).map((e) => e['path'] as string);
   // A context file the brief names is not asked for: the loop retires it when the attempt ends, so a checked candidate holds
   // none, and one that reappeared would be a path the recorded candidate does not have, which step 5 refuses.
   const sessionRecords = [input.brief.records.briefPath, store.evidencePath(root, input.sessionId), store.findingsPath(root, input.sessionId)].map((p) => rel(root, p));
-  const absent = sessionRecords.filter((p) => !paths.includes(p));
+  const absent = preview ? [] : sessionRecords.filter((p) => !paths.includes(p));
   if (absent.length > 0) return no(`the candidate the gate request ${requestId} recorded does not hold session '${input.sessionId}' (no ${absent.join(', ')}), so the request is not about this session`);
 
   // 5. The checkout now is that candidate, whole.
@@ -210,12 +241,34 @@ export function reviewOnlyGround(
     );
   }
 
+  // 5b. With the binding: the checkout's own complete entries stand for the recorded candidate (their digest is the recorded
+  // one), so membership and everything after is read from them. A preview must be their beginning and the count the full
+  // one; and the work in the checkout, without the loop's own lifecycle records, must be the checked candidate.
+  let whole: readonly CandidateEntry[] = entries as readonly CandidateEntry[];
+  if (checked !== null) {
+    whole = now.identity.entries;
+    if (whole.length !== pathCount || candidateDigest(whole.slice(0, entries.length)) !== candidateDigest(entries as readonly CandidateEntry[])) {
+      return no(`the candidate entries listed in the gate request ${requestId} are not the beginning of the candidate its digest names`);
+    }
+    paths = whole.map((e) => e.path);
+    const missingRecords = sessionRecords.filter((p) => !paths.includes(p));
+    if (missingRecords.length > 0) return no(`the candidate the gate request ${requestId} recorded does not hold session '${input.sessionId}' (no ${missingRecords.join(', ')}), so the request is not about this session`);
+    const work = whole.filter((e) => !input.lifecyclePaths.has(e.path));
+    if (candidateDigest(work) !== checked.digest || work.length !== checked.pathCount) {
+      return no(`the candidate the gate request ${requestId} recorded is not the one it says the checks ran on, so the recorded checks are not this candidate's`);
+    }
+  }
+
   // 6. The session's evidence: one of the candidate's entries, so the digest above vouches for its bytes.
   const evidenceRead = readRecord(sys, root, store.evidencePath(root, input.sessionId), `the evidence of session '${input.sessionId}'`);
   if (!evidenceRead.ok) return no(evidenceRead.problem);
   const sessionEvidence = evidenceRead.value as unknown as ExecutionEvidence;
   if (sessionEvidence.sessionId !== input.sessionId || sessionEvidence.phaseId !== input.phaseId || sessionEvidence.baseHead !== input.head || sessionEvidence.briefId !== input.brief.briefId) {
     return no(`the evidence of session '${input.sessionId}' is not about this session, phase, brief and commit`);
+  }
+  const ownChecked: unknown = (sessionEvidence as unknown as Record<string, unknown>)['checkedCandidate'];
+  if (checked !== null && (!wellFormedChecked(ownChecked) || ownChecked.digest !== checked.digest || ownChecked.pathCount !== checked.pathCount || ownChecked.attempt !== checked.attempt)) {
+    return no(`the evidence of session '${input.sessionId}' does not record the checked candidate the gate request ${requestId} carries`);
   }
   const checks = Array.isArray(sessionEvidence.checks) ? sessionEvidence.checks : null;
   if (checks === null || !checks.every((c) => isObject(c) && typeof c.id === 'string' && typeof c.passed === 'boolean')) {
@@ -243,6 +296,8 @@ export function reviewOnlyGround(
     return no(`the brief of session '${input.sessionId}' does not name the account of its last attempt (${ledger.attempts})`);
   }
 
+  if (checked !== null && checked.attempt !== ledger.attempts) return no(`the checked candidate in the gate request ${requestId} is of attempt ${checked.attempt}, and the session's last attempt is ${ledger.attempts}`);
+
   // 8. The review this session last obtained, if any: its findings are answered one by one by the new review.
   const reviewerFile = store.reviewerPath(root, input.sessionId);
   const reviewerText = sys.readText(reviewerFile);
@@ -268,5 +323,5 @@ export function reviewOnlyGround(
     return no(`the candidate changed while the records of session '${input.sessionId}' were being read; nothing that was read is relied on and nothing is reviewed`);
   }
 
-  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(entries as readonly CandidateEntry[], input.sessionId) } };
+  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(whole, input.sessionId), checkedCandidate: checked } };
 }
