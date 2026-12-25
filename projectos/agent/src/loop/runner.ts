@@ -844,6 +844,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     ...brief.phase.requiredOwnerGates.map((g) => ownerGateReceiptRelPath(phaseId, g)).filter((p): p is string => p !== null),
   ]);
   const workOf = (entries: CandidateIdentity['entries']): CandidateIdentity['entries'] => entries.filter((e) => !lifecyclePaths.has(e.path));
+  // Where a review-only pass keeps the completed sections of its review: ProjectOS's own installation state, never the checkout.
+  const keptSectionsState = options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir;
+  const keptSectionsDir = keptSectionsState === null ? null : `${keptSectionsState}/review-checkpoints`;
   // WHAT A REVIEW-ONLY PASS STANDS ON, established before anything is written or asked (`reviewOnly.ts`).
   let reviewOnlyOn: ReviewOnlyGround | null = null;
   if (reviewOnly !== null) {
@@ -2804,6 +2807,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           ...(earlierFromSections ? { earlierFromSections: true } : {}),
           // A review-only pass is of the candidate the recorded checks passed for, and has every earlier finding answered.
           ...(reviewOnlyOn !== null ? { heldToCandidateDigest: reviewOnlyOn.reviewedCandidateDigest, dispositionsRequired: true } : {}),
+          // And its completed sections are kept, outside the checkout, for a later pass of the same candidate (contract 4).
+          ...(reviewOnlyOn !== null && keptSectionsDir !== null ? { keptSections: { dir: keptSectionsDir } } : {}),
           // A sectioned review is several dispatches; each one, and each repeat, is held to the platform stop (Card 69).
           haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),
           ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),

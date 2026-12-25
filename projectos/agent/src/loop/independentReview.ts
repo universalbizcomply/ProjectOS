@@ -47,6 +47,8 @@ import {
   type SectionRecord,
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
+import { CHECKOUT_LEAVE_RULES } from './adapters/codexCli.js';
+import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
 
@@ -87,6 +89,11 @@ export interface IndependentReviewInput {
    * not a repeat's binding: the review is planned as a first review is.
    */
   readonly heldToCandidateDigest?: string;
+  /**
+   * Where the completed sections of a sectioned review are kept and read back (contract 4): a folder of ProjectOS's own,
+   * OUTSIDE the checkout. Given by a review-only pass and by nothing else; without it nothing is kept and nothing is reused.
+   */
+  readonly keptSections?: { readonly dir: string };
   /**
    * REVIEW-ONLY PASSES (contract 2, invariant 4). The earlier findings must each be answered by an explicit disposition.
    * Only a sectioned review asks for those, so a review that would be ONE session is refused while there is an earlier
@@ -377,6 +384,10 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     if (again.notPlain.length > 0) return 'a changed path can no longer be shown to be a regular file inside the repository';
     return again.assigned === assigned ? null : 'the candidate changed';
   };
+  // KEPT SECTIONS LIVE OUTSIDE THE CHECKOUT, OR ARE NOT USED (contract 4, K7; critic finding G-01). A folder that is not an
+  // absolute path, or that is the checkout or inside it, would put records among the candidate's own files and change
+  // the candidate by reviewing it. Such a folder is not written to and not read from; the review runs as it always did.
+  const keptDir = input.keptSections !== undefined && outsideCheckout(root, input.keptSections.dir) ? input.keptSections.dir : null;
   const review = adapter.review.bind(adapter);
   const earlier = input.earlierFindings ?? [];
 
@@ -430,11 +441,27 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     const denials = reviewerDenials(outcome.stdout);
     if (denials > 0) {
       const denied = deniedNames(reviewerDenialNames(outcome.stdout));
+      // FOR A PERSON, AFTERWARDS (contract 4, K8): what was refused, as the adapter screened it, in a local record outside the
+      // checkout. Written and never read back; it changes nothing that follows.
+      // WHICH RULE fired is from a closed list and is said in the refusal; anything not on the list is not repeated.
+      const refusedField: unknown = outcome.refusedCommands;
+      const refusedList = (Array.isArray(refusedField) ? refusedField : [])
+        .filter((c): c is { rule: string; command: string } => typeof c === 'object' && c !== null && typeof (c as Record<string, unknown>)['rule'] === 'string' && typeof (c as Record<string, unknown>)['command'] === 'string')
+        .slice(0, 3);
+      const rules = [...new Set(refusedList.map((c) => c.rule).filter((r) => CHECKOUT_LEAVE_RULES.includes(r)))];
+      if (keptDir !== null) {
+        noteRefusedCommands(sys, keptDir, input.sessionId, {
+          at: input.now,
+          nonce,
+          denied: reviewerDenialNames(outcome.stdout).slice(0, 10).map((n) => inert(n, 120)),
+          commands: refusedList.map((c) => `${CHECKOUT_LEAVE_RULES.includes(c.rule) ? c.rule : 'other'}: ${c.command.slice(0, 240)}`),
+        });
+      }
       // STILL DISCARDED, EVERY TIME: a review that reached for a denied tool may have been steered, so its verdict is never read.
       // ONE denied attempt with NO answer may be asked again; one that answered, whatever it said, may not (its answer is still
       // discarded). A reviewer denied twice or more in one review is never asked again.
       return refuse(
-        `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate`,
+        `the reviewer '${worker.workerId}' attempted tools it was denied (${denied}), so it may have been steered by the candidate${rules.length === 0 ? '' : ` [command rule: ${rules.join(', ')}]`}`,
         denials === 1 ? lost() : {},
       );
     }
@@ -533,10 +560,65 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   const log: string[] = [`  independent review in ${total} sections (the candidate's files total more than the bound one session is given)`];
   const sectionNonce = (key: string, attempt: number): string =>
     input.nonce === undefined ? randomBytes(16).toString('hex') : createHash('sha256').update(`${input.nonce}:${key}:${attempt}`).digest('hex').slice(0, 32);
+  // ONE PASS AT A TIME where sections are kept (delta verification): taken before anything is read or kept, released
+  // however the review ends. A pass that finds another's mark does not run, and nothing is credited.
+  if (keptDir !== null && !takePassLock(sys, keptDir, input.sessionId, input.now)) {
+    return {
+      ok: false,
+      problems: [`another pass is at work on the kept sections of this session, or one ended without clearing its mark (${passLockPath(keptDir, input.sessionId) ?? 'no safe name'}); two passes are never run at once, so no review is asked for. If no pass is running, the owner removes that file`],
+      log,
+    };
+  }
+  const sectioned = (): IndependentReviewResult => {
   const done: { readonly record: SectionRecord; readonly findings: readonly ReviewFinding[] }[] = [];
+  // KEPT SECTIONS (contract 4). What a section of THIS review is bound to: the candidate and everything assigned, the base,
+  // the brief, both workers, the reviews asked for, the whole plan, and the section's own instruction without its nonce
+  // (which carries its paths, their sizes and every earlier finding). A kept section is used only under the same binding.
+  const briefText = sys.readText(input.brief.records.briefPath) ?? '';
+  const wholePlan = planSha256(plan.sections);
+  const bindingOf = (section: (typeof plan.sections)[number], place: { readonly index: number; readonly total: number }): SectionBinding => ({
+    schema: KEPT_SECTION_SCHEMA,
+    sessionId: subject.sessionId,
+    phaseId: subject.phaseId,
+    baseHead: subject.baseHead,
+    candidateDigest: subject.candidateDigest,
+    assignedDigest: assigned,
+    briefSha256: createHash('sha256').update(briefText, 'utf8').digest('hex'),
+    implementerWorkerId: input.implementer.workerId,
+    implementerKind: input.implementer.kind,
+    reviewerWorkerId: worker.workerId,
+    reviewerKind: worker.kind,
+    reviewsRequested: requested,
+    planSha256: wholePlan,
+    sectionKey: section.key,
+    sectionIndex: place.index,
+    sectionTotal: place.total,
+    instructionSha256: createHash('sha256')
+      .update(sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, '0'.repeat(32), earlier), 'utf8')
+      .digest('hex'),
+  });
   for (const [i, section] of plan.sections.entries()) {
     const place = { index: i + 1, total };
     const named = `section '${section.key}' (${place.index} of ${total})`;
+    if (keptDir !== null) {
+      // The candidate on its base, as before every section: a kept section is taken only for what is in the checkout now.
+      const still = moved();
+      if (still !== null) {
+        return { ok: false, problems: [`${still} before ${named} was taken up; the sections of one review are all of the same candidate on the same base, so nothing is credited`], log };
+      }
+      const held = readKeptSection(sys, keptDir, bindingOf(section, place), section);
+      // SOMETHING IS THERE AND CANNOT BE READ (critic finding C4-C02). It may be a kept rejection. Asking for the section
+      // again could replace it with an approval, so the review is not continued; nothing is credited and nothing is asked.
+      if (held.kind === 'unreadable') {
+        return { ok: false, problems: [`a kept record for ${named} is there and could not be read; it may hold a rejection, so the section is not asked for again and the review is not continued. Nothing is credited`], log };
+      }
+      if (held.kind === 'kept') {
+        done.push({ record: held.section.record, findings: held.section.findings });
+        log.push(`  ${named}: ${held.section.record.verdict}${held.section.findings.length === 0 ? '' : ` (${held.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (kept from an earlier pass of this same candidate; not asked for again)`);
+        continue;
+      }
+      if (held.kind === 'unusable') log.push(`  ${named}: a kept record was found and is not used (${held.why}); the section is asked for`);
+    }
     let got: Extract<SessionResult, { ok: true }> | null = null;
     let nonce = '';
     for (let attempt = 1; attempt <= 2 && got === null; attempt += 1) {
@@ -590,13 +672,25 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       record: { key: section.key, kind: section.kind, paths: section.paths, nonce, verdict: got.verdict, reviewsPerformed: got.reviews, findingIds: renamed.map((f) => f.id), dispositions },
       findings: renamed,
     });
+    // KEPT ONLY NOW (K1): the session answered with no denial, its verdict line was read, its findings and dispositions hold.
+    if (keptDir !== null) {
+      const kept = keepSection(sys, keptDir, bindingOf(section, place), done[done.length - 1] as (typeof done)[number], input.now);
+      if (kept.kind === 'existing') {
+        // A WHOLE KEPT RESULT WAS ALREADY THERE (critic findings C4-C01, C4-C02): another pass kept it first, or it could
+        // not be read a moment ago. It stands, whatever it says, and the answer just given is not used (K4).
+        done[done.length - 1] = { record: kept.section.record, findings: kept.section.findings };
+        log.push(`  ${named}: ${kept.section.record.verdict}${kept.section.findings.length === 0 ? '' : ` (${kept.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (a kept result for this section was already there; it stands, and the answer just given is not used)`);
+        continue;
+      }
+      if (kept.kind === 'not-kept') log.push(`  ${named}: could not be kept for a later pass (${kept.why}); nothing else is affected`);
+    }
     log.push(`  ${named}: ${got.verdict}${renamed.length === 0 ? '' : ` (${renamed.map((f) => `${f.severity} ${f.id}`).join(', ')})`}`);
   }
   // EVERY EARLIER FINDING MUST HAVE BEEN ANSWERED IN SUBSTANCE BY SOME SECTION. "Not in my section" from all of them is no answer.
   const undisposed = undisposedFindings(earlier.length, done.map((d) => d.record.dispositions));
   if (undisposed.length > 0) {
     const named = undisposed.map((u) => `${earlierHandle(u)} ${inert((earlier[u] as ReviewFinding).id, 120)}`).join(', ');
-    return { ok: false, problems: [`no section said what became of ${undisposed.length} earlier finding(s) (${named}): each called it out of its scope; the review is not complete`], log };
+    return { ok: false, problems: [`no section said what became of ${undisposed.length} earlier finding(s) (${named}): each called it out of its scope; the review is not complete${keptDir === null ? '' : `. The kept sections of this session are in ${keptDir}/${input.sessionId}; while they stand, a later pass takes the same answers`}`], log };
   }
   const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));
   return write(
@@ -607,4 +701,10 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     done.map((d) => d.record),
     log,
   );
+  };
+  try {
+    return sectioned();
+  } finally {
+    if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);
+  }
 }
