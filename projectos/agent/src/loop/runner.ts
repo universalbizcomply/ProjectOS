@@ -24,7 +24,8 @@
 import type { System } from '../system.js';
 import { DEFAULT_PLAN_RELPATH, loadGovernedContext, refusalLines, type GovernedContext } from '../governedContext.js';
 import { verifyExecutionContext } from './observation.js';
-import { computeCandidateIdentity } from './candidateIdentity.js';
+import { candidateDigest, computeCandidateIdentity, describeCandidateDrift } from './candidateIdentity.js';
+import { programmeStateTailPaths } from '../closureGate.js';
 import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
@@ -534,7 +535,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     return refused(
       resuming
         ? [
-            'REFUSED (NO_SESSION_NAMED): `--resume` continues one named session and will not guess which.',
+            options.reviewOnly !== undefined && options.reviewOnly !== null
+              ? 'REFUSED (NO_SESSION_NAMED): `--review-only` reviews one named session and will not guess which.'
+              : 'REFUSED (NO_SESSION_NAMED): `--resume` continues one named session and will not guess which.',
             '  - pass `--session <sessionId>`; the id is on the run you are continuing, and its records',
             '    are in .projectops/execution/',
           ]
@@ -828,6 +831,19 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // the brief and stops; writing it left execution records behind that the owner had to delete by hand
   // before the real run. A run that starts nothing writes nothing.
   const dryRun = options.dryRun === true;
+  // CHECKED MEANS THESE BYTES (contract 3, issue #14). A gate question that reports a check as passing is about the candidate
+  // the checks ran on, and no other. The loop itself writes a few records between the checks and the question, on purpose;
+  // these are named here ONE BY ONE and nothing else may differ. No directory is excluded: an edit anywhere else under
+  // .projectops/ is a change to the candidate like any other.
+  const lifecyclePaths: ReadonlySet<string> = new Set([
+    `.projectops/execution/${sessionId}.evidence.json`,
+    `.projectops/execution/${sessionId}.reviewer.json`,
+    `.projectops/phases/${phaseId}.json`,
+    '.projectops/current-state.json',
+    ...programmeStateTailPaths(context),
+    ...brief.phase.requiredOwnerGates.map((g) => ownerGateReceiptRelPath(phaseId, g)).filter((p): p is string => p !== null),
+  ]);
+  const workOf = (entries: CandidateIdentity['entries']): CandidateIdentity['entries'] => entries.filter((e) => !lifecyclePaths.has(e.path));
   // Where a review-only pass keeps the completed sections of its review: ProjectOS's own installation state, never the checkout.
   const keptSectionsState = options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir;
   const keptSectionsDir = keptSectionsState === null ? null : `${keptSectionsState}/review-checkpoints`;
@@ -841,6 +857,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       phaseId,
       head: String(verification.observed.head),
       brief,
+      lifecyclePaths,
       // Every check an attempt of this phase must pass: the required validators, the phase's own copy of any of them it was
       // granted to write (`phaseCopyChecks`), and the project's configured checks.
       expectedCheckIds: [
@@ -1034,6 +1051,34 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let lastDecisionId: string | null = null;
   /** The candidate identity carried in the last evidence pack, or null when none could be named. */
   let reviewedCandidate: CandidateIdentity | null = null;
+  const headNow = (): string | null => {
+    const r = sys.exec('git', ['-C', root, 'rev-parse', 'HEAD']);
+    return r.code === 0 && /^[0-9a-f]{40}$/.test(r.stdout.trim()) ? r.stdout.trim() : null;
+  };
+  /** The candidate the current attempt's checks ran on, or null when none could be established. Never carried to another attempt. */
+  let checkedWork: { readonly digest: string; readonly pathCount: number; readonly attempt: number; readonly head: string; readonly entries: CandidateIdentity['entries'] } | null = null;
+  /** Does the question being assembled report a passing check, on a route where a question is asked at all? */
+  let gateClaimsPassing = false;
+  /** Why that question may not be asked, found before the gate was announced; null when nothing was found. */
+  let gateDrift: string | null = null;
+  /**
+   * Is this candidate the one the attempt's checks ran on? `captured` is the entries that went into a question; without it
+   * the checkout is named now, and HEAD is compared as well. The answer is the reason it is not, or null.
+   */
+  const checkedDrift = (captured: CandidateIdentity['entries'] | null): string | null => {
+    if (checkedWork === null) return 'no candidate was recorded as checked for this attempt: it could not be named around the checks, HEAD moved, or it changed while they ran';
+    let entries = captured;
+    if (entries === null) {
+      const now = computeCandidateIdentity(sys, root);
+      if (!now.ok) return `the candidate could not be named before the question (${now.problems.join('; ').slice(0, 300)})`;
+      entries = now.identity.entries;
+    }
+    // On both looks (critic follow-up C3-CODEX-F01): the same files on another commit are not the checked candidate.
+    if (headNow() !== checkedWork.head) return 'HEAD is no longer where it was when the checks ran';
+    const work = workOf(entries);
+    if (candidateDigest(work) === checkedWork.digest) return null;
+    return `the candidate is not the one the checks ran on (${describeCandidateDrift(checkedWork.entries, work).slice(0, 3).join('; ').slice(0, 400)})`;
+  };
   /** The last decision `checkGatekeeperDecision` accepted, or null. Never authority on its own. */
   let acceptedDecision: CheckedTechnicalDecision | null = null;
   /**
@@ -1476,8 +1521,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     localCandidateRefusal = null;
     if (!unattendedHostRoute()) return null;
-    const made = commitLocalCandidate(sys, root, phaseId);
+    // THE COMMIT IS OF THE CHECKED CANDIDATE, OR IS NOT MADE (contract 3, critic finding C3-CODEX-01). The helper names the
+    // candidate itself, after the gate was announced; it is handed the checked one so that what it names, where HEAD is and
+    // the very blobs it stores are held to it before the branch moves. On this route that is the second look.
+    const held = checkedWork;
+    const made = commitLocalCandidate(sys, root, phaseId, gateClaimsPassing && held !== null ? { head: held.head, accept: (entries) => checkedDrift(entries) } : undefined);
     if (made.kind === 'REFUSED') {
+      if (made.unchecked === true) gateDrift = made.reasons.join('; ');
       localCandidateRefusal = made.reasons;
       return { available: false, why: made.reasons.join('; ') };
     }
@@ -1533,7 +1583,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // `gatekeeper` is only present when configured. A gatekeeper-less run would therefore have
     // recorded `awaiting_review` for a phase no reviewer would ever see -- and `BLOCKED` maps to no
     // transition, so nothing would ever have moved it back. Caught by review before it shipped.
-    if (options.gatekeeper !== undefined) {
+    // AND ONLY FOR THE CANDIDATE THE CHECKS RAN ON (contract 3). Looked at here, before the gate is announced and before any
+    // local commit, so a question that would pair passing checks with other bytes leaves nothing behind: no lifecycle
+    // record of a gate, no commit, no request. `applyReviewerAnswer` refuses it and looks again at what was captured.
+    gateClaimsPassing = reviewOnlyOn === null && options.gatekeeper !== undefined && parts.checks.available && parts.checks.value.some((x) => x.passed);
+    gateDrift = gateClaimsPassing ? checkedDrift(null) : null;
+    if (options.gatekeeper !== undefined && gateDrift === null) {
       options.onWorkState?.({ state: 'AWAITING_GATE', phaseId, sessionId, lastStopCode: reason.code });
     }
 
@@ -1543,7 +1598,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // seals what the reviewer is shown. ProjectOSHost reviews the difference from the approved baseline
     // to the commit it pins, so without this the Host would have framed the BASE and the work would have
     // reached the reviewer only as agent-claimed text. The interactive route never reaches this.
-    const localCandidate = recordLocalCandidate();
+    const localCandidate = gateDrift === null ? recordLocalCandidate() : null;
     // AND ONCE MORE WHERE THE CANDIDATE IS CAPTURED: a store write after the checks is not a candidate a review may be asked about.
     const storeAtCapture = storeGuardNow();
     if (!storeAtCapture.ok) localCandidateRefusal = [storeAtCapture.detail];
@@ -1615,6 +1670,11 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         // restore the old, unbound question, and every later comparison would have nothing to
         // compare against.
         candidate: candidateEvidence(),
+        // THE CANDIDATE THE PASSING CHECKS RAN ON (contract 3), under this text's digest like the candidate itself. Present
+        // only when a check is reported as passing; a request without it was recorded before the binding existed.
+        ...(gateClaimsPassing && checkedWork !== null ? { checkedCandidate: { digest: checkedWork.digest, pathCount: checkedWork.pathCount, attempt: checkedWork.attempt } } : {}),
+        // A review-only pass establishes nothing of its own: it carries the binding it was grounded on, unchanged, or none.
+        ...(reviewOnlyOn !== null && reviewOnlyOn.checkedCandidate !== null ? { checkedCandidate: reviewOnlyOn.checkedCandidate } : {}),
         // Present on the unattended route only, so the interactive evidence text is unchanged byte for byte.
         ...(localCandidate === null ? {} : { localCandidateCommit: localCandidate }),
         // THE ONLY WORDS THAT AUTHORISE ANYTHING, STATED WHERE THE DECISION IS BOUND TO THEM.
@@ -1941,6 +2001,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         detail: 'review only: the candidate changed during the pass, so nothing was put to the gatekeeper: the recorded checks, and any review this pass obtained, are not of the bytes now in the checkout',
       };
       return 'break';
+    }
+    // AN ORDINARY RUN ASKS ONLY ABOUT THE CANDIDATE ITS CHECKS RAN ON (contract 3, I1). Either the look before the gate found
+    // a difference, or the entries captured into this very question are compared now. On the unattended route the candidate
+    // was committed between the two, so the captured entries are no longer the uncommitted work and the first look stands.
+    if (gateClaimsPassing) {
+      const captured: CandidateIdentity | null = reviewedCandidate;
+      const drift = gateDrift ?? (unattendedHostRoute() ? null : captured === null ? 'the candidate could not be named as the question was assembled' : checkedDrift(captured.entries));
+      if (drift !== null) {
+        lines.push(`  no question is put to the gatekeeper: ${drift}`);
+        stop = {
+          code: 'SCOPE_DECISION',
+          detail: `the checks reported as passing are not of the candidate now in the checkout, so nothing was put to the gatekeeper: ${drift}. Fresh checks are needed: run the phase again.`,
+        };
+        return 'break';
+      }
     }
     const answer = consultGatekeeper(reason, evidenceText);
     if (answer === 'proceed') return 'proceed';
@@ -2449,11 +2524,17 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // THE CANDIDATE AS THE CHECKS START (structured review round 19). With the one named as they finish, it brackets them: a
     // LOW-only acceptance needs the work to be the same at both ends, so content changed while they ran inherits nothing.
     precheckCandidate = computeCandidateIdentity(sys, root);
+    checkedWork = null;
+    const headBeforeChecks = headNow();
     checks = withPinnedValidators(sys, root, String(brief.repository.head), (pin) => [
       ...runChecks(sys, root, requiredChecks(sys, root, brief, suites.checks, pin)),
       ...runPhaseCopyChecks(sys, root, phaseCopyChecks(sys, root, brief.phase.requiredValidators, writeGrant.paths)),
     ]);
     for (const c of checks) lines.push(`  ${c.passed ? 'PASS' : 'FAIL'} ${c.kind} ${c.id}`);
+    // THE CANDIDATE THE CHECKS RAN ON (structured review round 18; contract 3, I6). Named here, as the last check finishes and
+    // before the proposal door or any lifecycle record is written. With the one named as the checks started it brackets them.
+    checkedCandidate = computeCandidateIdentity(sys, root);
+    const headAfterChecks = headNow();
     // CHECK CODE RUNS WITH THE USER'S RIGHTS, SO THE STORES ARE JUDGED AGAIN AFTER IT, against the baseline taken before the first dispatch.
     const storeAfterChecks = storeGuardNow();
     if (!storeAfterChecks.ok) {
@@ -2489,12 +2570,26 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       lastCompletedStep: `checks ran for attempt ${attempts + 1}`,
     });
 
-    // THE CANDIDATE THE CHECKS RAN ON (structured review round 18). Named here, as the checks finish and before anything else
-    // writes. A LOW-only acceptance carries only to a candidate whose work is this one: the loop's own lifecycle records
-    // (under .projectops/, and the governed plan and current-state files) are written between here and the question by
-    // design, and are the only difference allowed.
-    checkedCandidate = computeCandidateIdentity(sys, root);
-    evidence = withStoredContext({ ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }), invocationId: invocation.invocationId }, contextRun?.evidence() ?? null);
+    // RECORDED AS CHECKED ONLY WHEN IT IS ESTABLISHED (contract 3, I2, I5, I6): the candidate could be named at both ends of
+    // the checks, it is the same work at both, and HEAD did not move. Otherwise nothing is recorded, and no question of this
+    // attempt may report a check as passing.
+    // ON THE BRIEF'S HEAD (I6): unchanged across the checks is not enough; a commit made before them is not this brief's work.
+    if (precheckCandidate.ok && checkedCandidate.ok && headBeforeChecks !== null && headBeforeChecks === headAfterChecks && headAfterChecks === String(brief.repository.head) && currentAttempt !== null) {
+      const before = workOf(precheckCandidate.identity.entries);
+      const after = workOf(checkedCandidate.identity.entries);
+      if (candidateDigest(before) === candidateDigest(after)) {
+        checkedWork = { digest: candidateDigest(after), pathCount: after.length, attempt: currentAttempt, head: headAfterChecks, entries: after };
+      }
+    }
+    const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;
+    evidence = withStoredContext(
+      {
+        ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }),
+        invocationId: invocation.invocationId,
+        ...(established === null ? {} : { checkedCandidate: { digest: established.digest, pathCount: established.pathCount, attempt: established.attempt } }),
+      },
+      contextRun?.evidence() ?? null,
+    );
     store.writeEvidence(sys, root, evidence);
     }
 
@@ -2634,8 +2729,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // the checks started, as they finished, and now, before the question is put: otherwise the LOW findings are not offered at
       // all. The loop's own records (under .projectops/, and the governed plan and current-state files) are the only difference
       // allowed, because the lifecycle writes them on purpose. The checks after the answer below still stand.
-      const loopOwned = (path: string): boolean => path.startsWith('.projectops/') || governedForGrant.includes(path);
-      const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !loopOwned(entry.path)));
+      const workOf = (c: CandidateIdentity): string => JSON.stringify(c.entries.filter((entry) => !lifecyclePaths.has(entry.path)));
       if (decision.kind === 'stop' && decision.reason.acceptableLow !== undefined) {
         const offeredOn = computeCandidateIdentity(sys, root);
         if (!precheckCandidate.ok || !checkedCandidate.ok || !offeredOn.ok || workOf(precheckCandidate.identity) !== workOf(checkedCandidate.identity) || workOf(checkedCandidate.identity) !== workOf(offeredOn.identity)) {

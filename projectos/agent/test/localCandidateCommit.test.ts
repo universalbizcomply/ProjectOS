@@ -20,7 +20,7 @@ import {
   commitLocalCandidate,
 } from '../src/loop/localCandidateCommit.js';
 import { GATEKEEPER_LEDGER_REL } from '../src/loop/gatekeeperConfig.js';
-import { computeCandidateIdentity } from '../src/loop/candidateIdentity.js';
+import { candidateDigest, computeCandidateIdentity } from '../src/loop/candidateIdentity.js';
 import {
   authoriseTechnicalContinuation,
   type CheckedTechnicalDecision,
@@ -286,6 +286,74 @@ describe('criterion 12 - the candidate is committed locally, before review, and 
 });
 
 /* ------------------------------------------------------------------------------------------------ */
+
+describe('contract 3 (critic finding C3-CODEX-01) - a commit held to the checked candidate is of it, or is not made', () => {
+  const untouched = (w: World): void => {
+    expect(git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(git(w.root, 'rev-parse', 'refs/heads/work').trim()).toBe(w.head);
+  };
+  const checkedNow = (w: World) => {
+    const named = computeCandidateIdentity(nodeSystem, w.root);
+    if (!named.ok) throw new Error('the candidate could not be named');
+    const digest = named.identity.digest;
+    return { head: w.head, accept: (entries: Parameters<typeof candidateDigest>[0]) => (candidateDigest(entries) === digest ? null : 'the entries are not the checked ones') };
+  };
+
+  it('the checked candidate, unchanged, is committed as before', () => {
+    const w = world();
+    doWork(w);
+    const r = commitLocalCandidate(nodeSystem, w.root, PHASE, checkedNow(w));
+    expect(r.kind).toBe('COMMITTED');
+    expect(r.kind === 'COMMITTED' && r.parent).toBe(w.head);
+  });
+
+  it('a file written after the checks, before the commit names the candidate, is refused: nothing is committed and HEAD stays', () => {
+    const w = world();
+    doWork(w);
+    const checked = checkedNow(w);
+    writeFileSync(join(w.root, 'base.txt'), 'written after the checks\n');
+    const r = commitLocalCandidate(nodeSystem, w.root, PHASE, checked);
+    expect(r).toEqual({ kind: 'REFUSED', unchecked: true, reasons: [expect.stringContaining('the candidate is not the one the checks ran on, so nothing was committed')] });
+    untouched(w);
+  });
+
+  it('a file written between naming the candidate and storing its bytes is refused: the stored bytes are never committed', () => {
+    const w = world();
+    doWork(w);
+    const checked = checkedNow(w);
+    let wrote = false;
+    const racing: System = {
+      ...nodeSystem,
+      exec(cmd, args, options) {
+        // Exactly at the store: the identity was named a moment ago, without `-w`.
+        if (args.includes('hash-object') && args.includes('-w') && !wrote) {
+          wrote = true;
+          writeFileSync(join(w.root, 'base.txt'), 'written while the candidate was being stored\n');
+        }
+        return nodeSystem.exec(cmd, args, options);
+      },
+    };
+    const r = commitLocalCandidate(racing, w.root, PHASE, checked);
+    expect(wrote).toBe(true);
+    expect(r).toEqual({ kind: 'REFUSED', unchecked: true, reasons: [expect.stringContaining('base.txt changed while the candidate was being stored, so nothing was committed')] });
+    untouched(w);
+  });
+
+  it('a HEAD that is not where the checks ran is refused before anything is named', () => {
+    const w = world();
+    doWork(w);
+    const r = commitLocalCandidate(nodeSystem, w.root, PHASE, { head: 'e'.repeat(40), accept: () => null });
+    expect(r).toEqual({ kind: 'REFUSED', unchecked: true, reasons: ['HEAD is no longer where it was when the checks ran, so no candidate was committed'] });
+    untouched(w);
+  });
+
+  it('without a binding the helper is as it was: the same race is committed, which is why the runner always binds a passing question', () => {
+    const w = world();
+    doWork(w);
+    const r = commitLocalCandidate(nodeSystem, w.root, PHASE);
+    expect(r.kind).toBe('COMMITTED');
+  });
+});
 
 describe('criterion 13 - no hook and no configuration-driven program runs', () => {
   it('hooks planted in .git/hooks do NOT run (live control: an ordinary commit runs them)', () => {

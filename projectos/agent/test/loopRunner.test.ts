@@ -13,6 +13,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { gatekeeperRequestDigest } from '@projectos/core';
 import { nodeInteractivePort } from '../src/loop/gatekeeperHandoff.js';
+import { candidateDigest } from '../src/loop/candidateIdentity.js';
 import { evidenceDigest } from '../src/loop/gatekeeperTurn.js';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1664,28 +1665,35 @@ describe('runLoop with an unattended gatekeeper', () => {
     // the runner then shadowed that dependency with a fresh empty array — so a second `projectos run`
     // re-derived the same request, called again, and applied whatever came back. Verdict shopping with
     // no tampering. The fix is one line; this is what pins it.
-    const sys = world({ files: highFinding() });
-    const { registry } = fakeAdapter();
-
-    const first: string[] = [];
-    const seen = runLoop(sys, ROOT, {
-      adapters: registry,
-      expectedDecider: 'ChatGPT',
-      gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Narrow the query.') }, first),
-    });
-    expect(seen.ok).toBe(true);
-    const requestId = JSON.parse(first[0] ?? '{}').input?.[0]?.content?.[0]?.text?.match(/GKREQ-[0-9a-f]+/)?.[0];
+    //
+    // Contract 3: a second run is a further attempt, and its evidence now says so (the checked candidate names the ledger's
+    // attempt), so its request is its own. Which request that is, is learned from an identical world that ran the same two
+    // runs with nothing consumed; the ledger of this world then already holds the decision for exactly that request.
+    const secondRequestOf = (consumed: readonly string[] | null) => {
+      const sys = world({ files: highFinding() });
+      const { registry } = fakeAdapter();
+      const first: string[] = [];
+      const seen = runLoop(sys, ROOT, {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Narrow the query.') }, first),
+      });
+      expect(seen.ok).toBe(true);
+      const again: string[] = [];
+      const second = runLoop(sys, ROOT, {
+        adapters: registry,
+        expectedDecider: 'ChatGPT',
+        gatekeeper: {
+          ...gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Narrow the query.') }, again),
+          ...(consumed === null ? {} : { consumedDecisionIds: consumed }),
+        },
+      });
+      const id: string | undefined = JSON.parse(again[0] ?? '{}').input?.[0]?.content?.[0]?.text?.match(/GKREQ-[0-9a-f]+/)?.[0];
+      return { second, id };
+    };
+    const requestId = secondRequestOf(null).id;
     expect(requestId).toBeDefined();
-
-    const again: string[] = [];
-    const replayed = runLoop(sys, ROOT, {
-      adapters: registry,
-      expectedDecider: 'ChatGPT',
-      gatekeeper: {
-        ...gatekeeper({ status: 200, body: decisionBody('AMENDMENT_REQUIRED', 'Narrow the query.') }, again),
-        consumedDecisionIds: [`GKDEC-${requestId}`],
-      },
-    });
+    const replayed = secondRequestOf([`GKDEC-${requestId}`]).second;
     expect(replayed.ok).toBe(true);
     if (!replayed.ok) return;
     const text = replayed.lines.join(String.fromCharCode(10));
@@ -2615,11 +2623,13 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('LOW finding(s) are not offered for acceptance: the candidate changed while its checks ran or after them');
+    // Contract 3 (I1): no candidate could be recorded as checked, so no question about it is put at all.
+    expect(text).toContain('no question is put to the gatekeeper: no candidate was recorded as checked for this attempt');
     expect(text).not.toContain('gatekeeper accepted');
-    // The review runs first now, so it did run; what matters is that the passing checks are not carried to other bytes.
-    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.stop?.detail).toContain('the checks reported as passing are not of the candidate now in the checkout');
     expect(r.stop?.acceptableLow).toBeUndefined();
+    expect(sys.writes.filter((w) => w.includes('GKREQ-'))).toEqual([]);
   });
 
   /** Card 28a: an account is bound by its digest when it is judged, so a later change to it is an integrity failure, not a new account. */
@@ -2856,9 +2866,11 @@ describe('runLoop with an unattended gatekeeper', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const text = r.lines.join(String.fromCharCode(10));
-    expect(text).toContain('the candidate changed while its checks ran or after them');
+    // Contract 3 (I1): the entries captured into the question are not the candidate the checks ran on, so it is not asked.
+    expect(text).toContain('no question is put to the gatekeeper: the candidate is not the one the checks ran on');
     expect(text).not.toContain('gatekeeper accepted');
-    expect(r.stop?.code).toBe('CORRECTION_EXHAUSTED');
+    expect(r.stop?.code).toBe('SCOPE_DECISION');
+    expect(sys.writes.filter((w) => w.includes('GKREQ-'))).toEqual([]);
   });
 
   /** Owner Card 25: on an automatic, paid gatekeeper route the LOW findings are not offered for acceptance at all. */
@@ -4094,8 +4106,9 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   };
 
   /** The preserved session: rejected, corrected, the second review unfinished, the gate asked and refused. */
-  const preserved = (shape: { readonly ownerGates?: readonly string[]; readonly grows?: boolean; readonly frozenHash?: boolean; readonly workerLow?: boolean; readonly grantsValidator?: boolean } = {}) => {
+  const preserved = (shape: { readonly ownerGates?: readonly string[]; readonly grows?: boolean; readonly frozenHash?: boolean; readonly workerLow?: boolean; readonly grantsValidator?: boolean; readonly seed?: (sys: Live) => void } = {}) => {
     const sys = liveWorld(shape.ownerGates, shape.frozenHash === true, shape.workerLow === true, shape.grantsValidator === true);
+    shape.seed?.(sys);
     const { registry, calls } = fakeAdapter();
     const base = registry[WORKER_KIND] as WorkerAdapter;
     let reviews = 0;
@@ -4943,7 +4956,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     ['a decision about another project', (_h, _e, d) => { d['projectId'] = 'another-project'; }, 'does not name this request (projectId differs)'],
     ['a decision about another phase', (_h, _e, d) => { d['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not name this request (phaseId differs)'],
     ['a decision about another commit', (_h, _e, d) => { d['subjectCommit'] = 'e'.repeat(40); }, 'does not name this request (subjectCommit differs)'],
-    ['a path count that is not the number of entries', (_h, e) => { (e['candidate'] as Handoff)['pathCount'] = 99; }, 'are not the ones its candidate digest names'],
+    ['a path count that is not the number of entries', (_h, e) => { (e['candidate'] as Handoff)['pathCount'] = 99; }, 'are not the beginning of the candidate its digest names'],
     ['entries that are not the ones the digest names', (_h, e) => { const c = e['candidate'] as { entries: unknown[]; pathCount: number }; c.entries = c.entries.slice(1); c.pathCount = c.entries.length; }, 'are not the ones its candidate digest names'],
     ['evidence that does not say which checks passed', (_h, e) => { delete (e['currentFailure'] as Handoff)['passingChecks']; }, 'does not say which checks passed for this phase'],
     ['evidence of checks for another phase', (_h, e) => { (e['currentFailure'] as Handoff)['phaseId'] = 'ANOTHER-PHASE1A'; }, 'does not say which checks passed for this phase'],
@@ -5160,5 +5173,411 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(third.asked.map(sectionOf)).toEqual(['integration']);
     expect(p.sys.read(lock)).toBeNull();
     expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  // CHECKED-CANDIDATE (contract 3, issue #14 comment 8051118896; invariants I1 to I7).
+
+  type Checked = { digest: string; pathCount: number; attempt: number };
+  type Listed = { path: string; blob: string | null };
+  const LIFECYCLE = [`.projectops/execution/${SESSION}.evidence.json`, `.projectops/execution/${SESSION}.reviewer.json`];
+  const evidenceOf = (h: InteractiveHandoff) => JSON.parse(h.evidenceText) as { checkedCandidate?: Checked; candidate: { digest: string; pathCount: number; entries: Listed[] }; currentFailure: { passingChecks: string[] } };
+  const sessionChecked = (sys: Live) => (JSON.parse(sys.read(sessionFile('evidence')) ?? '{}') as { checkedCandidate?: Checked }).checkedCandidate;
+  const requestsOnDisk = (sys: Live) => sys.listDir(GATE_DIR).filter((f) => f.endsWith('.request.json'));
+  /** An ordinary run in the live world. `duringCheck` runs inside the Nth check command; `review` answers the Nth review. */
+  const ordinary = (sys: Live, over: { verdict?: string | null; review?: (i: string, n: number) => WorkerOutcome; duringCheck?: (n: number) => void; options?: Parameters<typeof runLoop>[2] } = {}) => {
+    const { registry, calls } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    let reviews = 0;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        review: (_s, _w, _b, i) => {
+          reviews += 1;
+          return (over.review ?? ((x: string) => line(x, { verdict: 'APPROVE' })))(i, reviews);
+        },
+      },
+    };
+    let checksRun = 0;
+    const exec = sys.exec;
+    sys.exec = (cmd, args, options) => {
+      if (cmd !== 'git') {
+        checksRun += 1;
+        over.duringCheck?.(checksRun);
+      }
+      return exec(cmd, args, options);
+    };
+    const g = gate(sys, over.verdict === undefined ? 'DO_NOT_PROCEED' : over.verdict);
+    const r = runLoop(sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps, ...over.options });
+    return { r, text: r.lines.join('\n'), published: g.published, calls };
+  };
+  /** Nothing went to the gatekeeper and nothing says a candidate was checked that was not. */
+  const nothingPublished = (sys: Live, done: ReturnType<typeof ordinary>, saying: string) => {
+    expect(done.r.ok).toBe(true);
+    if (!done.r.ok) return;
+    expect(done.published).toEqual([]);
+    expect(requestsOnDisk(sys)).toEqual([]);
+    expect(done.r.stop?.code).toBe('SCOPE_DECISION');
+    expect(done.r.stop?.detail).toContain('the checks reported as passing are not of the candidate now in the checkout, so nothing was put to the gatekeeper');
+    expect(done.r.stop?.detail).toContain(saying);
+    expect(done.r.stop?.detail).toContain('Fresh checks are needed');
+    expect(done.text).not.toContain('interactive gatekeeper request');
+  };
+
+  it('[contract 3, I1, I2] an honest run records the checked candidate once, in its own evidence and in the question, and it is the work without the loop\'s own records', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys);
+    expect(done.r.ok).toBe(true);
+    expect(done.published).toHaveLength(1);
+    const evidence = evidenceOf(done.published[0] as InteractiveHandoff);
+    expect(evidence.currentFailure.passingChecks).toEqual([VALIDATOR]);
+    const work = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path));
+    expect(evidence.candidate.entries.map((e) => e.path)).toEqual(expect.arrayContaining(LIFECYCLE));
+    expect(evidence.checkedCandidate).toEqual({ digest: candidateDigest(work as never), pathCount: work.length, attempt: 1 });
+    expect(sessionChecked(sys)).toEqual(evidence.checkedCandidate);
+    // The whole candidate, with the records the loop wrote after the checks, is another digest: the two are not confused.
+    expect(evidence.candidate.digest).not.toBe(evidence.checkedCandidate?.digest);
+  });
+
+  it('[contract 3, I2] an attempt never inherits another\'s: after a correction the checked candidate is the second attempt\'s own', () => {
+    const p = preserved();
+    const evidence = evidenceOf(JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as InteractiveHandoff);
+    const work = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path));
+    expect(evidence.checkedCandidate).toEqual({ digest: candidateDigest(work as never), pathCount: work.length, attempt: 2 });
+    expect(sessionChecked(p.sys)).toEqual(evidence.checkedCandidate);
+    expect(work.find((e) => e.path === 'src/scoped.ts')?.blob).toBe(blob(BIG));
+  });
+
+  it('[contract 3, I6] a check that changes a file leaves no checked candidate, and no question about it is published', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys, { duringCheck: (n) => { if (n === 1) sys.writeText(SCOPED, 'export const scoped = 2;\n'); } });
+    nothingPublished(sys, done, 'no candidate was recorded as checked for this attempt');
+    expect(sessionChecked(sys)).toBeUndefined();
+  });
+
+  it('[contract 3, I6] HEAD moving while the checks run leaves no checked candidate, and no question is published', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys, { duringCheck: (n) => { if (n === 1) sys.held.head = 'e'.repeat(40); } });
+    nothingPublished(sys, done, 'no candidate was recorded as checked for this attempt');
+    expect(sessionChecked(sys)).toBeUndefined();
+  });
+
+  it('[contract 3, I6] HEAD that left the head the brief names before the checks began, and stayed there, still leaves no checked candidate', () => {
+    const sys = liveWorld([]);
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    // The worker's own dispatch is where HEAD moves: before the first check, and it does not move again.
+    const moving: AdapterRegistry = { [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => line(i, { verdict: 'APPROVE' }), start: (...given) => { sys.held.head = 'e'.repeat(40); return base.start(...given); } } };
+    const g = gate(sys, 'DO_NOT_PROCEED');
+    const r = runLoop(sys, ROOT, { adapters: moving, expectedDecider: 'ChatGPT', gatekeeper: g.deps });
+    expect(sys.held.head).toBe('e'.repeat(40));
+    expect(sessionChecked(sys)).toBeUndefined();
+    expect(g.published).toEqual([]);
+    expect(r.ok && r.stop?.code).toBe('SCOPE_DECISION');
+  });
+
+  it('[contract 3, I6] HEAD that is elsewhere when the checks begin and back when they end still leaves no checked candidate', () => {
+    const sys = liveWorld([]);
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const moving: AdapterRegistry = { [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => line(i, { verdict: 'APPROVE' }), start: (...given) => { sys.held.head = 'e'.repeat(40); return base.start(...given); } } };
+    const exec = sys.exec;
+    sys.exec = (cmd, args, options) => {
+      if (cmd !== 'git') sys.held.head = HEAD;
+      return exec(cmd, args, options);
+    };
+    const g = gate(sys, 'DO_NOT_PROCEED');
+    const r = runLoop(sys, ROOT, { adapters: moving, expectedDecider: 'ChatGPT', gatekeeper: g.deps });
+    expect(sys.held.head).toBe(HEAD);
+    expect(sessionChecked(sys)).toBeUndefined();
+    expect(g.published).toEqual([]);
+    expect(r.ok && r.stop?.code).toBe('SCOPE_DECISION');
+  });
+
+  it('[contract 3, I1] HEAD that moves after the checks and before the question is not asked about, though the files are the same', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys, { review: (i) => { sys.held.head = 'e'.repeat(40); return line(i, { verdict: 'APPROVE' }); } });
+    nothingPublished(sys, done, 'HEAD is no longer where it was when the checks ran');
+  });
+
+  it('[contract 3, I2] an attempt whose checks changed the work back to what the attempt before was checked on inherits nothing from it', () => {
+    const sys = liveWorld([]);
+    const FIRST = sys.read(SCOPED) ?? '';
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    let reviews = 0;
+    let checks = 0;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        // The correction changes the file; the second attempt's check puts the first attempt's bytes back.
+        rejoin: (...given) => { sys.writeText(SCOPED, 'export const scoped = 5;\n'); return base.rejoin(...given); },
+        review: (_s, _w, _b, i) => { reviews += 1; return reviews === 1 ? line(i, { verdict: 'REJECT', findings: EARLIER }) : line(i, { verdict: 'APPROVE' }); },
+      },
+    };
+    const exec = sys.exec;
+    sys.exec = (cmd, args, options) => {
+      if (cmd !== 'git') { checks += 1; if (checks === 2) sys.writeText(SCOPED, FIRST); }
+      return exec(cmd, args, options);
+    };
+    const g = gate(sys, 'DO_NOT_PROCEED');
+    const r = runLoop(sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps });
+    expect(checks).toBe(2);
+    expect(sys.read(SCOPED)).toBe(FIRST);
+    expect(g.published).toEqual([]);
+    expect(sessionChecked(sys)).toBeUndefined();
+    expect(r.ok && r.stop?.code).toBe('SCOPE_DECISION');
+    expect(r.ok && r.stop?.detail).toContain('no candidate was recorded as checked for this attempt');
+  });
+
+  it('[contract 3, I5] a candidate that cannot be named after the checks is not recorded as checked, and nothing is published as passing', () => {
+    const sys = liveWorld([]);
+    let failing = 0;
+    const exec = sys.exec;
+    sys.exec = (cmd, args, options) => {
+      if (cmd === 'git' && failing > 0 && args.join(' ').includes('status --porcelain')) {
+        failing -= 1;
+        return { code: 1, stdout: '', stderr: 'fatal: cannot read the index' };
+      }
+      return exec(cmd, args, options);
+    };
+    const done = ordinary(sys, { duringCheck: (n) => { if (n === 1) failing = 1; } });
+    expect(done.r.ok).toBe(true);
+    expect(done.published).toEqual([]);
+    expect(requestsOnDisk(sys)).toEqual([]);
+    expect(sessionChecked(sys)).toBeUndefined();
+    expect(failing).toBe(0);
+  });
+
+  it('[contract 3, I1] source that changes after the checks and before the question is not asked about: nothing is published', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys, { options: { onWorkState: (s) => { if (s.state === 'AWAITING_GATE') sys.writeText(SCOPED, 'export const scoped = 3;\n'); } } });
+    nothingPublished(sys, done, 'the candidate is not the one the checks ran on');
+    expect(done.r.ok && done.r.stop?.detail).toContain('src/scoped.ts');
+  });
+
+  it('[contract 3, I1] source that changes after the checks and before the gate is announced leaves no announcement, no request and no commit', () => {
+    const other = liveWorld([]);
+    const otherStates: string[] = [];
+    let reviewed = false;
+    const exec = other.exec;
+    other.exec = (cmd, args, options) => {
+      // The first git command after the review answered: after the checks, before the look that precedes the gate.
+      if (reviewed) {
+        reviewed = false;
+        other.writeText(`${ROOT}/src/late.ts`, 'export const late = 1;\n');
+      }
+      return exec(cmd, args, options);
+    };
+    const drifted = ordinary(other, { review: (i) => { const out = line(i, { verdict: 'APPROVE' }); reviewed = true; return out; }, options: { onWorkState: (s) => otherStates.push(s.state) } });
+    expect(drifted.published).toEqual([]);
+    expect(requestsOnDisk(other)).toEqual([]);
+    expect(drifted.r.ok && drifted.r.stop?.code).toBe('SCOPE_DECISION');
+    expect(otherStates).not.toContain('AWAITING_GATE');
+    expect(gitVerbs(other.ran).filter((v) => CHANGING_VERBS.includes(v))).toEqual([]);
+  });
+
+  it.each<[string, string, boolean]>([
+    ['the phase record', `.projectops/phases/${PHASE}.json`, true],
+    ['the current-state file', '.projectops/current-state.json', true],
+    ['the receipt of an owner gate this phase requires', `.projectops/gates/${PHASE}.commit.json`, true],
+    ['the receipt of a gate this phase does not require', `.projectops/gates/${PHASE}.deploy.json`, false],
+    ['another phase\'s record', '.projectops/phases/ANOTHER-PHASE1A.json', false],
+    ['an unrelated file beside the session\'s records', '.projectops/execution/unrelated.json', false],
+    ['another session\'s evidence', '.projectops/execution/OTHER-SESSION.evidence.json', false],
+  ])('[contract 3, I7] between the checks and the question, a write to %s (%s) is allowed: %s', (_name, rel, allowed) => {
+    const sys = liveWorld();
+    // Git lists this path too, as it would in a real checkout.
+    const exec = sys.exec;
+    sys.exec = (cmd, args, options) => {
+      const out = exec(cmd, args, options);
+      if (cmd === 'git' && args.join(' ').includes('status --porcelain') && sys.exists(`${ROOT}/${rel}`)) {
+        return { ...out, stdout: `${out.stdout}?? ${rel}${args.includes('-z') ? '\0' : '\n'}` };
+      }
+      return out;
+    };
+    let wrote = false;
+    const done = ordinary(sys, {
+      review: (i, n) => (n === 1 ? line(i, { verdict: 'REJECT', findings: EARLIER }) : line(i, { verdict: 'REVIEW_INCOMPLETE' })),
+      options: {
+        onWorkState: (s) => {
+          if (s.state === 'AWAITING_GATE' && !wrote) {
+            wrote = true;
+            sys.writeText(`${ROOT}/${rel}`, '{"written":"between the checks and the question"}\n');
+          }
+        },
+      },
+    });
+    expect(done.r.ok).toBe(true);
+    expect(wrote).toBe(true);
+    if (allowed) {
+      expect(done.published).toHaveLength(1);
+      const evidence = evidenceOf(done.published[0] as InteractiveHandoff);
+      expect(evidence.candidate.entries.map((e) => e.path)).toContain(rel);
+      const work = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path) && e.path !== rel);
+      expect(evidence.checkedCandidate).toEqual({ digest: candidateDigest(work as never), pathCount: work.length, attempt: 2 });
+    } else {
+      expect(done.published).toEqual([]);
+      expect(requestsOnDisk(sys)).toEqual([]);
+      expect(done.r.ok && done.r.stop?.code).toBe('SCOPE_DECISION');
+      expect(done.r.ok && done.r.stop?.detail).toContain(rel);
+    }
+  });
+
+  it('[contract 3, I3] a request recorded without the field grounds exactly as before: the review is obtained', () => {
+    const p = preserved();
+    reforged(p, (_h, e) => { delete (e as Record<string, unknown>)['checkedCandidate']; });
+    const done = pass(p);
+    expect(done.r.ok).toBe(true);
+    expect(done.asked.map(sectionOf)).toEqual(['records-1', 'files-1', 'integration']);
+    expect(done.text).toContain('independent review by independent-reviewer: APPROVE');
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[contract 3, I3] a request without the field still needs every entry listed: a count above the list is refused in the old words', () => {
+    const p = preserved();
+    reforged(p, (_h, e) => {
+      delete (e as Record<string, unknown>)['checkedCandidate'];
+      (e['candidate'] as Handoff)['pathCount'] = 99;
+    });
+    refusedUngrounded(p, 'are not the ones its candidate digest names');
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing at all', null],
+    ['a word', 'sha256:x'],
+    ['a digest that is not one', { digest: 'sha256:abc', pathCount: 9, attempt: 2 }],
+    ['a path count below zero', { digest: `sha256:${'a'.repeat(64)}`, pathCount: -1, attempt: 2 }],
+    ['a path count that is not whole', { digest: `sha256:${'a'.repeat(64)}`, pathCount: 1.5, attempt: 2 }],
+    ['an attempt of zero', { digest: `sha256:${'a'.repeat(64)}`, pathCount: 9, attempt: 0 }],
+    ['an attempt that is not whole', { digest: `sha256:${'a'.repeat(64)}`, pathCount: 9, attempt: 1.5 }],
+    ['a list', []],
+    ['no attempt', { digest: `sha256:${'a'.repeat(64)}`, pathCount: 9 }],
+    ['one thing more than the three', { digest: `sha256:${'a'.repeat(64)}`, pathCount: 9, attempt: 2, note: 'x' }],
+  ])('[contract 3, I3] a request whose checked candidate is %s is refused: the field is never ignored when present', (_name, value) => {
+    const p = preserved();
+    reforged(p, (_h, e) => { (e as Record<string, unknown>)['checkedCandidate'] = value; });
+    refusedUngrounded(p, 'carries a checked candidate that is not a digest, a path count and an attempt');
+  });
+
+  it.each<[string, (c: Checked) => Checked, string]>([
+    ['another digest', (c) => ({ ...c, digest: `sha256:${'a'.repeat(64)}` }), 'is not the one it says the checks ran on'],
+    ['another path count', (c) => ({ ...c, pathCount: c.pathCount + 1 }), 'is not the one it says the checks ran on'],
+    ['another attempt', (c) => ({ ...c, attempt: 1 }), 'does not record the checked candidate the gate request'],
+  ])('[contract 3, I4] a request whose checked candidate names %s than the session recorded is refused', (_name, change, saying) => {
+    const p = preserved();
+    reforged(p, (_h, e) => { const r = e as unknown as { checkedCandidate: Checked }; r.checkedCandidate = change(r.checkedCandidate); });
+    refusedUngrounded(p, saying);
+  });
+
+  it('[contract 3, I2] a checked candidate of an attempt that is not the session\'s last is refused, even where the session\'s evidence says the same', () => {
+    // Every file hashes alike here, so the evidence can be changed without the candidate digest noticing: the ledger must.
+    const p = preserved({ frozenHash: true });
+    reforged(p, (_h, e) => { (e as unknown as { checkedCandidate: Checked }).checkedCandidate.attempt = 1; });
+    const own = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as { checkedCandidate: Checked };
+    own.checkedCandidate.attempt = 1;
+    p.sys.writeText(sessionFile('evidence'), `${JSON.stringify(own, null, 2)}\n`);
+    refusedUngrounded(p, "is of attempt 1, and the session's last attempt is 2");
+  });
+
+  it('[contract 3, I2; critics C3-CODEX-02 and C3-G01] a resumed session records the ledger\u2019s attempt number, and a review-only pass grounds on its request', () => {
+    const sys = liveWorld();
+    // Invocation 1: attempt 1, the checks pass, the review is not finished, the gatekeeper refuses.
+    const first = ordinary(sys, { review: (i) => line(i, { verdict: 'REVIEW_INCOMPLETE' }) });
+    expect(first.r.ok && first.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    expect(sessionChecked(sys)?.attempt).toBe(1);
+    // Invocation 2: a resume dispatches the ledger's attempt 2, while this invocation's own retry counter starts again at 0.
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const adapters: AdapterRegistry = {
+      [WORKER_KIND]: {
+        ...base,
+        rejoin: (...given) => { sys.writeText(SCOPED, BIG); return base.rejoin(...given); },
+        review: (_s, _w, _b, i) => line(i, { verdict: 'REVIEW_INCOMPLETE' }),
+      },
+    };
+    const g2 = gate(sys, 'DO_NOT_PROCEED');
+    const second = runLoop(sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g2.deps, resume: true, resumeSessionId: SESSION });
+    expect(second.ok && second.stop?.code).toBe('REVIEW_OUTSTANDING');
+    const handoff = g2.published[g2.published.length - 1] as InteractiveHandoff;
+    expect(evidenceOf(handoff).checkedCandidate?.attempt).toBe(2);
+    expect(sessionChecked(sys)?.attempt).toBe(2);
+    const done = pass({ sys, first: second, calls: [], requestId: handoff.requestId, digest: evidenceOf(handoff).candidate.digest });
+    expect(done.text).not.toContain('REVIEW_ONLY_NOT_GROUNDED');
+    expect(done.text).toContain(`Review only: request ${handoff.requestId}`);
+  });
+
+  it('[contract 3; critic follow-up FG-01] a review-only pass carries the checked candidate it grounded on into its own question, unchanged', () => {
+    const p = preserved({ ownerGates: [] });
+    const before = evidenceOf(JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as InteractiveHandoff).checkedCandidate;
+    expect(before).toBeDefined();
+    const done = pass(p, { verdict: 'DO_NOT_PROCEED' });
+    expect(done.published).toHaveLength(1);
+    expect(evidenceOf(done.published[0] as InteractiveHandoff).checkedCandidate).toEqual(before);
+    // And it made none of its own: the session's evidence still names the one the checks left.
+    expect(sessionChecked(p.sys)).toEqual(before);
+  });
+
+  it('[contract 3; critic follow-up FG-01] a review-only pass on a request recorded without the field puts none into its own question', () => {
+    const p = preserved({ ownerGates: [] });
+    reforged(p, (_h, e) => { delete (e as Record<string, unknown>)['checkedCandidate']; });
+    const done = pass(p, { verdict: 'DO_NOT_PROCEED' });
+    expect(done.published).toHaveLength(1);
+    expect(Object.hasOwn(JSON.parse((done.published[0] as InteractiveHandoff).evidenceText) as object, 'checkedCandidate')).toBe(false);
+  });
+
+  it.each<[string, (own: Record<string, unknown>) => void]>([
+    ['records none', (own) => { delete own['checkedCandidate']; }],
+    ['records one that is not well formed', (own) => { own['checkedCandidate'] = { digest: 'sha256:abc', pathCount: 9, attempt: 2 }; }],
+    ['records another digest', (own) => { (own['checkedCandidate'] as Checked).digest = `sha256:${'a'.repeat(64)}`; }],
+    ['records another path count', (own) => { (own['checkedCandidate'] as Checked).pathCount += 1; }],
+  ])('[contract 3, I4; critic follow-up FG-03] a request whose checked candidate is right while the session\u2019s own evidence %s is refused', (_name, change) => {
+    // Every file hashes alike here, so the evidence can change without the candidate digest noticing: this check must.
+    const p = preserved({ frozenHash: true });
+    const own = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as Record<string, unknown>;
+    change(own);
+    p.sys.writeText(sessionFile('evidence'), `${JSON.stringify(own, null, 2)}\n`);
+    refusedUngrounded(p, 'does not record the checked candidate the gate request');
+  });
+
+  const MANY = Array.from({ length: 205 }, (_, n) => `.projectops/execution/A-${String(n).padStart(3, '0')}.json`);
+  const large = () => preserved({ seed: (sys) => { for (const rel of MANY) sys.writeText(`${ROOT}/${rel}`, `{"n":"${rel}"}\n`); } });
+
+  it('[contract 3, I4] a candidate of more than 200 paths grounds from the full digest and the full count: the listed entries are a preview, and the session\'s records lie beyond it', () => {
+    const p = large();
+    const evidence = evidenceOf(JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as InteractiveHandoff);
+    expect(evidence.candidate.entries).toHaveLength(200);
+    expect(evidence.candidate.pathCount).toBeGreaterThan(205);
+    expect(evidence.candidate.entries.every((e) => MANY.includes(e.path))).toBe(true);
+    // The work is everything but the loop's own records that are there (here the review ended on its own limit and left no record).
+    expect(evidence.checkedCandidate?.pathCount).toBe(evidence.candidate.pathCount - LIFECYCLE.filter((rel) => p.sys.exists(`${ROOT}/${rel}`)).length);
+    const done = pass(p);
+    expect(done.text).not.toContain('REVIEW_ONLY_NOT_GROUNDED');
+    expect(done.text).toContain(`Review only: request ${p.requestId}, candidate ${p.digest}; no worker is dispatched and no check is run again`);
+    expect(done.calls).toEqual([]);
+  });
+
+  it.each<[string, (e: Evidence) => void, string]>([
+    ['a preview that is not the beginning of the candidate', (e) => { const c = e['candidate'] as unknown as { entries: Listed[] }; c.entries = [c.entries[1] as Listed, c.entries[0] as Listed, ...c.entries.slice(2)]; }, 'are not the beginning of the candidate its digest names'],
+    ['a preview with one entry of other content', (e) => { const c = e['candidate'] as unknown as { entries: Listed[] }; c.entries = [{ ...(c.entries[0] as Listed), blob: 'c'.repeat(40) }, ...c.entries.slice(1)]; }, 'are not the beginning of the candidate its digest names'],
+    ['a full count that is one short', (e) => { const c = e['candidate'] as unknown as { pathCount: number }; c.pathCount -= 1; }, 'are not the beginning of the candidate its digest names'],
+    ['a checked count that is one short', (e) => { (e as unknown as { checkedCandidate: Checked }).checkedCandidate.pathCount -= 1; }, 'is not the one it says the checks ran on'],
+  ])('[contract 3, I4] size never weakens the binding: a large candidate with %s is refused', (_name, change, saying) => {
+    const p = large();
+    reforged(p, (_h, e) => change(e));
+    refusedUngrounded(p, saying);
+  });
+
+  it('[contract 3, I4] a large candidate that changed in a file beyond the preview is refused: the preview never stands for the whole', () => {
+    const p = large();
+    p.sys.writeText(SCOPED, CHANGED);
+    refusedUngrounded(p, 'something changed after the checks ran');
+  });
+
+  it('[contract 3; F7] a review-only pass with no session named says so in its own words', () => {
+    const p = preserved();
+    const { registry } = fakeAdapter();
+    const r = runLoop(p.sys, ROOT, { adapters: registry, expectedDecider: 'ChatGPT', gatekeeper: gate(p.sys, null).deps, reviewOnly: { requestId: p.requestId, candidateDigest: p.digest } });
+    expect(r.ok).toBe(false);
+    expect(r.lines.join('\n')).toContain('REFUSED (NO_SESSION_NAMED): `--review-only` reviews one named session and will not guess which.');
   });
 });

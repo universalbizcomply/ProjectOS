@@ -428,6 +428,12 @@ export interface ExecutionEvidence {
   readonly changedFiles: readonly string[];
   readonly diffStat: string;
   readonly checks: readonly CheckResult[];
+  /**
+   * The candidate these checks ran on, as the loop named it when the last one finished (contract 3): the digest and path
+   * count of the work, without the few records the loop writes afterwards, and the attempt. Absent when it could not be
+   * established, and on evidence collected before the binding existed.
+   */
+  readonly checkedCandidate?: { readonly digest: string; readonly pathCount: number; readonly attempt: number };
   /** Reviews the plan requires. Listed, never claimed — see the module note. */
   readonly requiredReviews: readonly string[];
   /**
