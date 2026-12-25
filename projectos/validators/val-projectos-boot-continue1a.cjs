@@ -57,6 +57,13 @@
  * Every rule names one file and one construct. Comments are stripped first, so prose describing a rule
  * can neither satisfy nor break it. Reads files; runs nothing, calls no provider, mutates nothing.
  */
+/*
+ * What a pin here promises (contract 6, issue #14; residual C6-R1). A text pin catches an edit written in the source's own
+ * style: the surrounding file's formatting and its direct-assignment form. Spelling variants that defeat a text pin
+ * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
+ * the test suite and the independent review of every governed change are what stand behind those. A conditional
+ * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ */
 
 const fs = require("fs");
 const path = require("path");
@@ -468,7 +475,7 @@ function check() {
       (runner.match(/approvedGrantOnRetry = true;/g) || []).length !== 1 ||
       !/approvedGrantOnRetry = true;\s*attempts = decision\.attempt;/.test(runner) ||
       (runner.match(/writeGrant\.grants/g) || []).length !== 4 ||
-      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner) ||
+      !/if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0 && reviewOnly === null\) \{[\s\S]{0,900}?attempts \+= 1;[\s\S]{0,300}?correctionGrants = writeGrant\.grants;/.test(runner) ||
       (runner.match(/correctionGrants = writeGrant\.grants;/g) || []).length !== 1 ||
       !/correctionGrants = authorised\.correction\.grants;/.test(runner)) {
     E("BC-8n: a correction dispatch can carry the implementer's write grant other than the first dispatch, an ordinary retry or the one owner-approved dispatch after an independent rejection (RC-1), or the first dispatch lost it");
@@ -864,12 +871,20 @@ function check() {
   // TR-3 (D5): a dry run writes no brief, and returns before the invocation record is written.
   const runner15 = files[RUNNER_REL];
   const dryAt = runner15.search(/if \(dryRun\) \{\s*lines\.push\('DRY RUN: nothing was written and no worker was started\.'\);\s*return \{ ok: true,/);
-  const invocationAt = runner15.indexOf("const invocation = writeInvocation(");
+  // The invocation record is written inside the `reviewOnly !== null ? ... : writeInvocation(...)` ternary now.
+  const invocationAt = runner15.indexOf("writeInvocation(sys, root, {");
   // Owner Card 28a: the brief is written again before every dispatch, naming that attempt's own account; a dry run returns long before.
   const dispatchBriefAt = runner15.indexOf("      store.writeBrief(sys, root, sessionId, brief);\n    }");
-  if (!/const dryRun = options\.dryRun === true;\s*if \(!dryRun\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
+  // The brief-write guard now also carries `reviewOnly === null` (a review-only pass writes no brief); the dry-run
+  // guard is pinned as the guard itself, not as adjacency to its definition, which now sits many lines above it.
+  // The order is pinned as well: definition < guarded brief write < dry-run return < invocation write.
+  const defAt = runner15.indexOf("const dryRun = options.dryRun === true;");
+  const briefGuardAt = runner15.indexOf("if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);");
+  if (!/const dryRun = options\.dryRun === true;/.test(runner15) ||
+      !/if \(!dryRun && reviewOnly === null\) store\.writeBrief\(sys, root, sessionId, brief\);/.test(runner15) ||
       (runner15.match(/store\.writeBrief\(/g) || []).length !== 2 || dispatchBriefAt < 0 || dispatchBriefAt < invocationAt ||
-      dryAt < 0 || invocationAt < 0 || dryAt > invocationAt) {
+      dryAt < 0 || invocationAt < 0 || dryAt > invocationAt ||
+      defAt < 0 || briefGuardAt < defAt || dryAt < briefGuardAt) {
     E("TR-3: a dry run writes the brief, or no longer returns before the invocation record is written");
   }
   // TR-4 (D3): the receipt's question scope is a closed list read from the committed, approving receipt,
@@ -937,11 +952,26 @@ const TRUTH_MUTATIONS = [
     to: "  const viaBroker = deps.broker !== undefined;" },
   // TR-3
   { name: "dry-run-writes-brief", rule: "TR-3", rel: RUNNER_REL,
-    from: "  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
-    to: "  store.writeBrief(sys, root, sessionId, brief);" },
+    from: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);",
+    to: "  if (reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "review-only-writes-brief", rule: "TR-3", rel: RUNNER_REL,
+    from: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);",
+    to: "  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "dry-run-does-not-return", rule: "TR-3", rel: RUNNER_REL,
+    from: "  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');",
+    to: "  if (dryRun && false) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');" },
   { name: "dry-run-reaches-the-dispatch-brief", rule: "TR-3", rel: RUNNER_REL,
-    from: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);",
-    to: "  const dryRun = options.dryRun === true;\n  if (!dryRun) store.writeBrief(sys, root, sessionId, brief);\n  if (dryRun) store.writeBrief(sys, root, sessionId, brief);" },
+    from: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);",
+    to: "  if (!dryRun && reviewOnly === null) store.writeBrief(sys, root, sessionId, brief);\n  if (dryRun) store.writeBrief(sys, root, sessionId, brief);" },
+  { name: "dry-run-definition-inverted", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;",
+    to: "  const dryRun = options.dryRun === undefined;" },
+  { name: "dry-run-return-above-brief-guard", rule: "TR-3", rel: RUNNER_REL,
+    from: "  const dryRun = options.dryRun === true;",
+    to: "  const dryRun = options.dryRun === true;\n  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');\n    return { ok: true, lines, phaseId, sessionId, stop: null, attempts: 0 };\n  }" },
+  { name: "invocation-written-before-dry-run-return", rule: "TR-3", rel: RUNNER_REL,
+    from: "  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');",
+    to: "  writeInvocation(sys, root, {});\n  if (dryRun) {\n    lines.push('DRY RUN: nothing was written and no worker was started.');" },
   // TR-4
   { name: "funding-line-always-covers-closure", rule: "TR-4", rel: RECEIPTS_REL,
     from: "  return scope.questionKinds.includes('closure')\n",
@@ -982,8 +1012,14 @@ const TRUTH_MUTATIONS = [
     from: "correctionGrants = authorised.correction.grants;",
     to: "correctionGrants = [...authorised.correction.grants, ...writeGrant.grants];" },
   { name: "rejection-regrant-outside-the-budget", rule: "BC-8n", rel: RUNNER_REL,
-    from: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {",
-    to: "if (writeGrant.grants.length > 0) {" },
+    from: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0 && reviewOnly === null) {",
+    to: "if (writeGrant.grants.length > 0 && reviewOnly === null) {" },
+  // V5: the count of `writeGrant.grants` is unchanged (4); the added `&& reviewOnly === null` is what makes the
+  // rejection re-grant a correction dispatch that carries the write grant. Dropping it keeps the count and lets a
+  // review-only pass's rejection dispatch a worker with the write grant.
+  { name: "rejection-regrant-in-review-only", rule: "BC-8n", rel: RUNNER_REL,
+    from: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0 && reviewOnly === null) {",
+    to: "if (attempts < MAX_CORRECTION_ATTEMPTS && writeGrant.grants.length > 0) {" },
   { name: "broker-class-not-in-core", rule: "ZT-4", rel: CORE_MODE_REL,
     from: "  'InstallationBrokerProviderAnswer',\n] as const;",
     to: "] as const;" },

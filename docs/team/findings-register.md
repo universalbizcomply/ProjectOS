@@ -144,3 +144,30 @@ Contract: #14 `8066892974`. One critic pass on fingerprint `38ba7fad8d5c05b4` (C
 **Mutation check:** first snapshot 27 of 27, first fix batch 27 of 27, second fix 22 of 22.
 
 **Cost of disagreement:** 2 seat sessions for the discussion, 2 for the critic pass, 2 for the first verification, 2 for the second; one failed cycle (Codex, first verification); no time waiting for Murad.
+
+## Validator pins (F16, contract 6) — closed by a root-cause decision after two failed cycles
+
+Contract: #14 `8069398326`. Six validators that pin loop source text failed on main `2caaed04` (23 failing checks); all six pass now, with their mutation self-tests (boot-continue 25, context-manager 308, kernel-followup 228, kernel-platform-stop 108, kernel-role-review 55, proposal-door-wiring 97). All 114 `val-*` validators were compared with main in one tree: nothing else changed.
+
+**A finding from the build.** The Card 26 test "an attestation from an earlier attempt does not stand in for a later one" was renamed under Card 54 and its fixture changed from LOW to MEDIUM, which no longer shows the LOW-only case. Its pin was not re-pointed. One test was added that restores the LOW-only case under the old title (a scope change both seats accepted); with the worker attesting every attempt the same scenario does reach acceptance, so the test is not vacuous.
+
+**Review.** Critic pass on `6e171408`: Codex BLOCKED (12 blocking, 1 follow-up), Gemini BLOCKED (7 blocking, 3 follow-ups); merged into 16 items, all accepted (#14 `8070100297`). One fix batch (`35cdd7e7`). Delta verification: both BLOCKED again, with six items open. That was the second failed cycle, so coding stopped (rule 7).
+
+| Id | Open after the delta | Disposition |
+|---|---|---|
+| C6-D1 | DW-2 counted the assignments with an indent literal, so a conditional duplicate was not counted (Codex R2) | corrected: identifier-bounded count; a conditional-duplicate mutation for each of `evidence` and `checks` |
+| C6-D2 | CM-9's "exactly two assignments" clause had no mutation that changes the count (Gemini) | corrected: one mutation adding a third, context-dropping assignment |
+| C6-D3 | One RC-1 mutation was behaviourally equivalent (Codex R1) | corrected: replaced by one that withholds the last permitted correction |
+| C6-D4 | `break ;` passes the RC-1 gap (Codex) | residual C6-R1 |
+| C6-D5 | `checkedCandidate=precheckCandidate;` is not counted by CB-4 (Codex) | residual C6-R1 |
+| C6-D6 | TR-3's clause "definition before the guard" has no isolating mutation (declared by the writer) | residual C6-R2 |
+
+**Root cause (agreed by both seats, with their additions).** (A) The bar "no edit to the source passes a pin" has no finish line for text pins: a text pin recognises one spelling, and the contract's threat model (drift on one owner's machine) had not been carried into the bar. (B) Each fix added pins and mutations, and each was new review surface; the three corrected defects were in clauses the fix batch itself wrote. (C) The source had replaced compiler guarantees (`const`) with assignable variables, so the validators fell back on text counts. Added by Codex: a killed mutation was taken as proof both that the mutation matters and that it isolates its clause; neither follows. Added by Gemini: a tightened positional anchor was reused as a global counter, and a weak mutation was swapped without checking which clause lost its only cover.
+
+**Decision.** The bar is restated in each validator's header: a pin catches the edit written in the source's own style, conditional assignments included. The three corrections above were a closed list, each proved mechanically: the critic's reproduction fails the intended rule, and deleting the corrected clause lets the new mutation survive. No third review round.
+
+**Residuals.** C6-R1: spelling variants that defeat a text pin (unusual whitespace, an equivalent rewrite) are not caught; the test suite and the independent review of every governed change stand behind them; F18 moves the guarantee to a structural check. C6-R2: one TR-3 ordering clause has no isolating mutation; the clause is present, the other three are isolated, and the language itself forbids using the definition before it is declared. Stated exception from the contract: CM-1's whole-file pin of `run.ts` is retired; arbitrary edits to that file outside the envelope option and the context wiring, and comment-only changes, are no longer caught.
+
+**Follow-ups.** F17 (anchors checked even when a check fails), F18 (structural single-assignment checks; multi-edit mutations in boot-continue; the sectioned-review halt path; the four PS-2 gaps not edited here).
+
+**Cost of disagreement:** 8 seat sessions (2 discussion, 2 critic, 2 delta, 2 root cause), 6 writer sessions, 2 failed cycles, no time waiting for Murad.

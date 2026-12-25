@@ -33,6 +33,13 @@
  * Each rule has a NAMED MUTATION; `selfTest` applies it in memory and counts it killed only when THAT
  * rule fires. Comments are stripped first. Reads files; runs nothing.
  */
+/*
+ * What a pin here promises (contract 6, issue #14; residual C6-R1). A text pin catches an edit written in the source's own
+ * style: the surrounding file's formatting and its direct-assignment form. Spelling variants that defeat a text pin
+ * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
+ * the test suite and the independent review of every governed change are what stand behind those. A conditional
+ * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ */
 
 const fs = require("fs");
 const path = require("path");
@@ -125,7 +132,7 @@ const PLAN_FN = (name) => new RegExp(String.raw`function ${name}\(ctx: CommandCo
 /** A runner site: the check, with whatever honest consequence it passes. */
 const SITE = String.raw`platformStopRefusal\(sys, stopDir(?:, [A-Za-z_ =?:0-9]+)?\)`;
 
-const PIN = {
+const PIN_TABLE = {
   // PS-1
   cliGate: /export function run\(ctx: CommandContext, argv: readonly string\[\]\): CommandResult \{\s*const \{ command, flags, positionals \} = parseArgs\(argv\);\s*if \(!readOnlyUnderPlatformStop\(command, positionals, flags\)\) \{\s*const halted = platformStopRefusal\(ctx\.sys, platformStopDirOf\(ctx\)\);\s*if \(halted !== null\) return \{ code: 2, lines: halted \};\s*\}\s*switch \(command\) \{/,
   cliDenyDefault: /default:\s*return false;\s*\}\s*\}\s*export function run\(/,
@@ -142,7 +149,13 @@ const PIN = {
   runnerDispatch: new RegExp(String.raw`const haltedDispatch = ${SITE};\s*if \(haltedDispatch !== null\) return haltMidRun\(haltedDispatch, attempts\);\s*options\.onWorkState\?\.\(\{\s*state: 'WAITING_AI',`),
   runnerConsult: new RegExp(String.raw`const consultGatekeeper = \(candidate: LoopStop, evidenceText: string\): 'retry' \| 'proceed' \| null => \{\s*const haltedReview = ${SITE};\s*if \(haltedReview !== null\) \{[\s\S]{0,300}?return null;\s*\}`),
   runnerCandidate: new RegExp(String.raw`const recordLocalCandidate = \(\): Record<string, unknown> \| null => \{\s*const haltedCandidate = ${SITE};\s*if \(haltedCandidate !== null\) \{\s*localCandidateRefusal = haltedCandidate;\s*return \{ available: false,`),
-  runnerReviewer: new RegExp(String.raw`const haltedReviewer = ${SITE};\s*if \(haltedReviewer !== null\) return haltMidRun\(haltedReviewer, attempts\);\s*if \(decision\.kind === 'stop' && decision\.reason\.code === 'REVIEW_OUTSTANDING' && outstandingIndependent\.length > 0\) \{\s*const reviewed = runIndependentReview\(`),
+  // The reviewer is started through the local `dispatchReview` wrapper, which calls runIndependentReview; the stop is asked
+  // immediately before the first wrapper call, and again immediately before the one retry call (runnerRetry).
+  runnerReviewer: new RegExp(String.raw`const haltedReviewer = ${SITE};\s*if \(haltedReviewer !== null\) return haltMidRun\(haltedReviewer, attempts\);\s*if \(decision\.kind === 'stop' && decision\.reason\.code === 'REVIEW_OUTSTANDING' && outstandingIndependent\.length > 0\) \{\s*const dispatchReview = \(expectedCandidateDigest\?: string, expectedAssignedDigest\?: string\) =>\s*runIndependentReview\(`),
+  // The retry's stop, its one log line and the retry call are adjacent: no brace can sit between the stop and the dispatch it guards.
+  runnerRetry: new RegExp(String.raw`const haltedRetry = ${SITE};\s*if \(haltedRetry !== null\) return haltMidRun\(haltedRetry, attempts\);\s*lines\.push\('  asking for the independent review once more, of the same candidate; no correction is spent'\);\s*reviewed = dispatchReview\(reviewed\.candidateDigest, reviewed\.assignedDigest\);`),
+  // The first wrapper call is the initial dispatch, made unconditionally right after the wrapper it calls.
+  runnerFirstDispatch: /\}\);\s*let reviewed = dispatchReview\(\);/,
   runnerDegraded: new RegExp(String.raw`const degradedContinuation = \(candidate: LoopStop, cause: GatekeeperUnavailabilityCause\): DegradedOutcome => \{\s*const haltedDegraded = ${SITE};\s*if \(haltedDegraded !== null\) \{[\s\S]{0,300}?return \{ kind: 'REFUSED', reasons: haltedDegraded \};`),
   runnerReceipts: /const payForPendingOwnerGates = \(\): boolean => \{\s*if \(platformStopRefusal\(sys, stopDir\) !== null\) \{[\s\S]{0,200}?return false;\s*\}/,
   runnerContinuation: new RegExp(String.raw`const runContinuation = \(\): ContinuationResult => \{\s*const haltedContinuation = ${SITE};\s*if \(haltedContinuation !== null\) \{[\s\S]{0,300}?return \{ kind: 'REFUSED',`),
@@ -285,6 +298,21 @@ const PIN = {
   osDefaultParam: "stateDir: string | null | undefined = defaultPlatformStopStateDir(),",
 };
 
+// V6: every PIN a check consumes must be a defined, non-empty pin, on EVERY access path (`.test`, `.includes`, `.indexOf`,
+// `.search`, `.every`, a mutation table, a template), not only through `has`. A missing entry fails loudly here.
+const PIN = new Proxy(PIN_TABLE, {
+  get(table, name) {
+    if (typeof name !== "string") return undefined;
+    const value = table[name];
+    const defined =
+      value instanceof RegExp ||
+      (typeof value === "string" && value !== "") ||
+      (Array.isArray(value) && value.length > 0 && value.every((p) => typeof p === "string" && p !== ""));
+    if (!defined) throw new Error(`PS-0: PIN.${name} is missing or empty; a pin a check consumes must be a non-empty pin`);
+    return value;
+  },
+});
+
 const MUTATIONS = [
   // PS-1
   { name: "cli-gate-removed", rule: "PS-1", rel: CLI_REL, from: "  if (!readOnlyUnderPlatformStop(command, positionals, flags)) {", to: "  if (false) {" },
@@ -298,6 +326,13 @@ const MUTATIONS = [
   { name: "runner-gatekeeper-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedReview = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedReview = null as readonly string[] | null;" },
   { name: "runner-candidate-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedCandidate = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedCandidate = null as readonly string[] | null;" },
   { name: "runner-reviewer-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedReviewer = null as readonly string[] | null;" },
+  { name: "runner-reviewer-stop-not-honoured", rule: "PS-2", rel: RUNNER_REL, from: "    if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);", to: "    if (haltedReviewer !== null && false) return haltMidRun(haltedReviewer, attempts);" },
+  { name: "runner-reviewer-started-outside-wrapper", rule: "PS-2", rel: RUNNER_REL, from: "      let reviewed = dispatchReview();", to: "      runIndependentReview(sys, root, {});\n      let reviewed = dispatchReview();" },
+  { name: "runner-retry-deleted", rule: "PS-2", rel: RUNNER_REL, from: "        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "        const haltedRetry = null as readonly string[] | null;" },
+  { name: "runner-retry-stop-not-honoured", rule: "PS-2", rel: RUNNER_REL, from: "        if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);", to: "        if (haltedRetry !== null && false) return haltMidRun(haltedRetry, attempts);" },
+  { name: "runner-retry-stop-alone-conditional", rule: "PS-2", rel: RUNNER_REL, from: "        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);\n        if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);\n", to: "        if (reviewOnly !== null) {\n        const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);\n        if (haltedRetry !== null) return haltMidRun(haltedRetry, attempts);\n        }\n" },
+  { name: "runner-first-dispatch-conditional", rule: "PS-2", rel: RUNNER_REL, from: "      let reviewed = dispatchReview();", to: "      let reviewed = (reviewOnlyOn === null ? dispatchReview() : undefined) as ReturnType<typeof dispatchReview>;" },
+  { name: "runner-reviewer-third-dispatch-unchecked", rule: "PS-2", rel: RUNNER_REL, from: "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", to: "      void dispatchReview();\n      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;" },
   { name: "runner-degraded-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedDegraded = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedDegraded = null as readonly string[] | null;" },
   { name: "runner-receipt-burned", rule: "PS-2", rel: RUNNER_REL, from: "    if (platformStopRefusal(sys, stopDir) !== null) {", to: "    if (false) {" },
   { name: "runner-continuation-deleted", rule: "PS-2", rel: RUNNER_REL, from: "    const haltedContinuation = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);", to: "    const haltedContinuation = null as readonly string[] | null;" },
@@ -457,7 +492,12 @@ function fnSpan(text, name) {
   return next < 0 ? text.slice(start) : text.slice(start, start + 1 + next);
 }
 
-const has = (src, pin) => (pin instanceof RegExp ? pin.test(src) : src.includes(pin));
+// A missing PIN entry must fail loudly, not search the source for the text "undefined" (V6).
+const has = (src, pin) => {
+  if (pin instanceof RegExp) return pin.test(src);
+  if (typeof pin !== "string" || pin === "") throw new Error("PS-0: a PIN entry is not a defined non-empty string");
+  return src.includes(pin);
+};
 const all = (src, pins) => pins.every((p) => has(src, p));
 
 /** The rules, over a map of rel -> raw text. Returns `[rule, message]` pairs. */
@@ -485,11 +525,14 @@ function check(raw) {
     E("PS-1", "the CLI gate is missing, allows by default, or lets a command through that can act");
   }
   // PS-2: every runner step that can act asks again, and a halt mid-run is recorded BLOCKED.
-  const runnerPins = ["runnerEntry", "runnerDispatch", "runnerConsult", "runnerCandidate", "runnerReviewer", "runnerDegraded", "runnerReceipts", "runnerContinuation", "runnerFinal", "runnerHalt", "runnerExecutorDir"];
+  const runnerPins = ["runnerEntry", "runnerDispatch", "runnerConsult", "runnerCandidate", "runnerReviewer", "runnerFirstDispatch", "runnerRetry", "runnerDegraded", "runnerReceipts", "runnerContinuation", "runnerFinal", "runnerHalt", "runnerExecutorDir"];
   const missingRunner = runnerPins.filter((k) => !has(runner, PIN[k]));
   const finalAt = runner.search(PIN.runnerFinal);
   const completeAt = runner.indexOf("state: stop === null ? 'COMPLETE' : 'BLOCKED',");
-  if (missingRunner.length > 0 || finalAt < 0 || completeAt < 0 || finalAt > completeAt) {
+  // Every reviewer start goes through the wrapper (two calls: the first dispatch and the one retry), and the wrapper is the only caller of runIndependentReview.
+  const reviewerStarts = (runner.match(/dispatchReview\(/g) || []).length;
+  const reviewerCalls = (runner.match(/runIndependentReview\(/g) || []).length;
+  if (missingRunner.length > 0 || reviewerStarts !== 2 || reviewerCalls !== 1 || finalAt < 0 || completeAt < 0 || finalAt > completeAt) {
     E("PS-2", `the run loop no longer asks the stop at every step that can act (${missingRunner.join(", ") || "final check after COMPLETE"})`);
   }
   // PS-3: every command the CLI gate does not cover by itself asks for itself.
@@ -623,6 +666,11 @@ function selfTest(raw) {
     const text = raw[m.rel];
     if (text === null || text === undefined || !text.includes(m.from)) {
       errors.push(`PS-M: mutation '${m.name}' no longer applies to ${m.rel}; update the mutation with the rule`);
+      continue;
+    }
+    // The anchor must be unique in the file, or the mutation may land on a different occurrence than the one it names.
+    if (text.split(m.from).length !== 2) {
+      errors.push(`PS-M: mutation '${m.name}' anchor occurs ${text.split(m.from).length - 1} times in ${m.rel}; it must occur exactly once`);
       continue;
     }
     const fired = check({ ...raw, [m.rel]: text.replace(m.from, m.to) }).map(([rule]) => rule);
