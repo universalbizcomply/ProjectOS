@@ -693,6 +693,13 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     return { ok: false, problems: [`no section said what became of ${undisposed.length} earlier finding(s) (${named}): each called it out of its scope; the review is not complete${keptDir === null ? '' : `. The kept sections of this session are in ${keptDir}/${input.sessionId}; while they stand, a later pass takes the same answers`}`], log };
   }
   const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));
+  // THE STOP IS ASKED ONCE MORE BEFORE THE RECORD IS WRITTEN (F21). A section taken from a kept result was not asked about the stop,
+  // and the stop may have engaged during the last live section, so no record is written under an engaged stop. The sections that
+  // completed stay kept: a later pass that is allowed to run takes them again without a dispatch.
+  if (keptDir !== null) {
+    const halted = input.haltCheck?.() ?? null;
+    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };
+  }
   return write(
     input.nonce ?? randomBytes(16).toString('hex'),
     aggregateVerdict(done.map((d) => d.record.verdict)),

@@ -339,6 +339,17 @@ const PIN_TABLE = {
     "if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);",
     "}",
   ],
+  // H5 (contract 8, F21): where a kept section was taken, the stop is asked once more before the record is written. The statement that
+  // gives the performed reviews, the guard, its check, its refusal, the closing brace and `return write(` are one uninterrupted sequence.
+  // It starts at the performed-reviews statement, which occurs once; a guard on its own would not (`if (keptDir !== null) {` recurs).
+  beforeWriteSequence: [
+    "const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));",
+    "if (keptDir !== null) {",
+    "const halted = input.haltCheck?.() ?? null;",
+    "if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };",
+    "}",
+    "return write(",
+  ],
   tryHead: /\btry \{\s*$/,
 };
 
@@ -545,7 +556,7 @@ const MUTATIONS = [
   // Reachable: the stop engages before section 2. Before: the refusal carries `halted`, and the runner halts on it (haltMidRun). After: the
   // refusal has no `halted`, so the runner takes its ordinary review-failure branch (REVIEW_OUTSTANDING, the review's problems as the reason)
   // and the run is not halted by the stop at that point.
-  { name: "halted-dropped-from-refusal", rule: "PS-20", rel: INDEP_REL, from: ", halted, log };", to: ", log };" },
+  { name: "halted-dropped-from-refusal", rule: "PS-20", rel: INDEP_REL, from: "nothing is credited`], halted, log };", to: "nothing is credited`], log };" },
   // Reachable: the stop engages before section 2, and the review is sectioned. Before: `return sectioned();` passes the result, halted included, to
   // the runner. After: the result is re-wrapped without `halted`, so the runner treats the stop as an ordinary failure.
   { name: "sectioned-result-rewrapped-without-halted", rule: "PS-20", rel: INDEP_REL, from: "    return sectioned();", to: "    const result = sectioned();\n    if (!result.ok) return { ok: false, problems: result.problems, ...(result.log === undefined ? {} : { log: result.log }) };\n    return result;" },
@@ -580,6 +591,26 @@ const MUTATIONS = [
   // section is dispatched twice. The `try {` head, the `return sectioned();` line and the finally sequence are all unchanged, so only the count
   // of `sectioned(` as code refuses it. Compiler-accepted.
   { name: "sectioned-called-twice", rule: "PS-20", rel: INDEP_REL, from: "  try {\n    return sectioned();", to: "  void sectioned();\n  try {\n    return sectioned();" },
+  // F21 (contract 8, H5). Reachable: a review-only pass in which every section is kept (or the last live section ended while the stop was
+  // engaged), with the stop engaged before the record is written. Before: the guard asks the stop, and the refusal (halted set) ends the review
+  // with no record written. After: the guard is gone, so `return write(` writes the reviewer record and the evidence under an engaged stop.
+  // Compiler-accepted (the guard is an ordinary statement).
+  { name: "pre-write-check-removed", rule: "PS-20", rel: INDEP_REL, from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n", to: "" },
+  // F21 (contract 8, H5). Reachable: the same state, the stop engaged before the record is written. Before: the refusal carries `halted`, so the
+  // review returns the stop to the runner, which halts on it. After: the refusal has no `halted`, so the review returns an ordinary failure, and the
+  // runner does not see the stop from it. Nothing is written either way. Compiler-accepted (`halted` is optional on a refusal).
+  { name: "pre-write-refusal-without-halted", rule: "PS-20", rel: INDEP_REL, from: "    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };", to: "    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], log };" },
+  // F21 (contract 8, H5). Reachable: the same state, the stop engaged before the record is written. Before: the stop is asked, and the record is not
+  // written when it is engaged. After: `write` runs first (the reviewer record and the evidence are written under the engaged stop), and the check
+  // follows and returns the refusal; the write is not undone. Compiler-accepted (`written` is the write's own result, returned unchanged).
+  { name: "check-moved-after-write", rule: "PS-20", rel: INDEP_REL, edits: [
+    { from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return write(\n", to: "  const written = write(\n" },
+    { from: "    done.map((d) => d.record),\n    log,\n  );\n", to: "    done.map((d) => d.record),\n    log,\n  );\n  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return written;\n" },
+  ] },
+  // F21 (contract 8, H5). Reachable: a review-only pass (keptDir set) in which every section is kept, with the stop engaged before the record is written.
+  // Before: the guard runs for a review-only pass and refuses. After: the guard runs only for an ordinary run (keptDir null), which never has kept
+  // sections, so a review-only pass writes its record under the engaged stop. Compiler-accepted.
+  { name: "guard-narrowed-to-ordinary-runs", rule: "PS-20", rel: INDEP_REL, from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return write(", to: "  if (keptDir === null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return write(" },
 ];
 
 function read(rel) {
@@ -942,6 +973,17 @@ function check(raw) {
   const sectionedCalls = codeOffsets("PS-20", indep, "sectioned(");
   if (finallyAt === null || !PIN.tryHead.test(indep.slice(0, finallyAt[0])) || sectionedCalls.length !== 1) {
     E("PS-20", "a sectioned review's result is not passed up to the run unchanged (it is not the one return of try, with finally holding only the cleanup)");
+  }
+  // H5 (contract 8, F21): the record is written only after the stop has been asked once more, in one uninterrupted sequence, and
+  // that sequence comes after the statement that follows the attempt loop (the last section's settling).
+  const beforeWriteSeq = sequenceAt("PS-20", indep, PIN.beforeWriteSequence);
+  const beforeWriteChain = beforeWriteSeq !== null && inOrder([
+    codeOffsetWhere("PS-20", indep, PIN.afterAttemptHead, PIN.afterAttempt),
+    beforeWriteSeq[0] ?? -1,
+    beforeWriteSeq[5] ?? -1,
+  ]);
+  if (!beforeWriteChain) {
+    E("PS-20", "a sectioned review can write its record under an engaged stop: the stop is not asked once more before `return write(` when a kept section was taken, or its refusal does not carry the halt");
   }
   for (const key of UNREADABLE) {
     E(key.slice(0, key.indexOf("@")), "the scanner cannot read the source, so this rule cannot be checked (an error, never a kill)");

@@ -5217,6 +5217,34 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(recordOf(p).verdict).toBe('APPROVE');
   });
 
+  it('[F21] a stop engaged during the last live section of a resumed pass: the pass halts with no reviewer record and no evidence written; once the stop is lifted the same pass completes from the kept sections', () => {
+    const p = preserved();
+    const first = pass(p, { reply: lastSectionDenied });
+    expect(first.asked).toHaveLength(3);
+    const reviewerBefore = p.sys.read(sessionFile('reviewer'));
+    const evidenceBefore = p.sys.read(sessionFile('evidence'));
+    // Only the integration section is asked; the stop engages while the reviewer is at work on it, so its answer is kept but nothing is written.
+    const second = pass(p, { options: { platformStopStateDir: STOP_DIR }, reply: (i) => { engage(p.sys); return approving(i); } });
+    expect(second.asked.map(sectionOf)).toEqual(['integration']);
+    expect(second.r.ok).toBe(false);
+    expect(second.text).toContain(PLATFORM_STOP_STATEMENT);
+    expect(second.calls).toEqual([]);
+    expect(second.published).toEqual([]);
+    expect(second.written.filter((w) => w.endsWith(`${SESSION}.reviewer.json`) || w.endsWith(`${SESSION}.evidence.json`))).toEqual([]);
+    expect(p.sys.read(sessionFile('reviewer'))).toBe(reviewerBefore);
+    expect(p.sys.read(sessionFile('evidence'))).toBe(evidenceBefore);
+    // The completed section stays kept: all three sections are now kept.
+    expect(keptFiles(p)).toHaveLength(3);
+    // The stop is lifted, and the same pass completes with no reviewer asked.
+    p.sys.removeFile(`${STOP_DIR}/platform-stop.json`);
+    const third = pass(p, { options: { platformStopStateDir: STOP_DIR } });
+    expect(third.r.ok).toBe(true);
+    expect(third.asked).toEqual([]);
+    expect(third.calls).toEqual([]);
+    expect(third.text.match(/kept from an earlier pass of this same candidate; not asked for again/g)).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
   // CHECKED-CANDIDATE (contract 3, issue #14 comment 8051118896; invariants I1 to I7).
 
   type Checked = { digest: string; pathCount: number; attempt: number };
