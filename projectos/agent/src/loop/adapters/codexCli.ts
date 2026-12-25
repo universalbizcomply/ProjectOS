@@ -228,6 +228,8 @@ export interface CodexRun {
    * the sandbox or named a path outside the checkout, and a reply withheld for credential-shaped content.
    */
   readonly beyondReading: readonly string[];
+  /** The first few refused commands, screened and inert (`refusedCommandDiagnostic`). For a person; never read by the loop's decisions. */
+  readonly refusedCommands?: readonly { readonly rule: CheckoutLeaveRule | 'other'; readonly command: string }[];
   readonly turnCompleted: boolean;
   readonly failure: string | null;
   /**
@@ -420,15 +422,52 @@ export function innerCommand(command: string): string {
  * every absolute path is outside it.
  */
 export function commandLeavesCheckout(reported: string, root: string | null): boolean {
+  return checkoutLeaveRule(reported, root) !== null;
+}
+
+/** The rules by which a command is found to name a path outside the checkout. A closed list: none of it is the reviewer's text. */
+export type CheckoutLeaveRule = 'home-reference' | 'codex-home' | 'parent-escape' | 'unc-path' | 'posix-home' | 'absolute-path';
+export const CHECKOUT_LEAVE_RULES: readonly string[] = ['home-reference', 'codex-home', 'parent-escape', 'unc-path', 'posix-home', 'absolute-path', 'other'];
+
+/**
+ * WHICH rule finds that this command names a path outside the checkout, or null when none does (contract 4, diagnostics).
+ * The same tests in the same order as before; only the answer says which one fired, so a refusal can be told apart
+ * afterwards without keeping the command. The name decides nothing: any of them refuses alike.
+ */
+export function checkoutLeaveRule(reported: string, root: string | null): CheckoutLeaveRule | null {
   const command = innerCommand(reported);
   // A comma ends a path too: PowerShell reads `C:/repo/a,C:/elsewhere/b` as two paths, but the patterns
   // below read it as one path inside the checkout (Codex review of PR #31, R4-01). The command is checked
   // again with every comma read as a space; a path either reading finds outside the checkout is outside.
-  if (command.includes(',') && commandLeavesCheckout(command.replace(/,/g, ' '), root)) return true;
-  if (HOME_REFERENCE.test(command) || CODEX_HOME_NAME.test(command) || PARENT_ESCAPE.test(command)) return true;
-  if (UNC_PATH.test(command) || POSIX_HOME.test(command)) return true;
+  if (command.includes(',')) {
+    const spaced = checkoutLeaveRule(command.replace(/,/g, ' '), root);
+    if (spaced !== null) return spaced;
+  }
+  if (HOME_REFERENCE.test(command)) return 'home-reference';
+  if (CODEX_HOME_NAME.test(command)) return 'codex-home';
+  if (PARENT_ESCAPE.test(command)) return 'parent-escape';
+  if (UNC_PATH.test(command)) return 'unc-path';
+  if (POSIX_HOME.test(command)) return 'posix-home';
   const inside = root === null ? null : comparablePath(root);
-  return absolutePaths(command).some((p) => inside === null || (p !== inside && !p.startsWith(`${inside}/`)));
+  return absolutePaths(command).some((p) => inside === null || (p !== inside && !p.startsWith(`${inside}/`))) ? 'absolute-path' : null;
+}
+
+/** How many refused commands one session's diagnostics keep, and how much of each. */
+export const REFUSED_COMMANDS_KEPT = 3;
+export const REFUSED_COMMAND_SHOWN = 240;
+export const REFUSED_COMMAND_WITHHELD = '[withheld: credential-shaped]';
+
+/**
+ * A refused command, as it may be kept for a person to read afterwards (contract 4, K8): the whole text is screened first,
+ * and withheld whole if any credential rule finds it; otherwise control, direction and invisible characters become spaces
+ * and it is cut to a bound. It is never parsed, never shown to a model and never part of a decision.
+ */
+export function refusedCommandDiagnostic(command: unknown): string {
+  if (typeof command !== 'string') return '[not reported]';
+  const inner = innerCommand(command);
+  if (credentialRule(command) !== null || credentialRule(inner) !== null || CREDENTIAL_SHAPED.test(command)) return REFUSED_COMMAND_WITHHELD;
+  // eslint-disable-next-line no-control-regex
+  return command.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g, ' ').slice(0, REFUSED_COMMAND_SHOWN);
 }
 
 /** Output that says the command was stopped by the sandbox or an approval, not that it merely failed. */
@@ -636,6 +675,8 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   let turnCompleted = false;
   let failure: string | null = null;
   const beyond = new Map<string, string>();
+  // The first few refused commands, screened and made inert, for a person to read afterwards. They decide nothing.
+  const refusedCommands = new Map<string, { readonly rule: CheckoutLeaveRule | 'other'; readonly command: string }>();
   // Exec wrappers seen and not yet closed: id -> whether a command_execution was reported inside it.
   const openExec = new Map<string, boolean>();
   const commandsSeen = new Set<string>();
@@ -692,6 +733,10 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         if (problem !== null && completed) seen.commandProblems += 1;
         if (problem !== null) {
           if (!beyond.has(id)) beyond.set(id, problem);
+          if (!refusedCommands.has(id) && refusedCommands.size < REFUSED_COMMANDS_KEPT) {
+            const rule = typeof it['command'] === 'string' ? checkoutLeaveRule(it['command'], context?.root ?? null) : null;
+            refusedCommands.set(id, { rule: rule ?? 'other', command: refusedCommandDiagnostic(it['command']) });
+          }
         } else if (type === 'item.completed' && isRead(it)) {
           reads += 1;
         }
@@ -771,7 +816,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     withheld: withheld === null ? 'none' : withheld.rule,
     withheldDetail: withheld === null ? 0 : withheld.detail,
   });
-  return { threadId, lastMessage, reads, beyondReading, turnCompleted, failure, answerRefusal, answered, diagnostics };
+  return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, answerRefusal, answered, diagnostics };
 }
 
 /**
@@ -848,7 +893,10 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
   if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics };
   if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics };
   if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics };
-  return { kind: 'completed', exitCode: 0, stdout: codexReviewEnvelope(run), stderr: r.stderr, providerRef: run.threadId, reviewDiagnostics };
+  // What was refused goes BESIDE the outcome (critic finding C4-C03): the envelope is searched for the reviewer's answer, and
+  // a command is the reviewer's own text, so it is never put where that search, or any other reading of the reply, can see it.
+  const refusedCommands = run.refusedCommands !== undefined && run.refusedCommands.length > 0 ? { refusedCommands: run.refusedCommands } : {};
+  return { kind: 'completed', exitCode: 0, stdout: codexReviewEnvelope(run), stderr: r.stderr, providerRef: run.threadId, reviewDiagnostics, ...refusedCommands };
 }
 
 /** Why this worker may not be started at all, or null — the same bound rule as the Claude adapter. */
