@@ -39,11 +39,13 @@
  * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
  * the test suite and the independent review of every governed change are what stand behind those. A conditional
  * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ * Contract 7: CM-9 (the evidence writes) is token-level, read by the shared scanner lib/source-scan.cjs.
  */
 
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { writesTo, executableIndexOf } = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const THIS_VALIDATOR = "val-projectos-context-manager1a";
@@ -167,7 +169,8 @@ function modulesOf(text) {
 
 function textProblems(raw, tracked) {
   const errors = [];
-  const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  // A third element marks a scanner that could not read the mutated source (F17): the self-test reports it, and does not credit it.
+  const E = (rule, message, unreadable = false) => errors.push(unreadable ? [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`, true] : [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
   const key = code(raw[KEY]);
   const items = code(raw[ITEMS]);
   const ledger = code(raw[LEDGER]);
@@ -366,7 +369,20 @@ function textProblems(raw, tracked) {
   // The evidence is assigned once with the stored context named in it (the only other assignment is a review-only pass's own record).
   // The whole assignment is pinned as one text, so no spread can sit between the evidence and the stored context argument.
   if (!runner.includes("    evidence = withStoredContext(\n      {\n        ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }),\n        invocationId: invocation.invocationId,\n        ...(established === null ? {} : { checkedCandidate: { digest: established.digest, pathCount: established.pathCount, attempt: established.attempt } }),\n      },\n      contextRun?.evidence() ?? null,\n    );\n    store.writeEvidence(sys, root, evidence);")) E("CM-9", "the evidence of a run that reached its checks does not name the stored context, as one assignment");
-  if ((runner.match(/(?<![\w.])evidence = /g) ?? []).length !== 2 || !runner.includes("evidence = reviewOnlyOn.evidence;")) E("CM-9", "the evidence is assigned somewhere other than the stored-context assignment and the review-only record");
+  // Token-level (contract 7): the scanner reads every executable write to `evidence` in the runner, in any spelling. Two writes, the
+  // review-only record and the checked assignment; both are plain `assign` today. Each expected site must also be found as
+  // executable code at one of those write positions, so a commented-out real write with another one elsewhere is refused.
+  const evidenceWrites = writesTo(raw[RUNNER], "evidence");
+  if (!evidenceWrites.ok) E("CM-9", `the scanner cannot read the writes to evidence in the runner (at ${evidenceWrites.at}): ${evidenceWrites.why}`, true);
+  else {
+    const writeAt = new Set(evidenceWrites.writes.map((w) => w.start));
+    if (evidenceWrites.writes.length !== 2) E("CM-9", `the evidence is assigned somewhere other than the stored-context assignment and the review-only record (${evidenceWrites.writes.length} writes, two expected)`);
+    for (const site of ["evidence = reviewOnlyOn.evidence;", "evidence = withStoredContext(\n      {\n        ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }),\n        invocationId: invocation.invocationId,\n        ...(established === null ? {} : { checkedCandidate: { digest: established.digest, pathCount: established.pathCount, attempt: established.attempt } }),\n      },\n      contextRun?.evidence() ?? null,\n    );"]) {
+      const found = executableIndexOf(raw[RUNNER], site);
+      if (!found.ok) E("CM-9", `the scanner cannot find the expected evidence write (at ${found.at}): ${found.why}`, true);
+      else if (found.offsets.length !== 1 || !writeAt.has(found.offsets[0])) E("CM-9", `the expected evidence write ${JSON.stringify(site.slice(0, 40))} is not one executable write to evidence`);
+    }
+  }
   if (!runner.includes("return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);")) E("CM-9", "the stored context is not a key of the evidence");
   for (const field of ["shown: base.shown,", "withheld: base.withheld,", "omitted: base.omitted,", "decisions: base.decisions,", "fileHash: base.fileHash,", "placedAttempts: [...placed],", "ledger: recorded,", "ledgerNewest: newest,", "taintsRun: base.taintsRun,"]) {
     if (!runContext.includes(field)) E("CM-9", `the evidence does not carry ${field}`);
@@ -771,6 +787,20 @@ const MUTATIONS = [
   M("the-checked-evidence-is-written-without-the-context", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);", "    store.writeEvidence(sys, root, { ...evidence, storedContext: undefined });", ["CM-8"]),
   M("the-candidate-evidence-is-not-written", "CM-9", RUNNER, "    store.writeEvidence(sys, root, evidence);\n", GONE, ["CM-8"]),
   M("the-evidence-is-assigned-a-third-time-without-the-context", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        evidence = collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
+  // Contract 7 (scanner-based count and sites): the unspaced, destructuring and logical forms of a third write. Each sits in the
+  // reviewed branch, after the open brace, so it is reached on a run whose review passed; each leaves every text pin intact.
+  M("the-evidence-is-assigned-a-third-time-unspaced", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        evidence=collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
+  M("the-evidence-is-destructured-into-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        [evidence] = [collectEvidence(sys, root, { sessionId, brief, checks })];\n        reviewerRecord = reviewed.record;"),
+  M("the-evidence-is-destructured-by-key-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        ({ e: evidence } = { e: collectEvidence(sys, root, { sessionId, brief, checks }) });\n        reviewerRecord = reviewed.record;"),
+  M("the-evidence-is-logically-assigned-a-third-time", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        evidence &&= collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
+  // Contract 7 fix batch: forms the first scanner missed (a parenthesised target, a prefix update after a control head).
+  M("the-evidence-is-assigned-a-third-time-through-parentheses", "CM-9", RUNNER, "      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        (evidence) &&= collectEvidence(sys, root, { sessionId, brief, checks });\n        reviewerRecord = reviewed.record;"),
+  // The checked assignment becomes a member write, `sink.evidence = ...`: the whole-expression pin still matches as text, the count
+  // stays two because a destructuring write replaces it at the reviewed branch, so only the site check can refuse it.
+  MX("the-checked-evidence-is-written-to-a-sink", "CM-9", RUNNER, [
+    ["    evidence = withStoredContext(\n", "    const sink = { evidence: evidence };\n    sink.\n    evidence = withStoredContext(\n"],
+    ["      if (reviewed.ok) {\n        reviewerRecord = reviewed.record;", "      if (reviewed.ok) {\n        [evidence] = [collectEvidence(sys, root, { sessionId, brief, checks })];\n        reviewerRecord = reviewed.record;"],
+  ]),
   M("the-checked-evidence-is-another-assignment", "CM-9", RUNNER, "    evidence = withStoredContext(\n", "    evidence = withoutStoredContext(\n"),
   M("the-settled-low-record-is-not-under-its-acceptance", "CM-9", RUNNER, "      if (low === 'accepted') {\n        store.writeEvidence(sys, root, {", "      if (low !== 'continue') {\n        store.writeEvidence(sys, root, {"),
   M("the-review-only-evidence-is-replaced", "CM-9", RUNNER, "evidence = reviewOnlyOn.evidence;", "evidence = collectEvidence(sys, root, { sessionId, brief, checks: [] });"),
@@ -948,47 +978,151 @@ const MUTATIONS = [
 
 // ---------------------------------------------------------------------------------------------------------
 
-const edit = (text, from, to) => text.replace(from, () => to);
+/** Applies one mutation's edits to the pristine text. Anchors are unique and do not overlap (selfTest checks both first). */
+function applyEdits(text, pairs) {
+  const placed = pairs.map(([from, to]) => ({ at: text.indexOf(from), from, to })).sort((a, b) => b.at - a.at);
+  return placed.reduce((acc, { at, from, to }) => acc.slice(0, at) + to + acc.slice(at + from.length), text);
+}
 
-function selfTest(raw, tracked) {
+/**
+ * The self-test (F17). Each mutation's anchors are checked first, always, against the pristine source. The rules that already
+ * fail on the pristine source (the baseline) are then subtracted: a mutation whose wanted rule is in the baseline is not
+ * executed (not exercised), and what fires in an executed mutation is compared with its wanted set less the baseline.
+ */
+function selfTest(raw, tracked, table = MUTATIONS) {
   const errors = [];
-  for (const m of MUTATIONS) {
+  const killed = [];
+  const notExercised = [];
+  const stale = [];
+  const unreadable = [];
+  const baseline = new Set(textProblems(raw, tracked).map(([rule]) => rule));
+  for (const m of table) {
+    const wanted = [...new Set([m.rule, ...m.also])].sort();
+    let source;
     if (m.untracked !== undefined) {
       // A file git does not track: the same tree, with that one path taken out of the tracked set.
-      if (tracked === null || !tracked.has(m.untracked)) errors.push(`CM-M: mutation '${m.name}' no longer applies: ${m.untracked} is not a tracked file`);
-      else if (!textProblems(raw, new Set([...tracked].filter((rel) => rel !== m.untracked))).some(([rule]) => rule === m.rule)) errors.push(`CM-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
+      if (tracked === null || !tracked.has(m.untracked)) {
+        stale.push(m.name);
+        errors.push(`CM-M: mutation '${m.name}' no longer applies: ${m.untracked} is not a tracked file`);
+        continue;
+      }
+      source = { raw, tracked: new Set([...tracked].filter((rel) => rel !== m.untracked)) };
+    } else {
+      const text = raw[m.rel];
+      const pairs = m.edits ?? [[m.from, m.to]];
+      if (typeof text !== "string") {
+        stale.push(m.name);
+        errors.push(`CM-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
+        continue;
+      }
+      // Every anchor must occur exactly once in the pristine file it mutates, so the edit lands where the mutation says it does.
+      const counts = pairs.map(([from]) => text.split(from).length - 1);
+      const bad = counts.findIndex((n) => n !== 1);
+      if (bad >= 0) {
+        stale.push(m.name);
+        errors.push(counts[bad] === 0
+          ? `CM-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`
+          : `CM-M: mutation '${m.name}' anchor occurs ${counts[bad]} times in ${m.rel}; a mutation anchor must occur exactly once`);
+        continue;
+      }
+      // The edits of one mutation must not overlap in the pristine file.
+      const spans = pairs.map(([from]) => [text.indexOf(from), text.indexOf(from) + from.length]).sort((a, b) => a[0] - b[0]);
+      if (spans.some((span, i) => i > 0 && span[0] < spans[i - 1][1])) {
+        stale.push(m.name);
+        errors.push(`CM-M: mutation '${m.name}' has edits that overlap in ${m.rel}`);
+        continue;
+      }
+      // A code anchor must sit in code, not in a comment (the by-design document and origin-comment anchors are marked doc).
+      if (m.doc !== true && pairs.some(([from]) => !code(text).includes(from))) {
+        errors.push(`CM-M: mutation '${m.name}' anchors on a comment in ${m.rel}; a mutation anchor must be code`);
+        continue;
+      }
+      source = { raw: { ...raw, [m.rel]: applyEdits(text, pairs) }, tracked };
+    }
+    if (wanted.some((rule) => baseline.has(rule))) {
+      notExercised.push(m.name);
       continue;
     }
-    const text = raw[m.rel];
-    const pairs = m.edits ?? [[m.from, m.to]];
-    if (typeof text !== "string" || pairs.some(([from]) => !text.includes(from))) {
-      errors.push(`CM-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
+    const probs = textProblems(source.raw, source.tracked);
+    // Only a rule that is not already failing on the pristine source can report an unreadable mutation (F10).
+    const broken = probs.find((p) => p[2] === true && !baseline.has(p[0]));
+    if (broken !== undefined) {
+      // The scanner could not read the mutated source: an error of the self-test, never a kill.
+      unreadable.push(m.name);
+      errors.push(`CM-M: mutation '${m.name}' made the source unreadable: ${broken[1]}`);
       continue;
     }
-    // Every anchor must occur exactly once in the file it mutates, so the edit lands where the mutation says it does.
-    const repeated = pairs.find(([from]) => text.split(from).length !== 2);
-    if (repeated !== undefined) {
-      errors.push(`CM-M: mutation '${m.name}' anchor occurs ${text.split(repeated[0]).length - 1} times in ${m.rel}; a mutation anchor must occur exactly once`);
-      continue;
-    }
-    // A code anchor must sit in code, not in a comment (the by-design document and origin-comment anchors are marked doc).
-    if (m.doc !== true && pairs.some(([from]) => !code(text).includes(from))) {
-      errors.push(`CM-M: mutation '${m.name}' anchors on a comment in ${m.rel}; a mutation anchor must be code`);
-      continue;
-    }
-    const mutated = pairs.reduce((acc, [from, to]) => edit(acc, from, to), text);
-    const fired = [...new Set(textProblems({ ...raw, [m.rel]: mutated }, tracked).map(([rule]) => rule))].sort();
-    const wanted = [...new Set([m.rule, ...m.also])].sort();
+    const fired = [...new Set(probs.map(([rule]) => rule))].filter((rule) => !baseline.has(rule)).sort();
     if (!fired.includes(m.rule)) errors.push(`CM-M: mutation '${m.name}' survived; ${m.rule} did not fire (${fired.join(", ") || "nothing"})`);
     else if (JSON.stringify(fired) !== JSON.stringify(wanted)) errors.push(`CM-M: mutation '${m.name}' wanted ${wanted.join(", ")} and fired ${fired.join(", ")}`);
+    else killed.push(m.name);
   }
-  const names = MUTATIONS.map((m) => m.name);
+  return { errors, killed, notExercised, stale, unreadable, baseline: [...baseline].sort() };
+}
+
+/** The table's own checks: unique names, and every rule has a named mutation. */
+function tableProblems(table) {
+  const errors = [];
+  const names = table.map((m) => m.name);
   if (new Set(names).size !== names.length) errors.push("CM-M: two mutations share a name");
-  const proved = new Set(MUTATIONS.map((m) => m.rule));
+  const proved = new Set(table.map((m) => m.rule));
   for (const rule of Object.keys(RULE_NAMES)) if (!proved.has(rule)) errors.push(`CM-M: rule ${rule} has no named mutation`);
   return errors;
 }
 
+/** One judgement of a source: its check problems, and the self-test, which always runs (F17), red tree or green. */
+function judge(raw, tracked, table = MUTATIONS) {
+  const problems = textProblems(raw, tracked).map(([, message]) => message);
+  const st = selfTest(raw, tracked, table);
+  return { problems, st };
+}
+
+// The F17 proof, on an in-memory copy only. On the copy CM-16 fails by an edit of the finish record, and each proof mutation
+// must come out as written: the doc anchors and the red-rule mutation are not exercised, the stale and duplicate anchors and
+// the overlapping edits are reported, the unrelated mutation is killed beside the red rule, the unreadable source is reported.
+// A mismatch is reported in the wording a surviving mutation gets, since it is the same failure: the expected finding did not occur.
+const PROOF_TABLE = [
+  { ...MD("f17-red-rule-doc-anchor", "CM-16", FINISH, "Converge", "Summary"), want: "notExercised" },
+  { ...M("f17-red-rule-proof-rename", "CM-16", "projectos/agent/test/contextRetrieval.test.ts", "drops a hit that names another project", "drops a hit"), want: "notExercised" },
+  { ...M("f17-stale-anchor", "CM-9", RUNNER, "this text is in no source file", ""), want: "stale" },
+  { ...M("f17-unrelated-killed", "CM-9", RUN_CONTEXT, "        withheld: base.withheld,\n", GONE), want: "killed" },
+  { ...M("f17-duplicate-anchor", "CM-8", RUN_CONTEXT, "sys.removeFile(contextPath);", GONE), want: "stale" },
+  { ...MX("f17-overlapping-edits", "CM-8", RUN_CONTEXT, [["sys.removeFile(contextPath);\n        if (!sys", GONE], ["if (!sys.createExclusive(contextPath", GONE]]), want: "stale" },
+  { ...M("f17-unreadable-source", "CM-9", RUNNER, "    evidence = withStoredContext(\n", "    evidence = withStoredContext('\n"), want: "unreadable" },
+];
+
+// The second proof (F10): the pristine runner fails closed in the scanner, so CM-9 is in the baseline and its scanner error is
+// pristine, not the mutation's. An unrelated mutation is still killed, and a CM-9 mutation is not exercised.
+const PRISTINE_BROKEN_SITE = "    evidence = withStoredContext(\n";
+const PROOF_TABLE_BROKEN = [
+  { ...M("f17-unrelated-beside-unreadable-baseline", "CM-12", KEY, "import { plainListOf, plainRecordOf } from '../memory/memoryShapes.js';", "import { plainListOf, plainRecordOf } from '../memory/memoryShapes.js';\nimport { types } from 'node:util';"), want: "killed" },
+  { ...M("f17-baseline-rule-beside-unreadable", "CM-9", RUN_CONTEXT, "        withheld: base.withheld,\n", GONE), want: "notExercised" },
+];
+
+function proofOutcomes(st, table, errors) {
+  let ran = 0;
+  for (const p of table) {
+    ran += 1;
+    const got = st.unreadable.includes(p.name) ? "unreadable"
+      : st.stale.includes(p.name) ? "stale"
+        : st.notExercised.includes(p.name) ? "notExercised"
+          : st.killed.includes(p.name) ? "killed" : "nothing";
+    if (got !== p.want) errors.push(`CM-M: mutation '${p.name}' survived the F17 proof: expected ${p.want}, got ${got}`);
+  }
+  return ran;
+}
+
+/** The in-memory F17 proof: its errors, and how many of its cases were evaluated (the caller checks that all of them were). */
+function f17Proof(raw, tracked) {
+  const errors = [];
+  const red = { ...raw, [FINISH]: String(raw[FINISH] ?? "").split("Existing code found").join("Existing code lost") };
+  const ran = proofOutcomes(judge(red, tracked, PROOF_TABLE).st, PROOF_TABLE, errors);
+  const pristineBroken = { ...raw, [RUNNER]: raw[RUNNER].replace(PRISTINE_BROKEN_SITE, "    evidence = withStoredContext('\n") };
+  const ranBroken = proofOutcomes(judge(pristineBroken, tracked, PROOF_TABLE_BROKEN).st, PROOF_TABLE_BROKEN, errors);
+  return { errors, ran: ran + ranBroken };
+}
+
+// ---------------------------------------------------------------------------------------------------------
 function trackedFiles() {
   const listed = spawnSync("git", ["-C", ROOT, "ls-files"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   return listed.status === 0 && typeof listed.stdout === "string" ? new Set(listed.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) : null;
@@ -1001,23 +1135,46 @@ function readAll() {
   return raw;
 }
 
-function run() {
+// The full judgement (check problems, the self-test and the F17 proof), read once per process. The aggregate runners take
+// run(), an array of error strings; the CLI reads this detail for its summary line.
+let detailMemo = null;
+function runDetail() {
+  if (detailMemo !== null) return detailMemo;
   const raw = readAll();
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== FINISH);
-  if (missing.length > 0) return missing.map((rel) => `CM-16 ${RULE_NAMES["CM-16"]}: ${rel} is missing`);
+  if (missing.length > 0) {
+    detailMemo = { errors: missing.map((rel) => `CM-16 ${RULE_NAMES["CM-16"]}: ${rel} is missing`), st: null };
+    return detailMemo;
+  }
   const tracked = trackedFiles();
-  const problems = textProblems(raw, tracked).map(([, message]) => message);
-  return problems.length > 0 ? problems : selfTest(raw, tracked);
+  const { problems, st } = judge(raw, tracked, MUTATIONS);
+  const proof = f17Proof(raw, tracked);
+  const expectedProbes = PROOF_TABLE.length + PROOF_TABLE_BROKEN.length;
+  const selfTestErrors = [...tableProblems(MUTATIONS), ...st.errors, ...proof.errors];
+  if (proof.ran !== expectedProbes) selfTestErrors.push(`CM-M: the F17 proof did not run all its cases (${proof.ran} of ${expectedProbes})`);
+  detailMemo = { errors: [...problems, ...selfTestErrors], st };
+  return detailMemo;
+}
+
+/** The aggregate contract (validate-all.cjs, cached-runner.cjs): an array of error strings. */
+function run() {
+  return runDetail().errors;
 }
 
 if (require.main === module) {
-  const errors = run();
+  const result = runDetail();
+  // The self-test of the contract itself: run() must stay an array of error strings, or the aggregate runners crash on it.
+  const contract = Array.isArray(run()) ? [] : ["CM-M: run() did not return an array of error strings (validate-all.cjs requires one)"];
+  const errors = [...result.errors, ...contract];
   if (errors.length > 0) {
     errors.forEach((error) => console.error(`FAIL: ${error}`));
+    if (result.st !== null) {
+      console.error(`${THIS_VALIDATOR}: self-test on a red tree: ${result.st.killed.length} mutations killed, ${result.st.notExercised.length} not exercised (rule already failing), ${result.st.stale.length} stale anchors`);
+    }
     console.error(`${THIS_VALIDATOR}: ${errors.length} error(s)`);
     process.exit(1);
   }
-  console.log(`${THIS_VALIDATOR}: PASS (${Object.keys(RULE_NAMES).length} rules; ${MUTATIONS.length} named mutations killed)`);
+  console.log(`${THIS_VALIDATOR}: PASS (${Object.keys(RULE_NAMES).length} rules; ${result.st.killed.length} named mutations killed)`);
 }
 
-module.exports = { run, selfTest, textProblems, readAll, MUTATIONS, RULE_NAMES };
+module.exports = { run, selfTest, judge, textProblems, readAll, MUTATIONS, RULE_NAMES, PROOF_TABLE };

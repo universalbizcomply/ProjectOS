@@ -171,3 +171,29 @@ Contract: #14 `8069398326`. Six validators that pin loop source text failed on m
 **Follow-ups.** F17 (anchors checked even when a check fails), F18 (structural single-assignment checks; multi-edit mutations in boot-continue; the sectioned-review halt path; the four PS-2 gaps not edited here).
 
 **Cost of disagreement:** 8 seat sessions (2 discussion, 2 critic, 2 delta, 2 root cause), 6 writer sessions, 2 failed cycles, no time waiting for Murad.
+
+## Structural pins (F17, F18; contract 7) — closed by a root-cause decision after two failed cycles
+
+Contract: #14 `8071038793`. The six pinning validators no longer count assignments or look for exit keywords with text patterns: a dependency-free token scanner (`projectos/validators/lib/source-scan.cjs`, self-test 338 cases) answers "where is this identifier written" and "which exit keywords are in this span", and the validators compare write counts, write sites, exit gaps and statement order on those answers (rules CB-4, CM-9, DW-2, RC-1, BC-8n, TR-3). Each validator also checks every mutation anchor on a red tree, sets a red rule's mutations aside without credit, treats a source the scanner cannot read as an error and never as a kill, and proves that behaviour on an in-memory copy (F17). No source or test file changed. Mutations killed: boot-continue 37, context-manager 314, kernel-followup 254, kernel-platform-stop 108, kernel-role-review 55, proposal-door-wiring 115.
+
+**Review.** Critic pass on `72522647`: Codex BLOCKED (5 blocking, 1 follow-up), Gemini BLOCKED (9 blocking, 3 follow-ups); merged into 14 items, all accepted (#14 `8072277195`). One fix batch (`7f41f05f`), with the scanner compared against the TypeScript compiler's own parse as a test oracle kept outside the repository (0 disagreements on 895 files and 28,927 generated programs). Delta verification: every finding of the first pass closed except Gemini F8, and both BLOCKED again on what the fix itself introduced or left (#14 `8074716088`). That was the second failed cycle, so coding stopped.
+
+| Id | Open after the delta | Disposition |
+|---|---|---|
+| C7-D1 | `exitKeywordsIn` threw on a `return()` member in a parameter type literal (Gemini) | corrected, D4(a): every entry point turns an internal error into a fail-closed answer; one constructor for the classification context |
+| C7-D2 | `if (c) ++checks![0].count;` reported as a write to `checks` (Codex) | corrected, D4(b) |
+| C7-D3 | A destructuring write after a `class` statement with no semicolon before it was missed (Gemini) | corrected, D4(c) |
+| C7-D4 | A `throw` in a function with a literal return type was missed (Gemini) | corrected, D4(d): literal return types are read, and a body of unknown kind reports the exit |
+| C7-D5 | The two mutations isolating boot-continue's BC-8n site loop changed no value (Gemini F8) | corrected, D4(e): replaced by two that change the next dispatch's grant; the two swap mutations removed |
+| C7-D6 | An unreadable TR-3 lookup was not marked while BC-8n was already failing (Gemini) | corrected, D4(f), with its own in-memory proof |
+| C7-D7 | Two more phantom writes (a second defaulted type parameter in a nested generic function; a parenthesised parameter type naming the target) | residual C7-R1 |
+
+**Root cause (agreed by both seats, with their additions).** (A) The bar asked a hand-written token scanner to be right, or to fail closed, on every TypeScript form within one edit of the loop sources. That is a parser's job: a static review finds one more grammar corner each pass and each fix makes the next, and the oracle run only covered the forms its generator knew. (B) The bar treated both directions of error alike. A write or exit reported where there is none, a fail-closed answer or a crash turns a validator red on a harmless edit and a person looks; only a missed write or exit lets a real change through. (C) Gemini: an uncaught exception is worse than a clean fail-closed answer because it stops the validator before its other rules run, and it came from a context object written out twice; unreadability tracking in a harness is its own invariant. (D) The equivalent mutations came from checking survival mechanically without checking that the mutation changes behaviour.
+
+**Decision.** The bar is one-sided and written in the scanner's header: it must not miss a write to a pinned identifier or an exit in a pinned gap; under doubt it reports or fails closed. The six corrections above were a closed list; each scanner correction fails a named self-test case when reverted, and the validator corrections are in the clause-deletion run (85 of 85 as recorded).
+
+**Residuals.** C7-R1: the scanner is not a parser and is not complete for TypeScript; phantom writes or exits, fail-closed answers and internal errors can turn a validator red on a harmless edit (known instances are listed in the scanner's header). It does not see through aliases, helper functions or dynamic writes. Nine clause-deletion entries are witness-only (removing the clause changes nothing observable while the proof call is intact). The oracle scripts are not in the repository.
+
+**Follow-ups.** F19 (halt path, PS-2 gaps, context-manager's comment stripper, the remaining text-position ordering checks, one lex per check) and F20 (compiler-enforced single assignment or the TypeScript parser in the validators; needs Murad's card).
+
+**Cost of disagreement:** 10 seat sessions (2 discussion, 2 critic, 2 delta, 2 root cause, 2 confirmation), 8 writer sessions, 2 failed cycles, no time waiting for Murad.
