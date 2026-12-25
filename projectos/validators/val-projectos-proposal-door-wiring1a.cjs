@@ -533,6 +533,11 @@ function ruleSet(problems) {
   return new Set(problems.map(([rule]) => rule));
 }
 
+/** The rules that a check output marks unreadable by the scanner (Contract 8, C8-07: the baseline's unreadability, kept apart from its failures). */
+function unreadableSet(problems) {
+  return new Set(problems.filter(([, , unreadable]) => unreadable).map(([rule]) => rule));
+}
+
 /** A finding is `[rule, message, unreadable]`; `unreadable` marks a scanner failure (see writeSitesProblem). */
 function check(raw) {
   const errors = [];
@@ -696,7 +701,7 @@ function check(raw) {
  * mutation whose rule already fails on the pristine tree (`rules`) is not run and not credited: "not exercised". A mutated
  * text the scanner cannot read is an error, never a kill (contract 7). Applied to CRLF-folded text, as `check` reads it.
  */
-function selfTestDetail(raw, table, rules) {
+function selfTestDetail(raw, table, rules, baseUnreadable) {
   const errors = [];
   const killed = [];
   const notExercised = [];
@@ -715,7 +720,9 @@ function selfTestDetail(raw, table, rules) {
     }
     const outcome = check({ ...raw, [m.rel]: applied.text });
     // A mutated text the scanner cannot read is an error of the self-test, never a kill (contract 7, C7-05): the rule is named.
-    const unreadable = [...new Set(outcome.filter(([, , u]) => u).map(([r]) => r).filter((r) => !rules.has(r)))];
+    // Contract 8 (C8-07, N4): NEWLY unreadable = unreadable after the mutation and not unreadable on the baseline. A rule that already fails
+    // for a readable reason is not exempt: the mutation that makes its source unreadable is an error, never a kill.
+    const unreadable = [...new Set(outcome.filter(([, , u]) => u).map(([r]) => r).filter((r) => !baseUnreadable.has(r)))];
     if (unreadable.length > 0) {
       errors.push(`DW-M: mutation '${m.name}' made the source unreadable (${unreadable.join(", ")}); a scanner failure is an error, never a kill`);
       continue;
@@ -730,7 +737,8 @@ function selfTestDetail(raw, table, rules) {
 
 /** The named mutations, checked against the pristine tree's own baseline. */
 function selfTest(raw) {
-  return selfTestDetail(raw, MUTATIONS, ruleSet(check(raw))).errors;
+  const findings = check(raw);
+  return selfTestDetail(raw, MUTATIONS, ruleSet(findings), unreadableSet(findings)).errors;
 }
 
 /**
@@ -754,7 +762,7 @@ function proofF17(raw) {
   if (probes.some((p) => p === undefined)) return ["DW-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [RUNNER]: raw[RUNNER].replace(/\r\n/g, "\n") + "\nconst doorFindingsProbe = doorFindings.value;\n" };
   const rules = ruleSet(check(red));
-  const d = selfTestDetail(red, probes, rules);
+  const d = selfTestDetail(red, probes, rules, unreadableSet(check(red)));
   const problems = [];
   if (!rules.has("DW-4")) problems.push("the probe does not make DW-4 fail");
   // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
@@ -770,6 +778,33 @@ function proofF17(raw) {
   if (!d.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable") && /\bDW-8\b/.test(e))) problems.push("an unreadable runner is not reported as unreadable for DW-8 while DW-4 is failing");
   if (d.killed.includes("proof-unreadable-source")) problems.push("an unreadable mutated source is credited as killed");
   // Overlapping edits are refused, and two disjoint edits of one text are applied together (F12, the multi-edit harness).
+  // Contract 8 (C8-07, N4): a mutation that makes the runner NEWLY unreadable is never credited, even when DW-2 and DW-8 already fail on
+  // the baseline for a readable reason. Baseline: the judgement anchor (DW-2) and the refused-branch anchor (DW-8) are renamed, so both
+  // fail while the scanner still reads the runner. Probe (rule DW-4): an unterminated string before a statement that reads the findings
+  // record, so DW-4 fires and the scanner cannot read the runner for DW-2 and DW-8.
+  const c07Base = { ...raw, [RUNNER]: raw[RUNNER].replace(/\r\n/g, "\n").replace(PIN.afterChecks, "const storeAfterChecksC07 = storeGuardNow();").replace(PIN.refusedBranch, "const refusedC07: LoopStop = described.stop;") };
+  const c07Rules = ruleSet(check(c07Base));
+  const c07Unreadable = unreadableSet(check(c07Base));
+  if (c07Unreadable.size !== 0 || !c07Rules.has("DW-2") || !c07Rules.has("DW-8") || c07Rules.has("DW-4")) {
+    problems.push("the C8-07 baseline does not make DW-2 and DW-8 fail for a readable reason, with DW-4 green");
+  } else {
+    const newlyUnreadable = { name: "proof-newly-unreadable-red-reporters", rule: "DW-4", rel: RUNNER, from: CHECKS_STATEMENT,
+      to: "    const unreadableProbe = 'open;\n    const c07Findings = doorFindings.value;\n" + CHECKS_STATEMENT };
+    const d5 = selfTestDetail(c07Base, [newlyUnreadable], c07Rules, c07Unreadable);
+    if (d5.killed.includes(newlyUnreadable.name)) problems.push("a mutation that makes the runner newly unreadable is credited as killed while DW-2 and DW-8 already fail");
+    if (!d5.errors.some((e) => e.includes(`'${newlyUnreadable.name}'`) && e.includes("made the source unreadable"))) {
+      problems.push("a mutation that makes the runner newly unreadable is not reported while DW-2 and DW-8 already fail");
+    }
+  }
+  // The converse (kept): an unreadable PRISTINE runner does not make an unrelated mutation unreadable.
+  const pristineUnreadable = { ...raw, [RUNNER]: raw[RUNNER].replace(/\r\n/g, "\n").replace(CHECKS_STATEMENT, "    const unreadableBase = 'open;\n" + CHECKS_STATEMENT) };
+  const baseUnreadable = unreadableSet(check(pristineUnreadable));
+  if (!baseUnreadable.has("DW-2")) problems.push("the unreadable baseline edit does not make DW-2 unreadable");
+  else {
+    const unrelated = MUTATIONS.find((m) => m.name === "the-door-drops-the-state");
+    const d6 = selfTestDetail(pristineUnreadable, [unrelated], ruleSet(check(pristineUnreadable)), baseUnreadable);
+    if (!d6.killed.includes(unrelated.name)) problems.push("an unrelated mutation is not killed while an unreadable pristine runner is in the baseline");
+  }
   if (applyEdits("abcdef", [["abc", "X"], ["cde", "Y"]]).problem === undefined) problems.push("overlapping edits are not refused");
   if (applyEdits("abcdef", [["ab", "X"], ["ef", "Y"]]).text !== "XcdY") problems.push("two edits are not applied to the pristine text together");
   // A probe that survives, or runs although its rule already fails, is a proof failure too (its own line names it).
@@ -802,7 +837,7 @@ function run() {
   for (const rel of FIXED) raw[rel] = read(rel);
   const problems = check(raw);
   // F17: the self-test runs on a red tree too; its anchor checks and its proof are not skipped.
-  const d = selfTestDetail(raw, MUTATIONS, ruleSet(problems));
+  const d = selfTestDetail(raw, MUTATIONS, ruleSet(problems), unreadableSet(problems));
   const hasMissing = problems.some(([rule]) => rule === "DW-0");
   PROOF_RAN = false;
   const errors = [...problems.map(([, msg]) => msg), ...d.errors, ...(hasMissing ? [] : proofF17(raw))];

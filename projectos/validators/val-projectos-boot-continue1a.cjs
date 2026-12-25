@@ -1205,14 +1205,16 @@ const TRUTH_MUTATIONS = [
   // Contract 8 (B1). Each decoy mutation removes or moves the REAL statement and leaves a string copy where the old text search
   // found it. Each survives the pre-change validator (checked by its own probe) and is killed by its own rule once the check
   // reads code offsets. Runtime difference named in each comment.
-  // ZT-2: the reservation block moves below the closure grant, and a string copy stays above it. Reachable: a phase whose
-  // owner gates reserve commit, in a checkout whose committed delegation grants closure-decision-commit. Before: RESERVED, nothing
-  // committed. After: the closure decision is committed by ProjectOS although the owner reserved commit.
-  { name: "reserved-check-after-closure-grant-string-decoy", rule: "ZT-2", rel: TECHNICAL_REL, edits: [
+  // ZT-2: the reservation block moves below the commit and the push (the decoy string stays above the closure grant). Reachable:
+  // the state where the owner gates reserve commit (commit reserved by the owner) and the committed delegation grants
+  // closure-decision-commit (request.closureCommit.granted), with records to commit. Before: the grant check passes and the
+  // reservation check returns RESERVED before any commit, so nothing is committed. After: ProjectOS commits and pushes the
+  // records, and only then answers RESERVED.
+  { name: "reserved-check-after-push-string-decoy", rule: "ZT-2", rel: TECHNICAL_REL, edits: [
     { from: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));\n  if (reserved.length > 0) {\n    return { kind: 'RESERVED', reasons: [`${reserved.join(' and ')} stay with the owner for ${request.phaseId}, so ProjectOS commits none of its records`] };\n  }\n",
       to: "  const reservedNote = 'if (reserved.length > 0)';\n" },
-    { from: "  const label = KIND_LABEL[request.kind];\n",
-      to: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));\n  if (reserved.length > 0) {\n    return { kind: 'RESERVED', reasons: [`${reserved.join(' and ')} stay with the owner for ${request.phaseId}, so ProjectOS commits none of its records`] };\n  }\n  const label = KIND_LABEL[request.kind];\n" },
+    { from: "  return {\n    kind: 'DONE',\n    head: after.out,\n",
+      to: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));\n  if (reserved.length > 0) {\n    return { kind: 'RESERVED', reasons: [`${reserved.join(' and ')} stay with the owner for ${request.phaseId}, so ProjectOS commits none of its records`] };\n  }\n  return {\n    kind: 'DONE',\n    head: after.out,\n" },
   ] },
   // ZT-3: the one granted exception is removed (a string copy of its condition stays above the implementer rejection). Reachable:
   // the closure decision committed under the granted ProjectOS identity (name and email exactly as passed). Before: accepted
@@ -1251,7 +1253,7 @@ const TRUTH_MUTATIONS = [
  * already fails on the pristine tree (`rules`) is not run and not credited: it is "not exercised". Other rules that
  * fail are subtracted before the fired set is compared, so an unrelated red rule cannot make a mutation look wrong.
  */
-function selfTestDetail(table, rules) {
+function selfTestDetail(table, rules, baseUnreadable = new Set()) {
   const errors = [];
   const killed = [];
   const notExercised = [];
@@ -1276,7 +1278,10 @@ function selfTestDetail(table, rules) {
     try {
       const outcome = check();
       fired = [...ruleSet(outcome)].filter((r) => !rules.has(r));
-      unreadable = [...UNREADABLE_RULES].filter((r) => !rules.has(r));
+      // Contract 8 (C8-07, N4): NEWLY unreadable = unreadable after the mutation and not unreadable on the baseline. Baseline rule
+      // failures are not subtracted here: a rule that already fails for a readable reason is still reported when the mutation makes
+      // its source unreadable. Each converted rule reads exactly one source, so a rule is a (rule, source) pair in this harness.
+      unreadable = [...UNREADABLE_RULES].filter((r) => !baseUnreadable.has(r));
     } finally {
       MUTATED = saved;
     }
@@ -1293,13 +1298,15 @@ function selfTestDetail(table, rules) {
 
 /** The named mutations, checked against the pristine tree's own baseline. */
 function selfTest(table = TRUTH_MUTATIONS) {
-  return selfTestDetail(table, ruleSet(check())).errors;
+  const rules = ruleSet(check());
+  return selfTestDetail(table, rules, new Set(UNREADABLE_RULES)).errors;
 }
 
 /** Set by proofF17 when it runs, so run() can tell a proof that did not run from one that passed. */
 let PROOF_RAN = false;
 /** The files the proof's probes edit. A missing one is reported, never a crash (F11). */
-const PROOF_SOURCES = [WORKERS_REL, CONTINUATION_REL, RUNNER_REL];
+// Contract 8 (FU-2): every file a probe edits is listed, so a missing one is reported by the proof, never read as an unrun proof.
+const PROOF_SOURCES = [WORKERS_REL, CONTINUATION_REL, RUNNER_REL, CLOSURE_WAIT_REL, TECHNICAL_REL];
 
 /**
  * F17 proof, inside the self-test, on an in-memory copy (no file is changed). (i) A rule made to fail by an edit (a second
@@ -1331,8 +1338,9 @@ function proofF17() {
   MUTATED = { ...(saved ?? {}), [WORKERS_REL]: read(WORKERS_REL).replace(/\r\n/g, "\n") + "\nconst committedSourceGrants = [];\n" };
   try {
     const rules = ruleSet(check());
+    const baseUnreadable = new Set(UNREADABLE_RULES);
     if (!rules.has("BC-8a")) return ["TR-PROOF: the edited copy does not make BC-8a fail, so the proof has no red rule"];
-    const d = selfTestDetail(probes, rules);
+    const d = selfTestDetail(probes, rules, baseUnreadable);
     const problems = [];
     // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
     const reported = (name, text) => d.errors.some((e) => e.includes(`'${name}'`) && e.includes(text));
@@ -1359,14 +1367,55 @@ function proofF17() {
     // mutation must still be reported as unreadable, through TR-3's own flag, and never credited.
     MUTATED = { ...(saved ?? {}), [RUNNER_REL]: read(RUNNER_REL).replace(/\r\n/g, "\n").replace(GRANT_RESET, GRANT_RESET + "    approvedGrantOnRetry=true;\n") };
     const redGrant = ruleSet(check());
+    const redGrantUnreadable = new Set(UNREADABLE_RULES);
     if (!redGrant.has("BC-8n") || redGrant.has("TR-3")) problems.push("the second edited copy does not make BC-8n alone fail");
     else {
-      const d2 = selfTestDetail([probes[0]], redGrant);
+      const d2 = selfTestDetail([probes[0]], redGrant, redGrantUnreadable);
       if (d2.killed.includes("proof-unreadable-source")) problems.push("an unreadable TR-3 mutation is credited as killed while BC-8n is failing");
       if (!d2.errors.some((e) => e.includes("'proof-unreadable-source'") && e.includes("made the source unreadable"))) {
         problems.push("an unreadable TR-3 mutation is not reported while BC-8n is failing");
       }
     }
+    // Contract 8 (C8-07, N4): a mutation that makes a source NEWLY unreadable is never credited, even when the rules that report
+    // unreadability already fail on the baseline for a readable reason. The baseline edits ZT-2, MP-2b and MP-2c so that each fails
+    // while the scanner still reads the file. The probe (rule MP-2a) turns the reservation line of the same function into an
+    // unterminated string: ZT-2, MP-2b and MP-2c become unreadable, and MP-2a is the one rule that fails for a readable reason.
+    const C07_BASE = [
+      ["const CLOSURE_COMMIT_KINDS: readonly OwnRecordsKind[] = ['closure-decision', 'post-close'];", "const CLOSURE_COMMIT_KINDS: readonly OwnRecordsKind[] = ['closure-decision'];"],
+      ["  if (foreign.length > 0) {\n    return refuseNow(", "  if (foreign.length > 1) {\n    return refuseNow("],
+      ["  if (m[1] !== '0' || m[2] !== '0') {", "  if (m[1] !== '0' || m[2] !== '1') {"],
+    ];
+    const technicalPristine = read(TECHNICAL_REL).replace(/\r\n/g, "\n");
+    const c07Edited = applyEdits(technicalPristine, C07_BASE);
+    if (c07Edited.text === undefined) {
+      problems.push(`the C8-07 baseline edits do not apply: ${c07Edited.problem}`);
+    } else {
+      MUTATED = { ...(saved ?? {}), [TECHNICAL_REL]: c07Edited.text };
+      const c07Rules = ruleSet(check());
+      const c07Unreadable = new Set(UNREADABLE_RULES);
+      if (c07Unreadable.size !== 0 || !["ZT-2", "MP-2b", "MP-2c"].every((r) => c07Rules.has(r)) || c07Rules.has("MP-2a")) {
+        problems.push("the C8-07 baseline does not make ZT-2, MP-2b and MP-2c fail for a readable reason, with MP-2a green");
+      } else {
+        const newlyUnreadable = { name: "proof-newly-unreadable-red-reporters", rule: "MP-2a", rel: TECHNICAL_REL,
+          from: "  const reserved = ['commit', 'push'].filter((a) => ownerOnly.includes(a));", to: "  const reserved = 'open;" };
+        const d3 = selfTestDetail([newlyUnreadable], c07Rules, c07Unreadable);
+        if (d3.killed.includes(newlyUnreadable.name)) problems.push("a mutation that makes a source newly unreadable is credited as killed while its reporting rules already fail");
+        if (!d3.errors.some((e) => e.includes(`'${newlyUnreadable.name}'`) && e.includes("made the source unreadable"))) {
+          problems.push("a mutation that makes a source newly unreadable is not reported while its reporting rules already fail");
+        }
+      }
+      // The converse (the existing treatment, kept): an unreadable PRISTINE source does not make an unrelated mutation unreadable.
+      MUTATED = { ...(saved ?? {}), [CLOSURE_WAIT_REL]: read(CLOSURE_WAIT_REL).replace(/\r\n/g, "\n").replace("): readonly string[] {\n  if (identity === null) {", "): readonly string[] {\n  const unreadableBase = 'open;\n  if (identity === null) {") };
+      const baseRules = ruleSet(check());
+      const baseUnreadable = new Set(UNREADABLE_RULES);
+      if (!baseUnreadable.has("ZT-3")) problems.push("the unreadable baseline edit does not make ZT-3 unreadable");
+      else {
+        const unrelated = TRUTH_MUTATIONS.find((m) => m.name === "awaiting-closure-denies-continuation");
+        const d4 = selfTestDetail([unrelated], baseRules, baseUnreadable);
+        if (!d4.killed.includes(unrelated.name)) problems.push("an unrelated mutation is not killed while an unreadable pristine source is in the baseline");
+      }
+    }
+    MUTATED = saved;
     return problems.map((p) => `TR-PROOF: ${p}`);
   } finally {
     MUTATED = saved;
@@ -1385,7 +1434,7 @@ let RED_SUMMARY = null;
 
 function run() {
   const problems = check();
-  const d = selfTestDetail(TRUTH_MUTATIONS, ruleSet(problems));
+  const d = selfTestDetail(TRUTH_MUTATIONS, ruleSet(problems), new Set(UNREADABLE_RULES));
   if (problems.length > 0) {
     RED_SUMMARY = `val-projectos-boot-continue1a: self-test on a red tree: ${d.killed.length} mutations killed, ${d.notExercised.length} not exercised (rule already failing), ${d.stale} stale anchors`;
   }

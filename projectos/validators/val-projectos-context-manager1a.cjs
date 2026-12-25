@@ -218,12 +218,13 @@ function modulesOf(text) {
 function textProblems(raw, tracked) {
   const errors = [];
   // A third element marks a scanner that could not read the mutated source (F17): the self-test reports it, and does not credit it.
-  const E = (rule, message, unreadable = false) => errors.push(unreadable ? [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`, true] : [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  // The third element names the SOURCE the scanner could not read (Contract 8, C8-07): the self-test keys unreadability by rule and source.
+  const E = (rule, message, source = null) => errors.push(source === null ? [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`] : [rule, `${rule} ${RULE_NAMES[rule]}: ${message}`, source]);
   // Contract 8 (B3, N4): a source file the scanner cannot strip marks every rule that reads it unreadable (an error, never a kill).
   // The finish document is prose, read as text and never stripped, so it is not a source here.
   for (const rel of Object.keys(raw)) {
     if (rel === FINISH || typeof raw[rel] !== "string" || strippedOf(raw[rel]).ok) continue;
-    for (const rule of rulesReading(rel)) E(rule, `the scanner cannot strip the comments of ${rel}, so this rule is not judged`, true);
+    for (const rule of rulesReading(rel)) E(rule, `the scanner cannot strip the comments of ${rel}, so this rule is not judged`, rel);
   }
   const key = code(raw[KEY]);
   const items = code(raw[ITEMS]);
@@ -427,13 +428,13 @@ function textProblems(raw, tracked) {
   // review-only record and the checked assignment; both are plain `assign` today. Each expected site must also be found as
   // executable code at one of those write positions, so a commented-out real write with another one elsewhere is refused.
   const evidenceWrites = writesTo(raw[RUNNER], "evidence");
-  if (!evidenceWrites.ok) E("CM-9", `the scanner cannot read the writes to evidence in the runner (at ${evidenceWrites.at}): ${evidenceWrites.why}`, true);
+  if (!evidenceWrites.ok) E("CM-9", `the scanner cannot read the writes to evidence in the runner (at ${evidenceWrites.at}): ${evidenceWrites.why}`, RUNNER);
   else {
     const writeAt = new Set(evidenceWrites.writes.map((w) => w.start));
     if (evidenceWrites.writes.length !== 2) E("CM-9", `the evidence is assigned somewhere other than the stored-context assignment and the review-only record (${evidenceWrites.writes.length} writes, two expected)`);
     for (const site of ["evidence = reviewOnlyOn.evidence;", "evidence = withStoredContext(\n      {\n        ...collectEvidence(sys, root, { sessionId, brief, checks, records: recordSnapshot }),\n        invocationId: invocation.invocationId,\n        ...(established === null ? {} : { checkedCandidate: { digest: established.digest, pathCount: established.pathCount, attempt: established.attempt } }),\n      },\n      contextRun?.evidence() ?? null,\n    );"]) {
       const found = executableIndexOf(raw[RUNNER], site);
-      if (!found.ok) E("CM-9", `the scanner cannot find the expected evidence write (at ${found.at}): ${found.why}`, true);
+      if (!found.ok) E("CM-9", `the scanner cannot find the expected evidence write (at ${found.at}): ${found.why}`, RUNNER);
       else if (found.offsets.length !== 1 || !writeAt.has(found.offsets[0])) E("CM-9", `the expected evidence write ${JSON.stringify(site.slice(0, 40))} is not one executable write to evidence`);
     }
   }
@@ -1054,7 +1055,11 @@ function selfTest(raw, tracked, table = MUTATIONS) {
   const notExercised = [];
   const stale = [];
   const unreadable = [];
-  const baseline = new Set(textProblems(raw, tracked).map(([rule]) => rule));
+  const baselineProblems = textProblems(raw, tracked);
+  const baseline = new Set(baselineProblems.map(([rule]) => rule));
+  // Contract 8 (C8-07, N4): the rules the scanner cannot read on the PRISTINE source, kept apart from the rules that fail (`baseline`).
+  const unreadableKey = (p) => `${p[0]}|${p[2]}`;
+  const baselineUnreadable = new Set(baselineProblems.filter((p) => p[2] !== undefined).map(unreadableKey));
   for (const m of table) {
     const wanted = [...new Set([m.rule, ...m.also])].sort();
     let source;
@@ -1103,8 +1108,9 @@ function selfTest(raw, tracked, table = MUTATIONS) {
       continue;
     }
     const probs = textProblems(source.raw, source.tracked);
-    // Only a rule that is not already failing on the pristine source can report an unreadable mutation (F10).
-    const broken = probs.find((p) => p[2] === true && !baseline.has(p[0]));
+    // Contract 8 (C8-07, N4): a mutation that makes a source NEWLY unreadable (unreadable now, not on the pristine source) is an error, even when
+    // its rule already fails on the pristine source for a readable reason. Pristine unreadability is not reported for unrelated mutations.
+    const broken = probs.find((p) => p[2] !== undefined && !baselineUnreadable.has(unreadableKey(p)));
     if (broken !== undefined) {
       // The scanner could not read the mutated source: an error of the self-test, never a kill.
       unreadable.push(m.name);
@@ -1160,6 +1166,19 @@ const PROOF_TABLE_BROKEN = [
   { ...M("f17-baseline-rule-beside-unreadable", "CM-9", RUN_CONTEXT, "        withheld: base.withheld,\n", GONE), want: "notExercised" },
 ];
 
+// Contract 8 (C8-07, N4): the baseline is the stored-context return renamed (CM-9 fails for a readable reason); see f17Proof.
+const C07_PROBE_EDITS = [
+  ["    const conflicts = [\n", "    if (conflicts.length > 0) return refused(['REFUSED (REVIEW_ONLY_NOT_COMBINABLE): x']);\n    const conflicts = [\n"],
+  ["    evidence = withStoredContext(\n", "    const probeList = [evidence = null];\n    evidence = withStoredContext(\n"],
+];
+const PROOF_TABLE_C07 = [
+  { ...MX("f17-newly-unreadable-beside-red-reporter", "CM-1", RUNNER, C07_PROBE_EDITS), want: "unreadable" },
+];
+// The same probe, on a baseline whose CM-9 failure is the pristine unreadability of another source (KEY): by source, it is still reported.
+const PROOF_TABLE_C07_SOURCE = [
+  { ...MX("f17-newly-unreadable-beside-another-sources-unreadable", "CM-1", RUNNER, C07_PROBE_EDITS), want: "unreadable" },
+];
+
 function proofOutcomes(st, table, errors) {
   let ran = 0;
   for (const p of table) {
@@ -1180,7 +1199,22 @@ function f17Proof(raw, tracked) {
   const ran = proofOutcomes(judge(red, tracked, PROOF_TABLE).st, PROOF_TABLE, errors);
   const pristineBroken = { ...raw, [RUNNER]: raw[RUNNER].replace(PRISTINE_BROKEN_SITE, "    evidence = withStoredContext('\n") };
   const ranBroken = proofOutcomes(judge(pristineBroken, tracked, PROOF_TABLE_BROKEN).st, PROOF_TABLE_BROKEN, errors);
-  return { errors, ran: ran + ranBroken };
+  // Contract 8 (C8-07, N4): a mutation that makes the runner NEWLY unreadable to the write scan is never credited, even when CM-9 already
+  // fails on the baseline for a readable reason. Baseline: the stored-context return is renamed, so CM-9 fails and the scanner still reads
+  // the runner. Probe (rule CM-1): a conflicts refusal is added (CM-1's ordering pin fires), and an assignment inside an array literal is
+  // added before the checked evidence write, which the write scan cannot classify, so CM-9 becomes unreadable.
+  const c07Base = { ...raw, [RUNNER]: raw[RUNNER].replace("return stored === null ? evidence : ({ ...evidence, storedContext: stored } as ExecutionEvidence);", "return stored === null ? evidence2 : ({ ...evidence, storedContext: stored } as ExecutionEvidence);") };
+  // The baseline must keep CM-9 failing for a readable reason, or the case above proves nothing.
+  const c07Textual = textProblems(c07Base, tracked);
+  if (!c07Textual.some(([rule]) => rule === "CM-9") || c07Textual.some((p) => p[2] !== undefined)) errors.push("CM-M: the F17 proof baseline does not make CM-9 fail for a readable reason");
+  const ranC07 = proofOutcomes(judge(c07Base, tracked, PROOF_TABLE_C07).st, PROOF_TABLE_C07, errors);
+  // Contract 8 (C8-07, N4), by source: the pristine unreadability of ANOTHER file (KEY) makes CM-9 unreadable on the baseline, so a rule
+  // is not exempted for a source it did not fail on. The probe is the same: CM-9 cannot read the runner, and CM-1 fires.
+  const keyBase = { ...raw, [KEY]: String(raw[KEY] ?? "") + "\nconst c07KeyProbe = 'open;\n" };
+  const keyBaseline = textProblems(keyBase, tracked);
+  if (!keyBaseline.some(([rule]) => rule === "CM-9")) errors.push("CM-M: the F17 proof baseline does not make CM-9 unreadable through KEY");
+  const ranC07Source = proofOutcomes(judge(keyBase, tracked, PROOF_TABLE_C07_SOURCE).st, PROOF_TABLE_C07_SOURCE, errors);
+  return { errors, ran: ran + ranBroken + ranC07 + ranC07Source };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1210,7 +1244,7 @@ function runDetail() {
   const tracked = trackedFiles();
   const { problems, st } = judge(raw, tracked, MUTATIONS);
   const proof = f17Proof(raw, tracked);
-  const expectedProbes = PROOF_TABLE.length + PROOF_TABLE_BROKEN.length;
+  const expectedProbes = PROOF_TABLE.length + PROOF_TABLE_BROKEN.length + PROOF_TABLE_C07.length + PROOF_TABLE_C07_SOURCE.length;
   const selfTestErrors = [...tableProblems(MUTATIONS), ...st.errors, ...proof.errors];
   if (proof.ran !== expectedProbes) selfTestErrors.push(`CM-M: the F17 proof did not run all its cases (${proof.ran} of ${expectedProbes})`);
   detailMemo = { errors: [...problems, ...selfTestErrors], st };
