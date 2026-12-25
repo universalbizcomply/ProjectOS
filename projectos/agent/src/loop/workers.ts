@@ -117,6 +117,12 @@ export type WorkerOutcome =
        */
       readonly reviewDiagnostics?: unknown;
       /**
+       * The first few commands a reviewer adapter refused, screened and inert, each with the rule that found it (contract 4).
+       * Beside the outcome and in neither stream, so nothing that reads the reviewer's output ever reads them. For a
+       * person's local note only: nothing decides on them.
+       */
+      readonly refusedCommands?: unknown;
+      /**
        * The worker's own handle on the run, when it reported one. Null means this run cannot be
        * rejoined — which is a fact to record, not a detail to paper over: a later "reconnect" that
        * silently started a fresh worker would lose the first one's work without saying so.

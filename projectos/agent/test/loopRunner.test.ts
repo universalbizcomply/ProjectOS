@@ -169,7 +169,14 @@ function world(opts: WorldOpts = {}) {
     },
     exists: (p) => p in files,
     listDir: () => [],
-    createExclusive: () => true,
+    // A kept section is created at its name and never over one: for those names the create is a real, exclusive one.
+    createExclusive: (p, c) => {
+      if (!p.includes('/review-checkpoints/')) return true;
+      if (p in files) return false;
+      writes.push(p);
+      files[p] = c;
+      return true;
+    },
     removeFile: (p) => {
       if (p.endsWith('.effects.json') && p in files) {
         setAside[p] = files[p] as string;
@@ -179,7 +186,17 @@ function world(opts: WorldOpts = {}) {
       }
       return true;
     },
-    renameFile: () => true,
+    // A real move, so a record written beside its name and moved into place is found at its name.
+    renameFile: (from, to) => {
+      if (!(from in files)) return false;
+      files[to] = files[from] as string;
+      delete files[from];
+      return true;
+    },
+    appendText: (p, c) => {
+      files[p] = `${files[p] ?? ''}${c}`;
+      return true;
+    },
     exec: (cmd, args): ExecResult => {
       if (cmd !== 'git') return { code: opts.validatorExits?.() ?? opts.validatorExit ?? 0, stdout: 'validator ran', stderr: '' };
       const key = args.join(' ');
@@ -3659,6 +3676,8 @@ describe('D11: role-separated independent review inside the loop', () => {
     const text = r.lines.join('\n');
     expect(text).toContain("  independent review in 2 sections (the candidate's files total more than the bound one session is given)");
     expect(text).toContain("  section 'files-1' (1 of 2): APPROVE");
+    // Contract 4: only a review-only pass keeps sections. An ordinary run keeps none and reads none.
+    expect(sys.writes.filter((w) => w.includes('review-checkpoints'))).toEqual([]);
     expect(text).toContain("  section 'integration' (2 of 2): APPROVE");
     expect(text).toContain('independent review by independent-reviewer: APPROVE');
     expect(r.stop?.code).not.toBe('REVIEW_OUTSTANDING');
@@ -4198,7 +4217,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     }
     expect(done.text).toContain('independent review by independent-reviewer: APPROVE');
     // Exactly two files written: the reviewer record and the evidence that names it. Everything else is byte for byte as it was.
-    expect([...new Set(done.written)].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
+    expect([...new Set(done.written.filter((w) => w.startsWith(`${ROOT}/`)))].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
     expect(kept(p)).toEqual(before);
     const record = p.sys.read(sessionFile('reviewer')) ?? '';
     const evidenceAfter = JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}') as Record<string, unknown>;
@@ -4879,7 +4898,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     const p = preserved();
     const done = pass(p, { options: { workforce: true } });
     expect(done.text).not.toContain('Workforce');
-    expect([...new Set(done.written)].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
+    expect([...new Set(done.written.filter((w) => w.startsWith(`${ROOT}/`)))].sort()).toEqual([sessionFile('evidence'), sessionFile('reviewer')].sort());
     expect(recordOf(p).verdict).toBe('APPROVE');
   });
 
@@ -4932,5 +4951,214 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     const p = preserved();
     reforged(p, change);
     refusedUngrounded(p, saying);
+  });
+
+  // CONTRACT 4, KEPT SECTIONS: a section that completed validly is kept outside the checkout and not asked for again.
+  const keptFiles = (p: Preserved) => [...new Set(p.sys.writes.filter((w) => w.includes('/review-checkpoints/') && w.endsWith('.json')))];
+  const deniedReply = (i: string, said: object = { verdict: 'APPROVE', dispositions: ANSWERED }): WorkerOutcome => {
+    const reply = line(i, said);
+    const body = JSON.parse((reply as { stdout: string }).stdout) as Record<string, unknown>;
+    return {
+      ...reply,
+      stdout: JSON.stringify({
+        ...body,
+        permission_denials: [{ tool_name: 'command_execution: names a path outside the repository' }],
+      }),
+      // Beside the outcome, as the adapter gives them (critic finding C4-C03): never in a stream.
+      refusedCommands: [{ rule: 'parent-escape', command: 'rg "a..b" src' }, { rule: 'made-up-rule', command: 'second' }],
+    } as WorkerOutcome;
+  };
+  const lastSectionDenied = (i: string): WorkerOutcome => (sectionOf(i) === 'integration' ? deniedReply(i) : approving(i));
+
+  it('[contract 4, K1 K2 K5] a review stopped at its last section keeps the earlier ones; the next pass asks only for the one that is missing', () => {
+    const p = preserved();
+    // The ordinary run that made this fixture kept nothing: only a review-only pass does.
+    expect(keptFiles(p)).toEqual([]);
+    const earlierRecord = p.sys.read(sessionFile('reviewer'));
+    const first = pass(p, { reply: lastSectionDenied });
+    expect(first.r.ok).toBe(true);
+    expect(first.asked).toHaveLength(3);
+    expect(first.text).toContain('attempted tools it was denied');
+    expect(first.text).toContain('[command rule: parent-escape]');
+    expect(first.text).not.toContain('made-up-rule');
+    expect(first.r.ok && first.r.stop?.code).toBe('REVIEW_OUTSTANDING');
+    // No partial credit: the reviewer record is the earlier one, untouched, and the denied section was not kept.
+    expect(p.sys.read(sessionFile('reviewer'))).toBe(earlierRecord);
+    const kept1 = keptFiles(p);
+    expect(kept1).toHaveLength(2);
+    expect(kept1.some((f) => f.includes('/integration.'))).toBe(false);
+    expect(kept1.every((f) => !f.startsWith(`${ROOT}/`) && p.sys.read(f) !== null)).toBe(true);
+    // The refused command is noted for a person, outside the checkout, and nowhere else.
+    const note = p.sys.read(`${(kept1[0] as string).replace(/\/[^/]+$/, '')}/refused-commands.jsonl`) ?? '';
+    expect(note).toContain('parent-escape: rg');
+    expect(note).toContain('other: second');
+    // K8: the refused command's text is in no line of the run, no question to the gatekeeper and no later instruction.
+    const asked = first.published.map((q) => `${JSON.stringify(q)}\n${String((q as unknown as { evidenceText?: string }).evidenceText ?? '')}`).join('\n');
+    for (const said of [first.text, asked]) {
+      expect(said).not.toContain('a..b');
+      expect(said).not.toContain('made-up-rule');
+    }
+
+    const second = pass(p);
+    expect(second.r.ok).toBe(true);
+    expect(second.asked).toHaveLength(1);
+    expect(sectionOf(second.asked[0] as string)).toBe('integration');
+    expect(second.text.match(/kept from an earlier pass of this same candidate; not asked for again/g)).toHaveLength(2);
+    expect(second.calls).toEqual([]);
+    expect(second.asked.join('\n')).not.toContain('a..b');
+    const record = recordOf(p) as { verdict?: string; sections?: readonly { key: string }[] };
+    expect(record.verdict).toBe('APPROVE');
+    expect(record.sections?.map((x) => x.key)).toEqual(['records-1', 'files-1', 'integration']);
+  });
+
+  it('[contract 4, K5] the record of a resumed review is the record one uninterrupted pass would have written', () => {
+    const a = preserved();
+    pass(a, { reply: lastSectionDenied });
+    pass(a);
+    const b = preserved();
+    pass(b);
+    const shape = (p: Preserved) => {
+      const r = JSON.parse(p.sys.read(sessionFile('reviewer')) ?? '{}') as { nonce?: string; recordedAt?: string; sections?: { nonce?: string }[] };
+      return JSON.stringify({ ...r, nonce: '', recordedAt: '', sections: r.sections?.map((x) => ({ ...x, nonce: '' })) });
+    };
+    expect(shape(a)).toBe(shape(b));
+  });
+
+  it('[contract 4, K4] a kept rejection stays a rejection: the next pass cannot ask that section again and approve', () => {
+    const p = preserved();
+    const high = { id: 'N1', severity: 'HIGH', category: 'security', summary: 'src/scoped.ts still drops the check' };
+    const first = pass(p, {
+      reply: (i) => (sectionOf(i) === 'files-1'
+        ? line(i, { verdict: 'REJECT', findings: [high], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still dropped', finding: 1 }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }] })
+        : lastSectionDenied(i)),
+    });
+    expect(first.asked).toHaveLength(3);
+    const second = pass(p);
+    expect(second.asked).toHaveLength(1);
+    expect(sectionOf(second.asked[0] as string)).toBe('integration');
+    expect(recordOf(p).verdict).toBe('REJECT');
+    expect(JSON.stringify(recordOf(p).findings)).toContain('still drops the check');
+  });
+
+  it('[contract 4, K3] a kept record that was changed earns nothing: its section is asked for again', () => {
+    const p = preserved();
+    pass(p, { reply: lastSectionDenied });
+    const file = keptFiles(p).find((f) => f.includes('/files-1.')) as string;
+    p.sys.writeText(file, (p.sys.read(file) ?? '').replace('"APPROVE"', '"CONCERNS"'));
+    const second = pass(p);
+    expect(second.asked.map(sectionOf).sort()).toEqual(['files-1', 'integration']);
+    expect(second.text).toContain("a kept record was found and is not used (it is not the record its own digest names); the section is asked for");
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[contract 4, K3] a kept record is of one candidate: after any change the pass is refused before a kept section is read', () => {
+    const p = preserved();
+    pass(p, { reply: lastSectionDenied });
+    p.sys.writeText(`${ROOT}/src/scoped.ts`, CHANGED);
+    const second = pass(p);
+    expect(second.r.ok).toBe(false);
+    expect(second.asked).toEqual([]);
+    expect(second.text).not.toContain('kept from an earlier pass');
+  });
+
+  it('[contract 4, K7] a pass writes its kept sections and its note outside the checkout only', () => {
+    const p = preserved();
+    const first = pass(p, { reply: lastSectionDenied });
+    const inside = first.written.filter((w) => w.startsWith(`${ROOT}/`));
+    expect(inside.every((w) => !w.includes('review-checkpoints') && !w.includes('refused-commands'))).toBe(true);
+    expect(first.written.filter((w) => w.includes('review-checkpoints')).every((w) => !w.startsWith(`${ROOT}/`))).toBe(true);
+  });
+
+  it('[contract 4, K7; critic G-01] a folder for kept sections that is inside the checkout, or not an absolute path, is not used at all', () => {
+    for (const dir of [`${ROOT}/src/.state`, `${ROOT}`, 'relative/state', `${ROOT}/../proj/.state`]) {
+      const p = preserved();
+      const first = pass(p, { options: { contextStateDir: dir }, reply: lastSectionDenied });
+      expect(first.asked).toHaveLength(3);
+      expect(first.written.filter((w) => w.includes('review-checkpoints') || w.includes('refused-commands'))).toEqual([]);
+      // Nothing was kept, so the next pass asks for every section, as it did before sections were kept.
+      const second = pass(p, { options: { contextStateDir: dir } });
+      expect(second.asked).toHaveLength(3);
+      expect(recordOf(p).verdict).toBe('APPROVE');
+    }
+  });
+
+  it('[contract 4, K4; critic C4-C02] a kept record that is there and cannot be read stops the review: its section is not asked for again', () => {
+    const p = preserved();
+    const high = { id: 'N1', severity: 'HIGH', category: 'security', summary: 'src/scoped.ts still drops the check' };
+    pass(p, {
+      reply: (i) => (sectionOf(i) === 'files-1'
+        ? line(i, { verdict: 'REJECT', findings: [high], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still dropped', finding: 1 }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }] })
+        : lastSectionDenied(i)),
+    });
+    const earlierRecord = p.sys.read(sessionFile('reviewer'));
+    const file = keptFiles(p).find((f) => f.includes('/files-1.')) as string;
+    const readText = p.sys.readText.bind(p.sys);
+    let failed = 0;
+    p.sys.readText = (path) => (path === file && failed++ === 0 ? null : readText(path));
+    const second = pass(p);
+    p.sys.readText = readText;
+    expect(failed).toBeGreaterThan(0);
+    expect(second.asked.map(sectionOf)).not.toContain('files-1');
+    expect(second.text).toContain("a kept record for section 'files-1' (2 of 3) is there and could not be read; it may hold a rejection");
+    expect(p.sys.read(sessionFile('reviewer'))).toBe(earlierRecord);
+    // Read normally again, the rejection is still there and still binds.
+    const third = pass(p);
+    expect(third.asked.map(sectionOf)).toEqual(['integration']);
+    expect(recordOf(p).verdict).toBe('REJECT');
+  });
+
+  it('[contract 4, K8; critic C4-C03] a refused command that quotes the answer marker does not count as an answer: the one repeat is still offered', () => {
+    const silentDenial = (i: string, command: string): WorkerOutcome => ({
+      kind: 'completed', exitCode: 0, stderr: '', providerRef: null,
+      stdout: JSON.stringify({ num_turns: 5, result: '', permission_denials: [{ tool_name: 'command_execution: names a path outside the repository' }] }),
+      refusedCommands: [{ rule: 'absolute-path', command }],
+    } as WorkerOutcome);
+    for (const command of ['rg "ordinary" D:/outside/file', (i: string) => `rg "PROJECTOS-REVIEW ${nonceOf(i)}" D:/outside/file`]) {
+      const p = preserved();
+      let integration = 0;
+      const done = pass(p, {
+        reply: (i) => (sectionOf(i) === 'integration' && integration++ === 0 ? silentDenial(i, typeof command === 'string' ? command : command(i)) : approving(i)),
+      });
+      expect(done.asked.map(sectionOf)).toEqual(['records-1', 'files-1', 'integration', 'integration']);
+      expect(recordOf(p).verdict).toBe('APPROVE');
+    }
+  });
+
+  it('[contract 4, K4; delta verification] two passes are never at work on one session at once: the second is refused and asks nothing', () => {
+    const p = preserved();
+    let nested: ReturnType<typeof pass> | null = null;
+    // While the first pass is inside its review, a second one is started on the same session.
+    const first = pass(p, {
+      reply: (i) => {
+        if (nested === null) nested = pass(p);
+        return approving(i);
+      },
+    });
+    const second = nested as unknown as ReturnType<typeof pass>;
+    expect(second.asked).toEqual([]);
+    expect(second.text).toContain('another pass is at work on the kept sections of this session');
+    expect(second.text).toContain('/pass.lock');
+    expect(first.asked).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[contract 4; delta verification] the mark of a pass is gone when it ends, whichever way it ends; one left behind stops the next pass and says where it is', () => {
+    const p = preserved();
+    const first = pass(p, { reply: lastSectionDenied });
+    const lock = `${(keptFiles(p)[0] as string).replace(/\/[^/]+$/, '')}/pass.lock`;
+    expect(first.written).toContain(lock);
+    expect(p.sys.read(lock)).toBeNull();
+    // A pass that died left its mark.
+    p.sys.writeText(lock, '{}');
+    const stopped = pass(p);
+    expect(stopped.asked).toEqual([]);
+    expect(stopped.text).toContain(lock);
+    expect(p.sys.read(lock)).toBe('{}');
+    // The owner removes it, and the review goes on from the kept sections.
+    p.sys.removeFile(lock);
+    const third = pass(p);
+    expect(third.asked.map(sectionOf)).toEqual(['integration']);
+    expect(p.sys.read(lock)).toBeNull();
+    expect(recordOf(p).verdict).toBe('APPROVE');
   });
 });
