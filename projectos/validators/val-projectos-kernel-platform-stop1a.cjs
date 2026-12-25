@@ -44,7 +44,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { executableIndexOf } = require("./lib/source-scan.cjs");
+const { executableIndexOf, stripped } = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const STOP_REL = "projectos/agent/src/loop/platformStop.ts";
@@ -618,39 +618,15 @@ function read(rel) {
   return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8").replace(/\r\n/g, "\n") : null;
 }
 
-/** Strip comments outside strings — the same walk `val-projectos-kernel-cost-cap1a` uses. */
+/**
+ * The text with its comments blanked by the scanner's stripped() (contract 9, FU-3): the same offsets as the raw text, so every offset
+ * read from it is comparable with the others. An unterminated comment makes stripped() fail; the text is then returned as
+ * it is, and the scanner's own lookups on it fail too, which marks their rule unreadable (an error, never a kill). A raw walk
+ * here would have cut the rest of the file at an unterminated `/*`, and the scanner would never have seen it.
+ */
 function code(text) {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    const n = text[i + 1];
-    if (c === "/" && n === "*") {
-      const end = text.indexOf("*/", i + 2);
-      out += " ";
-      i = end < 0 ? text.length : end + 2;
-      continue;
-    }
-    if (c === "/" && n === "/" && text[i - 1] !== ":") {
-      const end = text.indexOf("\n", i);
-      i = end < 0 ? text.length : end;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`") {
-      let j = i + 1;
-      while (j < text.length && text[j] !== c) {
-        if (text[j] === "\\") j += 1;
-        else if (c !== "`" && text[j] === "\n") break;
-        j += 1;
-      }
-      out += text.slice(i, j + 1);
-      i = j + 1;
-      continue;
-    }
-    out += c;
-    i += 1;
-  }
-  return out;
+  const blanked = stripped(text);
+  return blanked.ok ? blanked.text : text;
 }
 
 /** A function's text from its declaration to the next top-level declaration — enough to scope a count. */
@@ -1053,6 +1029,7 @@ function selfTest(raw) {
 function proofF17(raw) {
   PROOF_RAN = true;
   const UNREADABLE_PROBE = { name: "proof-unreadable-halt-source", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    let got: Extract<SessionResult, { ok: true }> | null = null;\n    const unreadableProbe = 'open;" };
+  const UNTERMINATED_COMMENT_PROBE = { name: "proof-unterminated-comment", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    /* open\n    let got: Extract<SessionResult, { ok: true }> | null = null;" };
   const probes = [
     MUTATIONS.find((m) => m.name === "environment-home"),
     MUTATIONS.find((m) => m.name === "cli-gate-removed"),
@@ -1064,6 +1041,10 @@ function proofF17(raw) {
     // An unreadable source (contract 8, N4): an unterminated string makes the halt path's source unreadable to the scanner. PS-20 is
     // then marked unreadable, the probe is reported and never credited, and the same probe is reported while PS-19 already fails.
     UNREADABLE_PROBE,
+    // Contract 9 (FU-3): an UNTERMINATED block comment is unreadable too. The anchor is after the file's last comment closer, so the
+    // comment never closes. Before the change, code() cut the rest of the file at the `/*` and PS-20 failed on the missing text, which
+    // credited the probe as a kill; now the scanner reads the source as unreadable and the probe is reported, never credited.
+    UNTERMINATED_COMMENT_PROBE,
   ];
   if (probes.some((p) => p === undefined)) return ["PS-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [STOP_REL]: raw[STOP_REL] + "\nconst probeDirectory = os.homedir();\n" };
@@ -1081,11 +1062,19 @@ function proofF17(raw) {
   }
   // Unreadable source (N4): with PS-19 already failing (the red copy above), the unreadable probe is reported, and never credited.
   if (d.killed.includes("proof-unreadable-halt-source")) problems.push("a mutated source the scanner cannot read is credited as killed");
+  if (d.killed.includes("proof-unterminated-comment")) problems.push("a mutated source with an unterminated block comment is credited as killed");
+  if (!d.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable"))) {
+    problems.push("a mutated source with an unterminated block comment is not reported as unreadable");
+  }
   if (!d.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
     problems.push("an unreadable mutated source is not reported while another rule fails");
   }
   // The same probe on the pristine tree (no other rule failing) is reported too, and never credited.
-  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE], ruleSet(check(raw)));
+  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE, UNTERMINATED_COMMENT_PROBE], ruleSet(check(raw)));
+  if (quiet.killed.includes("proof-unterminated-comment")) problems.push("an unterminated block comment is credited as killed on the pristine tree");
+  if (!quiet.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable"))) {
+    problems.push("an unterminated block comment is not reported as unreadable on the pristine tree");
+  }
   if (quiet.killed.includes("proof-unreadable-halt-source")) problems.push("an unreadable mutated source is credited as killed on the pristine tree");
   if (!quiet.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
     problems.push("an unreadable mutated source is not reported on the pristine tree");
