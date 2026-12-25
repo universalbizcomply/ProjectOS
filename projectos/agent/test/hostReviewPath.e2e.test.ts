@@ -110,6 +110,59 @@ describe('`projectos run`, unattended, through the production Host review client
     expect(ledgerOf(w.root).map((e) => e.requestId)).toEqual([record!.declared['requestId']]);
   });
 
+  it('[contract 3; critic finding C3-CODEX-01] a file written after the checks, as the gate is announced, is never committed or put to the Host', () => {
+    const sys = slice.fixedClock();
+    const { w, adapters } = slice.started(sys, 'unattended');
+    const { host, client } = hostAndClient();
+    let wrote = 0;
+    const run = slice.runOnce(sys, w, adapters, {
+      hostReview: client,
+      onState: (state) => {
+        if (state === 'AWAITING_GATE' && wrote === 0) {
+          wrote += 1;
+          writeFileSync(join(w.root, 'delivered.txt'), 'written after the checks ran\n');
+        }
+      },
+    });
+    expect(wrote).toBe(1);
+    expect(run.r.stop?.code).toBe('SCOPE_DECISION');
+    expect(run.r.stop?.detail).toContain('the checks reported as passing are not of the candidate now in the checkout');
+    // Nothing was committed, nothing was asked, nothing was published.
+    expect(slice.git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(host.providerCalls).toBe(0);
+    expect(host.outbox.size).toBe(0);
+    expect(slice.git(w.root, 'rev-parse', `origin/${slice.BRANCH}`).trim()).toBe(w.head);
+    expect(run.trace).not.toContain('local candidate committed before review');
+  });
+
+  it('[contract 3; critic follow-up C3-CODEX-F02] a check that changes a file leaves no checked candidate: no local commit is made and HEAD stays', () => {
+    const base = slice.fixedClock();
+    let wrote = 0;
+    let root = '';
+    const sys: typeof base = {
+      ...base,
+      exec(cmd, args, options) {
+        // The first command that is not git's is a check of this phase.
+        if (cmd !== 'git' && root !== '' && wrote === 0) {
+          wrote += 1;
+          writeFileSync(join(root, 'delivered.txt'), 'written by a check\n');
+        }
+        return base.exec(cmd, args, options);
+      },
+    };
+    const { w, adapters } = slice.started(sys, 'unattended');
+    root = w.root;
+    const { host, client } = hostAndClient();
+    const run = slice.runOnce(sys, w, adapters, { hostReview: client });
+    expect(wrote).toBe(1);
+    expect(run.r.stop?.code).toBe('SCOPE_DECISION');
+    expect(run.r.stop?.detail).toContain('no candidate was recorded as checked for this attempt');
+    expect(run.states).not.toContain('AWAITING_GATE');
+    expect(slice.git(w.root, 'rev-parse', 'HEAD').trim()).toBe(w.head);
+    expect(host.providerCalls).toBe(0);
+    expect(run.trace).not.toContain('local candidate committed before review');
+  });
+
   it.each([
     // [behaviour, provider calls, whether the reservation survives]
     ['absent', 0, false],

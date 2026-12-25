@@ -320,7 +320,7 @@ export function answerInteractively(w: World, fill: Record<string, unknown>, req
  * composed port is replaced by the same production port with the same wait, whose sleep hook is the
  * moment the owner saves the decision. Omitted, the gate is not held (`--gate-wait-minutes 0`).
  */
-export function runOnce(sys: System, w: World, adapters: AdapterRegistry, opts: { hostReview?: HostReviewPort; answer?: Record<string, unknown> } = {}) {
+export function runOnce(sys: System, w: World, adapters: AdapterRegistry, opts: { hostReview?: HostReviewPort; answer?: Record<string, unknown>; onState?: (state: string) => void } = {}) {
   const composed = composeGatekeeper({ sys, root: w.root }, { gateWaitMinutes: 0, ...(opts.hostReview === undefined ? {} : { hostReview: opts.hostReview }) });
   if (!composed.ok) throw new Error(`composition refused: ${composed.lines.join(' / ')}`);
   let answeredDuringWait = 0;
@@ -346,6 +346,7 @@ export function runOnce(sys: System, w: World, adapters: AdapterRegistry, opts: 
     ...(gatekeeper === undefined ? {} : { gatekeeper }),
     onWorkState: (p: { state: string }) => {
       states.push(p.state);
+      opts.onState?.(p.state);
     },
     invocation: { pid: 4242, ppid: 1717, argv: ['node', 'projectos.js', 'run', '--execute'], cwd: w.root },
   });

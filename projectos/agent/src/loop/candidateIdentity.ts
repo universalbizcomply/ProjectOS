@@ -71,7 +71,6 @@
  */
 import { createHash } from 'node:crypto';
 import type { ExecResult, System } from '../system.js';
-import { porcelainPaths } from './observation.js';
 import {
   GATEKEEPER_DECISIONS_REL,
   GATEKEEPER_LEDGER_LOCK_REL,
@@ -194,11 +193,12 @@ function git(sys: System, root: string, args: readonly string[], run?: Candidate
  * READ FROM THE INDEX, which is what a commit would carry forward for a path whose content changed.
  * A path absent from this map is untracked, and takes git's own default for a new file.
  */
-function indexModes(sys: System, root: string, paths: readonly string[], run?: CandidateGit): ReadonlyMap<string, string> {
+function indexModes(sys: System, root: string, paths: readonly string[], run?: CandidateGit): ReadonlyMap<string, string> | null {
   const modes = new Map<string, string>();
   if (paths.length === 0) return modes;
   const r = git(sys, root, ['ls-files', '--stage', '-z', '--', ...paths], run);
-  if (!r.ok) return modes;
+  // A lookup that did not work is not an empty answer (critic finding C3-CODEX-04): every mode would become the default.
+  if (!r.ok) return null;
   for (const record of r.out.split('\0')) {
     // `<mode> <object> <stage>\t<path>`
     const tab = record.indexOf('\t');
@@ -208,6 +208,36 @@ function indexModes(sys: System, root: string, paths: readonly string[], run?: C
     if (mode !== '' && path !== '') modes.set(path, mode);
   }
   return modes;
+}
+
+/**
+ * The paths `git status --porcelain` names, for the candidate: both sides of a rename or copy, and apart from them the
+ * names Git printed in escaped form, which are not read back.
+ */
+export function statusPaths(porcelain: string): { readonly paths: readonly string[]; readonly escaped: readonly string[] } {
+  const paths: string[] = [];
+  const escaped: string[] = [];
+  /** One name from the start of `text`: quoted as Git quotes, or plain up to `stop` when given. */
+  const field = (text: string, stop: string | null): { name: string; rest: string } => {
+    if (text.startsWith('"')) {
+      let i = 1;
+      while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+      const inner = text.slice(1, i);
+      if (inner.includes('\\')) escaped.push(text.slice(0, i + 1));
+      return { name: inner, rest: text.slice(i + 1) };
+    }
+    const at = stop === null ? -1 : text.indexOf(stop);
+    return at === -1 ? { name: text, rest: '' } : { name: text.slice(0, at), rest: text.slice(at) };
+  };
+  for (const raw of porcelain.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (line.trim().length === 0) continue;
+    const moved = /[RC]/.test(line.slice(0, 2));
+    const first = field(line.slice(2).trim(), moved ? ' -> ' : null);
+    paths.push(first.name.replace(/\\/g, '/'));
+    if (moved && first.rest.startsWith(' -> ')) paths.push(field(first.rest.slice(4), null).name.replace(/\\/g, '/'));
+  }
+  return { paths, escaped };
 }
 
 /**
@@ -244,7 +274,21 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
 
   // SUBTRACTED HERE, ONCE, WHERE THE BOUNDARY IS FORMED. Doing it later would mean the digest and
   // the entry list could disagree about what the candidate is.
-  const paths = [...new Set(porcelainPaths(status.out))].filter((p) => !isAskingRecord(p)).sort();
+  // EVERY PATH A RECORD NAMES, AND NO NAME READ BACK WRONG (critic finding C3-CODEX-03). A rename or copy names two paths
+  // and both are the candidate's: the one that arrived and the one that left. And a name Git prints in escaped form
+  // (non-ASCII under `core.quotePath`, a quote, a backslash, a control character) cannot be read back from this output
+  // exactly, so a candidate that holds one is not named at all, rather than named as if that file were absent.
+  const listed = statusPaths(status.out);
+  if (listed.escaped.length > 0) {
+    return {
+      ok: false,
+      problems: [
+        `${listed.escaped.length} changed path(s) have a name Git reports in escaped form (${listed.escaped.slice(0, 3).join(', ')}), ` +
+          'which cannot be read back exactly, so the candidate cannot be named',
+      ],
+    };
+  }
+  const paths = [...new Set(listed.paths)].filter((p) => !isAskingRecord(p)).sort();
   if (paths.length === 0) {
     // A CANDIDATE OF NOTHING IS STILL AN IDENTITY, and it must be a real one: a clean tree has a
     // stable digest of its own, so "there is nothing to commit" and "the candidate is unknown" stay
@@ -286,6 +330,9 @@ export function computeCandidateIdentity(sys: System, root: string, run?: Candid
   }
 
   const modes = indexModes(sys, root, paths, run);
+  if (modes === null) {
+    return { ok: false, problems: ['the modes Git records for the changed paths could not be read, so the candidate cannot be named'] };
+  }
   const entries: CandidateEntry[] = paths.map((path) => {
     const isDeleted = deleted.includes(path);
     return {

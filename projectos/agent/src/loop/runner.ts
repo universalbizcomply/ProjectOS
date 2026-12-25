@@ -1071,9 +1071,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     if (entries === null) {
       const now = computeCandidateIdentity(sys, root);
       if (!now.ok) return `the candidate could not be named before the question (${now.problems.join('; ').slice(0, 300)})`;
-      if (headNow() !== checkedWork.head) return 'HEAD is no longer where it was when the checks ran';
       entries = now.identity.entries;
     }
+    // On both looks (critic follow-up C3-CODEX-F01): the same files on another commit are not the checked candidate.
+    if (headNow() !== checkedWork.head) return 'HEAD is no longer where it was when the checks ran';
     const work = workOf(entries);
     if (candidateDigest(work) === checkedWork.digest) return null;
     return `the candidate is not the one the checks ran on (${describeCandidateDrift(checkedWork.entries, work).slice(0, 3).join('; ').slice(0, 400)})`;
@@ -1520,8 +1521,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     }
     localCandidateRefusal = null;
     if (!unattendedHostRoute()) return null;
-    const made = commitLocalCandidate(sys, root, phaseId);
+    // THE COMMIT IS OF THE CHECKED CANDIDATE, OR IS NOT MADE (contract 3, critic finding C3-CODEX-01). The helper names the
+    // candidate itself, after the gate was announced; it is handed the checked one so that what it names, where HEAD is and
+    // the very blobs it stores are held to it before the branch moves. On this route that is the second look.
+    const held = checkedWork;
+    const made = commitLocalCandidate(sys, root, phaseId, gateClaimsPassing && held !== null ? { head: held.head, accept: (entries) => checkedDrift(entries) } : undefined);
     if (made.kind === 'REFUSED') {
+      if (made.unchecked === true) gateDrift = made.reasons.join('; ');
       localCandidateRefusal = made.reasons;
       return { available: false, why: made.reasons.join('; ') };
     }
@@ -2567,11 +2573,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // RECORDED AS CHECKED ONLY WHEN IT IS ESTABLISHED (contract 3, I2, I5, I6): the candidate could be named at both ends of
     // the checks, it is the same work at both, and HEAD did not move. Otherwise nothing is recorded, and no question of this
     // attempt may report a check as passing.
-    if (precheckCandidate.ok && checkedCandidate.ok && headBeforeChecks !== null && headBeforeChecks === headAfterChecks) {
+    // ON THE BRIEF'S HEAD (I6): unchanged across the checks is not enough; a commit made before them is not this brief's work.
+    if (precheckCandidate.ok && checkedCandidate.ok && headBeforeChecks !== null && headBeforeChecks === headAfterChecks && headAfterChecks === String(brief.repository.head) && currentAttempt !== null) {
       const before = workOf(precheckCandidate.identity.entries);
       const after = workOf(checkedCandidate.identity.entries);
       if (candidateDigest(before) === candidateDigest(after)) {
-        checkedWork = { digest: candidateDigest(after), pathCount: after.length, attempt: attempts + 1, head: headAfterChecks, entries: after };
+        checkedWork = { digest: candidateDigest(after), pathCount: after.length, attempt: currentAttempt, head: headAfterChecks, entries: after };
       }
     }
     const established: { readonly digest: string; readonly pathCount: number; readonly attempt: number } | null = checkedWork;

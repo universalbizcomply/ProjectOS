@@ -13,7 +13,7 @@ Last reconciled: 24 Dec 2026, against main at `9043b13d` and issue #14 up to com
 | T3 | Review-only entry: review an existing session's candidate without dispatching the worker | #14 `8031403094`, phase 2 | T1 | Claude, `a9g/review-only-entry` | Codex (security, code), Gemini (coverage) | done (PR #68) |
 | T4 | Bounded review-completion proposal to the gatekeeper and the owner | gatekeeper decision on run 13 | T2, T3 | Claude | Ronnie | done (#14 `8034203077`; Cards 78 and 80; gatekeeper authorisation #14 `8050914227`) |
 | T5 | Review-only pass on run 13's unchanged candidate; fresh gatekeeper decision | T4 authorised by ChatGPT and Murad | T4 | runner | ChatGPT (gatekeeper) | run once: review not obtained (8 of 9 sections answered, the ninth voided by a path rule, so nothing was credited; #14 `8051704173`). A new pass waits for T7, a fresh gatekeeper decision and Murad's card |
-| T7 | Kept sections: a review-only pass keeps each completed section outside the checkout, bound to the exact candidate, so a later pass of the same candidate asks only for what is missing; a refused reviewer command leaves a bounded local note | #14 `8051852046` (contract 4) | T3 | Claude, `a9g/kept-sections` | Codex (security, code), Gemini (coverage) | in review: loop breaker applied after two failed cycles, both seats chose a documented residual risk; merge card with Murad |
+| T7 | Kept sections: a review-only pass keeps each completed section outside the checkout, bound to the exact candidate, so a later pass of the same candidate asks only for what is missing; a refused reviewer command leaves a bounded local note | #14 `8051852046` (contract 4) | T3 | Claude, `a9g/kept-sections` | Codex (security, code), Gemini (coverage) | done (PR #69; residual risk C4-R1 accepted, Card 81) |
 | T6 | Closure, backup check, decision inbox, report | owner | T5, T7 | Murad decides | none | planned |
 
 ## Follow-ups (not on the demo path)
@@ -23,13 +23,14 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | Id | Task | Owner | Status |
 |---|---|---|---|
 | F1 | A: seal consistency and credit representation | Claude; Codex verifies | planned |
-| F2 | F: Git enumeration, renames, odd names, Git's own reads of linked files | Claude; Gemini coverage; Codex verifies | planned |
+| F2 | F: Git enumeration in the NUL-separated form (lossless names), renames, odd names, Git's own reads of linked files. **Raised in priority by C3-CODEX-03:** until it lands, a candidate holding a file name Git escapes (non-ASCII and similar) is refused, not named | Claude; Gemini coverage; Codex verifies | planned, next after the demo path |
 | F3 | Test hardening for Card 69 (four coverage gaps) | Claude; Codex | planned |
 | F4 | Aggregate duration of sectioned reviews and large gatekeeper summaries | Gemini; Claude | planned |
 | F5 | Candidate snapshots (Card 69 stage 2) | Claude | planned |
-| F6 | Persist the checked candidate's digest in session evidence, and hold an ordinary run's gate request to it (the base case of T3-C1) | Claude; Codex verifies | in progress (contract 3, #14 `8051118896`, with F7 and F8; parked behind T7) |
-| F7 | Test hardening for review-only entry (owner-gate receipt, positive command-line wiring, remaining refusal branches, fixture fidelity), the `NO_SESSION_NAMED` wording, and dispositions for single-session reviews of ordinary runs | Claude; Gemini coverage | planned |
-| F8 | Review-only entry for candidates of more than 200 paths (fails closed today) | Claude | planned |
+| F6 | Persist the checked candidate's digest in session evidence, and hold an ordinary run's gate request to it (the base case of T3-C1) | Claude; Codex verifies | in review (contract 3, #14 `8051118896`): approved by both critics, merge card with Murad |
+| F7 | Test hardening for review-only entry and the `NO_SESSION_NAMED` wording | Claude; Gemini coverage | wording and most tests done in contract 3; what remains is F12. Dispositions for single-session reviews of ordinary runs (T3-F10) stay planned |
+| F8 | Review-only entry for candidates of more than 200 paths | Claude | in review with F6 (contract 3): grounding works at any size for requests that carry the checked candidate; the 100-path limit of a review stays and fails closed |
 | F9 | Physical containment of the kept-sections folder: decide by the identity of a location (volume and file id of each existing ancestor), not by its name (C4-R1) | Claude; Codex verifies | planned |
 | F10 | An authorised recovery route for kept sections: a mark left by a pass that died, a record left half written, and a session whose every section calls the same earlier finding out of scope (C4-F02) | Claude | planned |
 | F11 | Kept sections, smaller items: a section that answers without a requested review is kept (C4-F01); bind a reviewer configuration revision if it becomes part of authorisation (C4-F04); tests that vary each binding field through the review itself and the remaining read branches (Gemini F-01, F-02, F-05); say apart a held mark from a folder that cannot be written | Claude; Gemini coverage | planned |
+| F12 | Checked-candidate coverage left by contract 3: tests with two checks (FG-02); the large-candidate branches of grounding (FG-03 rest); fidelity of the live test world and the state-tail paths (FG-04); the remaining could-not-be-named branches (FG-05 rest); where the checked candidate is reset (FG-06, third item) | Claude; Gemini coverage | planned |

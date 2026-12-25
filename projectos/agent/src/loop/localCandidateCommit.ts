@@ -50,6 +50,7 @@ import { lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecResult, System } from '../system.js';
+import type { CandidateEntry } from '@projectos/core';
 import { computeCandidateIdentity } from './candidateIdentity.js';
 
 /**
@@ -77,7 +78,16 @@ export const LOCAL_CANDIDATE_TRAILER = 'ProjectOS-Local-Candidate';
 export type LocalCandidateOutcome =
   | { readonly kind: 'COMMITTED'; readonly commit: string; readonly parent: string; readonly paths: readonly string[] }
   | { readonly kind: 'NOTHING_TO_COMMIT'; readonly head: string }
-  | { readonly kind: 'REFUSED'; readonly reasons: readonly string[] };
+  | { readonly kind: 'REFUSED'; readonly reasons: readonly string[]; readonly unchecked?: true };
+
+/**
+ * The candidate a commit must be of (contract 3): where HEAD was when its checks ran, and a judgement of the entries the
+ * helper names. `accept` answers null, or why these entries are not the checked candidate.
+ */
+export interface CheckedCandidateBinding {
+  readonly head: string;
+  readonly accept: (entries: readonly CandidateEntry[]) => string | null;
+}
 
 const COMMIT_ID = /^[0-9a-f]{40}$/;
 const PHASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -88,6 +98,7 @@ const FILE_MODES: readonly string[] = ['100644', '100755'];
 const FILTER_KEY = /^filter\.(.+)\.(clean|smudge|process|required)$/;
 
 const refused = (...reasons: string[]): LocalCandidateOutcome => ({ kind: 'REFUSED', reasons });
+const unchecked = (...reasons: string[]): LocalCandidateOutcome => ({ kind: 'REFUSED', reasons, unchecked: true });
 
 /** A directory that did not exist a moment ago, or null. See `planDecision.ts` `hookFreeDirectory`. */
 function freshDirectory(prefix: string): string | null {
@@ -175,7 +186,7 @@ function filterNeutralisers(run: IsolatedGit): string[] | null {
  * `NOTHING_TO_COMMIT` when the candidate is empty (the subject is then HEAD itself). Every failure is a
  * `REFUSED` naming why, and a refusal before the compare-and-swap leaves the branch exactly where it was.
  */
-export function commitLocalCandidate(sys: System, root: string, phaseId: string): LocalCandidateOutcome {
+export function commitLocalCandidate(sys: System, root: string, phaseId: string, checked?: CheckedCandidateBinding): LocalCandidateOutcome {
   if (!PHASE_ID.test(phaseId)) return refused(`'${phaseId}' is not a phase identifier, so no candidate was committed`);
 
   const hooks = freshDirectory('projectos-no-hooks-');
@@ -213,14 +224,14 @@ export function commitLocalCandidate(sys: System, root: string, phaseId: string)
       sys.exec('git', [...overrides, ...neutralisers, ...args], {
         isolatedGit: indexFile === undefined ? {} : { indexFile },
       });
-    return commitWithin(root, phaseId, git, join(scratch, 'index'), sys);
+    return commitWithin(root, phaseId, git, join(scratch, 'index'), sys, checked);
   } finally {
     removeQuietly(hooks);
     removeQuietly(scratch);
   }
 }
 
-function commitWithin(root: string, phaseId: string, git: IsolatedGit, scratchIndex: string, sys: System): LocalCandidateOutcome {
+function commitWithin(root: string, phaseId: string, git: IsolatedGit, scratchIndex: string, sys: System, checked?: CheckedCandidateBinding): LocalCandidateOutcome {
   // THE CANDIDATE, computed under the same isolation: its `status` and `hash-object` run no program.
   const candidate = computeCandidateIdentity(sys, root, (args) => git(args));
   if (!candidate.ok) {
@@ -232,6 +243,13 @@ function commitWithin(root: string, phaseId: string, git: IsolatedGit, scratchIn
   const parent = head.stdout.trim();
   if (head.code !== 0 || !COMMIT_ID.test(parent)) {
     return refused('this checkout has no readable HEAD commit, so no candidate was committed');
+  }
+  // HELD TO THE CHECKED CANDIDATE, when one is given: the commit would sit on the commit the checks ran on, and what was
+  // just named is what they ran on. Nothing has been stored or moved yet.
+  if (checked !== undefined) {
+    if (parent !== checked.head) return unchecked('HEAD is no longer where it was when the checks ran, so no candidate was committed');
+    const why = checked.accept(entries);
+    if (why !== null) return unchecked(`the candidate is not the one the checks ran on, so nothing was committed: ${why}`);
   }
   if (entries.length === 0) return { kind: 'NOTHING_TO_COMMIT', head: parent };
 
@@ -290,6 +308,15 @@ function commitWithin(root: string, phaseId: string, git: IsolatedGit, scratchIn
       }
     }
     blobs.push(...lines);
+    // AND THE BYTES STORED ARE THE BYTES NAMED. The identity above hashed each file without storing it; this call read
+    // each one again. A file written between the two would be committed under a name the checks never saw.
+    if (checked !== undefined) {
+      const named = new Map(entries.map((e) => [e.path, e.blob]));
+      const moved = present.filter((p, i) => named.get(p.path) !== lines[i]).map((p) => p.path);
+      if (moved.length > 0) {
+        return unchecked(`the content of ${moved.slice(0, 3).join(', ')} changed while the candidate was being stored, so nothing was committed`);
+      }
+    }
   }
   const cacheInfo = present.flatMap((p, i) => ['--cacheinfo', p.mode, String(blobs[i]), p.path]);
 

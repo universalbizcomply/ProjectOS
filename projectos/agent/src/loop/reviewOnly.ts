@@ -5,8 +5,8 @@
  * dispatching the worker. It may do so only for a candidate the runner itself already took through its checks. This file
  * establishes that, from records, before anything is written or asked.
  *
- * THE PROOF IS THE RECORDED GATE REQUEST. The session's evidence file names no candidate content, so it cannot be the proof on
- * its own. The interactive gate request the runner wrote for that session can: it names the phase, the subject commit, the
+ * THE PROOF IS THE RECORDED GATE REQUEST. The session's evidence file names no candidate content (since contract 3 it names
+ * the checked candidate's digest, path count and attempt, and still no entry), so it cannot be the proof on its own. The interactive gate request the runner wrote for that session can: it names the phase, the subject commit, the
  * checks that passed, and every candidate entry with its blob, all under a request digest that the gatekeeper's recorded
  * decision names. The entry is allowed only when
  *   - the request and its decision are present, each a plain file, each read as one meaning (no repeated key), and consistent
@@ -14,8 +14,10 @@
  *   - the request stopped on an outstanding review and names no failing check, and the decision refused to proceed;
  *   - HEAD is the request's subject commit;
  *   - the candidate in the checkout NOW has exactly the digest the request recorded, which is also the digest the caller
- *     named on the command line. Equality of the whole digest: every path, state, mode and blob. Nothing is excepted and
- *     nothing is taken from today's checkout to fill a gap;
+ *     named on the command line. Equality of the whole digest: every path, state, mode and blob. Nothing is excepted. A
+ *     request recorded before contract 3 lists every entry and nothing is taken from today's checkout to fill a gap; one
+ *     that carries the checked candidate may list only the beginning of a larger candidate, and then the checkout's own
+ *     complete entries, which that same digest vouches for, are read, and the work among them must be the checked candidate;
  *   - the session's evidence (bound by that digest, being one of the entries) records every expected check as passed, and
  *     still names the findings and effects records as they are;
  *   - the attempt ledger holds together, with no protected effect and no attempt left without an account.

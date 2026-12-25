@@ -57,7 +57,7 @@ One critic pass on fingerprint `739e48e1a8979f40` (Codex: BLOCKED, 4 blocking an
 
 **Mutation check:** 50 of 52 single-line mutations of the new code were killed by the tests; the 2 survivors are a pair that cover each other and are killed when applied together.
 
-## Kept sections (T7, contract 4) — loop breaker applied; residual risk accepted by both seats
+## Kept sections (T7, contract 4) — merged (PR #69); residual risk accepted by both seats and by Murad (Card 81)
 
 One critic pass on fingerprint `b00ae8524ffc554e` (Codex: BLOCKED, 3 blocking and 4 follow-ups; Gemini: BLOCKED, 1 blocking and 5 follow-ups). One triage: all four accepted as blocking. Fix batch 1, then a delta verification on `54a42e4fafdbd5db` (Codex: BLOCKED; three verified closed, C4-G01 still failing on one spelling, one regression of the fix). Fix batch 2 at the causes, then the second and last verification on `21227d742b5371db` (Codex: BLOCKED; the regression verified closed, no new regression, C4-G01 still failing on another spelling). **Two failed cycles, so coding stopped (operating rule, point 7).** One root-cause session per seat: both agreed the cause (containment decided by comparing names, and a location has an open-ended set of names) and both chose the same option, a documented residual risk with one agreed line. Final state: fingerprint `b0e3f0a58ab4e1bc`.
 
@@ -78,3 +78,31 @@ One critic pass on fingerprint `b00ae8524ffc554e` (Codex: BLOCKED, 3 blocking an
 **Mutation check:** first snapshot 15 of 16 killed (the survivor, the candidate comparison before a kept section is taken, was declared); the four mutations of fix batch 2 (mark ignored, mark never released, names compared as text, UNC folder allowed) were all killed.
 
 **Cost of disagreement:** 4 seat sessions on the work (2 for the critic pass, 2 verifications), 2 for the root-cause session; 2 failed cycles; no time waiting for Murad.
+
+## Checked candidate (F6, F7, F8; contract 3) — approved
+
+One critic pass on fingerprint `139658899c3f555e` (Codex: BLOCKED, 4 blocking and 3 follow-ups; Gemini: BLOCKED, 1 blocking, the same as one of Codex's, and 6 follow-ups). One triage: all accepted as blocking. One fix batch. One delta verification on fingerprint `78f29ef441d89063` (Codex: APPROVE, all four verified closed, no regression; Gemini: APPROVE, its finding verified closed, no regression). No failed cycle.
+
+| Id | Severity | Rule or invariant | Evidence | Impact | Owner | Fix | Status |
+|---|---|---|---|---|---|---|---|
+| C3-CODEX-01 | HIGH | I1, I6, I7 | On the unattended route a file written after the first look was committed as the local candidate and put to the Host beside checks that ran on other bytes | Checks credited to bytes they never ran on | Claude | The local commit is held to the checked candidate: HEAD, the entries it names and the very blobs it stores; otherwise nothing is committed and the run stops `SCOPE_DECISION` | verified closed |
+| C3-CODEX-02 = C3-G01 | HIGH | I2 | The checked candidate recorded the invocation's retry counter, not the ledger's attempt; a resumed or amended session recorded attempt 1 for attempt 2 | An honest session could not be entered for a review-only pass | Claude | The ledger's attempt number is recorded; with none, nothing is recorded as checked | verified closed (both seats) |
+| C3-CODEX-03 | HIGH | I1, I4, I5, I7 | Candidate naming read back a file name Git escapes as another path (so the real file counted as deleted), and kept only the destination of a rename | A change to such a file, or to which file a rename removed, did not change the identity | Claude | A rename names both paths; a candidate holding an escaped name is not named at all (a refusal, the lead's decision, accepted by Codex under I5). Lossless naming is task F2 | verified closed |
+| C3-CODEX-04 | HIGH | I1, I5, I6 | A failed index-mode lookup was treated as an empty answer and every mode became the default | A mode change, or a failed naming, went unseen | Claude | A failed lookup means the candidate cannot be named | verified closed |
+| C3-CODEX-F01 | MEDIUM | I1 | HEAD was compared only at the first of the two looks | A branch movement between the looks with identical files | Claude | HEAD compared at both | closed in the fix batch (also Gemini FG-06, second item) |
+| C3-CODEX-F02 | LOW | coverage | No test drove the unattended route into drift before the gate | The mutation declared as surviving | Claude | Test added with real Git; the mutation is now killed | closed in the fix batch (also Gemini FG-06, first item, with C3-CODEX-01) |
+| C3-CODEX-F03 | LOW | documentation | The opening comment of the grounding file described only the older rule | Misleading | Claude | Rewritten | closed in the fix batch |
+| C3-FG-01 | LOW | coverage | No test that a review-only pass carries the checked candidate unchanged and makes none | Coverage gap | Claude | Two tests | closed in the fix batch |
+| C3-FG-02 | LOW | coverage | Only one check in every test; the "any passing check" guard is not distinguished from "every check passing" | Coverage gap | Claude | Task F12 | follow-up |
+| C3-FG-03 | LOW | coverage | Refusal branches of the bound grounding without a test | Coverage gap | Claude | Six rows added; the large-candidate branches are task F12 | closed in part; rest follow-up |
+| C3-FG-04 | LOW | coverage | The live test world lists only two folders and no state-tail path is ever non-empty | Fixture fidelity | Claude | Task F12 | follow-up |
+| C3-FG-05 | LOW | coverage | A weak assertion in one I6 test; I5 branches without a test | Coverage gap | Claude | Assertion strengthened; the remaining branches are task F12 | closed in part; rest follow-up |
+| C3-FG-06 | LOW | I2, tidiness | The checked candidate is reset before the checks, not at the top of the attempt (safe today) | None today | Claude | Task F12 (its first and second items are C3-CODEX-01 and C3-CODEX-F01 above) | follow-up |
+
+**Declared consequence:** a second run of a session is a further attempt and its evidence now names it, so its gate request is its own even in a fully deterministic test world. The durable replay test was reworked for that and both seats found no weakening of the replay guard.
+
+**Known cost, accepted by the lead:** until task F2, a governed run whose changes include a file name Git escapes stops with a sentence saying so.
+
+**Mutation check:** 30 of 30 single-line mutations of the new code are killed by the tests on the fixed state.
+
+**Cost of disagreement:** 3 seat sessions for the discussion, 2 for the critic pass, 2 for the delta verification; no failed cycle; no time waiting for Murad.
