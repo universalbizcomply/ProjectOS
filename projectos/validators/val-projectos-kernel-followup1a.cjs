@@ -72,10 +72,13 @@
  * (unusual whitespace such as `break ;` or `a=b`, or an equivalent rewrite through a helper or alias) are NOT promised;
  * the test suite and the independent review of every governed change are what stand behind those. A conditional
  * assignment is in the promise. Follow-up F18 moves the single-assignment guarantees to a structural check.
+ * Contract 7 (C7): CB-4 (candidate writes and their sites) and RC-1 (the per-attempt slot, and exit keywords inside the
+ * correction gaps) are now token-level, read by lib/source-scan.cjs.
  */
 
 const fs = require("fs");
 const path = require("path");
+const SCAN = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const VA_REL = "projectos/validators/validate-all.cjs";
@@ -566,7 +569,7 @@ const MUTATIONS = [
   { name: "reviewer-cites-bare-names", rule: "RV-3", rel: ROLES_REL, from: "`In each summary, cite every file by its repository-relative path${shown[0] === undefined", to: "`In each summary, cite every file${shown[0] === undefined" },
   { name: "gatekeeper-not-told-to-name-paths", rule: "GK-1", rel: RUNNER_REL, from: PIN.askNamesPaths, to: "'In nextInstruction, say what to fix' +" },
   { name: "gatekeeper-not-told-unnamed-is-refused", rule: "GK-1", rel: RUNNER_REL, from: PIN.askRefusesNone, to: "'',"  },
-  { name: "placeholder-grant-text-back", rule: "GK-1", rel: RUNNER_REL, from: "grantsIssued: 'edit and write grants on the named files only;", to: "grantsIssued: \"Edit(path) and Write(path) only;" },
+  { name: "placeholder-grant-text-back", rule: "GK-1", rel: RUNNER_REL, from: "grantsIssued: 'edit and write grants on the named files only; no shell, so no git, no commit, no push',", to: "grantsIssued: \"Edit(path) and Write(path) only; no shell, so no git, no commit, no push\"," },
   { name: "gatekeeper-example-dropped", rule: "GK-1", rel: RUNNER_REL, from: PIN.askExample, to: "`. Any path is granted; ` +" },
   { name: "empty-maximum-not-said", rule: "GK-1", rel: RUNNER_REL, from: PIN.askEmptySaid, to: "''" },
   { name: "reviewer-example-unquoted", rule: "RV-3", rel: ROLES_REL, from: PIN.citeQuoted, to: "` (for example ${shown[0]})`" },
@@ -704,6 +707,36 @@ const MUTATIONS = [
   { name: "response-id-unbounded", rule: "CW-1", rel: WAIT_REL, from: PIN.idShape, to: "const PROVIDER_RESPONSE_ID = /^.*$/;" },
   { name: "trace-prints-raw-response-id", rule: "CW-1", rel: CLOSURE_REL, from: "safeProviderResponseId(turn.providerResponseId)", to: "turn.providerResponseId" },
   { name: "wait-stores-raw-response-id", rule: "CW-1", rel: CLOSURE_REL, from: "providerResponseId: safeProviderResponseId(obtained.providerResponseId)", to: "providerResponseId: obtained.providerResponseId" },
+  // C7 (CB-4): the write count and the four write sites are read by the token scanner. Each mutation below keeps every
+  // text pin intact, so the scanner clause it names is the one that fires. Each candidate's count is 2 today.
+  // Unspaced write: the checks' identity is copied into precheckCandidate after the checks, so the LOW-only bracket compares
+  // the checked identity with itself and a change made while the checks ran is no longer seen (behaviour changes).
+  { name: "precheck-candidate-unspaced-write", rule: "CB-4", rel: RUNNER_REL, from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    precheckCandidate=checkedCandidate;\n" },
+  // Unspaced write: the precheck identity is copied into checkedCandidate after the checks, so the bracket compares the
+  // precheck with itself and a change made while the checks ran is no longer seen (behaviour changes).
+  { name: "checked-candidate-unspaced-write", rule: "CB-4", rel: RUNNER_REL, from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    checkedCandidate=precheckCandidate;\n" },
+  // Destructuring write: as the unspaced one above, through an array pattern (writes precheckCandidate; behaviour changes).
+  { name: "precheck-candidate-destructured-write", rule: "CB-4", rel: RUNNER_REL, from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    [precheckCandidate] = [checkedCandidate];\n" },
+  // Destructuring write through an object pattern (writes checkedCandidate; behaviour changes as the unspaced one does).
+  { name: "checked-candidate-destructured-write", rule: "CB-4", rel: RUNNER_REL, from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    ({ k: checkedCandidate } = { k: precheckCandidate });\n" },
+  // Site mutations. Each moves ONE expected write off the write position (a `this.` member write, which is not a write to the
+  // local), and adds one compensating write elsewhere so the count stays 2. Only that site's clause can fire.
+  // Review-only route: its precheck is no longer a write to precheckCandidate; the checks' identity is copied into it after the checks.
+  { name: "review-only-precheck-site-moved", rule: "CB-4", rel: RUNNER_REL, from: "      precheckCandidate = computeCandidateIdentity(sys, root);\n      checkedCandidate = precheckCandidate;", to: "      this.precheckCandidate = computeCandidateIdentity(sys, root);\n      checkedCandidate = precheckCandidate;", also: [{ from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    precheckCandidate = checkedCandidate;\n" }] },
+  // Ordinary route: the precheck taken as the checks start is moved; the checks' identity is copied into it afterwards.
+  { name: "ordinary-precheck-site-moved", rule: "CB-4", rel: RUNNER_REL, from: "    precheckCandidate = computeCandidateIdentity(sys, root);\n    checkedWork = null;", to: "    this.precheckCandidate = computeCandidateIdentity(sys, root);\n    checkedWork = null;", also: [{ from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    checkedCandidate = computeCandidateIdentity(sys, root);\n    precheckCandidate = checkedCandidate;\n" }] },
+  // Ordinary route: the checked identity taken as the checks finish is moved; the precheck identity is copied into it afterwards.
+  { name: "ordinary-checked-site-moved", rule: "CB-4", rel: RUNNER_REL, from: "    checkedCandidate = computeCandidateIdentity(sys, root);\n", to: "    this.checkedCandidate = computeCandidateIdentity(sys, root);\n", also: [{ from: "    const headAfterChecks = headNow();\n", to: "    const headAfterChecks = headNow();\n    checkedCandidate = precheckCandidate;\n" }] },
+  // C7 (RC-1 exit): the scanner finds no exit keyword token in any of the four gaps. Each of these is a keyword the tempered
+  // lookahead does not see (a spaced `break`, a `throw`, a `continue` before a line break), inserted at a reachable point.
+  { name: "rejection-exit-spaced-break-after-regrant", rule: "RC-1", rel: RUNNER_REL, from: "            correctionGrants = writeGrant.grants;\n", to: "            correctionGrants = writeGrant.grants;\n            break ;\n" },
+  { name: "rejection-exit-throw-before-correction", rule: "RC-1", rel: RUNNER_REL, from: "if (!reviewPassed(reviewed.record) && decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING') {", to: "if (!reviewPassed(reviewed.record) && decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING') {\n            throw new Error('x');" },
+  { name: "rejection-exit-continue-before-line-break", rule: "RC-1", rel: RUNNER_REL, from: "const correctionPreflight = runDoctor(sys, root, { checkCommands: suites.checks.map((c) => c.command) });", to: "const correctionPreflight = runDoctor(sys, root, { checkCommands: suites.checks.map((c) => c.command) });\n            if (attempts >= 1) continue\n            ;" },
+  { name: "rejection-exit-spaced-break-in-preflight-gap", rule: "RC-1", rel: RUNNER_REL, from: "if (!correctionPreflight.safeToActAutonomously) {", to: "if (!correctionPreflight.safeToActAutonomously) {\n              break ;" },
+  // C7 (RC-1 slot): the scanner counts every write to correctionGrants. Each adds a write the text count cannot see.
+  { name: "rejection-regrant-unspaced-clear", rule: "RC-1", rel: RUNNER_REL, from: "            correctionGrants = writeGrant.grants;\n", to: "            correctionGrants = writeGrant.grants;\n            correctionGrants=[];\n" },
+  { name: "rejection-regrant-destructured-clear", rule: "RC-1", rel: RUNNER_REL, from: "            correctionGrants = writeGrant.grants;\n", to: "            correctionGrants = writeGrant.grants;\n            [correctionGrants] = [[]];\n" },
+  { name: "slot-declared-with-grant", rule: "RC-1", rel: RUNNER_REL, from: "  let correctionGrants: readonly string[] = [];", to: "  let correctionGrants: readonly string[] = ['Write(.projectops/x)'];" },
 ];
 
 function read(rel) {
@@ -745,6 +778,29 @@ function code(raw) {
     i += 1;
   }
   return out;
+}
+
+/**
+ * The right-hand side of the write `w` (from a scanner `writesTo`): the text from its `=` token up to the `;` that ends the
+ * statement, at bracket depth 0, read from the same text the scanner was given. null when it cannot be found.
+ */
+function rhsAfter(T, text, w) {
+  const k = T.findIndex((t) => t.start === w.start);
+  if (k < 0) return null;
+  let j = k + 1;
+  while (j < T.length && !(T[j].kind === "punct" && T[j].value === "=")) {
+    if (T[j].kind === "punct" && T[j].value === ";") return null;
+    j += 1;
+  }
+  if (j >= T.length) return null;
+  let depth = 0;
+  for (let m = j + 1; m < T.length; m += 1) {
+    const t = T[m];
+    if (t.kind === "punct" && "([{".includes(t.value)) depth += 1;
+    else if (t.kind === "punct" && ")]}".includes(t.value)) depth -= 1;
+    else if (t.kind === "punct" && t.value === ";" && depth === 0) return text.slice(T[j].end, t.start).trim();
+  }
+  return null;
 }
 
 /** The MODULES list as names, from comment-stripped code, or null when it cannot be found. */
@@ -869,9 +925,28 @@ function check(raw) {
   }
   // Every assignment to each candidate is one of exactly two: the review-only route's and the checks' (C6). Counted, not
   // searched for, so a third reassignment anywhere in the runner fails whatever else still matches.
-  const assignmentsTo = (name) => (runner.match(new RegExp(`(?<![\\w.])${name} = `, "g")) || []).length;
+  // C7 (CB-4): the candidate writes are counted and placed by the token scanner, not by spelling. Today each candidate has
+  // exactly two writes, both `assign` forms: precheckCandidate at the review-only route and at the checks' start, and
+  // checkedCandidate at the review-only route and as the checks finish. Each expected site must be executable code at a
+  // write position. The unspaced, compound and destructuring forms are counted too (their mutations are named below).
+  const runnerLF = raw[RUNNER_REL].replace(/\r\n/g, "\n");
+  const writesPre = SCAN.writesTo(runnerLF, "precheckCandidate");
+  const writesChk = SCAN.writesTo(runnerLF, "checkedCandidate");
+  const siteReview = SCAN.executableIndexOf(runnerLF, PIN.reviewOnlyCandidates);
+  const siteOrdPre = SCAN.executableIndexOf(runnerLF, PIN.lowPrecheckTaken);
+  const siteOrdChk = SCAN.executableIndexOf(runnerLF, PIN.lowCheckedTaken);
+  const candidateScan = [writesPre, writesChk, siteReview, siteOrdPre, siteOrdChk].find((r) => !r.ok) ?? null;
+  if (candidateScan !== null) errors.push(["CB-4", `CB-4: the token scanner cannot read the runner (${candidateScan.why})`, true]);
+  const at = (r, within) => (r.ok && r.offsets.length === 1 ? r.offsets[0] + within : -1);
+  const writeAt = (w, pos) => w.ok && w.writes.some((x) => x.start === pos && x.form === "assign");
+  const countOk = writesPre.ok && writesChk.ok && writesPre.writes.length === 2 && writesChk.writes.length === 2;
+  // The review-only pair is one clause: its checked line is also held by PIN.reviewOnlyCandidates, and no mutation can move that
+  // line off a write position while keeping the pin's text, so the pair's isolating mutation is the precheck's.
+  const siteRevPair = writeAt(writesPre, at(siteReview, 0)) && writeAt(writesChk, at(siteReview, PIN.reviewOnlyCandidates.indexOf("checkedCandidate =")));
+  const siteOrdPreOk = writeAt(writesPre, at(siteOrdPre, 0));
+  const siteOrdChkOk = writeAt(writesChk, at(siteOrdChk, 0));
   if (!src[REVIEW_REL].includes(PIN.reviewHeadIsBase) || !runner.includes(PIN.lowSameCandidate) || !runner.includes(PIN.lowCheckedCandidate) || !runner.includes(PIN.lowCheckedTaken) || !runner.includes(PIN.lowPrecheckTaken) || !runner.includes(PIN.lowOfferedOnSame) || !runner.includes(PIN.lowNotOnHostRoute) || !runner.includes(PIN.lowGuidanceDropped) || !src[CLOSURE_REL].includes(PIN.closureParsesVerified) ||
-      !runner.includes(PIN.reviewOnlyCandidates) || assignmentsTo("precheckCandidate") !== 2 || assignmentsTo("checkedCandidate") !== 2 ||
+      !runner.includes(PIN.reviewOnlyCandidates) || !countOk || !siteRevPair || !siteOrdPreOk || !siteOrdChkOk ||
       ![PIN.snapshotHashed, PIN.snapshotFindings, PIN.snapshotEffects].every((p) => runner.includes(p))) {
     E("CB-4", "the independent review can miss committed work, or a LOW-only acceptance can carry to a candidate that changed during the wait or after its checks ran");
   }
@@ -901,21 +976,46 @@ function check(raw) {
   // of each of those is the one the pin names. A premature exit or another branch's `continue` inside the block cannot be
   // skipped over, however short the gap, and the closing `continue;` is the correction's own.
   const gapWithoutExit = (max) => String.raw`(?:(?!break;|return\b|continue;)[\s\S]){0,${max}}?`;
-  const rejectBranch = new RegExp(
+  // C7 (RC-1): the four gaps are captured (groups 1 to 4), and the scanner must find NO exit keyword token in any of them:
+  // break, continue, return or throw, with or without a label, value, semicolon or line break. The tempered lookahead above
+  // is unchanged and still locates the branch. The regex runs on the scanner's stripped text, the same length as the original,
+  // so the gap offsets are offsets into the text the scanner reads. The branch's own terminal exits stay literal.
+  const strippedRunner = SCAN.stripped(runnerLF);
+  // The bounds count the characters of blanked comments too (stripped() keeps every offset), so the first and last gap are
+  // wider than the comment-removed text they were sized for; the bound only locates the branch, the exit check is the rule.
+  const gapCapture = (max) => `(${gapWithoutExit(max)})`;
+  const rejectRe = new RegExp(
     String.raw`if \(!reviewPassed\(reviewed\.record\) && decision\.kind === 'stop' && decision\.reason\.code === 'REVIEW_OUTSTANDING'\) \{` +
-      gapWithoutExit(700) +
+      gapCapture(1500) +
       String.raw`if \(attempts < MAX_CORRECTION_ATTEMPTS && writeGrant\.grants\.length > 0 && reviewOnly === null\) \{\s*` +
-      String.raw`const correctionPreflight = runDoctor\(sys, root, ` + gapWithoutExit(400) +
-      String.raw`if \(!correctionPreflight\.safeToActAutonomously\) \{` + gapWithoutExit(400) + String.raw`break;\s*\}\s*` +
-      String.raw`attempts \+= 1;\s*correctionGrants = writeGrant\.grants;` + gapWithoutExit(850) +
+      String.raw`const correctionPreflight = runDoctor\(sys, root, ` + gapCapture(400) +
+      String.raw`if \(!correctionPreflight\.safeToActAutonomously\) \{` + gapCapture(400) + String.raw`break;\s*\}\s*` +
+      String.raw`attempts \+= 1;\s*correctionGrants = writeGrant\.grants;` + gapCapture(2000) +
       // The closing `continue;` is the one that ends the correction's own logged statement, not any `continue` that happens to sit at the brace.
       String.raw`re-granted the approved write paths: \$\{declaredWritePaths\.entries\.join\(', '\)\}\`,\s*\);\s*continue;\s*\}\s*\}\s*\} else \{\s*reviewerProblems = reviewed\.problems;`,
-  ).test(runner);
-  // Every assignment to the per-attempt slot is one of exactly three: the authorised correction, the
-  // clearing after a dispatch, and this one re-grant. Anything else could carry the approved grant elsewhere.
-  const slotWrites = [...runner.matchAll(/correctionGrants = ([^;]+);/g)].map((m) => m[1].trim()).sort();
-  const slotOk = JSON.stringify(slotWrites) === JSON.stringify(["[]", "authorised.correction.grants", "writeGrant.grants"]);
-  if (!rejectBranch || !slotOk || ![PIN.rejectBounded, PIN.rejectCounted, PIN.rejectRegrant, PIN.rejectOnlyOnRejection].every((p) => runner.includes(p)) ||
+    "d",
+  );
+  const rejectMatch = strippedRunner.ok ? rejectRe.exec(strippedRunner.text) : null;
+  const rejectBranch = rejectMatch !== null;
+  const gapScans = rejectBranch
+    ? [1, 2, 3, 4].map((g) => SCAN.exitKeywordsIn(strippedRunner.text, rejectMatch.indices[g][0], rejectMatch.indices[g][1]))
+    : [];
+  const gapsClean = rejectBranch && gapScans.every((r) => r.ok && r.exits.length === 0);
+  if (!strippedRunner.ok || gapScans.some((r) => !r.ok)) {
+    errors.push(["RC-1", `RC-1: the token scanner cannot read the correction block (${strippedRunner.ok ? gapScans.find((r) => !r.ok).why : strippedRunner.why})`, true]);
+  }
+  // C7 (RC-1 slot): every write to the per-attempt slot, found by the scanner. Exactly four: one declaration (`= []`) and three
+  // assignments, whose right-hand sides (read to the statement's `;`) are the authorised correction, the clearing after a
+  // dispatch, and the one re-grant. Anything else could carry the approved grant elsewhere.
+  const slotScan = SCAN.scan(runnerLF);
+  const slotWrites = SCAN.writesTo(runnerLF, "correctionGrants");
+  const slotList = slotScan.ok && slotWrites.ok ? slotWrites.writes.map((w) => ({ form: w.form, rhs: rhsAfter(slotScan.tokens, runnerLF, w) })) : null;
+  const slotAssigned = slotList === null ? [] : slotList.filter((x) => x.form === "assign").map((x) => x.rhs).sort();
+  const slotDeclared = slotList === null ? [] : slotList.filter((x) => x.form === "declaration").map((x) => x.rhs);
+  const slotOk = slotList !== null && slotList.length === 4 && JSON.stringify(slotDeclared) === JSON.stringify(["[]"]) &&
+    JSON.stringify(slotAssigned) === JSON.stringify(["[]", "authorised.correction.grants", "writeGrant.grants"]);
+  if (slotList === null) errors.push(["RC-1", "RC-1: the token scanner cannot read the per-attempt slot writes", true]);
+  if (!rejectBranch || !gapsClean || !slotOk || ![PIN.rejectBounded, PIN.rejectCounted, PIN.rejectRegrant, PIN.rejectOnlyOnRejection].every((p) => runner.includes(p)) ||
       !src[CLAUDE_REL].includes(PIN.correctionReadsReviewer)) {
     E("RC-1", "a rejected independent review is no longer corrected by the implementer inside the existing budget, counted, and pointed at the reviewer record");
   }
@@ -943,51 +1043,134 @@ function check(raw) {
   return errors;
 }
 
-/** Every named mutation must be killed by its own rule. Applied to CRLF-folded text, as `check` reads it. */
-function selfTest(raw) {
+/**
+ * Runs a mutation table against pristine raw text (F17). Each mutation's anchors are checked FIRST and always: each must
+ * occur exactly once in the pristine source, and a mutation's edits must not overlap (a stale anchor is an error and is
+ * counted in stats.stale). A mutation whose rule already fails on the pristine source is not executed and not credited
+ * (stats.notExercised). Every other mutation is executed: it is killed only when its own rule fires, and a mutated text
+ * the token scanner cannot read is an error of its own, never a kill. Stats hold the names, for the summary line.
+ */
+function runMutations(raw, table, stats) {
   const errors = [];
-  for (const m of MUTATIONS) {
-    const text = raw[m.rel] === null || raw[m.rel] === undefined ? null : raw[m.rel].replace(/\r\n/g, "\n");
-    const occurrences = text === null ? 0 : text.split(m.from).length - 1;
-    if (occurrences === 0) {
-      errors.push(`FU-M: mutation '${m.name}' no longer applies to ${m.rel}; update the mutation with the rule`);
+  stats.killed = [];
+  stats.notExercised = [];
+  stats.stale = [];
+  const pristineResults = check(raw);
+  const baseline = new Set(pristineResults.map(([rule]) => rule));
+  for (const m of table) {
+    const pristine = raw[m.rel] === null || raw[m.rel] === undefined ? null : raw[m.rel].replace(/\r\n/g, "\n");
+    if (pristine === null) {
+      errors.push(`FU-M: mutation '${m.name}' names ${m.rel}, which is missing`);
+      stats.stale.push(m.name);
       continue;
     }
-    // The anchor must be unique in the file it mutates, so the edit lands on the one site the rule is about (V2).
-    if (occurrences !== 1) {
-      errors.push(`FU-M: mutation '${m.name}' anchor occurs ${occurrences} times in ${m.rel}; an anchor must occur exactly once`);
+    const edits = [{ from: m.from, to: m.to }, ...(m.also || [])];
+    let stale = false;
+    const spans = [];
+    for (const e of edits) {
+      const occurrences = pristine.split(e.from).length - 1;
+      if (occurrences !== 1) {
+        errors.push(`FU-M: mutation '${m.name}' has a stale or duplicate anchor (${occurrences} occurrences in ${m.rel}); an anchor must occur exactly once in the pristine source`);
+        stale = true;
+      } else {
+        const at = pristine.indexOf(e.from);
+        spans.push({ at, end: at + e.from.length, e });
+      }
+    }
+    if (!stale) {
+      spans.sort((a, b) => a.at - b.at);
+      for (let i = 1; i < spans.length; i += 1) {
+        if (spans[i].at < spans[i - 1].end) {
+          errors.push(`FU-M: mutation '${m.name}' has overlapping edits`);
+          stale = true;
+        }
+      }
+    }
+    if (stale) {
+      stats.stale.push(m.name);
       continue;
     }
-    const fired = check({ ...raw, [m.rel]: text.replace(m.from, m.to) }).map(([rule]) => rule);
-    if (!fired.includes(m.rule)) errors.push(`FU-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
+    if (baseline.has(m.rule)) {
+      stats.notExercised.push(m.name);
+      continue;
+    }
+    let mutated = pristine;
+    for (const s of [...spans].reverse()) mutated = mutated.slice(0, s.at) + s.e.to + mutated.slice(s.end);
+    const results = check({ ...raw, [m.rel]: mutated });
+    if (results.some((r) => r[2] === true)) {
+      errors.push(`FU-M: mutation '${m.name}' made the source unreadable to the token scanner; it is not counted as killed`);
+      continue;
+    }
+    if (!results.map(([rule]) => rule).includes(m.rule)) errors.push(`FU-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
+    else stats.killed.push(m.name);
   }
   return errors;
 }
 
-function run() {
+/**
+ * F17 PROOF, inside the self-test, on an in-memory copy: one rule (CB-4) is made to fail by an insertion that touches no
+ * pinned text, and a stale-anchor mutation is added. The stale anchor must be reported, the red rule's mutations must be set
+ * aside and not credited, and a mutation of an unrelated rule must still be killed. A failure of the proof is a self-test error.
+ */
+function f17Proof(raw) {
+  const errors = [];
+  const runnerLF = raw[RUNNER_REL].replace(/\r\n/g, "\n");
+  const EDIT = "const headAfterChecks = headNow();";
+  if (runnerLF.split(EDIT).length !== 2) return ["F17 proof: the runner anchor for the proof's edit is not unique"];
+  const red = { ...raw, [RUNNER_REL]: runnerLF.replace(EDIT, `${EDIT}\n    checkedCandidate = precheckCandidate;`) };
+  if (!check(red).some(([rule]) => rule === "CB-4")) errors.push("F17 proof: the proof's edit did not make CB-4 fail");
+  const redMutations = MUTATIONS.filter((m) => m.rule === "CB-4" && m.rel === RUNNER_REL).slice(0, 3);
+  const unrelated = MUTATIONS.find((m) => m.name === "unregistered-validator-accepted");
+  const stale = { name: "f17-proof-stale-anchor", rule: "FU-1", rel: VA_REL, from: "this anchor is in no source file", to: "" };
+  const stats = {};
+  const selfErrors = runMutations(red, [stale, ...redMutations, unrelated], stats);
+  if (!selfErrors.some((e) => e.includes("'f17-proof-stale-anchor'"))) errors.push("F17 proof: a stale anchor was not reported");
+  for (const m of redMutations) {
+    if (stats.killed.includes(m.name)) errors.push(`F17 proof: '${m.name}' of the red rule was credited as killed`);
+    if (!stats.notExercised.includes(m.name)) errors.push(`F17 proof: '${m.name}' of the red rule was not set aside as not exercised`);
+  }
+  if (!stats.killed.includes(unrelated.name)) errors.push(`F17 proof: the unrelated mutation '${unrelated.name}' was not killed on the red tree`);
+  return errors;
+}
+
+/** Every named mutation must be killed by its own rule (applied to CRLF-folded text), then the F17 proof. Always runs. */
+function selfTest(raw, stats = {}) {
+  return [...runMutations(raw, MUTATIONS, stats), ...f17Proof(raw)];
+}
+
+/** Check failures (including the TESTS needles) and self-test findings, kept apart for the red-tree report. */
+function runAll() {
   const raw = {};
   for (const rel of SOURCES) raw[rel] = read(rel);
-  const errors = check(raw).map(([, msg]) => msg);
-  if (errors.length === 0) errors.push(...selfTest(raw));
+  const checkErrors = check(raw).map(([, msg]) => msg);
   for (const [rel, needles] of Object.entries(TESTS)) {
     const t = read(rel);
     if (t === null) {
-      errors.push(`FU-T: ${rel} is missing`);
+      checkErrors.push(`FU-T: ${rel} is missing`);
       continue;
     }
-    for (const n of needles) if (!t.includes(n)) errors.push(`FU-T: ${rel} no longer proves "${n}"`);
+    for (const n of needles) if (!t.includes(n)) checkErrors.push(`FU-T: ${rel} no longer proves "${n}"`);
   }
-  return errors;
+  const stats = {};
+  const selfErrors = selfTest(raw, stats);
+  return { checkErrors, selfErrors, stats };
+}
+
+function run() {
+  const r = runAll();
+  return [...r.checkErrors, ...r.selfErrors];
 }
 
 if (require.main === module) {
-  const e = run();
-  if (e.length) {
-    e.forEach((x) => console.error("FAIL: " + x));
-    console.error("val-projectos-kernel-followup1a: " + e.length + " error(s)");
+  const { checkErrors, selfErrors, stats } = runAll();
+  if (checkErrors.length === 0 && selfErrors.length === 0) {
+    console.log(`val-projectos-kernel-followup1a: PASS (${MUTATIONS.length} named mutations killed)`);
+  } else {
+    checkErrors.forEach((x) => console.error("FAIL: " + x));
+    selfErrors.forEach((x) => console.error("FAIL: " + x));
+    console.error(`val-projectos-kernel-followup1a: self-test on a red tree: ${stats.killed.length} mutations killed, ${stats.notExercised.length} not exercised (rule already failing), ${stats.stale.length} stale anchors`);
     process.exit(1);
   }
-  console.log(`val-projectos-kernel-followup1a: PASS (${MUTATIONS.length} named mutations killed)`);
 }
 
 module.exports = { run, check, selfTest, MUTATIONS, TESTS };
