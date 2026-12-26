@@ -88,6 +88,18 @@ export interface ReviewerRecord {
   readonly reviewerWorkerId: string;
   readonly reviewerKind: string;
   readonly providerDistinct: boolean;
+  /**
+   * The canonical provider of each side (contract 10A, O2), from the closed table in `reviewerSeats.ts`; null for a kind not in it.
+   * Written by the loop from contract 10A on. Absent on older records, which are read as they always were.
+   */
+  readonly reviewerProvider?: string | null;
+  readonly implementerProvider?: string | null;
+  /** Whether the configured gatekeeper shares the reviewer's provider (O4); 'unknown' when either cannot be mapped. Absent on older records. */
+  readonly gatekeeperProviderOverlap?: boolean | 'unknown';
+  /** Each move of this review to another seat after a usage limit before any answer (O5(b), O6), with its reason. Absent when none. */
+  readonly seatSubstitutions?: readonly { readonly from: string; readonly to: string; readonly reason: string; readonly at: string }[];
+  /** The reviewer seat of the previous round of this session, when this round's seat differs from it (a correction round). Absent otherwise. */
+  readonly previousRoundReviewerWorkerId?: string;
   readonly baseHead: string;
   readonly candidateDigest: string;
   readonly nonce: string;
