@@ -1496,6 +1496,49 @@ describe('Card 69 test 10 — a review-only pass with kept sections asks the sto
     expect(w.instructions).toHaveLength(5);
     expect(w.halts()).toBe(5);
   });
+
+  // GC9-01: the LAST live section rejects, the stop engages while it is at work, and its kept result cannot be saved. The
+  // rejection is the only copy of that answer, so the record is written with it (the stop is not allowed to lose it).
+  const lastRejects = (stop: { on: boolean }) => world(BIG, {
+    kept: KEPT,
+    halt: () => (stop.on ? ['PLATFORM STOP'] : null),
+    reply: (i, _n, s) => {
+      if (s !== 'integration') return say(i);
+      stop.on = true;
+      return say(i, { verdict: 'REJECT', findings: [rawFinding('X-1', 'HIGH')] });
+    },
+  });
+  const integrationAsked = (w: Fixture) => w.instructions.map(sectionOf).filter((s) => s === 'integration').length;
+
+  it('(a) the last live section rejects, the stop engages during it, and its save fails: the record is written with the rejection, the log says why, and the section is asked once', () => {
+    const stop = { on: false };
+    const w = lastRejects(stop);
+    // The kept result for the section cannot be created: keepSection answers not-kept.
+    const create = w.sys.createExclusive;
+    w.sys.createExclusive = (path, text) => (path.includes('/integration.') ? false : create(path, text));
+    const r = w.run();
+    expect(integrationAsked(w)).toBe(1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.record.verdict).toBe('REJECT');
+    expect(r.record.findings.map((f) => f.severity)).toEqual(['HIGH']);
+    expect(JSON.parse(w.recordText() as string).verdict).toBe('REJECT');
+    expect(r.log?.some((l) => l.includes("section 'integration' (5 of 5): could not be kept for a later pass"))).toBe(true);
+    expect(r.log?.join('\n')).toContain('the record is written although the stop is engaged, because a section could not be kept for a later pass');
+  });
+
+  it('(b) the same rejection with its save working: the stop engaged during the last live section halts the review, nothing is written, the rejection is kept', () => {
+    const stop = { on: false };
+    const w = lastRejects(stop);
+    const r = w.run();
+    expect(integrationAsked(w)).toBe(1);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.halted).toEqual(['PLATFORM STOP']);
+    expect(r.problems).toEqual(['the review was stopped before its record was written; nothing is credited']);
+    expect(w.recordText()).toBeUndefined();
+    expect(keptFiles(w)).toHaveLength(5);
+  });
 });
 
 describe('Card 69 test 8 — every earlier finding is answered by some section', () => {

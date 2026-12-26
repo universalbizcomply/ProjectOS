@@ -301,13 +301,20 @@ function sequenceAt(text, parts, rule) {
 }
 
 /**
- * MP-2c's parts (contract 9, C9-02, C9-04): the statement before the ahead-or-behind guard, the guard header, its refusal, the closing brace,
- * and the statement after it. The refusal holds a template literal, so the sequence's first part is the executable prefix of the statement
- * before it; the parts after the first are matched on the comment-blanked text, string contents included.
+ * MP-2c's parts (contract 9, C9-02, C9-04; GC9-02). ONE uninterrupted sequence, from the fully qualified remote ref through the fetch, the
+ * ahead-behind count, its parse, the unreadable-or-unparsed refusal, the ahead-or-behind guard, its refusal, the closing brace and the statement
+ * after it. Each part begins where the one before ends (whitespace only between) on the comment-blanked text, so a string's content is matched
+ * too: the ref, the `HEAD...${upstream}` range, the rev-list flags and the parse regex are pinned exactly, as written. The first part is code
+ * (no string token), so the sequence is anchored by executableIndexOf; the parts after it may hold template literals.
  */
 const MP2C_PARTS = [
-  "if (!counts.ok || m === null) return refuseNow([",
-  "`the relationship between HEAD and '${upstream}' could not be established`]);",
+  "const upstream =",
+  "`refs/remotes/${expectedRemote}/${expectedBranch}`;",
+  "const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);",
+  "if (!fetched.ok) return refuseNow([`the remote '${expectedRemote}' could not be reached`]);",
+  "const counts = git(sys, root, ['rev-list', '--left-right', '--count', `HEAD...${upstream}`]);",
+  "const m = /^(\\d+)\\s+(\\d+)$/.exec(counts.out);",
+  "if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);",
   "if (m[1] !== '0' || m[2] !== '0') {",
   "return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);",
   "}",
@@ -729,13 +736,14 @@ function check() {
   const addAt = stagedAt("MP-2b");
   if (foreignAt < 0 || foreignIfAt < foreignAt || addAt < 0 || foreignIfAt > addAt) E("MP-2b: a records commit can carry a path that is not one of the caller's records");
   // Contract 9 (C9-02, C9-04, F22): MP-2c is ONE uninterrupted executable sequence, the form PS-20 takes in the platform-stop validator: the
-  // statement before the ahead-or-behind guard, the guard header, its refusal, the guard's closing brace and the statement after it, each
-  // beginning where the one before ends (whitespace only between; comments are blanked). A refusal moved into another guard, an emptied guard,
-  // an `else if` after an empty branch, or a guard inside an enclosing conditional breaks it. The refusal holds a template literal, so the
-  // sequence starts at the executable prefix of the statement before it (a snippet holding a string token is not matched as code).
+  // the remote ref, the fetch, the ahead-behind count and its parse, the guard's refusal, the guard header, its refusal, the guard's closing
+  // brace and the statement after it, each beginning where the one before ends (whitespace only between; comments are blanked, string contents
+  // are not). Removing the fetch, an ahead-behind range that names the local branch, a parse that reads a fixed '0 0', or a statement inserted
+  // between the count and the guard breaks it, as does a refusal moved into another guard, an emptied guard, an `else if` after an empty branch,
+  // or a guard inside an enclosing conditional. The sequence starts at the code statement `const upstream =`.
   const records2c = sequenceAt(ownFn, MP2C_PARTS, "MP-2c");
   const addAtFor2c = stagedAt("MP-2c");
-  if (records2c === null || addAtFor2c < 0 || addAtFor2c <= records2c[5]) E("MP-2c: a records commit can be made on a head the remote does not already hold");
+  if (records2c === null || addAtFor2c < 0 || addAtFor2c <= records2c[records2c.length - 1]) E("MP-2c: a records commit can be made on a head the remote does not already hold");
   if (!/const parent = git\(sys, root, \['rev-parse', 'HEAD~1'\]\);\s*if \(!parent\.ok \|\| parent\.out !== head\.out\) \{/.test(ownFn) ||
       !/const upstream = `refs\/remotes\/\$\{expectedRemote\}\/\$\{expectedBranch\}`;/.test(ownFn)) {
     E("MP-2f: the records push can carry a commit other than the records commit, or reads a shadowable remote ref");
@@ -1271,6 +1279,26 @@ const TRUTH_MUTATIONS = [
   // (carrying the owner's grant) on a head ahead of or behind its upstream. Before: refused. After: the guard is not reached for that kind, so the
   // decision is committed on the unreconciled head. Compiler-accepted ('closure-decision' is an OwnRecordsKind).
   { name: "ahead-behind-guard-inside-enclosing-conditional", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n", to: "  if (request.kind !== 'closure-decision') {\n  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n  }\n" },
+  // MP-2c (GC9-02, reviewer's reproduction): the ahead-behind range compares local HEAD with the local branch of the same name, not with the
+  // fetched remote ref. Reachable: one local commit never pushed, plus dirty ProjectOS records. Before: REFUSED, nothing staged. After: HEAD...HEAD
+  // counts 0 0, the refusal never fires, and the records commit is made and pushed together with the unpushed commit. Compiler-accepted.
+  { name: "ahead-behind-range-compares-local-branch", rule: "MP-2c", rel: TECHNICAL_REL, from: "`HEAD...${upstream}`", to: "`HEAD...${expectedBranch}`" },
+  // MP-2c (GC9-02, fetch skipped): the fetch is replaced by a local no-op. Reachable: the remote moved since the last fetch, so the remote ref is
+  // stale. Before: the counts reflect the fetched remote and a behind head is refused. After: the stale ref is compared, a behind head passes, and
+  // the records are committed on it. Compiler-accepted (both are GitResult).
+  { name: "fetch-skipped-stale-remote-ref", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);\n", to: "  const fetched = git(sys, root, ['rev-parse', 'HEAD']);\n" },
+  // MP-2c (GC9-02, fetch made conditional): the fetch runs only for run-records. Reachable: the same state for every other kind (a closure-tail or
+  // post-close commit on a head that is behind a remote that moved). Before: fetched and refused. After: the stale ref is compared and the commit
+  // is made. Compiler-accepted ('run-records' is an OwnRecordsKind).
+  { name: "fetch-made-conditional", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);\n", to: "  const fetched = request.kind === 'run-records' ? git(sys, root, ['fetch', '--quiet', expectedRemote]) : git(sys, root, ['rev-parse', 'HEAD']);\n" },
+  // MP-2c (GC9-02, parse fixed): the count is parsed from a constant, so both counts read '0' whatever git said. Reachable: the same state as the
+  // range mutation (one local commit never pushed). Before: REFUSED. After: both counts read 0, the guard is not taken, and the records are committed
+  // on the unpushed head. Compiler-accepted (exec takes a string).
+  { name: "parse-reads-fixed-zero-counts", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const m = /^(\\d+)\\s+(\\d+)$/.exec(counts.out);\n", to: "  const m = /^(\\d+)\\s+(\\d+)$/.exec('0 0');\n" },
+  // MP-2c (GC9-02, adjacency): a behaviour-neutral block that shadows `upstream` (no second `const upstream =`, so only adjacency is at stake) is inserted between the count's parse and the guard. Nothing it does
+  // changes the counts or the guard, so only the sequence's adjacency can catch it. Before: no statement between the parse and the guard. After:
+  // the statement sits there, and a later edit could reassign what the guard reads. Compiler-accepted (block scope).
+  { name: "statement-inserted-between-parse-and-guard", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);\n", to: "  { let upstream = 'refs/remotes/origin/main'; void upstream; }\n  if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);\n" },
   // BC-5: the programme-continue answer of every OTHER selection stop (owner decision, blocked phase, defect) gains `continue: true`
   // after a string copy of the refusal boundary, which ends the inspected slice early. The copy is a reasons line, so it is printed too.
   // Reachable: a selection stop other than AWAITING_CLOSURE and PROGRAMME_COMPLETE (for instance PHASE_BLOCKED). Before: the programme
