@@ -100,6 +100,8 @@ export interface ReviewerRecord {
   readonly seatSubstitutions?: readonly { readonly from: string; readonly to: string; readonly reason: string; readonly at: string }[];
   /** The reviewer seat of the previous round of this session, when this round's seat differs from it (a correction round). Absent otherwise. */
   readonly previousRoundReviewerWorkerId?: string;
+  /** Seats passed over when this round's seat was chosen, or when the review moved, with why (O8). Absent when none were. */
+  readonly seatSkips?: readonly { readonly workerId: string; readonly reason: string; readonly at: string }[];
   readonly baseHead: string;
   readonly candidateDigest: string;
   readonly nonce: string;

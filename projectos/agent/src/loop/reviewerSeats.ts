@@ -18,7 +18,9 @@
 import { randomBytes } from 'node:crypto';
 import type { System } from '../system.js';
 import type { GovernedContext } from '../governedContext.js';
+import { readCommittedJson } from '../planApproval.js';
 import { outsideCheckout } from './reviewCheckpoints.js';
+import { GATEKEEPER_CONFIG_REL } from './gatekeeperConfig.js';
 import { roleBindingProblems } from './reviewRoles.js';
 import { CLAUDE_CODE_CLI } from './adapters/claudeCodeCli.js';
 import { CODEX_CLI } from './adapters/codexCli.js';
@@ -152,6 +154,14 @@ export function seatIneligibility(seat: ReviewerSeat, implementer: AuthorisedWor
   const binding = roleBindingProblems(implementer, seat.worker);
   if (binding.length > 0) return binding.join('; ');
   if (seat.adapter.review === undefined) return `its adapter (kind '${seat.worker.kind}') cannot run a review`;
+  // FAILS CLOSED (R7): in a list longer than one, a kind outside the closed table has no provider, and "no provider" is never
+  // "a different provider". The implementer's kind is held to the same rule.
+  if (listLongerThanOne && canonicalProvider(implementer.kind) === null) {
+    return `the implementer's kind ('${implementer.kind}') is not in the closed provider table, so whether the seat is on another provider cannot be established`;
+  }
+  if (listLongerThanOne && canonicalProvider(seat.worker.kind) === null) {
+    return `its kind ('${seat.worker.kind}') is not in the closed provider table, so whether it is on another provider cannot be established`;
+  }
   if (listLongerThanOne && providerKey(seat.worker.kind) === providerKey(implementer.kind)) {
     return `it is on the same provider as the implementer ('${implementer.kind}'), and a seat list longer than one reviews from a different provider`;
   }
@@ -180,14 +190,24 @@ export interface LimitMark {
   readonly reason: string;
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The milliseconds of an ISO-8601 time with an explicit zone, or null. `Date.parse` alone takes looser text than a state file should hold. */
+export function isoTime(text: unknown): number | null {
+  if (typeof text !== 'string' || !ISO_TIME.test(text)) return null;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
- * When a mark made now expires. The provider's stated reset time, clamped to LIMIT_MAX_MS; or LIMIT_DEFAULT_MS when the reset time
- * is absent, unparseable, or not in the future.
+ * When a mark made at `now` expires: the provider's stated reset time clamped to LIMIT_MAX_MS, or LIMIT_DEFAULT_MS when the reset time
+ * is absent, unparseable, or not in the future. Null when `now` is not a usable time, so no mark is written with a made-up expiry (R8).
  */
-export function expiryFor(now: string, resetAt: string | null): string {
-  const nowMs = Date.parse(now);
-  const resetMs = resetAt === null ? Number.NaN : Date.parse(resetAt);
-  if (Number.isFinite(resetMs) && resetMs > nowMs) return new Date(Math.min(resetMs, nowMs + LIMIT_MAX_MS)).toISOString();
+export function expiryFor(now: string, resetAt: string | null): string | null {
+  const nowMs = isoTime(now);
+  if (nowMs === null) return null;
+  const resetMs = resetAt === null ? null : isoTime(resetAt);
+  if (resetMs !== null && resetMs > nowMs) return new Date(Math.min(resetMs, nowMs + LIMIT_MAX_MS)).toISOString();
   return new Date(nowMs + LIMIT_DEFAULT_MS).toISOString();
 }
 
@@ -222,27 +242,36 @@ export function seatLimit(
     return { limited: false, warning: `the limit mark for '${workerId}' is not valid JSON; the seat is treated as available` };
   }
   const m = parsed as Partial<LimitMark> | null;
+  // A mark must hold what one made here holds: a marking time and an expiry, in order, no longer than a day apart (R8). Anything
+  // else is malformed, and a malformed mark does not limit the seat (O7).
+  const markedMs = m === null || typeof m !== 'object' ? null : isoTime(m.markedAt);
+  const expiresMs = m === null || typeof m !== 'object' ? null : isoTime(m.expiresAt);
   const ok =
     m !== null &&
     typeof m === 'object' &&
     m.schemaVersion === '1' &&
     m.workerId === workerId &&
-    typeof m.markedAt === 'string' &&
-    typeof m.expiresAt === 'string' &&
     typeof m.reason === 'string' &&
-    Number.isFinite(Date.parse(m.markedAt)) &&
-    Number.isFinite(Date.parse(m.expiresAt));
+    markedMs !== null &&
+    expiresMs !== null &&
+    expiresMs > markedMs &&
+    expiresMs - markedMs <= LIMIT_MAX_MS;
   if (!ok) return { limited: false, warning: `the limit mark for '${workerId}' does not hold what a mark holds; the seat is treated as available` };
-  const nowMs = Date.parse(now);
-  if (nowMs >= Date.parse(m.expiresAt as string) || nowMs < Date.parse(m.markedAt as string)) return { limited: false };
+  const nowMs = isoTime(now);
+  // A clock that cannot be read cannot clear a mark, so the seat is not moved to on its account (fails closed).
+  if (nowMs === null) return { limited: true, until: m.expiresAt as string, reason: 'the clock gives no usable time' };
+  if (nowMs >= (expiresMs as number) || nowMs < (markedMs as number)) return { limited: false };
   return { limited: true, until: m.expiresAt as string, reason: m.reason as string };
 }
 
-/** Write a mark, atomically (a temporary file renamed over the name), only where the placement rules allow it. */
+/**
+ * Write a mark, atomically, only where the placement rules allow it. The placement is judged inside the trusted state folder `dir`,
+ * which is outside the checkout (`outsideCheckout`), not from the checkout (R1).
+ */
 export function writeLimitMark(sys: System, root: string, dir: string, mark: LimitMark): boolean {
   const path = limitMarkPath(dir, mark.workerId);
   if (path === null || !outsideCheckout(root, dir)) return false;
-  return writeAtomic(sys, root, path, `${JSON.stringify(mark, null, 2)}\n`);
+  return writeAtomic(sys, dir, path, `${JSON.stringify(mark, null, 2)}\n`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -252,6 +281,13 @@ export function writeLimitMark(sys: System, root: string, dir: string, mark: Lim
 export interface SeatMove {
   readonly from: string;
   readonly to: string;
+  readonly reason: string;
+  readonly at: string;
+}
+
+/** A seat passed over at selection time (ineligible, or already limited), with why. Kept apart from moves (O8). */
+export interface SeatSkip {
+  readonly workerId: string;
   readonly reason: string;
   readonly at: string;
 }
@@ -268,6 +304,16 @@ export interface SeatPinRound {
   readonly previousWorkerId: string | null;
   /** True once this seat has given an answer to this candidate's review. A seat that has answered never moves. */
   answered: boolean;
+  /**
+   * DISPATCHES BEGUN ON THE CURRENT SEAT (R2). Written, with `pending`, BEFORE each dispatch, so a dispatch that was made is on disk
+   * before it can answer. Reset to zero when the review moves to another seat. A limit moves the review only when this is one: the
+   * dispatch that was limited was the first one this seat was given for this candidate.
+   */
+  dispatches: number;
+  /** True from the write before a dispatch until its outcome is recorded. Found true at the start of a pass, it counts as answered. */
+  pending: boolean;
+  /** Seats passed over when this round was chosen, with why. Logged again on each resumed pass (O8). */
+  readonly skips: SeatSkip[];
   readonly moves: SeatMove[];
 }
 
@@ -302,21 +348,35 @@ export function readSeatPin(sys: System, dir: string, sessionId: string): SeatPi
   if (p === null || typeof p !== 'object' || p.schemaVersion !== '1' || p.sessionId !== sessionId || !Array.isArray(p.rounds)) {
     return { kind: 'bad', why: 'it does not hold a seat pin for this session' };
   }
+  // A pin with no round holds no decision, and is not a pin this loop could have written (R8): it is malformed, never empty.
+  if (p.rounds.length === 0) return { kind: 'bad', why: 'it holds no round' };
   for (const r of p.rounds as Partial<SeatPinRound>[]) {
-    const shaped =
-      r !== null &&
-      typeof r === 'object' &&
-      typeof r.candidateDigest === 'string' &&
-      typeof r.baseHead === 'string' &&
-      typeof r.briefSha256 === 'string' &&
-      typeof r.workerId === 'string' &&
-      typeof r.selectedAt === 'string' &&
-      (r.previousWorkerId === null || typeof r.previousWorkerId === 'string') &&
-      typeof r.answered === 'boolean' &&
-      Array.isArray(r.moves);
-    if (!shaped) return { kind: 'bad', why: 'one of its rounds is not a whole round' };
+    if (!wholeRound(r)) return { kind: 'bad', why: 'one of its rounds is not a whole round' };
   }
   return { kind: 'ok', pin: p as SeatPin };
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const wholeAt = (v: unknown): boolean => isoTime(v) !== null;
+
+function wholeRound(r: Partial<SeatPinRound> | null): boolean {
+  if (r === null || typeof r !== 'object') return false;
+  const skipsOk = Array.isArray(r.skips) && r.skips.every((k) => k !== null && typeof k === 'object' && isText(k.workerId) && typeof k.reason === 'string' && wholeAt(k.at));
+  const movesOk = Array.isArray(r.moves) && r.moves.every((m) => m !== null && typeof m === 'object' && isText(m.from) && isText(m.to) && typeof m.reason === 'string' && wholeAt(m.at));
+  return (
+    isText(r.candidateDigest) &&
+    isText(r.baseHead) &&
+    isText(r.briefSha256) &&
+    isText(r.workerId) &&
+    wholeAt(r.selectedAt) &&
+    (r.previousWorkerId === null || isText(r.previousWorkerId)) &&
+    typeof r.answered === 'boolean' &&
+    typeof r.pending === 'boolean' &&
+    Number.isSafeInteger(r.dispatches) &&
+    (r.dispatches as number) >= 0 &&
+    skipsOk &&
+    movesOk
+  );
 }
 
 /**
@@ -328,25 +388,35 @@ export function writeSeatPin(sys: System, root: string, dir: string, pin: SeatPi
   if (path === null || !outsideCheckout(root, dir)) return false;
   const text = `${JSON.stringify(pin, null, 2)}\n`;
   if (create) {
-    if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(root, path)) return false;
+    // The first write creates the file exclusively: a pin that already exists is never replaced by this path (R13).
+    if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(dir, path)) return false;
     try {
       return sys.createExclusive(path, text);
     } catch {
       return false;
     }
   }
-  return writeAtomic(sys, root, path, text);
+  return writeAtomic(sys, dir, path, text);
 }
 
-function writeAtomic(sys: System, root: string, path: string, text: string): boolean {
-  if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(root, path)) return false;
+/**
+ * Replace `path` with `text` through a temporary file in the same folder. The placement is judged inside `dir`, the trusted folder
+ * (R1): a first write into a folder that does not exist yet passes, since the check starts at the folder and asks only about the
+ * file. A failed rename removes the temporary file, so no stray copy of a pin or a mark is left behind.
+ */
+function writeAtomic(sys: System, dir: string, path: string, text: string): boolean {
+  if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(dir, path)) return false;
   const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  if (sys.plainFilePlaceWithin !== undefined && !sys.plainFilePlaceWithin(dir, temp)) return false;
+  let renamed = false;
   try {
     sys.writeText(temp, text);
-    return sys.renameFile(temp, path);
+    renamed = sys.renameFile(temp, path);
   } catch {
-    return false;
+    renamed = false;
   }
+  if (!renamed) sys.removeFile(temp);
+  return renamed;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -355,6 +425,36 @@ function writeAtomic(sys: System, root: string, path: string, text: string): boo
 
 export function usableSeatStateDir(root: string, dir: string | null | undefined): string | null {
   return dir === undefined || dir === null || !outsideCheckout(root, dir) ? null : dir;
+}
+
+/**
+ * The gatekeeper's decider for the overlap record (O4, R10). Read from the COMMITTED `.projectops/gatekeeper.json` only, with no
+ * validation of the paid route: the overlap needs the name and nothing else. When the working copy names a different decider, or one
+ * of the two cannot be read, the decider is unknown (null), so the overlap is recorded as unknown and the working copy is not trusted.
+ */
+export function committedGatekeeperDecider(sys: System, root: string): { readonly decidedBy: string | null; readonly note: string | null } {
+  const decidedOf = (config: Record<string, unknown> | null): string | null => {
+    const transport = config === null ? undefined : config['transport'];
+    const named = transport !== null && typeof transport === 'object' ? (transport as Record<string, unknown>)['decidedBy'] : undefined;
+    return typeof named === 'string' && named.trim() !== '' ? named.trim() : null;
+  };
+  const committed = decidedOf(readCommittedJson(sys, root, GATEKEEPER_CONFIG_REL));
+  const workingText = sys.readText(`${root}/${GATEKEEPER_CONFIG_REL}`);
+  let working: Record<string, unknown> | null = null;
+  if (workingText !== null) {
+    try {
+      const parsed = JSON.parse(workingText) as unknown;
+      working = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      working = null;
+    }
+  }
+  const fromWorking = decidedOf(working);
+  if (committed === fromWorking) return { decidedBy: committed, note: null };
+  return {
+    decidedBy: null,
+    note: `the gatekeeper's decider differs between the working copy of ${GATEKEEPER_CONFIG_REL} and the committed one (or one of them cannot be read); the committed value is not trusted here, and the gatekeeper overlap is recorded as unknown`,
+  };
 }
 
 /** The subfolders of ProjectOS's installation state that hold seat pins and limit marks. */

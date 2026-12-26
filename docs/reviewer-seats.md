@@ -29,21 +29,32 @@ seat is chosen, kept, and recorded.
    implementer is never reviewed by a Codex seat in a multi-seat list. A single configured seat keeps its old rule: it is recorded as
    not provider-distinct and is not refused.
 3. **Selection (O5).** Before a review starts, the loop uses the first seat that is eligible and not marked limited. The seat that
-   reviews is then pinned to the candidate (see below).
-4. **Substitution (O5).** The loop moves to the next seat in one case only: the seat returned a typed usage-limit outcome before it
-   produced any answer. Rejection, an ordinary failure, a timeout, a tool denial, a malformed answer and any unclear outcome never move
-   a review. A substitution marks the seat, moves the pin, records the move with its reason, and tries the next seat. Each seat is tried
-   at most once per call. When every seat is unavailable, the loop stops and names each seat and why.
+   reviews is then pinned to the candidate (see below). A single seat is pinned too, whenever ProjectOS's state folder outside the
+   checkout is usable; without one, a single seat reviews as it did before and the run log says no pin could be kept.
+4. **Substitution (O5, R2, R3, R4).** The loop moves to the next seat in one case only: the seat returned a usage limit, and that
+   limit came from the FIRST dispatch this seat was given for this candidate, with no answer in it. The pin records each dispatch as in
+   flight before the seat is asked, so the loop can tell. A limit on a repeat, on a later section, or after an answer stops the review
+   on that seat: it is marked, and no other seat is asked. Rejection, an ordinary failure, a timeout, a tool denial, a malformed answer,
+   a refusal that says it answered, and any unclear outcome never move a review. Before a move, the candidate, base, brief and assigned
+   files must be exactly those the review began with, checked before and after the platform-stop check; any drift stops the review. A
+   substitution marks the seat, moves the pin, records the move and the seats passed over with their reasons, and asks the next seat.
+   Each seat is tried at most once per review. When every seat is unavailable, the loop stops and names each seat and why.
+   If the pin cannot be written, the review stops, and no seat is asked afterwards.
 5. **Limit marks (O7).** A mark is a small file per worker id, outside the checkout, written only from that typed outcome. It records
-   when the mark was made, when it expires, and why. Expiry is the provider's stated reset time, capped at 24 hours, or 60 minutes when
-   there is no usable reset time. A mark is expired once its expiry has passed, and also when the clock has gone back past the time it
-   was made. Writes are atomic (a temporary file renamed over the name). A corrupt or unreadable mark is treated as no mark, with a loud
-   warning, so a damaged file never moves a review. Skipping a seat never extends its mark.
+   when the mark was made (the host's clock, read when the limit is observed), when it expires, and why. Expiry is the provider's stated
+   reset time, capped at 24 hours, or 60 minutes when there is no usable reset time. A mark is expired once its expiry has passed, and
+   also when the clock has gone back past the time it was made. A mark must hold a marking time and a later expiry no more than a day
+   after it; any other mark is malformed. Writes are atomic (a temporary file renamed over the name, removed if the rename fails). A
+   corrupt, malformed or unreadable mark is treated as no mark, with a loud warning, so a damaged file never moves a review. Skipping a
+   seat never extends its mark. Availability is judged with the clock at each selection, not the clock at the start of the review.
 6. **The seat pin (O6).** The first time a seat is asked about a candidate, the loop writes the choice to a pin file outside the
    checkout, named by session id, and created exclusively. The pin records the candidate digest, the base commit, the seat, whether
    that seat has answered, and any moves. A later pass for the same session and candidate, whether a restart, a retry, a resume, a
-   review-only pass, a limit expiry or a reordered list, uses the same seat. A seat that has answered never moves. A pin that cannot be
-   read or is malformed stops the review for the owner; it is never replaced.
+   review-only pass, a limit expiry or a reordered list, uses the same seat. A seat that has answered never moves, and an answer is
+   recorded before anything can move: a refusal that says it answered counts, and so does a verdict that parsed and an adopted kept
+   answer. A pin is read first, always, so a configured list that changed cannot supersede an established review; with no pin, a
+   reviewer record or kept section for the same candidate names the seat, and that seat is adopted. A pin that cannot be read, has no
+   round, or holds a malformed round or move stops the review for the owner; it is never replaced.
 7. **Correction rounds.** A changed candidate is a new obligation, and the loop may choose a seat afresh. The record then names the
    previous round's seat if it differs, so the gatekeeper can see the change.
 8. **Records (O8).** Every reviewer record names the reviewer's worker id and kind, both providers, `providerDistinct`, the gatekeeper's
@@ -94,9 +105,18 @@ are never deleted to make a review run. Delete one only when the session is aban
 
 ## Honest limits
 
-- **No seat classifies a usage limit yet.** The typed outcome exists, and the loop handles it. The Codex adapter does not produce it:
-  its `turn.failed` frames carry only a message string, and no captured usage-limit frame is in the fixtures, so no format has been
-  guessed. This is an open item: a real captured limit message from the owner is needed before the classification is written.
+- **Only the Codex adapter classifies a usage limit (O1).** `codex-cli` reports one when its stream has a `turn.failed` frame whose
+  message begins "You've hit your usage limit" (either apostrophe), with no `turn.completed` frame, and with no item frame of any kind
+  (`item.started`, `item.updated`, `item.completed`) and no unreadable line anywhere in the stream. A stream that acted, completed,
+  or has any unclear line is an ordinary failure. The classification is made whatever the exit code: a real limited run exits non-zero.
+  The reset time is read from "try again at <Mon> <D>, <YYYY> <h>:<mm> AM/PM" as LOCAL time, since the CLI gives no zone; a text that
+  does not parse gives no reset time. The 24-hour clamp and the 60-minute default apply either way. The message and its URLs are not
+  stored. No other adapter classifies a limit yet; a limit from one of them is an ordinary failure until its own fixtures exist.
+- **Ordinary sectioned reviews keep no durable sections.** Kept sections exist only for a review-only pass. In an ordinary sectioned review,
+  "resume on the same seat" keeps the seat and the pin, but it does not keep the earlier sections' answers: those are asked again.
+- **A dispatch that never resolves counts as answered.** The pin records a dispatch in flight before the seat is asked. If the process
+  ends before the outcome is written, the next pass treats that seat as possibly answered: it does not move, and the review stays on
+  the same seat.
 - The state files are tamperable by the owner's own account. That is accepted in the threat model.
 - A clock that has gone back treats a mark as expired, as the rule above says. That is deliberate: a mark whose time cannot be trusted
   does not hold a seat out.

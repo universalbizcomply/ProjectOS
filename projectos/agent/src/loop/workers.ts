@@ -134,6 +134,11 @@ export type WorkerOutcome =
       readonly detail: string;
       /** As on a completed run, when the adapter refused after reading a stream. Nothing decides on them. */
       readonly reviewDiagnostics?: unknown;
+      /**
+       * True when the stream held an ANSWER to this dispatch, even one the adapter withholds or supersedes (R2). The content is not
+       * carried. The review never moves to another seat on account of a refusal that answered, and the loop records the answer.
+       */
+      readonly answered?: boolean;
     }
   | {
       /**

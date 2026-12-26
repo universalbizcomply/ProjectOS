@@ -29,8 +29,8 @@ import { programmeStateTailPaths } from '../closureGate.js';
 import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
-import { loadGatekeeperConfig, resolveTechnicalDelegation } from './gatekeeperConfig.js';
-import { resolveReviewerSeats } from './reviewerSeats.js';
+import { resolveTechnicalDelegation } from './gatekeeperConfig.js';
+import { committedGatekeeperDecider, resolveReviewerSeats } from './reviewerSeats.js';
 import { selectNextPhase, selectionStopLines, type SelectionStop } from './selection.js';
 import { phaseScopeText } from '../workforce/facts.js';
 import { workforceForRun } from '../workforce/orchestrator.js';
@@ -850,9 +850,6 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   // Where a review-only pass keeps the completed sections of its review: ProjectOS's own installation state, never the checkout.
   const keptSectionsState = options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir;
   const keptSectionsDir = keptSectionsState === null ? null : `${keptSectionsState}/review-checkpoints`;
-  // THE GATEKEEPER'S DECIDER, as the committed config names it (contract 10A, O4). Read for the overlap record only; null when unreadable.
-  const gatekeeperLoad = loadGatekeeperConfig(sys, root, 'not-needed');
-  const gatekeeperDecider: string | null = gatekeeperLoad.ok ? gatekeeperLoad.config.transportDecider : null;
   // WHAT A REVIEW-ONLY PASS STANDS ON, established before anything is written or asked (`reviewOnly.ts`).
   let reviewOnlyOn: ReviewOnlyGround | null = null;
   if (reviewOnly !== null) {
@@ -2804,6 +2801,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     let reviewerRecordSha256: string | null = null;
     let reviewerProblems: readonly string[] = [];
     const outstandingIndependent = independentReviews(required).filter((r) => !turnFacts.reviewsRecorded.includes(r));
+    // THE GATEKEEPER'S DECIDER, from the COMMITTED config (contract 10A, O4, R10). The working copy is not trusted for it: a disagreement
+    // leaves the decider unknown, and the run says so.
+    const gatekeeper = committedGatekeeperDecider(sys, root);
+    if (gatekeeper.note !== null) lines.push(`  ${gatekeeper.note}`);
     // NO INDEPENDENT REVIEWER IS STARTED UNDER A STOP: it is a worker dispatch like any other.
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
@@ -2829,7 +2830,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           // The ordered seats (contract 10A): one seat today, exactly as above; a declared list is checked and walked in order.
           reviewerSeats: resolveReviewerSeats(context, options.adapters ?? BUILT_IN_ADAPTERS),
           seatStateDir: keptSectionsState,
-          gatekeeperDecidedBy: gatekeeperDecider,
+          gatekeeperDecidedBy: gatekeeper.decidedBy,
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
@@ -2840,7 +2841,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // when the reviewer's output carries no answer to its dispatch at all (it ran out of time, or finished without a verdict
       // line). Any answer is final, so an objection is never asked again. The second dispatch is a fresh reviewer with a fresh
       // nonce, held to the first dispatch's candidate digest (a changed candidate is refused, not reviewed); it costs no
-      // correction, and whatever it returns stands: there is no third. Both attempts are in the run log.
+      // correction, and whatever it returns stands: there is no third. Both attempts are in the run log. A usage limit on this second
+      // dispatch never moves the review to another seat: the seat loop moves only on the first dispatch of a candidate (contract 10A, R3).
       if (!reviewed.ok && reviewed.retryable === true && reviewed.candidateDigest !== undefined) {
         for (const p of reviewed.problems) lines.push(`  independent review not obtained (first attempt): ${p}`);
         const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);

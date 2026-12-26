@@ -261,7 +261,7 @@ const PIN_TABLE = {
   sharedParse: "const text = reviewerText(outcome.stdout);\n    const parsed = parseReviewerVerdict(text, nonce);",
   sharedDispatch: "const outcome = review(sys, worker, input.brief, instruction, { nonce });",
   // CX-4 (C6): the adapter is bound once, and each of the two session sources passes its own instruction and the nonce.
-  reviewBinding: "const review = adapter.review.bind(adapter);",
+  reviewBinding: "let review: ReviewFn = reviewOf(choice.seat);",
   reviewOneSession: "const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);",
   sectionSession: "const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier);",
   sectionOne: "const one = session(instruction, nonce);",
@@ -515,7 +515,7 @@ const MUTATIONS = [
   { name: "turns-inflated", rule: "CX-4", rel: CODEX_REL, from: PIN.envelopeTurns, to: "num_turns: 2 + run.reads," },
   { name: "denials-dropped", rule: "CX-4", rel: CODEX_REL, from: PIN.envelopeDenials, to: "permission_denials: []," },
   { name: "loop-bypasses-shared-parser", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedParse, to: "const parsed = { ok: true, verdict: 'APPROVE', reviews: requested, findings: [] } as const;" },
-  { name: "dispatch-binding-stubbed", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewBinding, to: "const review = ((() => ({ kind: 'completed' })) as never);" },
+  { name: "dispatch-binding-stubbed", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewBinding, to: "let review: ReviewFn = ((() => ({ kind: 'completed' })) as never);" },
   { name: "dispatch-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewOneSession, to: "const one = session('', nonce);" },
   { name: "section-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.sectionSession, to: "const instruction = '';" },
   { name: "dispatch-nonce-dropped", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedDispatch, to: "const outcome = review(sys, worker, input.brief, instruction);" },

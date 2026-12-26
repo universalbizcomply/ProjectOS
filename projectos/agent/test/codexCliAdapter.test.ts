@@ -650,7 +650,7 @@ describe('MEDIUM 2: only a command that completed with exit 0 is a read', () => 
     const { sys } = fakeSystem(ok(streamWith({ id: 'e', type: 'error', message: 'command timed out' })));
     const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION);
     // The reason is word for word what it was; the stream's counts travel beside it (Card 62).
-    expect(r).toEqual({ kind: 'refused', detail: "the Codex reviewer's turn failed: command timed out", reviewDiagnostics: expect.objectContaining({ commands: 1, reads: 1, turnCompleted: true }) });
+    expect(r).toEqual({ kind: 'refused', detail: "the Codex reviewer's turn failed: command timed out", answered: false, reviewDiagnostics: expect.objectContaining({ commands: 1, reads: 1, turnCompleted: true }) });
     expect(readCodexEvents(streamWith({ id: 'e', type: 'error' })).failure).toBe('the run reported an error item');
   });
 });
@@ -659,7 +659,7 @@ describe('what happened to a Codex review', () => {
   it('a failed turn is refused, not read', () => {
     const { sys } = fakeSystem(ok(jsonl({ type: 'turn.failed', error: { message: 'not logged in' } })));
     const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION);
-    expect(r).toEqual({ kind: 'refused', detail: "the Codex reviewer's turn failed: not logged in", reviewDiagnostics: expect.objectContaining({ commands: 0, turnCompleted: false }) });
+    expect(r).toEqual({ kind: 'refused', detail: "the Codex reviewer's turn failed: not logged in", answered: false, reviewDiagnostics: expect.objectContaining({ commands: 0, turnCompleted: false }) });
   });
 
   it('an exit 0 with no completed turn is refused', () => {
@@ -1205,7 +1205,7 @@ describe('Card 62 — a review is not lost to the adapter\'s own false alarms', 
   it('C: every outcome built from a stream carries the counts the same way: a turn that never completed, and a timeout', () => {
     const partial = jsonl(...head, wrapStart('w1'), cmd('c1'), wrapDone('w1'), wrapStart('w2'));
     const unfinished = codexCliAdapter.review?.(fakeSystem(ok(partial)).sys, worker(), BRIEF, INSTRUCTION);
-    expect(unfinished).toEqual({ kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics: expect.objectContaining({ execStarted: 2, execCompleted: 1, commands: 1, reads: 1, emptyWrappers: 1, unmatchedWrappers: 1, turnCompleted: false }) });
+    expect(unfinished).toEqual({ kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', answered: false, reviewDiagnostics: expect.objectContaining({ execStarted: 2, execCompleted: 1, commands: 1, reads: 1, emptyWrappers: 1, unmatchedWrappers: 1, turnCompleted: false }) });
     const timedOut = codexCliAdapter.review?.(fakeSystem({ code: 1, stdout: partial, stderr: '', failure: 'timeout' }).sys, worker(), BRIEF, INSTRUCTION);
     // What a command printed is not handed on with a timeout (REVIEWER-ANSWER-INTEGRITY, T2-C01); every other line is, as it came.
     expect(timedOut).toEqual({ kind: 'timedOut', afterMs: 600_000, stdout: jsonl(...head, wrapStart('w1'), wrapDone('w1'), wrapStart('w2')), stderr: '', reviewDiagnostics: expect.objectContaining({ execStarted: 2, commands: 1, turnCompleted: false }) });

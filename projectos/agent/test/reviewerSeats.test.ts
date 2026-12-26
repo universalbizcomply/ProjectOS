@@ -5,6 +5,9 @@
  * Each test drives `runIndependentReview` with fake seat adapters over an in-memory system, the way `sectionedReview.test.ts` does.
  */
 import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runIndependentReview, type IndependentReviewInput, type IndependentReviewResult } from '../src/loop/independentReview.js';
 import { authorisedWorkers, type AuthorisedWorker, type WorkerAdapter, type WorkerOutcome } from '../src/loop/workers.js';
@@ -13,13 +16,19 @@ import {
   LIMIT_MAX_MS,
   automaticGatekeeperExcludes,
   canonicalProvider,
+  committedGatekeeperDecider,
   expiryFor,
   gatekeeperOverlap,
   gatekeeperProviderOf,
   providerKey,
+  readSeatPin,
   resolveReviewerSeats,
+  seatIneligibility,
   seatLimit,
+  writeLimitMark,
+  writeSeatPin,
   type ReviewerSeat,
+  type SeatPin,
 } from '../src/loop/reviewerSeats.js';
 import { parseReviewerRecord } from '../src/loop/session.js';
 import { verdictMarker } from '../src/loop/reviewRoles.js';
@@ -29,7 +38,7 @@ import { codexCliAdapter, CODEX_CLI } from '../src/loop/adapters/codexCli.js';
 import { CLAUDE_CODE_CLI } from '../src/loop/adapters/claudeCodeCli.js';
 import { CODEX_IMPLEMENTER } from '../src/loop/adapters/codexImplementer.js';
 import { ANTIGRAVITY_CLI } from '../src/loop/adapters/antigravityCli.js';
-import type { ExecResult, System } from '../src/system.js';
+import { nodeSystem, type ExecResult, type System } from '../src/system.js';
 import type { GovernedContext } from '../src/governedContext.js';
 
 const ROOT = 'C:/dev/seatcand';
@@ -83,6 +92,8 @@ interface WorldOptions {
   /** Files already on disk before the run: marks, pins, kept sections. */
   readonly files?: Readonly<Record<string, string>>;
   readonly keptSections?: boolean;
+  /** Fail the rename onto the pin's name from this many renames on (the first rename is 1). For the pin-write failure tests. */
+  readonly failPinRenameFrom?: number;
 }
 
 /** Seat ids, kinds and the fake adapters. Every dispatch is logged against the seat that received it. */
@@ -98,6 +109,9 @@ function world(opts: WorldOptions = {}) {
   const dirty = Object.keys(sizes);
   const dispatches: string[] = [];
   let halts = 0;
+  // THE CLOCK: moves only when a test advances it (R9). Each seat call and each check reads it at the moment it is needed.
+  let nowIso = NOW;
+  let pinRenames = 0;
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${HEAD}\n`, stderr: '' };
@@ -112,16 +126,26 @@ function world(opts: WorldOptions = {}) {
   };
   const sys: System = {
     cwd: () => ROOT,
-    now: () => NOW,
+    now: () => nowIso,
     readText: (path) => files[path] ?? null,
     writeText: (path, text) => {
       files[path] = text;
     },
     exists: (path) => files[path] !== undefined,
-    listDir: () => [],
+    listDir: (folder) =>
+      Object.keys(files)
+        .filter((p) => p.startsWith(`${folder}/`) && !p.slice(folder.length + 1).includes('/'))
+        .map((p) => p.slice(folder.length + 1)),
+    // FAITHFUL TO THE PLATFORM (R1): a path is placed inside the root it is judged against, and nowhere else. The real check also refuses
+    // a link on the way, which an in-memory fake does not have; the real file system is tested by the nodeSystem tests below.
+    plainFilePlaceWithin: (placeRoot, path) => path.startsWith(`${placeRoot}/`) && !path.slice(placeRoot.length + 1).includes('..'),
     renameFile: (from, to) => {
       const content = files[from];
       if (content === undefined) return false;
+      if (to === PIN) {
+        pinRenames += 1;
+        if (opts.failPinRenameFrom !== undefined && pinRenames >= opts.failPinRenameFrom) return false;
+      }
       files[to] = content;
       delete files[from];
       return true;
@@ -137,7 +161,7 @@ function world(opts: WorldOptions = {}) {
     },
     exec: (cmd, args) => (cmd === 'git' ? git(args) : { code: 1, stdout: '', stderr: 'not git' }),
   };
-  const seatOf = (workerId: string, kind: string, dispatchCall: () => number): ReviewerSeat => {
+  const seatOf = (workerId: string, kind: string, dispatchCall: () => number = () => dispatches.length): ReviewerSeat => {
     const worker: AuthorisedWorker = { workerId, kind, command: ABS(workerId), args: [], timeoutMs: 1000 };
     const adapter = {
       kind,
@@ -179,10 +203,16 @@ function world(opts: WorldOptions = {}) {
   return {
     files,
     dispatches,
+    sys,
     run,
     recordOf,
     seats: { A, B },
+    seatOf,
     halts: () => halts,
+    /** Move the clock forward (R9). */
+    advance(minutes: number) {
+      nowIso = new Date(Date.parse(nowIso) + minutes * 60 * 1000).toISOString();
+    },
     /** Change a candidate's bytes (a correction round). */
     edit(path: string, content: string) {
       files[`${ROOT}/${path}`] = content;
@@ -314,12 +344,14 @@ describe('contract 10A — the gatekeeper overlap (O4)', () => {
   });
 
   it('the record and the review names the overlap; an unmapped gatekeeper is recorded as unknown, never refused', () => {
-    const w = world();
-    const overlap = w.recordOf(w.run([w.seats.B()], { gatekeeperDecidedBy: 'ChatGPT' }));
-    expect(overlap.gatekeeperProviderOverlap).toBe(true);
-    const other = w.recordOf(w.run([w.seats.A()], { gatekeeperDecidedBy: 'ChatGPT' }));
-    expect(other.gatekeeperProviderOverlap).toBe(false);
-    const unknown = w.recordOf(w.run([w.seats.A()], { gatekeeperDecidedBy: 'Some other decider' }));
+    // Each run is its own candidate's first review: a pin made by one run would hold the seat for the next (R6).
+    const once = (pick: 'A' | 'B', decider: string) => {
+      const w = world();
+      return w.recordOf(w.run([pick === 'A' ? w.seats.A() : w.seats.B()], { gatekeeperDecidedBy: decider }));
+    };
+    expect(once('B', 'ChatGPT').gatekeeperProviderOverlap).toBe(true);
+    expect(once('A', 'ChatGPT').gatekeeperProviderOverlap).toBe(false);
+    const unknown = once('A', 'Some other decider');
     expect(unknown.gatekeeperProviderOverlap).toBe('unknown');
   });
 
@@ -573,11 +605,13 @@ describe('contract 10A — the seat pin (O6)', () => {
   });
 
   it('in a list, a seat on the implementer\'s own provider is passed over, and the record names the seat that reviewed', () => {
+    const sameImplementer = { workerId: 'impl', kind: CLAUDE_CODE_CLI, command: ABS('i'), args: [], timeoutMs: 1000 };
     const w = world();
-    const r = w.recordOf(w.run([w.seats.A()], { implementer: { workerId: 'impl', kind: CLAUDE_CODE_CLI, command: ABS('i'), args: [], timeoutMs: 1000 } }));
+    const r = w.recordOf(w.run([w.seats.A()], { implementer: sameImplementer }));
     expect(r.providerDistinct).toBe(false);
-    const same = w.run([w.seats.A(), w.seats.B()], { implementer: { workerId: 'impl', kind: CLAUDE_CODE_CLI, command: ABS('i'), args: [], timeoutMs: 1000 } });
-    expect(w.recordOf(same).reviewerWorkerId).toBe('seat-b');
+    // A fresh candidate in a two-seat list: the seat on the implementer's provider is passed over (a new run, so no pin from the first).
+    const fresh = world();
+    expect(fresh.recordOf(fresh.run([fresh.seats.A(), fresh.seats.B()], { implementer: sameImplementer })).reviewerWorkerId).toBe('seat-b');
   });
 });
 
@@ -688,5 +722,538 @@ describe('contract 10A — records (O8)', () => {
   it('the provider key compares by provider, and an unknown kind by its own name', () => {
     expect(providerKey(CODEX_IMPLEMENTER)).toBe(providerKey(CODEX_CLI));
     expect(providerKey('mystery-cli')).toBe('mystery-cli');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Review fixes R1 to R13 (contract 10A, the second review). Each item has behaviour tests on the same fake world as above, and on the
+// real file system for R1.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const MARKS = `${STATE}/reviewer-limits`;
+const BIG_SIZES = { [`${DIR}/old-a.json`]: 10 * KB, [`${DIR}/old-b.json`]: 20 * KB, 'src/a.ts': 90 * KB, 'src/b.ts': 120 * KB, 'src/c.ts': 60 * KB };
+const pinOf = (sessionId: string, workerId: string, extra: Partial<SeatPin['rounds'][number]> = {}): SeatPin => ({
+  schemaVersion: '1',
+  sessionId,
+  rounds: [
+    { candidateDigest: 'd'.repeat(40), baseHead: 'h'.repeat(40), briefSha256: 'b'.repeat(64), workerId, selectedAt: NOW, previousWorkerId: null, answered: false, dispatches: 0, pending: false, skips: [], moves: [], ...extra },
+  ],
+});
+const markJson = (workerId: string, expiresAt: string) => JSON.stringify({ schemaVersion: '1', workerId, markedAt: NOW, expiresAt, reason: 'r' });
+
+describe('R1 — the pin and the limit marks on the real file system (nodeSystem)', () => {
+  const scratch = () => {
+    const base = mkdtempSync(join(tmpdir(), 'c10a-r1-'));
+    return { checkout: join(base, 'checkout').replace(/\\/g, '/'), state: join(base, 'state').replace(/\\/g, '/'), done: () => rmSync(base, { recursive: true, force: true }) };
+  };
+
+  it('a pin is created exclusively, replaced atomically and read back, with the real placement check inside the state folder', () => {
+    const d = scratch();
+    try {
+      const dir = `${d.state}/reviewer-seats`;
+      expect(writeSeatPin(nodeSystem, d.checkout, dir, pinOf('S1', 'seat-a'), true)).toBe(true);
+      expect(readSeatPin(nodeSystem, dir, 'S1')).toMatchObject({ kind: 'ok', pin: { rounds: [{ workerId: 'seat-a' }] } });
+      expect(writeSeatPin(nodeSystem, d.checkout, dir, pinOf('S1', 'seat-a', { answered: true }), false)).toBe(true);
+      expect(readSeatPin(nodeSystem, dir, 'S1')).toMatchObject({ kind: 'ok', pin: { rounds: [{ answered: true }] } });
+      expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      d.done();
+    }
+  });
+
+  it('a limit mark is written and read back on the real file system, and a later mark replaces it', () => {
+    const d = scratch();
+    try {
+      const dir = `${d.state}/reviewer-limits`;
+      const mark = { schemaVersion: '1' as const, workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'usage limit reached' };
+      expect(writeLimitMark(nodeSystem, d.checkout, dir, mark)).toBe(true);
+      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00Z')).toMatchObject({ limited: true, until: '2026-12-24T02:00:00.000Z' });
+      expect(writeLimitMark(nodeSystem, d.checkout, dir, { ...mark, expiresAt: '2026-12-24T03:00:00.000Z' })).toBe(true);
+      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00Z')).toMatchObject({ limited: true, until: '2026-12-24T03:00:00.000Z' });
+    } finally {
+      d.done();
+    }
+  });
+
+  it('a failed rename removes its temporary file and leaves the pin as it was', () => {
+    const d = scratch();
+    try {
+      const dir = `${d.state}/reviewer-seats`;
+      expect(writeSeatPin(nodeSystem, d.checkout, dir, pinOf('S2', 'seat-a'), true)).toBe(true);
+      const failing: System = { ...nodeSystem, renameFile: () => false };
+      expect(writeSeatPin(failing, d.checkout, dir, pinOf('S2', 'seat-b'), false)).toBe(false);
+      expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+      expect(readSeatPin(nodeSystem, dir, 'S2')).toMatchObject({ kind: 'ok', pin: { rounds: [{ workerId: 'seat-a' }] } });
+    } finally {
+      d.done();
+    }
+  });
+
+  it('a state folder inside the checkout is refused by the real system: nothing is written there', () => {
+    const d = scratch();
+    try {
+      expect(writeSeatPin(nodeSystem, d.checkout, `${d.checkout}/state`, pinOf('S3', 'seat-a'), true)).toBe(false);
+      expect(writeLimitMark(nodeSystem, d.checkout, `${d.checkout}/state`, { schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'r' })).toBe(false);
+    } finally {
+      d.done();
+    }
+  });
+
+  it('the fake System places a path inside the folder it is judged against, and refuses one outside it, as the platform does', () => {
+    const w = world();
+    expect(w.sys.plainFilePlaceWithin?.(STATE, `${STATE}/reviewer-seats/x.json`)).toBe(true);
+    expect(w.sys.plainFilePlaceWithin?.(ROOT, MARK('seat-a'))).toBe(false);
+  });
+});
+
+describe('R2 — "answered" is recorded before anything can move', () => {
+  it('a refusal that says an answer existed is an answer: the pin records it, and a later limit does not move the review', () => {
+    let mode: 'answer' | 'limit' = 'answer';
+    const w = world({ replies: { 'seat-a': () => (mode === 'answer' ? { kind: 'refused', detail: 'a verdict, then a time-out', answered: true } : limit()) } });
+    const first = w.run([w.seats.A(), w.seats.B()]);
+    expect(first.ok).toBe(false);
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a', answered: true, pending: false, dispatches: 1 }] });
+    mode = 'limit';
+    const later = w.run([w.seats.A(), w.seats.B()]);
+    expect(later.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
+    expect(later.ok ? '' : later.problems.join(' ')).toMatch(/after it had answered this candidate/);
+  });
+
+  it('the dispatch is written in flight, on disk, BEFORE the seat is asked', () => {
+    let w!: ReturnType<typeof world>;
+    let pinAtDispatch: unknown = null;
+    w = world({
+      replies: {
+        'seat-a': (c) => {
+          pinAtDispatch = JSON.parse(w.files[PIN] as string);
+          return say(c.instruction);
+        },
+      },
+    });
+    w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(pinAtDispatch).toMatchObject({ rounds: [{ workerId: 'seat-a', dispatches: 1, pending: true, answered: false }] });
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ dispatches: 1, pending: false, answered: true }] });
+  });
+
+  it('a pin write that fails after an answer stops the review: the answer is not credited, and no other seat is asked', () => {
+    const w = world({ failPinRenameFrom: 1, replies: { 'seat-a': (c) => say(c.instruction) } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.problems.join(' ')).toMatch(/could not record that this reviewer answered/);
+      expect(r.retryable).toBeUndefined();
+    }
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+
+  it('a pin write that fails when a limit would move the review stops it: the seat is marked and no other seat is asked', () => {
+    const w = world({ failPinRenameFrom: 1, replies: { 'seat-a': () => limit() } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(' ')).toMatch(/could not be written to move the review/);
+    expect(w.dispatches).toEqual(['seat-a']);
+    expect(fileText(w, MARK('seat-a'))).toMatchObject({ workerId: 'seat-a' });
+  });
+
+  it('a dispatch in flight at the start of a later pass counts as possibly answered: a limit on it does not move the review', () => {
+    const probe = world();
+    probe.recordOf(probe.run([probe.seats.A(), probe.seats.B()]));
+    const round = (fileText(probe, PIN) as SeatPin).rounds[0] as SeatPin['rounds'][number];
+    // The state a process that died between a dispatch and its outcome would leave: seat-a, one dispatch, still pending.
+    const seeded = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, rounds: [{ ...round, answered: false, dispatches: 1, pending: true }] });
+    const w = world({ files: { [PIN]: seeded }, replies: { 'seat-a': () => limit() } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a']);
+    expect(r.ok ? '' : r.problems.join(' ')).toMatch(/after it had answered this candidate/);
+  });
+
+  it('the same in-flight pin, answered by its own seat on the next pass, is credited to that seat and not moved', () => {
+    const probe = world();
+    probe.recordOf(probe.run([probe.seats.A(), probe.seats.B()]));
+    const round = (fileText(probe, PIN) as SeatPin).rounds[0] as SeatPin['rounds'][number];
+    const seeded = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, rounds: [{ ...round, answered: false, dispatches: 1, pending: true }] });
+    const w = world({ files: { [PIN]: seeded } });
+    const record = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(record.reviewerWorkerId).toBe('seat-a');
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+});
+
+describe('R3 — no substitution on the repeat of a dispatch', () => {
+  it('single session: a time-out, then a usage limit on the repeat, marks the seat and stops; no second seat is asked', () => {
+    let asked = 0;
+    const w = world({ replies: { 'seat-a': () => ((asked += 1) === 1 ? { kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' } : limit('usage limit reached')) } });
+    const first = w.run([w.seats.A(), w.seats.B()]);
+    if (first.ok || first.retryable !== true) throw new Error('the first dispatch should be retryable');
+    const repeat = w.run([w.seats.A(), w.seats.B()], { expectedCandidateDigest: first.candidateDigest as string, expectedAssignedDigest: first.assignedDigest as string });
+    expect(repeat.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
+    expect(fileText(w, MARK('seat-a'))).toMatchObject({ workerId: 'seat-a' });
+    expect(repeat.ok ? '' : repeat.problems.join(' ')).toMatch(/not its first; the review is not moved/);
+    expect(repeat).not.toHaveProperty('usageLimited');
+  });
+
+  it('sectioned: a time-out, then a usage limit on the second attempt of the same section, stops on that seat; no second seat is asked', () => {
+    let asked = 0;
+    const w = world({
+      sizes: BIG_SIZES,
+      replies: { 'seat-a': () => ((asked += 1) === 1 ? { kind: 'timedOut', afterMs: 1000, stdout: '', stderr: '' } : limit()) },
+    });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
+    expect(fileText(w, MARK('seat-a'))).toMatchObject({ workerId: 'seat-a' });
+    expect(r.ok ? '' : r.problems.join(' ')).toMatch(/not its first; the review is not moved/);
+  });
+});
+
+describe('R4 — a candidate that drifted is never moved on', () => {
+  it('a file that changes during the platform-stop check, between a limit and the substitute, stops the review: no dispatch to the second seat', () => {
+    let w!: ReturnType<typeof world>;
+    w = world({
+      replies: { 'seat-a': () => limit() },
+      halt: () => {
+        w.edit('src/a.ts', body(12 * KB));
+        return null;
+      },
+    });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(' ')).toMatch(/candidate changed/);
+    expect(w.dispatches).toEqual(['seat-a']);
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a', moves: [] }] });
+  });
+
+  it('a change to the candidate made by the limited seat itself also stops the review: nothing is moved on drifted bytes', () => {
+    let w!: ReturnType<typeof world>;
+    w = world({
+      replies: {
+        'seat-a': () => {
+          w.edit('src/a.ts', body(12 * KB));
+          return limit();
+        },
+      },
+    });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+});
+
+describe('R5 — a limit is classified only on a clean, whole stream', () => {
+  const thread = { type: 'thread.started', thread_id: 't' };
+  const limitText = 'You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Mar 3rd, 2027 9:15 PM.';
+  const limitFrame = { type: 'turn.failed', error: { message: limitText } };
+  const lines = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n') + '\n';
+  const codexSys = (stdout: string, code: number): System =>
+    ({
+      cwd: () => ROOT,
+      now: () => NOW,
+      readText: () => null,
+      writeText: () => undefined,
+      exists: () => false,
+      listDir: () => [],
+      renameFile: () => true,
+      createExclusive: () => true,
+      removeFile: () => true,
+      exec: (): ExecResult => ({ code, stdout, stderr: '' }),
+    }) as unknown as System;
+  const runWith = (stdout: string, code = 0) =>
+    codexCliAdapter.review?.(
+      codexSys(stdout, code),
+      { workerId: 'codex', kind: CODEX_CLI, command: ABS('codex'), args: [], timeoutMs: 1000 },
+      { repository: { root: ROOT, head: HEAD }, records: { briefPath: `${ROOT}/x.json` } } as unknown as WorkerBrief,
+      'review it',
+      { nonce: NONCE },
+    );
+
+  it('a stream with only item.updated frames before the limit is not a limit', () => {
+    const out = runWith(lines(thread, { type: 'item.updated', item: { id: 'm', type: 'agent_message', text: 'working' } }, limitFrame));
+    expect(out?.kind).not.toBe('usageLimited');
+  });
+
+  it('a stream with only an item.started frame before the limit is not a limit', () => {
+    const out = runWith(lines(thread, { type: 'item.started', item: { id: 'c', type: 'command_execution', command: 'ls', status: 'in_progress' } }, limitFrame));
+    expect(out?.kind).not.toBe('usageLimited');
+  });
+
+  it('a malformed or truncated line anywhere in the stream makes the limit an ordinary failure', () => {
+    const out = runWith(lines(thread, limitFrame) + '{"type":"item.comp\n');
+    expect(out?.kind).toBe('refused');
+  });
+
+  it('the genuine four-line stream with a NON-ZERO exit code is a usage limit, with the reset time parsed', () => {
+    const out = runWith(lines(thread, { type: 'turn.started' }, { type: 'error', message: limitText }, limitFrame), 1);
+    expect(out?.kind).toBe('usageLimited');
+    if (out?.kind === 'usageLimited') expect(out.resetAt).toBe(new Date(2027, 2, 3, 21, 15).toISOString());
+  });
+
+  it('a limit frame followed by turn.completed, with no item at all, is not a limit', () => {
+    const out = runWith(lines(thread, limitFrame, { type: 'turn.completed' }));
+    expect(out?.kind).not.toBe('usageLimited');
+  });
+
+  it('a Codex run whose stream holds the answer twice is superseded: refused, and reported as answered', () => {
+    const verdict = `${verdictMarker(NONCE)}${JSON.stringify({ verdict: 'APPROVE', reviews: [REVIEW], findings: [] })}`;
+    const out = runWith(
+      lines(thread, { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: verdict } }, { type: 'item.completed', item: { id: 'b', type: 'agent_message', text: verdict } }, { type: 'turn.completed' }),
+    );
+    expect(out?.kind).toBe('refused');
+    if (out?.kind === 'refused') expect(out.answered).toBe(true);
+  });
+});
+
+describe('R6 — the pin is read first, always, and a single seat keeps one too', () => {
+  it('a single seat with a usable state folder writes a pin, so a later list cannot be the first word on the candidate', () => {
+    const w = world();
+    w.recordOf(w.run([w.seats.A()]));
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a' }] });
+  });
+
+  it('a candidate answered by seat-a in a two-seat list cannot be reviewed by seat-b through a one-seat list', () => {
+    const w = world();
+    w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    const r = w.run([w.seats.B()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(' ')).toMatch(/'seat-a' .*no longer a configured reviewer/);
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+
+  it('a single-seat review that became a two-seat list stays with its first seat', () => {
+    const w = world();
+    expect(w.recordOf(w.run([w.seats.A()])).reviewerWorkerId).toBe('seat-a');
+    const r = w.recordOf(w.run([w.seats.B(), w.seats.A()]));
+    expect(r.reviewerWorkerId).toBe('seat-a');
+    expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
+  });
+
+  it('with the pin gone, a reviewer record for the same candidate names the seat: it is adopted, and its answer cannot be moved', () => {
+    let mode: 'say' | 'limit' = 'say';
+    const w = world({ replies: { 'seat-a': (c) => (mode === 'say' ? say(c.instruction) : limit()) } });
+    w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    delete w.files[PIN];
+    mode = 'limit';
+    const r = w.run([w.seats.B(), w.seats.A()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
+    expect(r.ok ? '' : r.problems.join(' ')).toMatch(/after it had answered this candidate/);
+  });
+
+  it('without a usable state folder a single seat still reviews, and the log says that no pin could be kept', () => {
+    const w = world();
+    const r = w.recordOf(w.run([w.seats.A()], { seatStateDir: null }));
+    expect(r.reviewerWorkerId).toBe('seat-a');
+    expect(Object.keys(w.files).filter((k) => k.includes('reviewer-seats'))).toEqual([]);
+  });
+});
+
+describe('R7 — an unknown provider fails closed in a list longer than one', () => {
+  it('an implementer kind outside the closed table makes a seat ineligible in a list longer than one, and not in a single seat', () => {
+    const w = world();
+    const mystery = { workerId: 'impl', kind: 'mystery-cli', command: ABS('m'), args: [], timeoutMs: 1000 };
+    expect(seatIneligibility(w.seats.A(), mystery, true)).toMatch(/closed provider table/);
+    expect(seatIneligibility(w.seats.A(), mystery, false) ?? '').not.toMatch(/closed provider table/);
+  });
+
+  it('a seat whose kind is outside the table is ineligible in a list longer than one', () => {
+    const w = world();
+    const odd = w.seatOf('seat-odd', 'mystery-cli');
+    const implementer = { workerId: 'impl', kind: ANTIGRAVITY_CLI, command: ABS('i'), args: [], timeoutMs: 1000 };
+    expect(seatIneligibility(odd, implementer, true)).toMatch(/closed provider table/);
+  });
+
+  it('a review with an unknown implementer kind in a two-seat list is refused, and no seat is asked', () => {
+    const w = world();
+    const r = w.run([w.seats.A(), w.seats.B()], { implementer: { workerId: 'impl', kind: 'mystery-cli', command: ABS('m'), args: [], timeoutMs: 1000 } });
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual([]);
+  });
+});
+
+describe('R8 — malformed state is judged semantically', () => {
+  const markCase = (mark: Record<string, unknown>) => {
+    const w = world({ files: { [MARK('seat-a')]: JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', reason: 'usage limit reached', ...mark }) } });
+    return seatLimit(w.sys, MARKS, 'seat-a', NOW);
+  };
+
+  it('a mark that lasts more than a day, ends before or when it began, or holds a time that is not ISO is malformed: the seat is available, with the warning', () => {
+    const cases: Record<string, unknown>[] = [
+      { markedAt: NOW, expiresAt: '2026-12-26T01:00:00Z' },
+      { markedAt: NOW, expiresAt: '2026-12-24T00:00:00Z' },
+      { markedAt: NOW, expiresAt: NOW },
+      { markedAt: '2026/12/24 01:00', expiresAt: '2026-12-24T02:00:00Z' },
+      { markedAt: NOW, expiresAt: 'tomorrow' },
+    ];
+    for (const c of cases) {
+      const r = markCase(c);
+      expect(r.limited).toBe(false);
+      expect(r.limited ? '' : r.warning).toMatch(/does not hold what a mark holds/);
+    }
+  });
+
+  it('a well-formed mark still limits the seat', () => {
+    expect(markCase({ markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z' })).toMatchObject({ limited: true });
+  });
+
+  it('an expiry is never made from a clock that is not a time', () => {
+    expect(expiryFor('not a time', null)).toBeNull();
+    expect(expiryFor(NOW, null)).toBe(new Date(Date.parse(NOW) + LIMIT_DEFAULT_MS).toISOString());
+  });
+
+  it('a pin with the right shape and no rounds is malformed: the review stops for the owner, and nothing is asked', () => {
+    const w = world({ files: { [PIN]: JSON.stringify({ schemaVersion: '1', sessionId: SESSION, rounds: [] }) } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(' ')).toMatch(/cannot be used/);
+    expect(w.dispatches).toEqual([]);
+  });
+
+  it('a pin whose move element is not a whole element is malformed', () => {
+    const round = pinOf(SESSION, 'seat-a').rounds[0] as SeatPin['rounds'][number];
+    const bad = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, rounds: [{ ...round, moves: [{ from: 1 }] }] });
+    const w = world({ files: { [PIN]: bad } });
+    expect(readSeatPin(w.sys, `${STATE}/reviewer-seats`, SESSION)).toMatchObject({ kind: 'bad' });
+  });
+});
+
+describe('R9 — the clock is read when it is needed', () => {
+  it('a limit observed ninety minutes into a sectioned review is marked from that moment, and lasts an hour', () => {
+    let first = true;
+    const w = world({
+      sizes: BIG_SIZES,
+      replies: {
+        'seat-a': (c) => {
+          if (first) {
+            first = false;
+            w.advance(90);
+            return limit();
+          }
+          return say(c.instruction);
+        },
+      },
+    });
+    const r = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(r.reviewerWorkerId).toBe('seat-b');
+    expect(fileText(w, MARK('seat-a'))).toMatchObject({ markedAt: '2026-12-24T02:30:00.000Z', expiresAt: '2026-12-24T03:30:00.000Z' });
+    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:29:00Z').limited).toBe(true);
+    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:31:00Z').limited).toBe(false);
+  });
+});
+
+describe('R10 — the gatekeeper decider comes from the committed config', () => {
+  const fakeConfig = (committed: unknown | null, working: unknown | null): System =>
+    ({
+      readText: (path: string) => (path.endsWith('.projectops/gatekeeper.json') && working !== null ? JSON.stringify(working) : null),
+      exec: (_cmd: string, args: readonly string[]): ExecResult =>
+        args.join(' ').includes('show HEAD:./.projectops/gatekeeper.json') && committed !== null
+          ? { code: 0, stdout: JSON.stringify(committed), stderr: '' }
+          : { code: 128, stdout: '', stderr: 'no such file' },
+    }) as unknown as System;
+
+  it('the decider is read from the committed file', () => {
+    const r = committedGatekeeperDecider(fakeConfig({ transport: { decidedBy: 'ChatGPT' } }, { transport: { decidedBy: 'ChatGPT' } }), ROOT);
+    expect(r).toEqual({ decidedBy: 'ChatGPT', note: null });
+  });
+
+  it('a working copy that disagrees with the committed file leaves the decider unknown, and says so', () => {
+    const r = committedGatekeeperDecider(fakeConfig({ transport: { decidedBy: 'ChatGPT' } }, { transport: { decidedBy: 'Someone else' } }), ROOT);
+    expect(r.decidedBy).toBeNull();
+    expect(r.note).toMatch(/differs between the working copy/);
+  });
+
+  it('an uncommitted gatekeeper file is not trusted: the decider is unknown', () => {
+    const r = committedGatekeeperDecider(fakeConfig(null, { transport: { decidedBy: 'ChatGPT' } }), ROOT);
+    expect(r.decidedBy).toBeNull();
+    expect(r.note).not.toBeNull();
+  });
+
+  it('a configuration with enabled:false and the ChatGPT decider still records an overlap with a Codex reviewer', () => {
+    const r = committedGatekeeperDecider(fakeConfig({ enabled: false, transport: { decidedBy: 'ChatGPT' } }, { enabled: false, transport: { decidedBy: 'ChatGPT' } }), ROOT);
+    expect(gatekeeperOverlap(canonicalProvider(CODEX_CLI), gatekeeperProviderOf(r.decidedBy))).toBe(true);
+  });
+});
+
+describe('R11 — the skips and the substitutions are recorded and logged apart (O8)', () => {
+  it('a seat passed over because it is already limited is recorded in the round, apart from the moves, and the record names it', () => {
+    const w = world({ files: { [MARK('seat-a')]: markJson('seat-a', '2026-12-24T02:00:00Z') } });
+    const record = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(record.seatSkips).toEqual([expect.objectContaining({ workerId: 'seat-a', reason: expect.stringMatching(/limited until 2026-12-24T02:00:00Z/) })]);
+    expect(record.seatSubstitutions).toBeUndefined();
+  });
+
+  it('a resumed pass logs the skips again, and a correction round whose seat differs logs the change explicitly', () => {
+    const w = world({ replies: { 'seat-a': (c) => say(c.instruction, { verdict: 'REJECT', findings: [finding('F1', 'HIGH')] }) } });
+    w.files[MARK('seat-a')] = markJson('seat-a', '2026-12-24T02:00:00Z');
+    const first = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(first.reviewerWorkerId).toBe('seat-b');
+    const resumed = w.run([w.seats.A(), w.seats.B()]);
+    expect(resumed.log?.some((l) => /recorded when this candidate's seat was chosen\): 'seat-a'/.test(l))).toBe(true);
+    delete w.files[MARK('seat-a')];
+    w.edit('src/a.ts', body(12 * KB));
+    const corrected = w.run([w.seats.A(), w.seats.B()]);
+    expect(corrected.log?.some((l) => /correction round on new bytes: its seat is 'seat-a'/.test(l))).toBe(true);
+  });
+
+  it('a limit after an answer is logged as after it had answered, not before', () => {
+    let limiting = false;
+    const w = world({
+      sizes: BIG_SIZES,
+      replies: { 'seat-a': (c) => (limiting && c.section === 'files-1' ? limit() : say(c.instruction)) },
+    });
+    limiting = true;
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(r.log?.some((l) => /reports a usage limit after it had answered this candidate/.test(l))).toBe(true);
+    expect(r.log?.some((l) => /reports a usage limit before it answered/.test(l))).toBe(false);
+  });
+
+  it('moving from seat-a past an already limited seat-b to seat-c logs why seat-b was passed over, and the log stays in order', () => {
+    const w = world({
+      files: { [MARK('seat-b')]: markJson('seat-b', '2026-12-24T02:00:00Z') },
+      replies: { 'seat-a': () => limit() },
+    });
+    const c = w.seatOf('seat-c', CODEX_IMPLEMENTER);
+    const r = w.run([w.seats.A(), w.seats.B(), c]);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-c']);
+    expect(r.ok).toBe(true);
+    const text = (r.log ?? []).join('\n');
+    expect(text).toMatch(/reviewer seat passed over: 'seat-b' \(codex-cli\) is limited until/);
+    expect(text.indexOf('reports a usage limit before it answered')).toBeLessThan(text.indexOf("moved from 'seat-a' to 'seat-c'"));
+  });
+});
+
+describe('R13 — the protections a test must keep', () => {
+  it('a state folder inside the checkout: a seat list longer than one is refused; a single seat writes no mark inside the checkout', () => {
+    const inside = `${ROOT}/state`;
+    const multi = world();
+    const refused = multi.run([multi.seats.A(), multi.seats.B()], { seatStateDir: inside });
+    expect(refused.ok).toBe(false);
+    expect(multi.dispatches).toEqual([]);
+    const single = world({ replies: { 'seat-a': () => limit() } });
+    single.run([single.seats.A()], { seatStateDir: inside });
+    expect(Object.keys(single.files).filter((k) => k.startsWith(`${ROOT}/state`))).toEqual([]);
+  });
+
+  it('a seat skipped as limited has its mark file byte-identical afterwards: skipping never extends a mark', () => {
+    const mark = markJson('seat-a', '2026-12-24T02:00:00Z');
+    const w = world({ files: { [MARK('seat-a')]: mark } });
+    w.run([w.seats.A(), w.seats.B()]);
+    expect(w.files[MARK('seat-a')]).toBe(mark);
+  });
+
+  it('the exclusive create refuses to replace a pin that already exists', () => {
+    const w = world({ files: { [PIN]: '{"kept":true}' } });
+    expect(writeSeatPin(w.sys, ROOT, `${STATE}/reviewer-seats`, pinOf(SESSION, 'seat-b'), true)).toBe(false);
+    expect(w.files[PIN]).toBe('{"kept":true}');
+  });
+
+  it('a platform stop engaged before a sectioned review is returned as halted, unchanged, and nothing is asked', () => {
+    const w = world({ sizes: BIG_SIZES, halt: () => ['the emergency stop is engaged'] });
+    const r = w.run([w.seats.A()]);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.halted).toEqual(['the emergency stop is engaged']);
+    expect(w.dispatches).toEqual([]);
   });
 });

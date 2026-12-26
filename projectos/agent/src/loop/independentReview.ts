@@ -69,6 +69,7 @@ import {
   type SeatMove,
   type SeatPin,
   type SeatPinRound,
+  type SeatSkip,
 } from './reviewerSeats.js';
 
 export interface IndependentReviewInput {
@@ -260,154 +261,133 @@ export function countLines(text: string): number {
 }
 
 /**
- * ONE INDEPENDENT REVIEW, WITH ITS SEAT (contract 10A).
+ * ONE INDEPENDENT REVIEW, WITH ITS SEATS (contract 10A).
  *
- * The review is asked of ONE seat: the one this candidate was pinned to, or else the first seat that is eligible and not marked
- * limited (O5, O6). It moves to another seat in exactly one case: the seat returned the typed usage-limit outcome before it answered
- * anything (O5(b)). Then the seat is marked limited (O7), the move is recorded in the session's pin (O6), and the review is asked
- * again of the next available seat, at most once per seat. Rejection, failure, timeout, denial, a malformed answer and any unclear
- * outcome never reach this loop: they are final, exactly as before, and nothing here looks at them.
+ * The review is asked of ONE seat: the one this candidate is pinned to, or else the first seat that is eligible and not marked limited
+ * (O5, O6). It moves to another seat in exactly one case: the seat reported a usage limit, and the limit came back from the FIRST dispatch
+ * this seat was given for this candidate, with nothing answered (O5(b), R2). The move is written to the pin before the next seat is asked,
+ * after the candidate, base and brief are checked to be exactly those this review began with (R4). A substitution never starts a second
+ * attempt on a seat that has already been asked, and a limit on a repeat or a later section stops the review on that seat (R3).
  *
+ * Rejection, failure, timeout, denial and a malformed answer never reach this loop: they are final, exactly as before.
  * Every new dispatch honours the platform stop through `haltCheck`, and no move ever happens after a seat has answered.
  */
 export function runIndependentReview(sys: System, root: string, input: IndependentReviewInput): IndependentReviewResult {
   const seatLog: string[] = [];
-  let current = reviewOnce(sys, root, input, seatLog);
-  const seatsIn: ReviewerSeats = input.reviewerSeats ?? { ok: true, seats: input.reviewer === null ? [] : [input.reviewer] };
-  if (!seatsIn.ok) return current;
-  const seats = seatsIn.seats;
-  const base = input.seatStateDir ?? null;
-  const limitsDir = base !== null && outsideCheckout(root, base) ? seatStateFolders(base).limits : null;
-  const tried = new Map<string, string>();
-  for (let moves = 0; !current.ok && current.usageLimited !== undefined && moves < seats.length; moves += 1) {
-    const limited = current.usageLimited;
-    tried.set(limited.workerId, limited.detail);
-    const stopped = current;
-    const mark = {
-      schemaVersion: '1' as const,
-      workerId: limited.workerId,
-      markedAt: input.now,
-      expiresAt: expiryFor(input.now, limited.resetAt),
-      reason: limited.detail,
-    };
-    const marked = limitsDir !== null && writeLimitMark(sys, root, limitsDir, mark);
-    seatLog.push(
-      marked
-        ? `  reviewer '${limited.workerId}' reports a usage limit before it answered (${mark.reason}); it is marked limited until ${mark.expiresAt}`
-        : `  reviewer '${limited.workerId}' reports a usage limit before it answered (${mark.reason}); it could NOT be marked (no safe state folder, or the write failed), so it may be asked again: a warning`,
-    );
-    // A seat that had answered is marked, and the review stops on it: nothing moves (O5(b), O6).
-    if (!limited.moveable) {
-      const { usageLimited: _marked, ...rest } = stopped as Extract<IndependentReviewResult, { ok: false }>;
-      return { ...rest, log: [...seatLog, ...(stopped.log ?? [])] };
-    }
-    const next = seats.find((seat) => {
-      const id = seat.worker.workerId;
-      if (tried.has(id) || seatIneligibility(seat, input.implementer, seats.length > 1) !== null) return false;
-      return !seatLimit(sys, limitsDir, id, input.now).limited;
-    });
-    if (next === undefined) {
-      return { ok: false, problems: [`no reviewer seat is available for this review: ${seatReport(sys, input, seats, limitsDir, tried)}; no review is asked for`], log: seatLog };
-    }
-    const halted = input.haltCheck?.() ?? null;
-    if (halted !== null) return { ok: false, problems: [`the review was stopped before reviewer '${next.worker.workerId}' was asked for; nothing is credited`], halted, log: seatLog };
-    if (seats.length > 1) {
-      const moved = moveSeatPin(sys, root, input, limited, next.worker.workerId);
-      if (moved !== null) return { ok: false, problems: [moved], log: seatLog };
-    }
-    seatLog.push(`  reviewer seat moved from '${limited.workerId}' to '${next.worker.workerId}' for this candidate; the move is recorded`);
-    current = reviewOnce(sys, root, input, seatLog);
-  }
-  if (!current.ok && current.usageLimited !== undefined) {
-    return { ok: false, problems: [`no reviewer seat is available for this review: ${seatReport(sys, input, seats, limitsDir, tried)}; no review is asked for`], log: seatLog };
-  }
-  return seatLog.length === 0 ? current : { ...current, log: [...seatLog, ...(current.log ?? [])] };
+  const result = reviewOnce(sys, root, input, seatLog);
+  // The usage-limit claim is the loop's own business and never reaches the caller. The log is the whole of what happened, in order.
+  if (result.ok) return seatLog.length === 0 ? result : { ...result, log: [...seatLog] };
+  const { usageLimited: _limit, ...rest } = result;
+  return seatLog.length === 0 ? rest : { ...rest, log: [...seatLog] };
 }
 
-/** Each configured seat and why it cannot be used now, for a stop that names them all. */
-function seatReport(
+/** Moves a candidate's pin to the next seat. Only the durable state of the limited dispatch allows it (R2, R4); null is not returned. */
+function moveSeatPin(
   sys: System,
-  input: IndependentReviewInput,
-  seats: readonly ReviewerSeat[],
-  limitsDir: string | null,
-  tried: ReadonlyMap<string, string>,
-): string {
-  return seats
-    .map((seat) => {
-      const id = seat.worker.workerId;
-      const label = `'${id}' (${seat.worker.kind})`;
-      const ineligible = seatIneligibility(seat, input.implementer, seats.length > 1);
-      if (ineligible !== null) return `${label} is not eligible: ${ineligible}`;
-      if (tried.has(id)) return `${label} reported a usage limit before answering (${inert(tried.get(id) ?? '', 200)})`;
-      const lim = seatLimit(sys, limitsDir, id, input.now);
-      return lim.limited ? `${label} is limited until ${lim.until} (${inert(lim.reason, 200)})` : `${label} was not reached`;
-    })
-    .join('; ');
-}
-
-/**
- * Move a candidate's pin from the seat that reported a limit to the next one. Allowed only while the limited seat has answered nothing
- * for this candidate; the move is kept in the pin with its reason, so the record can say the seat changed. Null when moved.
- */
-function moveSeatPin(sys: System, root: string, input: IndependentReviewInput, limited: { readonly workerId: string; readonly candidateDigest: string; readonly baseHead: string; readonly briefSha256: string; readonly detail: string }, toWorkerId: string): string | null {
-  const base = usableSeatStateDir(root, input.seatStateDir);
-  if (base === null) return 'the seat record cannot be moved: no ProjectOS state folder outside the checkout is available; no review is asked for';
-  const pins = seatStateFolders(base).pins;
-  const read = readSeatPin(sys, pins, input.sessionId);
-  if (read.kind !== 'ok') return 'the seat record cannot be read to move the review to another seat; no review is asked for';
+  root: string,
+  pins: string,
+  sessionId: string,
+  limited: { readonly workerId: string; readonly candidateDigest: string; readonly baseHead: string; readonly briefSha256: string },
+  move: SeatMove,
+  skipped: readonly SeatSkip[],
+): { readonly error: string } | { readonly pin: SeatPin; readonly round: SeatPinRound } {
+  const read = readSeatPin(sys, pins, sessionId);
+  if (read.kind !== 'ok') return { error: 'the seat record cannot be read to move the review to another seat; no review is asked for' };
   const round = read.pin.rounds.find((r) => r.candidateDigest === limited.candidateDigest && r.baseHead === limited.baseHead && r.briefSha256 === limited.briefSha256);
-  if (round === undefined || round.workerId !== limited.workerId || round.answered) {
-    return `the seat record does not name '${limited.workerId}' as the seat of this candidate with nothing answered, so the review is not moved; no review is asked for`;
+  // THE LIMIT MUST COME BACK FROM THE DISPATCH THAT SET THE SEAT IN FLIGHT (R2): this seat, nothing answered, and exactly one dispatch begun on it, still pending.
+  if (round === undefined || round.workerId !== limited.workerId || round.answered || round.dispatches !== 1 || !round.pending) {
+    return { error: `the seat record does not show that the only dispatch to '${limited.workerId}' for this candidate is the one that was limited, so the review is not moved; no review is asked for` };
   }
-  const move: SeatMove = { from: limited.workerId, to: toWorkerId, reason: `usage limit before answering: ${inert(limited.detail, 200)}`, at: input.now };
-  round.workerId = toWorkerId;
+  round.workerId = move.to;
+  round.dispatches = 0;
+  round.pending = false;
   round.moves.push(move);
-  return writeSeatPin(sys, root, pins, read.pin, false) ? null : 'the seat record could not be written to move the review; no review is asked for';
+  round.skips.push(...skipped);
+  return writeSeatPin(sys, root, pins, read.pin, false) ? { pin: read.pin, round } : { error: 'the seat record could not be written to move the review; no review is asked for' };
 }
 
 /**
- * THE SEAT FOR THIS CANDIDATE (O5, O6): the pinned seat when this candidate already has one, else the first eligible seat that is not
- * marked limited. Read-only: nothing is written until the first dispatch (`commitSeat`). A stop names every seat and why.
+ * A seat that already reviewed THIS candidate, as the evidence on disk names it: this session's reviewer record for the same base and
+ * candidate, or a kept section of this review bound to the same candidate and base (R6). Either means an answer exists, so the seat is
+ * adopted as the pin and does not move. Null when there is no such evidence.
+ */
+function seatEvidence(sys: System, root: string, input: IndependentReviewInput, subject: ReviewSubject): { readonly workerId: string; readonly source: string } | null {
+  const recordText = sys.readText(reviewerPath(root, input.sessionId));
+  if (recordText !== null) {
+    try {
+      const r = JSON.parse(recordText) as Record<string, unknown>;
+      if (r['candidateDigest'] === subject.candidateDigest && r['baseHead'] === subject.baseHead && typeof r['reviewerWorkerId'] === 'string') {
+        return { workerId: r['reviewerWorkerId'], source: "this session's reviewer record for this candidate" };
+      }
+    } catch {
+      // A record that is not JSON names no seat; the rest of the evidence is still looked at.
+    }
+  }
+  if (input.keptSections !== undefined && outsideCheckout(root, input.keptSections.dir)) {
+    const folder = `${input.keptSections.dir}/${input.sessionId}`;
+    for (const name of sys.listDir(folder)) {
+      const text = sys.readText(`${folder}/${name}`);
+      if (text === null) continue;
+      try {
+        const kept = JSON.parse(text) as Record<string, unknown>;
+        // The binding's order is `bindingText`'s: base at 3, candidate at 4, reviewer worker at 9.
+        const bound = typeof kept['binding'] === 'string' ? (JSON.parse(kept['binding']) as unknown[]) : null;
+        if (bound !== null && bound[3] === subject.baseHead && bound[4] === subject.candidateDigest && typeof bound[9] === 'string') {
+          return { workerId: bound[9], source: 'a kept section of this review for this candidate' };
+        }
+      } catch {
+        // Not a kept section of this binding: it names no seat.
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * THE SEAT FOR THIS CANDIDATE (O5, O6): the pinned seat when this candidate has one (or the seat its evidence names); else the first eligible
+ * seat that is not marked limited. Read-only: nothing is written until the first dispatch. A stop names every seat and why.
  */
 type SeatChoice =
   | { readonly kind: 'stop'; readonly problems: readonly string[] }
   | {
       readonly kind: 'chosen';
-      /** Why earlier seats were passed over for this candidate (ineligible, or limited), for the run log. */
+      /** Lines for the run log: seats passed over, the skips a resumed pass repeats, a correction round's change of seat, and the no-pin note. */
       readonly notes: readonly string[];
       readonly seat: ReviewerSeat;
-      /** The pin this review is recorded in, for a list longer than one. Null for a single seat, which keeps no pin. */
-      readonly pin: { readonly dir: string; readonly state: SeatPin | null; readonly round: SeatPinRound | null; readonly previousWorkerId: string | null } | null;
+      /** The pin this review is recorded in. Null only for a single seat with no usable ProjectOS state folder. */
+      readonly pin: { readonly dir: string; readonly state: SeatPin | null; readonly round: SeatPinRound; readonly previousWorkerId: string | null } | null;
+      /** True when a dispatch to this seat may already have answered this candidate: it answered, or a dispatch was in flight at the start. */
       readonly answeredBefore: boolean;
       readonly warnings: readonly string[];
     };
 
-function chooseSeat(
-  sys: System,
-  root: string,
-  input: IndependentReviewInput,
-  seats: readonly ReviewerSeat[],
-  subject: ReviewSubject,
-  limitsDir: string | null,
-  briefSha256: string,
-): SeatChoice {
+function chooseSeat(sys: System, root: string, input: IndependentReviewInput, seats: readonly ReviewerSeat[], subject: ReviewSubject, briefSha256: string): SeatChoice {
   const multi = seats.length > 1;
   const warnings: string[] = [];
+  const notes: string[] = [];
+  const base = usableSeatStateDir(root, input.seatStateDir);
+  const limitsDir = base === null ? null : seatStateFolders(base).limits;
+  // THE CLOCK IS READ AT EACH SELECTION (R9): a mark is judged at the time it is judged, not at the time the review was started.
   const noteLimit = (seat: ReviewerSeat) => {
-    const lim = seatLimit(sys, limitsDir, seat.worker.workerId, input.now);
+    const lim = seatLimit(sys, limitsDir, seat.worker.workerId, sys.now());
     if (lim.limited === false && lim.warning !== undefined) warnings.push(`  warning: ${lim.warning}`);
     return lim;
   };
-  if (!multi) {
-    const lim = noteLimit(seats[0] as ReviewerSeat);
-    if (lim.limited) {
-      return { kind: 'stop', problems: [`the reviewer '${(seats[0] as ReviewerSeat).worker.workerId}' is limited until ${lim.until} (${inert(lim.reason, 200)}); no review is asked for`] };
-    }
-    return { kind: 'chosen', seat: seats[0] as ReviewerSeat, notes: [], pin: null, answeredBefore: false, warnings };
-  }
-  const base = usableSeatStateDir(root, input.seatStateDir);
   if (base === null) {
-    return { kind: 'stop', problems: ['a reviewer seat list longer than one keeps each review on one seat, in ProjectOS\'s state folder outside the checkout; none is available here, so no review is asked for'] };
+    if (multi) {
+      return { kind: 'stop', problems: ['a reviewer seat list longer than one keeps each review on one seat, in ProjectOS\'s state folder outside the checkout; none is available here, so no review is asked for'] };
+    }
+    // A single seat with no state folder keeps working as it did before pins, and says so (R6).
+    const only = seats[0] as ReviewerSeat;
+    const lim = noteLimit(only);
+    if (lim.limited) {
+      return { kind: 'stop', problems: [`the reviewer '${only.worker.workerId}' is limited until ${lim.until} (${inert(lim.reason, 200)}); no review is asked for`] };
+    }
+    // The note is for a configured seat list (the production path). A review handed a bare reviewer keeps the log it always had.
+    if (input.reviewerSeats !== undefined) {
+      notes.push('  no ProjectOS state folder outside the checkout is usable, so no seat pin could be kept for this review; the review runs as it did before pins');
+    }
+    return { kind: 'chosen', seat: only, notes, pin: null, answeredBefore: false, warnings };
   }
   const pins = seatStateFolders(base).pins;
   const read = readSeatPin(sys, pins, subject.sessionId);
@@ -418,15 +398,40 @@ function chooseSeat(
     };
   }
   const pin = read.kind === 'ok' ? read.pin : null;
-  const pinned = pin?.rounds.find((r) => r.candidateDigest === subject.candidateDigest && r.baseHead === subject.baseHead && r.briefSha256 === briefSha256);
+  const previous = pin === null || pin.rounds.length === 0 ? null : (pin.rounds[pin.rounds.length - 1] as SeatPinRound).workerId;
+  // READ FIRST, ALWAYS (R6): a pin for this candidate decides, whatever the list now holds. With none, evidence that an answer exists decides.
+  let pinned = pin?.rounds.find((r) => r.candidateDigest === subject.candidateDigest && r.baseHead === subject.baseHead && r.briefSha256 === briefSha256);
+  if (pinned === undefined) {
+    const evidence = seatEvidence(sys, root, input, subject);
+    if (evidence !== null) {
+      pinned = {
+        candidateDigest: subject.candidateDigest,
+        baseHead: subject.baseHead,
+        briefSha256,
+        workerId: evidence.workerId,
+        selectedAt: input.now,
+        previousWorkerId: previous,
+        answered: true,
+        dispatches: 1,
+        pending: false,
+        skips: [],
+        moves: [],
+      };
+      notes.push(`  the seat for this candidate is '${evidence.workerId}', taken from ${evidence.source}; that review answered, so the candidate is pinned to that seat and does not move`);
+    }
+  }
   if (pinned !== undefined) {
     // A pinned candidate keeps its seat: a restart, retry, resume, review-only pass, limit expiry or a reordered list never moves it.
     const seat = seats.find((s) => s.worker.workerId === pinned.workerId);
     if (seat === undefined) {
       return { kind: 'stop', problems: [`the seat '${pinned.workerId}' this review is pinned to is no longer a configured reviewer; the pin is not moved, so no review is asked for`] };
     }
-    const why = seatIneligibility(seat, input.implementer, true);
+    const why = seatIneligibility(seat, input.implementer, multi);
     if (why !== null) return { kind: 'stop', problems: [`the seat '${pinned.workerId}' this review is pinned to may not review it now (${why}); the pin is not moved, so no review is asked for`] };
+    // The skips of the round that chose this seat are logged again on every resumed pass (O8).
+    for (const k of pinned.skips) notes.push(`  reviewer seat passed over (recorded when this candidate's seat was chosen): '${k.workerId}' ${k.reason}`);
+    // A DISPATCH IN FLIGHT AT THE START OF A PASS MAY HAVE ANSWERED (R2): it counts as answered, and the seat is not moved on account of it.
+    const possiblyAnswered = pinned.answered || pinned.pending;
     const lim = noteLimit(seat);
     if (lim.limited) {
       return {
@@ -434,34 +439,50 @@ function chooseSeat(
         problems: [
           pinned.answered
             ? `the seat '${pinned.workerId}' this review is pinned to is limited until ${lim.until}, after it had answered this candidate; the review resumes on the same seat, and no other seat is asked`
-            : `the seat '${pinned.workerId}' this review is pinned to is limited until ${lim.until}; the pin is not moved to another seat (only a limit the seat reports before answering moves it), so no review is asked for`,
+            : possiblyAnswered
+              ? `the seat '${pinned.workerId}' this review is pinned to is limited until ${lim.until}, and a dispatch to it that never resolved may have answered this candidate; the review resumes on the same seat, and no other seat is asked`
+              : `the seat '${pinned.workerId}' this review is pinned to is limited until ${lim.until}; the pin is not moved to another seat (only a limit the seat reports before answering moves it), so no review is asked for`,
         ],
       };
     }
-    return { kind: 'chosen', seat, notes: [], pin: { dir: pins, state: pin, round: pinned, previousWorkerId: pinned.previousWorkerId }, answeredBefore: pinned.answered, warnings };
+    return {
+      kind: 'chosen',
+      seat,
+      notes,
+      pin: { dir: pins, state: pin, round: pinned, previousWorkerId: pinned.previousWorkerId },
+      answeredBefore: possiblyAnswered,
+      warnings,
+    };
   }
   // A CANDIDATE WITH NO PIN YET: the first seat that is eligible and not limited (O5(a)). A correction round on new bytes is a new
-  // obligation and may select afresh; its record names the previous round's seat when that differs.
-  const report: string[] = [];
+  // obligation and may select afresh; its record names the previous round's seat when that differs, and the change is logged.
+  const now = sys.now();
+  const skips: SeatSkip[] = [];
   let pick: ReviewerSeat | null = null;
   for (const seat of seats) {
-    const why = seatIneligibility(seat, input.implementer, true);
+    const id = seat.worker.workerId;
+    const kind = seat.worker.kind;
+    const why = seatIneligibility(seat, input.implementer, multi);
     if (why !== null) {
-      report.push(`'${seat.worker.workerId}' (${seat.worker.kind}) is not eligible: ${why}`);
+      skips.push({ workerId: id, reason: `(${kind}) is not eligible: ${why}`, at: now });
       continue;
     }
     const lim = noteLimit(seat);
     if (lim.limited) {
-      report.push(`'${seat.worker.workerId}' (${seat.worker.kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`);
+      skips.push({ workerId: id, reason: `(${kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`, at: now });
       continue;
     }
     pick = seat;
     break;
   }
   if (pick === null) {
-    return { kind: 'stop', problems: [`no reviewer seat is available for this review: ${report.join('; ') || 'no seat is configured'}; no review is asked for`] };
+    const report = skips.map((k) => `'${k.workerId}' ${k.reason}`).join('; ');
+    return { kind: 'stop', problems: [`no reviewer seat is available for this review: ${report || 'no seat is configured'}; no review is asked for`] };
   }
-  const previous = pin === null || pin.rounds.length === 0 ? null : (pin.rounds[pin.rounds.length - 1] as SeatPinRound).workerId;
+  for (const k of skips) notes.push(`  reviewer seat passed over: '${k.workerId}' ${k.reason}`);
+  if (previous !== null && previous !== pick.worker.workerId) {
+    notes.push(`  a correction round on new bytes: its seat is '${pick.worker.workerId}', and the previous round's seat was '${previous}'`);
+  }
   const round: SeatPinRound = {
     candidateDigest: subject.candidateDigest,
     baseHead: subject.baseHead,
@@ -470,10 +491,15 @@ function chooseSeat(
     selectedAt: input.now,
     previousWorkerId: previous,
     answered: false,
+    dispatches: 0,
+    pending: false,
+    skips,
     moves: [],
   };
-  return { kind: 'chosen', seat: pick, notes: report, pin: { dir: pins, state: pin, round, previousWorkerId: previous }, answeredBefore: false, warnings };
+  return { kind: 'chosen', seat: pick, notes, pin: { dir: pins, state: pin, round, previousWorkerId: previous }, answeredBefore: false, warnings };
 }
+
+type ReviewFn = NonNullable<WorkerAdapter['review']>;
 
 function reviewOnce(sys: System, root: string, input: IndependentReviewInput, seatLog: string[]): IndependentReviewResult {
   const requested = workerReviewable(input.outstanding);
@@ -574,51 +600,78 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   if (input.expectedCandidateDigest !== undefined && input.expectedCandidateDigest !== subject.candidateDigest) {
     return { ok: false, problems: ['the candidate changed between the first review attempt and the repeat; the repeat is for the same candidate only, so no review is asked for'] };
   }
-  // THE SEAT FOR THIS CANDIDATE (contract 10A). Chosen here, pinned on first dispatch (`commitSeat`), and never reselected for the same candidate.
+  // THE SEAT FOR THIS CANDIDATE (contract 10A, O5, O6, R2, R6). Chosen here, and recorded as a round BEFORE the first dispatch: a pin exists
+  // exactly when a seat has been asked, and its dispatch is written in flight before the seat is asked.
   const seatBase = usableSeatStateDir(root, input.seatStateDir);
-  const seatLimits = seatBase !== null ? seatStateFolders(seatBase).limits : null;
+  const limitsDir = seatBase !== null ? seatStateFolders(seatBase).limits : null;
   const briefSha256 = createHash('sha256').update(sys.readText(input.brief.records.briefPath) ?? '', 'utf8').digest('hex');
-  const choice = chooseSeat(sys, root, input, seats, subject, seatLimits, briefSha256);
+  const choice = chooseSeat(sys, root, input, seats, subject, briefSha256);
   if (choice.kind === 'stop') return { ok: false, problems: choice.problems };
-  seatLog.push(...choice.warnings);
-  const { worker, adapter } = choice.seat;
-  if (adapter.review === undefined) return { ok: false, problems: [`the reviewer '${worker.workerId}' is of kind '${worker.kind}', which cannot run a review`] };
+  seatLog.push(...choice.warnings, ...choice.notes);
+  const log = seatLog;
+  // THE SEAT IN USE. A substitution changes these and nothing else: the candidate, the base, the brief and everything assigned stay exactly
+  // those this review began with (R4). Every check below reads them from this one place.
+  if (choice.seat.adapter.review === undefined) {
+    return { ok: false, problems: [`the reviewer '${choice.seat.worker.workerId}' is of kind '${choice.seat.worker.kind}', which cannot run a review`] };
+  }
+  const reviewOf = (s: ReviewerSeat): ReviewFn => (s.adapter.review as ReviewFn).bind(s.adapter);
+  let worker: AuthorisedWorker = choice.seat.worker;
+  let review: ReviewFn = reviewOf(choice.seat);
   const multi = seats.length > 1;
   let pinState: SeatPin | null = choice.pin?.state ?? null;
   const pinDir = choice.pin?.dir ?? null;
-  const activeRound: SeatPinRound | null = choice.pin?.round ?? null;
-  // A candidate whose round is not yet in its pin gets one, written before the first dispatch (`commitSeat`).
+  let activeRound: SeatPinRound | null = choice.pin?.round ?? null;
+  // A round not yet in its pin is written with the first dispatch (`beginDispatch`).
   let needsCommit = activeRound !== null && !(pinState?.rounds ?? []).includes(activeRound);
   let answeredSeat = choice.answeredBefore;
+  let previousSeat: string | null = choice.pin?.previousWorkerId ?? null;
+  // Whether the dispatch in hand is the FIRST this seat was given for this candidate (R2, R3): only then may a limit move the review.
+  let dispatchFirst = false;
   if (multi) {
-    seatLog.push(...choice.notes.map((n) => `  reviewer seat passed over: ${n}`));
     seatLog.push(
       `  reviewer seat: '${worker.workerId}' (${worker.kind}, provider ${canonicalProvider(worker.kind) ?? 'unknown'}), ${needsCommit ? 'chosen for this candidate' : 'pinned to this candidate'}`,
     );
   }
-  const previousSeat = choice.pin?.previousWorkerId ?? null;
-  /** Writes the new round before the first dispatch, so a pin exists exactly when a seat has been asked. */
-  const commitSeat = (): string | null => {
-    if (!needsCommit || pinDir === null || activeRound === null) return null;
-    const round: SeatPinRound = activeRound;
-    const next: SeatPin = pinState === null
-      ? { schemaVersion: '1', sessionId: subject.sessionId, rounds: [round] }
-      : { ...pinState, rounds: [...pinState.rounds, round] };
-    if (!writeSeatPin(sys, root, pinDir, next, pinState === null)) {
-      return 'the seat record for this candidate could not be written, so no reviewer is asked; nothing is credited';
-    }
-    needsCommit = false;
+  /** Writes the pin as it now stands, with a new round first when there is one. False when the write failed. */
+  const persistPin = (): boolean => {
+    if (pinDir === null || activeRound === null) return true;
+    if (!needsCommit && pinState !== null) return writeSeatPin(sys, root, pinDir, pinState, false);
+    const next: SeatPin =
+      pinState === null
+        ? { schemaVersion: '1', sessionId: subject.sessionId, rounds: [activeRound] }
+        : { ...pinState, rounds: [...pinState.rounds, activeRound] };
+    if (!writeSeatPin(sys, root, pinDir, next, pinState === null)) return false;
     pinState = next;
-    return null;
+    needsCommit = false;
+    return true;
   };
-  /** Records, before anything else is believed, that this seat has answered this candidate. A seat that has answered never moves. */
-  const noteAnswered = (): string | null => {
-    answeredSeat = true;
-    if (!multi || pinState === null || pinDir === null || activeRound === null || activeRound.answered) return null;
-    activeRound.answered = true;
-    return writeSeatPin(sys, root, pinDir, pinState, false)
-      ? null
-      : 'the seat record could not record that this reviewer answered, so the answer is not credited and the review is not moved';
+  /**
+   * The first thing done for a dispatch: the round counts it and marks it in flight, ON DISK, before the seat is asked (R2). A seat that
+   * was never asked cannot have answered, and a dispatch found in flight later may have.
+   */
+  const beginDispatch = (): string | null => {
+    if (pinDir === null || activeRound === null) {
+      dispatchFirst = true;
+      return null;
+    }
+    dispatchFirst = activeRound.dispatches === 0;
+    activeRound.dispatches += 1;
+    activeRound.pending = true;
+    return persistPin() ? null : 'the seat record for this candidate could not be written, so no reviewer is asked; nothing is credited';
+  };
+  /**
+   * The outcome of a dispatch, recorded before anything else is believed: whether this seat answered, and that the dispatch is no longer in
+   * flight. A seat that has answered never moves (O6). A message when the record could not be written; the review then stops.
+   */
+  const settle = (answeredNow: boolean): string | null => {
+    if (answeredNow) answeredSeat = true;
+    if (pinDir === null || activeRound === null) return null;
+    activeRound.pending = false;
+    if (answeredNow) activeRound.answered = true;
+    if (persistPin()) return null;
+    return answeredNow
+      ? 'the seat record could not record that this reviewer answered, so the answer is not credited and the review is not moved'
+      : 'the seat record could not record how a reviewer dispatch ended, so nothing is credited and no review is asked for';
   };
   const paths = before.identity.entries.map((e) => e.path);
   if (paths.length > REVIEW_PATHS_SHOWN) {
@@ -708,7 +761,6 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   // absolute path, or that is the checkout or inside it, would put records among the candidate's own files and change
   // the candidate by reviewing it. Such a folder is not written to and not read from; the review runs as it always did.
   const keptDir = input.keptSections !== undefined && outsideCheckout(root, input.keptSections.dir) ? input.keptSections.dir : null;
-  const review = adapter.review.bind(adapter);
   const earlier = input.earlierFindings ?? [];
 
   /**
@@ -735,8 +787,11 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
     // caller can hold the repeat to it. Both streams, always: an answer on the error stream is still an answer (RRO-08).
     const everything = outcome.kind === 'refused' || outcome.kind === 'usageLimited' ? '' : `${outcome.stdout}\n${outcome.stderr}`;
+    // WHETHER THIS DISPATCH ANSWERED (R2): as the adapter reports it, or as the output shows it. A refusal that says an answer existed counts;
+    // its content is not carried here. `lost()` and the seat record read this one fact.
+    const answeredNow = outcome.kind === 'refused' ? outcome.answered === true : answered(everything, nonce);
     const lost = (): { readonly retryable?: true; readonly candidateDigest?: string; readonly assignedDigest?: string } =>
-      answered(everything, nonce) ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest, assignedDigest: assigned };
+      answeredNow ? {} : { retryable: true as const, candidateDigest: subject.candidateDigest, assignedDigest: assigned };
 
     // WHAT THE ADAPTER COUNTED, for the person reading a refusal (Card 62). ONE channel in (`reviewDiagnostics`, beside the
     // outcome, whatever its kind) and ONE way out (`refuse`, which every refusal after the dispatch goes through). The line is
@@ -749,22 +804,20 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     if (!after.ok || reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest) {
       return refuse(`the reviewer '${worker.workerId}' changed the candidate while reviewing it; its review is discarded`);
     }
-    // A USAGE LIMIT IS THE ADAPTER'S TYPED CLAIM, AND IT CARRIES NO ANSWER (contract 10A, O1). It is never retryable: the
-    // wrapper marks the seat and decides, and only before any answer.
+    // A USAGE LIMIT IS THE ADAPTER'S TYPED CLAIM, AND IT CARRIES NO ANSWER (contract 10A, O1). It is not settled here: the seat loop checks
+    // the durable state of this dispatch before it moves anything, and settles the dispatch itself (R2).
     if (outcome.kind === 'usageLimited') {
       return {
         ok: false,
-        problems: [`the reviewer '${worker.workerId}' reports a usage limit before it answered: ${inert(outcome.detail, 300)}`],
+        problems: [`the reviewer '${worker.workerId}' reports a usage limit: ${inert(outcome.detail, 300)}`],
         counted,
         usageLimit: { workerId: worker.workerId, candidateDigest: subject.candidateDigest, baseHead: subject.baseHead, briefSha256, detail: inert(outcome.detail, 300), resetAt: outcome.resetAt },
       };
     }
-    // THE ANSWER IS RECORDED BEFORE IT IS BELIEVED: a seat that has answered is pinned for good (O6), so the record must say so
-    // before any later pass could move it.
-    if (answered(everything, nonce)) {
-      const noted = noteAnswered();
-      if (noted !== null) return refuse(noted);
-    }
+    // THE DISPATCH IS RESOLVED BEFORE ANYTHING IS BELIEVED (R2): an answer, or its absence, is written to the seat record first. A verdict that
+    // parses is an answer too: its marker is in the output, so `answeredNow` already holds.
+    const settled = settle(answeredNow);
+    if (settled !== null) return refuse(settled);
     if (outcome.kind !== 'completed') {
       const why = outcome.kind === 'timedOut' ? `ran past its ${outcome.afterMs} ms bound` : `was refused: ${outcome.detail}`;
       // A time-out with no answer in what it had written is a lost review. One that had already answered is not: the answer is not
@@ -834,7 +887,11 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       reviewerWorkerId: worker.workerId,
       reviewerKind: worker.kind,
       // THE PROVIDERS, compared by the closed table (contract 10A, O2): a Codex implementer and a Codex reviewer are the same provider.
-      providerDistinct: providerKey(worker.kind) !== providerKey(input.implementer.kind),
+      // A PROVIDER THAT CANNOT BE NAMED IS NOT A DIFFERENT ONE in a list longer than one (R7).
+      providerDistinct:
+        multi && (canonicalProvider(worker.kind) === null || canonicalProvider(input.implementer.kind) === null)
+          ? false
+          : providerKey(worker.kind) !== providerKey(input.implementer.kind),
       reviewerProvider: canonicalProvider(worker.kind),
       implementerProvider: canonicalProvider(input.implementer.kind),
       // THE GATEKEEPER'S OVERLAP (O4): recorded, never a refusal in interactive mode. Unknown when either side cannot be mapped.
@@ -845,6 +902,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       // THE SEAT HISTORY (O6, O8): a move made after a usage limit, and a change of seat from the previous round of this session.
       ...(activeRound !== null && activeRound.moves.length > 0 ? { seatSubstitutions: activeRound.moves.map((m) => ({ ...m })) } : {}),
       ...(previousSeat !== null && previousSeat !== worker.workerId ? { previousRoundReviewerWorkerId: previousSeat } : {}),
+      // THE SKIPS OF THIS ROUND (R11): seats passed over at selection or on a move, kept apart from the moves above.
+      ...(activeRound !== null && activeRound.skips.length > 0 ? { seatSkips: activeRound.skips.map((k) => ({ ...k })) } : {}),
       baseHead: subject.baseHead,
       candidateDigest: subject.candidateDigest,
       nonce,
@@ -868,19 +927,123 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     return { ok: true, record, recordSha256: createHash('sha256').update(written, 'utf8').digest('hex'), ...(log !== undefined ? { log } : {}) };
   };
 
-  /** A usage limit as the result the caller sees: a move is offered only when this seat has answered nothing for this candidate. */
-  const limitedResult = (u: NonNullable<Extract<SessionResult, { ok: false }>['usageLimit']>, problems: readonly string[], log?: readonly string[]): IndependentReviewResult => {
-    // The limit is the seat's own typed claim, so the seat is marked either way (O7). Only a seat that has answered nothing may move.
-    const usageLimited = { workerId: u.workerId, candidateDigest: u.candidateDigest, baseHead: subject.baseHead, briefSha256, detail: u.detail, resetAt: u.resetAt, moveable: !answeredSeat };
-    if (answeredSeat) {
-      return {
-        ok: false,
-        problems: [`the reviewer '${u.workerId}' reports a usage limit (${u.detail}) after it had answered this candidate; the review resumes on the same seat, and no other seat is asked, so nothing is credited`],
-        usageLimited,
-        ...(log !== undefined ? { log } : {}),
+  /**
+   * A usage limit as the seat loop sees it. It moves the review only when this seat answered nothing for this candidate AND this was the
+   * first dispatch it was given for it (O5(b), R2, R3). The problem says which, so a stop is plain about why nothing moves.
+   */
+  const limitedResult = (u: NonNullable<Extract<SessionResult, { ok: false }>['usageLimit']>, problems: readonly string[]): IndependentReviewResult => {
+    const moveable = !answeredSeat && dispatchFirst;
+    const usageLimited = { workerId: u.workerId, candidateDigest: u.candidateDigest, baseHead: subject.baseHead, briefSha256, detail: u.detail, resetAt: u.resetAt, moveable };
+    const why = answeredSeat
+      ? `the reviewer '${u.workerId}' reports a usage limit (${u.detail}) after it had answered this candidate; the review resumes on the same seat, and no other seat is asked, so nothing is credited`
+      : !dispatchFirst
+        ? `the reviewer '${u.workerId}' reports a usage limit (${u.detail}) on a later dispatch of this review, not its first; the review is not moved to another seat, so nothing is credited`
+        : null;
+    return { ok: false, problems: why === null ? problems : [why], usageLimited };
+  };
+  /**
+   * THE SEAT LOOP (O5(b), R2 to R4). Runs `dispatch` on the seat in use. A limit that may move the review marks the seat; then the
+   * candidate, base and brief must still be exactly those this review began with, the platform stop is asked, the candidate is checked
+   * again, and only then is the pin moved (recorded, with the seats passed over) and `dispatch` run on the next eligible seat. Every other
+   * result is final. Each move adds a seat that has been limited, so the loop makes at most one attempt per seat.
+   */
+  const runAttempts = (dispatch: () => IndependentReviewResult): IndependentReviewResult => {
+    const tried = new Map<string, string>();
+    let result = dispatch();
+    for (;;) {
+      if (result.ok || result.usageLimited === undefined) return result;
+      const limited = result.usageLimited;
+      const { usageLimited: _limit, ...stopped } = result;
+      tried.set(limited.workerId, limited.detail);
+      const observed = sys.now();
+      const expires = expiryFor(observed, limited.resetAt);
+      const mark = expires === null ? null : { schemaVersion: '1' as const, workerId: limited.workerId, markedAt: observed, expiresAt: expires, reason: limited.detail };
+      const marked = mark !== null && limitsDir !== null && writeLimitMark(sys, root, limitsDir, mark);
+      seatLog.push(
+        `  reviewer '${limited.workerId}' reports a usage limit ${answeredSeat ? 'after it had answered this candidate' : 'before it answered'} (${inert(limited.detail, 300)}); ${
+          marked && mark !== null ? `it is marked limited until ${mark.expiresAt}` : 'it could NOT be marked (no safe state folder, no usable clock, or the write failed), so it may be asked again: a warning'
+        }`,
+      );
+      if (!limited.moveable) {
+        const settled = settle(false);
+        return settled === null ? stopped : { ok: false, problems: [settled] };
+      }
+      // THE NEXT SEAT, AND WHY EACH SEAT PASSED OVER IS PASSED OVER (R11): an already limited seat is named, with its mark's time.
+      const passed: SeatSkip[] = [];
+      let next: ReviewerSeat | undefined;
+      for (const s of seats) {
+        const id = s.worker.workerId;
+        if (tried.has(id)) continue;
+        const why = seatIneligibility(s, input.implementer, multi);
+        if (why !== null) {
+          passed.push({ workerId: id, reason: `(${s.worker.kind}) is not eligible: ${why}`, at: observed });
+          continue;
+        }
+        const lim = seatLimit(sys, limitsDir, id, sys.now());
+        if (lim.limited) {
+          passed.push({ workerId: id, reason: `(${s.worker.kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`, at: observed });
+          continue;
+        }
+        next = s;
+        break;
+      }
+      if (next === undefined) {
+        const report = seats.map((s) => {
+          const id = s.worker.workerId;
+          const t = tried.get(id);
+          if (t !== undefined) return `'${id}' (${s.worker.kind}) reported a usage limit before answering (${inert(t, 200)})`;
+          const p = passed.find((k) => k.workerId === id);
+          return p !== undefined ? `'${id}' ${p.reason}` : `'${id}' (${s.worker.kind}) was not reached`;
+        });
+        const settled = settle(false);
+        return { ok: false, problems: [settled ?? `no reviewer seat is available for this review: ${report.join('; ')}; no review is asked for`] };
+      }
+      const successor: ReviewerSeat = next;
+      // THE LIMIT MUST BE THE DURABLE STATE OF THE DISPATCH THAT WAS LIMITED (R2): this seat, nothing answered, one dispatch in flight.
+      const inFlight =
+        pinDir !== null && activeRound !== null && activeRound.workerId === limited.workerId && activeRound.dispatches === 1 && activeRound.pending && !activeRound.answered;
+      const stopNow = (problem: string): IndependentReviewResult => {
+        const settled = settle(false);
+        return { ok: false, problems: [settled ?? problem] };
       };
+      if (pinDir === null || !inFlight) {
+        return stopNow(`the seat record does not show that the only dispatch to '${limited.workerId}' for this candidate is the one that was limited, so the review is not moved; no review is asked for`);
+      }
+      // NOTHING MOVES UNLESS THE CANDIDATE, BASE, BRIEF AND ASSIGNED FILES ARE STILL THOSE THIS REVIEW BEGAN WITH (R4). Checked before the
+      // platform stop is asked and again after it, since the stop check is a callback that may run anything.
+      const beforeStop = moved();
+      if (beforeStop !== null) {
+        return stopNow(`${beforeStop} before the review was moved to '${successor.worker.workerId}'; the sections of one review are all of the same candidate on the same base, so nothing is credited and no other seat is asked`);
+      }
+      const haltedStop = input.haltCheck?.() ?? null;
+      if (haltedStop !== null) {
+        settle(false);
+        return { ok: false, problems: [`the review was stopped before reviewer '${successor.worker.workerId}' was asked for; nothing is credited`], halted: haltedStop };
+      }
+      const afterStop = moved();
+      if (afterStop !== null) {
+        return stopNow(`${afterStop} while the platform stop was checked, before reviewer '${successor.worker.workerId}' was asked for; nothing is credited and no other seat is asked`);
+      }
+      const pinWrite = moveSeatPin(
+        sys,
+        root,
+        pinDir,
+        subject.sessionId,
+        { workerId: limited.workerId, candidateDigest: limited.candidateDigest, baseHead: limited.baseHead, briefSha256: limited.briefSha256 },
+        { from: limited.workerId, to: successor.worker.workerId, reason: `usage limit before answering: ${inert(limited.detail, 200)}`, at: observed },
+        passed,
+      );
+      if ('error' in pinWrite) return { ok: false, problems: [pinWrite.error] };
+      pinState = pinWrite.pin;
+      activeRound = pinWrite.round;
+      needsCommit = false;
+      worker = successor.worker;
+      review = reviewOf(successor);
+      answeredSeat = false;
+      for (const k of passed) seatLog.push(`  reviewer seat passed over: '${k.workerId}' ${k.reason}`);
+      seatLog.push(`  reviewer seat moved from '${limited.workerId}' to '${successor.worker.workerId}' for this candidate; the move is recorded`);
+      result = dispatch();
     }
-    return { ok: false, problems, usageLimited, ...(log !== undefined ? { log } : {}) };
   };
   // HOW LARGE THE CANDIDATE IS decides whether the review is one session or sections (Card 69).
   const plan = planReviewSections(sized);
@@ -901,20 +1064,23 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         };
       }
     }
-    const nonce = input.nonce ?? randomBytes(16).toString('hex');
-    const committedSeat = commitSeat();
-    if (committedSeat !== null) return { ok: false, problems: [committedSeat] };
-    const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);
-    if (one.ok) {
-      // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
-      // is of the base, the session's own two records and the text on disk as well, for a first attempt and a repeat alike.
-      const after = moved();
-      if (after !== null) return { ok: false, problems: [`${after} while it was being reviewed; the review is discarded and nothing is credited`, ...(one.counted === null ? [] : [one.counted])] };
-      return write(nonce, one.verdict, one.reviews, one.findings);
-    }
-    if (one.usageLimit !== undefined) return limitedResult(one.usageLimit, one.problems);
-    const { counted: _counted, ...refused } = one;
-    return refused;
+    const dispatchSingle = (): IndependentReviewResult => {
+      const nonce = input.nonce ?? randomBytes(16).toString('hex');
+      const begun = beginDispatch();
+      if (begun !== null) return { ok: false, problems: [begun] };
+      const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);
+      if (one.ok) {
+        // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
+        // is of the base, the session's own two records and the text on disk as well, for a first attempt and a repeat alike.
+        const after = moved();
+        if (after !== null) return { ok: false, problems: [`${after} while it was being reviewed; the review is discarded and nothing is credited`, ...(one.counted === null ? [] : [one.counted])] };
+        return write(nonce, one.verdict, one.reviews, one.findings);
+      }
+      if (one.usageLimit !== undefined) return limitedResult(one.usageLimit, one.problems);
+      const { counted: _counted, ...refused } = one;
+      return refused;
+    };
+    return runAttempts(dispatchSingle);
   }
   if (plan.sectioned === 'refused') return { ok: false, problems: [plan.problem] };
   // A REPEAT IS OF A SINGLE SESSION, ALWAYS (round 3). Only a single-session attempt is ever offered again by the caller: a
@@ -930,7 +1096,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   // A SECTIONED REVIEW. One logical review and one result: every section must end with a verdict on the candidate named
   // above, or nothing is credited and nothing is offered again (a section's own repeat was already spent here).
   const total = plan.sections.length;
-  const log: string[] = [`  independent review in ${total} sections (the candidate's files total more than the bound one session is given)`];
+  log.push(`  independent review in ${total} sections (the candidate's files total more than the bound one session is given)`);
   const sectionNonce = (key: string, attempt: number): string =>
     input.nonce === undefined ? randomBytes(16).toString('hex') : createHash('sha256').update(`${input.nonce}:${key}:${attempt}`).digest('hex').slice(0, 32);
   // ONE PASS AT A TIME where sections are kept (delta verification): taken before anything is read or kept, released
@@ -942,9 +1108,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       log,
     };
   }
-  const sectioned = (): IndependentReviewResult => {
-  const committed = commitSeat();
-  if (committed !== null) return { ok: false, problems: [committed], log };
+  const sectionedOnSeat = (): IndependentReviewResult => {
   const done: { readonly record: SectionRecord; readonly findings: readonly ReviewFinding[] }[] = [];
   // EVERY COMPLETED SECTION IS DURABLY KEPT (GC9-01): false once a section's answer could not be saved, so that answer exists only in
   // this pass. Then the record is written even under an engaged stop, so the answer is not lost (see the F21 check before the record).
@@ -991,6 +1155,9 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         return { ok: false, problems: [`a kept record for ${named} is there and could not be read; it may hold a rejection, so the section is not asked for again and the review is not continued. Nothing is credited`], log };
       }
       if (held.kind === 'kept') {
+        // A kept answer is an answer of this seat, whichever pass gave it (R6): it is recorded, so the seat does not move.
+        const adopted = settle(true);
+        if (adopted !== null) return { ok: false, problems: [adopted], log };
         done.push({ record: held.section.record, findings: held.section.findings });
         log.push(`  ${named}: ${held.section.record.verdict}${held.section.findings.length === 0 ? '' : ` (${held.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (kept from an earlier pass of this same candidate; not asked for again)`);
         continue;
@@ -1012,6 +1179,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       if (instruction.length > SECTION_INSTRUCTION_MAX) {
         return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
       }
+      const begun = beginDispatch();
+      if (begun !== null) return { ok: false, problems: [begun], log };
       const one = session(instruction, nonce);
       const after = moved();
       // What the adapter counted for this dispatch stays with the refusal, once (consultation, point G). It decides nothing.
@@ -1019,7 +1188,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       if (one.ok) {
         got = one;
       } else if (one.usageLimit !== undefined) {
-        return limitedResult(one.usageLimit, one.problems.map((p) => `${named}: ${p}`), log);
+        return limitedResult(one.usageLimit, one.problems.map((p) => `${named}: ${p}`));
       } else if (attempt === 1 && one.retryable === true) {
         // CARD 55, PER SECTION: one more, of the same candidate (the session checks that itself), only when no answer was given.
         for (const p of one.problems) log.push(`  ${named} not obtained (first attempt): ${p}`);
@@ -1095,6 +1264,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     log,
   );
   };
+  // The sectioned review runs under the attempt loop, which is where a limit on a section's seat is handled (R3, R4).
+  const sectioned = (): IndependentReviewResult => runAttempts(sectionedOnSeat);
   try {
     return sectioned();
   } finally {
