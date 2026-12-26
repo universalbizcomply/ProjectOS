@@ -321,11 +321,48 @@ function earlierReviewEvidence(sys: System, root: string, input: IndependentRevi
 }
 
 /**
+ * THE ONE SELECTION OF A SEAT (C3a), used by the initial choice and by the in-place search for a substitute: the first seat in order,
+ * not in `excluded`, that is eligible and not marked limited. Every seat passed over is named with why, and every warning a mark gives is
+ * kept, whether or not a seat is found. Authorising a move of the pin is NOT here: that stays in `moveSeatPin` and the in-flight guards.
+ */
+function selectSeat(
+  sys: System,
+  input: IndependentReviewInput,
+  seats: readonly ReviewerSeat[],
+  limitsDir: string | null,
+  excluded: ReadonlySet<string>,
+  at: string,
+): { readonly seat: ReviewerSeat | null; readonly skips: SeatSkip[]; readonly warnings: string[] } {
+  const multi = seats.length > 1;
+  const skips: SeatSkip[] = [];
+  const warnings: string[] = [];
+  for (const seat of seats) {
+    const id = seat.worker.workerId;
+    if (excluded.has(id)) continue;
+    const kind = seat.worker.kind;
+    const why = seatIneligibility(seat, input.implementer, multi);
+    if (why !== null) {
+      skips.push({ workerId: id, reason: `(${kind}) is not eligible: ${why}`, at });
+      continue;
+    }
+    // THE CLOCK IS READ AT EACH SELECTION (R9).
+    const lim = seatLimit(sys, limitsDir, id, sys.now());
+    if (lim.limited === false && lim.warning !== undefined) warnings.push(`  warning: ${lim.warning}`);
+    if (lim.limited) {
+      skips.push({ workerId: id, reason: `(${kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`, at });
+      continue;
+    }
+    return { seat, skips, warnings };
+  }
+  return { seat: null, skips, warnings };
+}
+
+/**
  * THE SEAT FOR THIS CANDIDATE (O5, O6): the pinned seat when this candidate has one; else, for an earlier review (C2b), the primary seat; else the first eligible
  * seat that is not marked limited. Read-only: nothing is written until the first dispatch. A stop names every seat and why.
  */
 type SeatChoice =
-  | { readonly kind: 'stop'; readonly problems: readonly string[] }
+  | { readonly kind: 'stop'; readonly problems: readonly string[]; readonly notes: readonly string[]; readonly warnings: readonly string[] }
   | {
       readonly kind: 'chosen';
       /** Lines for the run log: seats passed over, the skips a resumed pass repeats, a correction round's change of seat, and the no-pin note. */
@@ -354,16 +391,16 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
     // C2c: a folder the host PROVIDES but that cannot be used (inside the checkout, or empty) is a stop, for one seat as for many. Only a
     // host that provides no such place at all (null or absent) keeps the single-seat legacy operation, which is the accepted residual C10A-RA.
     if (input.seatStateDir !== undefined && input.seatStateDir !== null) {
-      return { kind: 'stop', problems: ['the ProjectOS state folder this review is given cannot be used (it is inside the checkout, or empty); no review is asked for, and the owner must look at the host setup'] };
+      return { kind: 'stop', notes, warnings, problems: ['the ProjectOS state folder this review is given cannot be used (it is inside the checkout, or empty); no review is asked for, and the owner must look at the host setup'] };
     }
     if (multi) {
-      return { kind: 'stop', problems: ['a reviewer seat list longer than one keeps each review on one seat, in ProjectOS\'s state folder outside the checkout; none is available here, so no review is asked for'] };
+      return { kind: 'stop', notes, warnings, problems: ['a reviewer seat list longer than one keeps each review on one seat, in ProjectOS\'s state folder outside the checkout; none is available here, so no review is asked for'] };
     }
     // A single seat with no state folder keeps working as it did before pins, and says so (R6).
     const only = seats[0] as ReviewerSeat;
     const lim = noteLimit(only);
     if (lim.limited) {
-      return { kind: 'stop', problems: [`the reviewer '${only.worker.workerId}' is limited until ${lim.until} (${inert(lim.reason, 200)}); no review is asked for`] };
+      return { kind: 'stop', notes, warnings, problems: [`the reviewer '${only.worker.workerId}' is limited until ${lim.until} (${inert(lim.reason, 200)}); no review is asked for`] };
     }
     // The note is for a configured seat list (the production path). A review handed a bare reviewer keeps the log it always had.
     if (input.reviewerSeats !== undefined) {
@@ -375,7 +412,7 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
   const read = readSeatPin(sys, pins, subject.sessionId);
   if (read.kind === 'bad') {
     return {
-      kind: 'stop',
+      kind: 'stop', notes, warnings,
       problems: [`the seat record for this session cannot be used (${read.why}); it is not replaced and no seat is chosen, so no review is asked for. The owner must look at it`],
     };
   }
@@ -408,20 +445,20 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
   }
   if (pinned !== undefined) {
     // A pinned candidate keeps its seat: a restart, retry, resume, review-only pass, limit expiry or a reordered list never moves it.
+    // The skips of the round that chose this seat are logged again on every resumed pass (O8), and before every stop below (C3b).
+    for (const k of pinned.skips) notes.push(`  reviewer seat passed over (recorded when this candidate's seat was chosen): '${k.workerId}' ${k.reason}`);
     const seat = seats.find((s) => s.worker.workerId === pinned.workerId);
     if (seat === undefined) {
-      return { kind: 'stop', problems: [`the seat '${pinned.workerId}' this review is pinned to is no longer a configured reviewer; the pin is not moved, so no review is asked for`] };
+      return { kind: 'stop', notes, warnings, problems: [`the seat '${pinned.workerId}' this review is pinned to is no longer a configured reviewer; the pin is not moved, so no review is asked for`] };
     }
     const why = seatIneligibility(seat, input.implementer, multi);
-    if (why !== null) return { kind: 'stop', problems: [`the seat '${pinned.workerId}' this review is pinned to may not review it now (${why}); the pin is not moved, so no review is asked for`] };
-    // The skips of the round that chose this seat are logged again on every resumed pass (O8).
-    for (const k of pinned.skips) notes.push(`  reviewer seat passed over (recorded when this candidate's seat was chosen): '${k.workerId}' ${k.reason}`);
+    if (why !== null) return { kind: 'stop', notes, warnings, problems: [`the seat '${pinned.workerId}' this review is pinned to may not review it now (${why}); the pin is not moved, so no review is asked for`] };
     // A DISPATCH IN FLIGHT AT THE START OF A PASS MAY HAVE ANSWERED (R2): it counts as answered, and the seat is not moved on account of it.
     const possiblyAnswered = pinned.answered || pinned.pending;
     const lim = noteLimit(seat);
     if (lim.limited) {
       return {
-        kind: 'stop',
+        kind: 'stop', notes, warnings,
         problems: [
           pinned.answered
             ? `the seat '${pinned.workerId}' this review is pinned to is limited until ${lim.until}, after it had answered this candidate; the review resumes on the same seat, and no other seat is asked`
@@ -442,28 +479,14 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
   }
   // A CANDIDATE WITH NO PIN YET: the first seat that is eligible and not limited (O5(a)). A correction round on new bytes is a new
   // obligation and may select afresh; its record names the previous round's seat when that differs, and the change is logged.
-  const now = sys.now();
-  const skips: SeatSkip[] = [];
-  let pick: ReviewerSeat | null = null;
-  for (const seat of seats) {
-    const id = seat.worker.workerId;
-    const kind = seat.worker.kind;
-    const why = seatIneligibility(seat, input.implementer, multi);
-    if (why !== null) {
-      skips.push({ workerId: id, reason: `(${kind}) is not eligible: ${why}`, at: now });
-      continue;
-    }
-    const lim = noteLimit(seat);
-    if (lim.limited) {
-      skips.push({ workerId: id, reason: `(${kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`, at: now });
-      continue;
-    }
-    pick = seat;
-    break;
-  }
+  // THE SAME SELECTION AS THE IN-PLACE SEARCH (C3a). A correction round on new bytes is a new obligation and may select afresh.
+  const found = selectSeat(sys, input, seats, limitsDir, new Set(), sys.now());
+  warnings.push(...found.warnings);
+  const skips = found.skips;
+  const pick = found.seat;
   if (pick === null) {
     const report = skips.map((k) => `'${k.workerId}' ${k.reason}`).join('; ');
-    return { kind: 'stop', problems: [`no reviewer seat is available for this review: ${report || 'no seat is configured'}; no review is asked for`] };
+    return { kind: 'stop', notes, warnings, problems: [`no reviewer seat is available for this review: ${report || 'no seat is configured'}; no review is asked for`] };
   }
   for (const k of skips) notes.push(`  reviewer seat passed over: '${k.workerId}' ${k.reason}`);
   if (previous !== null && previous !== pick.worker.workerId) {
@@ -592,7 +615,10 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   const limitsDir = seatBase !== null ? seatStateFolders(seatBase).limits : null;
   const briefSha256 = createHash('sha256').update(sys.readText(input.brief.records.briefPath) ?? '', 'utf8').digest('hex');
   const choice = chooseSeat(sys, root, input, seats, subject, briefSha256);
-  if (choice.kind === 'stop') return { ok: false, problems: choice.problems };
+  if (choice.kind === 'stop') {
+    seatLog.push(...choice.warnings, ...choice.notes);
+    return { ok: false, problems: choice.problems };
+  }
   seatLog.push(...choice.warnings, ...choice.notes);
   const log = seatLog;
   // THE SEAT IN USE. A substitution changes these and nothing else: the candidate, the base, the brief and everything assigned stay exactly
@@ -653,7 +679,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     if (answeredNow) answeredSeat = true;
     if (pinDir === null || activeRound === null) return null;
     activeRound.pending = false;
-    if (answeredNow) activeRound.answered = true;
+    // A possibly-answered state is never cleared by a later settle that did not answer (C3, Gemini follow-up).
+    if (answeredNow || answeredSeat) activeRound.answered = true;
     if (persistPin()) return null;
     return answeredNow
       ? 'the seat record could not record that this reviewer answered, so the answer is not credited and the review is not moved'
@@ -956,31 +983,17 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         const settled = settle(false);
         return settled === null ? stopped : { ok: false, problems: [settled] };
       }
-      // THE NEXT SEAT, AND WHY EACH SEAT PASSED OVER IS PASSED OVER (R11): an already limited seat is named, with its mark's time.
-      const passed: SeatSkip[] = [];
-      let next: ReviewerSeat | undefined;
-      for (const s of seats) {
-        const id = s.worker.workerId;
-        if (tried.has(id)) continue;
-        const why = seatIneligibility(s, input.implementer, multi);
-        if (why !== null) {
-          passed.push({ workerId: id, reason: `(${s.worker.kind}) is not eligible: ${why}`, at: observed });
-          continue;
-        }
-        const lim = seatLimit(sys, limitsDir, id, sys.now());
-        if (lim.limited) {
-          passed.push({ workerId: id, reason: `(${s.worker.kind}) is limited until ${lim.until} (${inert(lim.reason, 200)})`, at: observed });
-          continue;
-        }
-        next = s;
-        break;
-      }
-      if (next === undefined) {
+      // THE NEXT SEAT: the same selection as the initial choice (C3a). Its skips and warnings are logged now, before any stop can return.
+      const found = selectSeat(sys, input, seats, limitsDir, new Set(tried.keys()), observed);
+      seatLog.push(...found.warnings);
+      for (const k of found.skips) seatLog.push(`  reviewer seat passed over: '${k.workerId}' ${k.reason}`);
+      const next = found.seat;
+      if (next === null) {
         const report = seats.map((s) => {
           const id = s.worker.workerId;
           const t = tried.get(id);
           if (t !== undefined) return `'${id}' (${s.worker.kind}) reported a usage limit before answering (${inert(t, 200)})`;
-          const p = passed.find((k) => k.workerId === id);
+          const p = found.skips.find((k) => k.workerId === id);
           return p !== undefined ? `'${id}' ${p.reason}` : `'${id}' (${s.worker.kind}) was not reached`;
         });
         const settled = settle(false);
@@ -1019,7 +1032,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         subject.sessionId,
         { workerId: limited.workerId, candidateDigest: limited.candidateDigest, baseHead: limited.baseHead, briefSha256: limited.briefSha256 },
         { from: limited.workerId, to: successor.worker.workerId, reason: `usage limit before answering: ${inert(limited.detail, 200)}`, at: observed },
-        passed,
+        found.skips,
       );
       if ('error' in pinWrite) return { ok: false, problems: [pinWrite.error] };
       pinState = pinWrite.pin;
@@ -1028,7 +1041,6 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       worker = successor.worker;
       review = reviewOf(successor);
       answeredSeat = false;
-      for (const k of passed) seatLog.push(`  reviewer seat passed over: '${k.workerId}' ${k.reason}`);
       seatLog.push(`  reviewer seat moved from '${limited.workerId}' to '${successor.worker.workerId}' for this candidate; the move is recorded`);
       result = dispatch();
     }

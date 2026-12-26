@@ -863,6 +863,28 @@ describe('contract 10A — no seat identity from the checkout (C2, DR-01)', () =
   });
 });
 
+// C3 (R11, DR-02): one selection routine. Its notes and warnings reach the run log on every path, including a stop.
+describe('contract 10A — one selection routine, and its log on every path (C3, R11, DR-02)', () => {
+  it('R11: a seat passed over as limited and recorded in the pin is logged again when a resumed pass stops on the pinned seat', () => {
+    const w = world({ files: { [MARK('seat-a')]: markJson('seat-a', '2026-12-24T02:00:00.000Z') }, replies: { 'seat-b': () => limit('b limit') } });
+    const first = w.run([w.seats.A(), w.seats.B()]);
+    expect(first.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-b']);
+    const second = w.run([w.seats.A(), w.seats.B()]);
+    expect(second.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-b']);
+    expect(second.log?.join('\n') ?? '').toMatch(/passed over[^\n]*'seat-a'/);
+  });
+
+  it('DR-02: a seat whose mark is corrupt is not silently passed over: A is limited, B is dispatched, and the log carries the corruption warning', () => {
+    const w = world({ files: { [MARK('seat-b')]: '{not json' }, replies: { 'seat-a': () => limit('a limit') } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(true);
+    expect(w.dispatches).toEqual(['seat-a', 'seat-b']);
+    expect(r.log?.join('\n') ?? '').toMatch(/is not valid JSON/);
+  });
+});
+
 describe('contract 10A — records (O8)', () => {
   it('a record written before contract 10A still parses, and a record with the new fields parses too', () => {
     const old = {
