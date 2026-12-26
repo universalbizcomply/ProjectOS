@@ -45,7 +45,7 @@ const ROOT = 'C:/dev/seatcand';
 const HEAD = 'a'.repeat(40);
 const SESSION = 'SEAT-FIXTURE-SESSION';
 const STATE = '/seat-state';
-const NOW = '2026-12-24T01:00:00Z';
+const NOW = '2026-12-24T01:00:00.000Z';
 const NONCE = 'cd'.repeat(16);
 const REVIEW = 'ECC SECURITY review';
 const DIR = '.projectops/execution';
@@ -372,24 +372,24 @@ describe('contract 10A — the limit marks (O7)', () => {
     JSON.stringify({ schemaVersion: '1', workerId, markedAt, expiresAt, reason: 'usage limit reached' });
 
   it('the expiry is the provider-stated reset time, clamped to 24 hours; the default is 60 minutes when there is none usable', () => {
-    expect(expiryFor(NOW, '2026-12-24T03:00:00Z')).toBe('2026-12-24T03:00:00.000Z');
-    expect(expiryFor(NOW, '2026-12-27T01:00:00Z')).toBe(new Date(Date.parse(NOW) + LIMIT_MAX_MS).toISOString());
+    expect(expiryFor(NOW, '2026-12-24T03:00:00.000Z')).toBe('2026-12-24T03:00:00.000Z');
+    expect(expiryFor(NOW, '2026-12-27T01:00:00.000Z')).toBe(new Date(Date.parse(NOW) + LIMIT_MAX_MS).toISOString());
     expect(expiryFor(NOW, null)).toBe(new Date(Date.parse(NOW) + LIMIT_DEFAULT_MS).toISOString());
-    expect(expiryFor(NOW, '2026-12-23T00:00:00Z')).toBe(new Date(Date.parse(NOW) + LIMIT_DEFAULT_MS).toISOString());
+    expect(expiryFor(NOW, '2026-12-23T00:00:00.000Z')).toBe(new Date(Date.parse(NOW) + LIMIT_DEFAULT_MS).toISOString());
     expect(expiryFor(NOW, 'next tuesday, probably')).toBe(new Date(Date.parse(NOW) + LIMIT_DEFAULT_MS).toISOString());
   });
 
   it('a mark is expired at or after its expiry, and expired when the clock has gone back past its marking', () => {
     const dir = `${STATE}/reviewer-limits`;
     const read = (now: string) => {
-      const files = { [MARK('seat-a')]: markOf('seat-a', NOW, '2026-12-24T01:30:00Z') };
+      const files = { [MARK('seat-a')]: markOf('seat-a', NOW, '2026-12-24T01:30:00.000Z') };
       const sys = { readText: (p: string) => files[p] ?? null, exists: (p: string) => p in files } as unknown as System;
       return seatLimit(sys, dir, 'seat-a', now).limited;
     };
-    expect(read('2026-12-24T01:10:00Z')).toBe(true);
-    expect(read('2026-12-24T01:30:00Z')).toBe(false);
-    expect(read('2026-12-24T01:45:00Z')).toBe(false);
-    expect(read('2026-12-24T00:30:00Z')).toBe(false);
+    expect(read('2026-12-24T01:10:00.000Z')).toBe(true);
+    expect(read('2026-12-24T01:30:00.000Z')).toBe(false);
+    expect(read('2026-12-24T01:45:00.000Z')).toBe(false);
+    expect(read('2026-12-24T00:30:00.000Z')).toBe(false);
   });
 
   it('a corrupt mark never moves a review: the seat is treated as available, with a warning', () => {
@@ -408,11 +408,11 @@ describe('contract 10A — the limit marks (O7)', () => {
 
 describe('contract 10A — selection and substitution (O5)', () => {
   it('a primary already marked limited is passed over, and the second seat is selected, with the reason in the log', () => {
-    const w = world({ files: { [MARK('seat-a')]: JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'usage limit reached' }) } });
+    const w = world({ files: { [MARK('seat-a')]: JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'usage limit reached' }) } });
     const r = w.run([w.seats.A(), w.seats.B()]);
     expect(w.recordOf(r).reviewerWorkerId).toBe('seat-b');
     expect(w.dispatches).toEqual(['seat-b']);
-    expect(r.ok && r.log?.some((l) => /reviewer seat passed over: 'seat-a'.*limited until 2026-12-24T02:00:00Z/.test(l))).toBe(true);
+    expect(r.ok && r.log?.some((l) => /reviewer seat passed over: 'seat-a'.*limited until 2026-12-24T02:00:00.000Z/.test(l))).toBe(true);
   });
 
   it('a typed limit before any answer marks the seat, moves to the next, and records the move with its reason', () => {
@@ -446,7 +446,7 @@ describe('contract 10A — selection and substitution (O5)', () => {
   });
 
   it('all seats limited before the review: a plain stop naming each seat and why, with nothing dispatched', () => {
-    const mark = (id: string) => JSON.stringify({ schemaVersion: '1', workerId: id, markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'usage limit reached' });
+    const mark = (id: string) => JSON.stringify({ schemaVersion: '1', workerId: id, markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'usage limit reached' });
     const w = world({ files: { [MARK('seat-a')]: mark('seat-a'), [MARK('seat-b')]: mark('seat-b') } });
     const r = w.run([w.seats.A(), w.seats.B()]);
     expect(r.ok).toBe(false);
@@ -560,7 +560,7 @@ describe('contract 10A — the seat pin (O6)', () => {
     const pinned = fileText(w, PIN) as { rounds: { workerId: string; answered: boolean }[] };
     expect(pinned.rounds[0]).toMatchObject({ workerId: 'seat-b', answered: false });
     // seat-b is now limited by a mark from elsewhere, before it has answered this candidate.
-    w.files[MARK('seat-b')] = JSON.stringify({ schemaVersion: '1', workerId: 'seat-b', markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'limit' });
+    w.files[MARK('seat-b')] = JSON.stringify({ schemaVersion: '1', workerId: 'seat-b', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'limit' });
     const r = w.run([w.seats.A(), w.seats.B()]);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.problems.join(' ')).toMatch(/pinned to is limited until .*the pin is not moved to another seat/);
@@ -573,7 +573,7 @@ describe('contract 10A — the seat pin (O6)', () => {
     expect(first.verdict).toBe('REJECT');
     // The implementer changed the bytes; seat-a is now limited by a mark from another session.
     w.edit('src/a.ts', body(12 * KB));
-    w.files[MARK('seat-a')] = JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'limit' });
+    w.files[MARK('seat-a')] = JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'limit' });
     const second = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
     expect(second.candidateDigest).not.toBe(first.candidateDigest);
     expect(second.reviewerWorkerId).toBe('seat-b');
@@ -663,6 +663,40 @@ describe('contract 10A — the Codex classification (O1)', () => {
     expect(out.detail).not.toMatch(/https?:/);
   });
 
+  // C1a (allow-list): the limit is recognised ONLY for the exact four-frame stream, in order. Each counter-example below is a stream
+  // that a deny-list would have passed; each must be read as an ordinary outcome, never as a usage limit.
+  const GENUINE = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'error', message: LIMIT }, limitFrame];
+  const notLimited = (...events: unknown[]) => expect(runOf(jsonl(...events))?.kind).not.toBe('usageLimited');
+  it('the genuine four frames with a non-zero exit are a usage limit (the exit check still refuses a clean exit only)', () => {
+    const w = codexSys(jsonl(...GENUINE));
+    const out = codexCliAdapter.review?.({ ...w, exec: (): ExecResult => ({ code: 1, stdout: jsonl(...GENUINE), stderr: '' }) } as unknown as System, codexWorker, brief, 'review it', { nonce: NONCE });
+    expect(out?.kind).toBe('usageLimited');
+  });
+  it('a JSON object line with no type, added to the genuine stream, is not a limit (NOT usageLimited)', () => {
+    notLimited(...GENUINE.slice(0, 2), { item: { type: 'agent_message', text: 'REJECT' } }, ...GENUINE.slice(2));
+  });
+  it('an empty object line is not a limit', () => notLimited({}, ...GENUINE));
+  it('an unknown frame type is not a limit', () => notLimited(...GENUINE.slice(0, 1), { type: 'mystery' }, ...GENUINE.slice(1)));
+  it('a thread.started with no thread_id is not a limit', () => notLimited({ type: 'thread.started' }, ...GENUINE.slice(1)));
+  it('a thread.started with an empty thread_id is not a limit', () => notLimited({ type: 'thread.started', thread_id: '' }, ...GENUINE.slice(1)));
+  it('a non-limit error with the limit turn.failed is not a limit', () => notLimited(GENUINE[0], GENUINE[1], { type: 'error', message: 'boom' }, limitFrame));
+  it('two turn.failed frames carrying the limit are not a limit', () => notLimited(...GENUINE, limitFrame));
+  it('two error frames carrying the limit are not a limit', () => notLimited(GENUINE[0], GENUINE[1], GENUINE[2], GENUINE[2], limitFrame));
+  it('two thread.started frames are not a limit', () => notLimited(GENUINE[0], GENUINE[0], GENUINE[1], GENUINE[2], limitFrame));
+  it('two turn.started frames are not a limit', () => notLimited(GENUINE[0], GENUINE[1], GENUINE[1], GENUINE[2], limitFrame));
+  it('frames out of order are not a limit: turn.started before thread.started', () => notLimited(GENUINE[1], GENUINE[0], GENUINE[2], limitFrame));
+  it('frames out of order are not a limit: turn.failed before the error', () => notLimited(GENUINE[0], GENUINE[1], limitFrame, GENUINE[2]));
+  it('a missing error frame is not a limit', () => notLimited(GENUINE[0], GENUINE[1], limitFrame));
+  it('a missing turn.started frame is not a limit', () => notLimited(GENUINE[0], GENUINE[2], limitFrame));
+  it('an error frame with no string message is not a limit', () => notLimited(GENUINE[0], GENUINE[1], { type: 'error' }, limitFrame));
+  it('a turn.failed with no error object is not a limit', () => notLimited(...GENUINE.slice(0, 3), { type: 'turn.failed' }));
+  it('an item.updated frame in the stream is not a limit', () => notLimited(...GENUINE.slice(0, 2), { type: 'item.updated', item: { id: 'x', type: 'agent_message' } }, ...GENUINE.slice(2)));
+  it('a turn.completed frame in the stream is not a limit', () => notLimited(...GENUINE.slice(0, 2), { type: 'turn.completed' }, ...GENUINE.slice(2)));
+  it('a malformed line in the stream is not a limit', () => {
+    notLimited(...GENUINE.slice(0, 2));
+    expect(runOf(jsonl(...GENUINE.slice(0, 2)) + '{not json\n' + jsonl(...GENUINE.slice(2)))?.kind).not.toBe('usageLimited');
+  });
+
   it('the same limit text inside an agent_message that completed the turn is not a limit: it is read as the reply it is', () => {
     const out = runOf(
       jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: { id: 'm', type: 'agent_message', text: LIMIT } }, { type: 'turn.completed' }),
@@ -689,21 +723,68 @@ describe('contract 10A — the Codex classification (O1)', () => {
   });
 
   it('a usage-limit text whose reset time does not parse is still a limit, with no reset time', () => {
-    const out = runOf(
-      jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'You\u2019ve hit your usage limit. Try again later.' } }),
-    );
+    const text = 'You\u2019ve hit your usage limit. Try again later.';
+    const out = runOf(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'error', message: text }, { type: 'turn.failed', error: { message: text } }));
     expect(out?.kind).toBe('usageLimited');
     if (out?.kind === 'usageLimited') expect(out.resetAt).toBeNull();
   });
 
   it('a usage-limit text with an apostrophe written as a plain quote is classified too', () => {
-    const out = runOf(jsonl({ type: 'turn.failed', error: { message: "You've hit your usage limit." } }));
+    const text = "You've hit your usage limit.";
+    const out = runOf(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }, { type: 'error', message: text }, { type: 'turn.failed', error: { message: text } }));
     expect(out?.kind).toBe('usageLimited');
   });
 
   it('a failure reading only "usage limit reached" is not the usage-limit text: it is refused, not limited', () => {
     const out = runOf(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'usage limit reached' } }));
     expect(out?.kind).toBe('refused');
+  });
+});
+
+// C1b: one canonical timestamp form for marks and pins: `new Date(Date.parse(t)).toISOString() === t`. An impossible date is not
+// the date it rolls into, so it is malformed, and so is any time without its milliseconds.
+describe('contract 10A — canonical timestamps (C1b)', () => {
+  const dir = `${STATE}/reviewer-limits`;
+  const markFiles = (markedAt: string, expiresAt: string) => ({
+    [MARK('seat-a')]: JSON.stringify({ schemaVersion: '1', workerId: 'seat-a', markedAt, expiresAt, reason: 'usage limit reached' }),
+  });
+  const seatAt = (files: Record<string, string>, now: string) => {
+    const sys = { readText: (p: string) => files[p] ?? null, exists: (p: string) => p in files } as unknown as System;
+    return seatLimit(sys, dir, 'seat-a', now);
+  };
+
+  it('an impossible date in a mark is malformed: the seat is AVAILABLE, with the loud warning (not limited to March)', () => {
+    const r = seatAt(markFiles('2026-02-30T10:00:00.000Z', '2026-02-30T11:00:00.000Z'), '2026-03-02T10:30:00.000Z');
+    expect(r.limited).toBe(false);
+    expect(r.warning).toMatch(/does not hold what a mark holds/);
+  });
+
+  it('a mark time with no milliseconds is not canonical, so the mark is malformed and the seat is available', () => {
+    const r = seatAt(markFiles('2026-12-24T01:00:00Z', '2026-12-24T01:30:00Z'), '2026-12-24T01:10:00.000Z');
+    expect(r.limited).toBe(false);
+    expect(r.warning).toMatch(/does not hold what a mark holds/);
+  });
+
+  it('an impossible date in a pin selectedAt is malformed: the review stops for the owner, and no seat is asked', () => {
+    const w = world({ files: { [PIN]: JSON.stringify(pinOf(SESSION, 'seat-a', { selectedAt: '2026-02-30T10:00:00.000Z' })) } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual([]);
+  });
+
+  it('an impossible date in a skip time of a pin is malformed: the review stops for the owner', () => {
+    const skips = [{ workerId: 'seat-b', reason: 'limited', at: '2026-02-30T10:00:00.000Z' }];
+    const w = world({ files: { [PIN]: JSON.stringify(pinOf(SESSION, 'seat-a', { skips })) } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual([]);
+  });
+
+  it('a pin time with no milliseconds is not canonical, so the review stops for the owner', () => {
+    const w = world({ files: { [PIN]: JSON.stringify(pinOf(SESSION, 'seat-a', { selectedAt: '2026-12-24T01:00:00Z' })) } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual([]);
   });
 });
 
@@ -767,9 +848,9 @@ describe('R1 — the pin and the limit marks on the real file system (nodeSystem
       const dir = `${d.state}/reviewer-limits`;
       const mark = { schemaVersion: '1' as const, workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'usage limit reached' };
       expect(writeLimitMark(nodeSystem, d.checkout, dir, mark)).toBe(true);
-      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00Z')).toMatchObject({ limited: true, until: '2026-12-24T02:00:00.000Z' });
+      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00.000Z')).toMatchObject({ limited: true, until: '2026-12-24T02:00:00.000Z' });
       expect(writeLimitMark(nodeSystem, d.checkout, dir, { ...mark, expiresAt: '2026-12-24T03:00:00.000Z' })).toBe(true);
-      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00Z')).toMatchObject({ limited: true, until: '2026-12-24T03:00:00.000Z' });
+      expect(seatLimit(nodeSystem, dir, 'seat-a', '2026-12-24T01:30:00.000Z')).toMatchObject({ limited: true, until: '2026-12-24T03:00:00.000Z' });
     } finally {
       d.done();
     }
@@ -793,7 +874,7 @@ describe('R1 — the pin and the limit marks on the real file system (nodeSystem
     const d = scratch();
     try {
       expect(writeSeatPin(nodeSystem, d.checkout, `${d.checkout}/state`, pinOf('S3', 'seat-a'), true)).toBe(false);
-      expect(writeLimitMark(nodeSystem, d.checkout, `${d.checkout}/state`, { schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z', reason: 'r' })).toBe(false);
+      expect(writeLimitMark(nodeSystem, d.checkout, `${d.checkout}/state`, { schemaVersion: '1', workerId: 'seat-a', markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z', reason: 'r' })).toBe(false);
     } finally {
       d.done();
     }
@@ -1080,10 +1161,10 @@ describe('R8 — malformed state is judged semantically', () => {
 
   it('a mark that lasts more than a day, ends before or when it began, or holds a time that is not ISO is malformed: the seat is available, with the warning', () => {
     const cases: Record<string, unknown>[] = [
-      { markedAt: NOW, expiresAt: '2026-12-26T01:00:00Z' },
-      { markedAt: NOW, expiresAt: '2026-12-24T00:00:00Z' },
+      { markedAt: NOW, expiresAt: '2026-12-26T01:00:00.000Z' },
+      { markedAt: NOW, expiresAt: '2026-12-24T00:00:00.000Z' },
       { markedAt: NOW, expiresAt: NOW },
-      { markedAt: '2026/12/24 01:00', expiresAt: '2026-12-24T02:00:00Z' },
+      { markedAt: '2026/12/24 01:00', expiresAt: '2026-12-24T02:00:00.000Z' },
       { markedAt: NOW, expiresAt: 'tomorrow' },
     ];
     for (const c of cases) {
@@ -1094,7 +1175,7 @@ describe('R8 — malformed state is judged semantically', () => {
   });
 
   it('a well-formed mark still limits the seat', () => {
-    expect(markCase({ markedAt: NOW, expiresAt: '2026-12-24T02:00:00Z' })).toMatchObject({ limited: true });
+    expect(markCase({ markedAt: NOW, expiresAt: '2026-12-24T02:00:00.000Z' })).toMatchObject({ limited: true });
   });
 
   it('an expiry is never made from a clock that is not a time', () => {
@@ -1137,8 +1218,8 @@ describe('R9 — the clock is read when it is needed', () => {
     const r = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
     expect(r.reviewerWorkerId).toBe('seat-b');
     expect(fileText(w, MARK('seat-a'))).toMatchObject({ markedAt: '2026-12-24T02:30:00.000Z', expiresAt: '2026-12-24T03:30:00.000Z' });
-    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:29:00Z').limited).toBe(true);
-    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:31:00Z').limited).toBe(false);
+    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:29:00.000Z').limited).toBe(true);
+    expect(seatLimit(w.sys, MARKS, 'seat-a', '2026-12-24T03:31:00.000Z').limited).toBe(false);
   });
 });
 
@@ -1177,15 +1258,15 @@ describe('R10 — the gatekeeper decider comes from the committed config', () =>
 
 describe('R11 — the skips and the substitutions are recorded and logged apart (O8)', () => {
   it('a seat passed over because it is already limited is recorded in the round, apart from the moves, and the record names it', () => {
-    const w = world({ files: { [MARK('seat-a')]: markJson('seat-a', '2026-12-24T02:00:00Z') } });
+    const w = world({ files: { [MARK('seat-a')]: markJson('seat-a', '2026-12-24T02:00:00.000Z') } });
     const record = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
-    expect(record.seatSkips).toEqual([expect.objectContaining({ workerId: 'seat-a', reason: expect.stringMatching(/limited until 2026-12-24T02:00:00Z/) })]);
+    expect(record.seatSkips).toEqual([expect.objectContaining({ workerId: 'seat-a', reason: expect.stringMatching(/limited until 2026-12-24T02:00:00.000Z/) })]);
     expect(record.seatSubstitutions).toBeUndefined();
   });
 
   it('a resumed pass logs the skips again, and a correction round whose seat differs logs the change explicitly', () => {
     const w = world({ replies: { 'seat-a': (c) => say(c.instruction, { verdict: 'REJECT', findings: [finding('F1', 'HIGH')] }) } });
-    w.files[MARK('seat-a')] = markJson('seat-a', '2026-12-24T02:00:00Z');
+    w.files[MARK('seat-a')] = markJson('seat-a', '2026-12-24T02:00:00.000Z');
     const first = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
     expect(first.reviewerWorkerId).toBe('seat-b');
     const resumed = w.run([w.seats.A(), w.seats.B()]);
@@ -1211,7 +1292,7 @@ describe('R11 — the skips and the substitutions are recorded and logged apart 
 
   it('moving from seat-a past an already limited seat-b to seat-c logs why seat-b was passed over, and the log stays in order', () => {
     const w = world({
-      files: { [MARK('seat-b')]: markJson('seat-b', '2026-12-24T02:00:00Z') },
+      files: { [MARK('seat-b')]: markJson('seat-b', '2026-12-24T02:00:00.000Z') },
       replies: { 'seat-a': () => limit() },
     });
     const c = w.seatOf('seat-c', CODEX_IMPLEMENTER);
@@ -1237,7 +1318,7 @@ describe('R13 — the protections a test must keep', () => {
   });
 
   it('a seat skipped as limited has its mark file byte-identical afterwards: skipping never extends a mark', () => {
-    const mark = markJson('seat-a', '2026-12-24T02:00:00Z');
+    const mark = markJson('seat-a', '2026-12-24T02:00:00.000Z');
     const w = world({ files: { [MARK('seat-a')]: mark } });
     w.run([w.seats.A(), w.seats.B()]);
     expect(w.files[MARK('seat-a')]).toBe(mark);

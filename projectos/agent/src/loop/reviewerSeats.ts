@@ -190,13 +190,25 @@ export interface LimitMark {
   readonly reason: string;
 }
 
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
-
-/** The milliseconds of an ISO-8601 time with an explicit zone, or null. `Date.parse` alone takes looser text than a state file should hold. */
+/**
+ * The milliseconds of a CANONICAL timestamp, or null (C1b): the text must be exactly what `Date.toISOString` writes for the instant it
+ * parses to. An impossible date (`2026-02-30`) parses by rolling into March, so its canonical form differs and it is refused, and a
+ * time without its milliseconds is refused too. One rule for marks and pins alike.
+ */
 export function isoTime(text: unknown): number | null {
-  if (typeof text !== 'string' || !ISO_TIME.test(text)) return null;
+  if (typeof text !== 'string') return null;
   const ms = Date.parse(text);
-  return Number.isFinite(ms) ? ms : null;
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString() === text ? ms : null;
+}
+
+/**
+ * The canonical form of a time a caller hands in, for writing (C1b). Text that does not parse is returned unchanged, so the
+ * validator refuses it on the way back in rather than a made-up time being written.
+ */
+export function canonicalIso(text: string): string {
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : text;
 }
 
 /**

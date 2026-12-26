@@ -680,12 +680,11 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   let reads = 0;
   let turnCompleted = false;
   let failure: string | null = null;
-  // O1: the first `turn.failed` whose message is the usage-limit text, and every item frame of any kind (a frame that
-  // acted, or could have, rules the limit out whatever else the stream says).
-  let limitTurn: { readonly resetAt: string | null } | null = null;
-  let itemFrames = 0;
-  // FAILS CLOSED (R5): a line that is not a whole JSON object anywhere in the stream means the stream is not a clean usage limit.
-  let unclean = false;
+  // O1, ALLOW-LIST (C1a): the limit is recognised only for the exact qualified stream, in this order and with nothing else: every
+  // line is tagged (see `limitFrameTag`), and only the four-tag sequence below is a limit. Any other line, including any line that is
+  // not a JSON object, is tagged 'other' and so rules the limit out.
+  const limitShape: string[] = [];
+  let limitMessage: string | null = null;
   const beyond = new Map<string, string>();
   // The first few refused commands, screened and made inert, for a person to read afterwards. They decide nothing.
   const refusedCommands = new Map<string, { readonly rule: CheckoutLeaveRule | 'other'; readonly command: string }>();
@@ -710,25 +709,26 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     try {
       ev = JSON.parse(line);
     } catch {
-      unclean = true;
+      limitShape.push('other');
       continue;
     }
     if (ev === null || typeof ev !== 'object' || Array.isArray(ev)) {
-      unclean = true;
+      limitShape.push('other');
       continue;
     }
     const e = ev as Record<string, unknown>;
     const type = e['type'];
+    const tag = limitFrameTag(e);
+    limitShape.push(tag);
+    if (tag === 'failed-limit') limitMessage = String((e['error'] as Record<string, unknown>)['message']);
     if (type === 'thread.started' && typeof e['thread_id'] === 'string') threadId = e['thread_id'];
     else if (type === 'turn.completed') turnCompleted = true;
     else if (type === 'turn.failed') {
       const raw = (e['error'] as Record<string, unknown> | undefined)?.['message'];
-      if (limitTurn === null && isUsageLimitMessage(raw)) limitTurn = { resetAt: usageLimitResetAt(String(raw)) };
       failure = inert(raw) || 'the turn failed';
     } else if (type === 'error') failure = inert(e['message']) || 'the run reported an error';
     else if (typeof type === 'string' && type.startsWith('item.')) {
-      // ANY item frame counts toward the limit test, including `item.updated` (R5): the model may have acted, whatever the frame says.
-      itemFrames += 1;
+      // An item frame is tagged 'other' above, so it rules the limit out (R5, C1a).
       // Only started and completed frames are read for the accounting below, as before; an update is counted and nothing else.
       if (type !== 'item.started' && type !== 'item.completed') continue;
       const item = e['item'];
@@ -840,7 +840,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     withheld: withheld === null ? 'none' : withheld.rule,
     withheldDetail: withheld === null ? 0 : withheld.detail,
   });
-  return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, usageLimit: limitTurn !== null && !turnCompleted && itemFrames === 0 && !unclean ? limitTurn : null, answerRefusal, answered, diagnostics };
+  return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, usageLimit: limitShapeIsLimit(limitShape) && limitMessage !== null ? { resetAt: usageLimitResetAt(limitMessage) } : null, answerRefusal, answered, diagnostics };
 }
 
 const USAGE_LIMIT_PREFIX = /^You[\u2019']ve hit your usage limit/;
@@ -850,6 +850,30 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 /** The usage-limit text Codex reports in a `turn.failed` frame (O1). Either apostrophe is accepted. */
 function isUsageLimitMessage(raw: unknown): boolean {
   return typeof raw === 'string' && USAGE_LIMIT_PREFIX.test(raw);
+}
+
+/** The four tags of the exact usage-limit stream, in order (C1a). */
+const LIMIT_SHAPE = ['thread', 'turn', 'error-limit', 'failed-limit'] as const;
+
+function limitShapeIsLimit(shape: readonly string[]): boolean {
+  return shape.length === LIMIT_SHAPE.length && LIMIT_SHAPE.every((tag, i) => shape[i] === tag);
+}
+
+/**
+ * The tag of one whole JSON object line for the usage-limit test (C1a). Only the four frames the limit stream is made of get a
+ * tag of their own, and each is tagged only when its required fields have the required types; everything else is 'other'.
+ */
+function limitFrameTag(e: Record<string, unknown>): string {
+  const type = e['type'];
+  if (type === 'thread.started') return typeof e['thread_id'] === 'string' && e['thread_id'] !== '' ? 'thread' : 'other';
+  if (type === 'turn.started') return 'turn';
+  if (type === 'error') return isUsageLimitMessage(e['message']) ? 'error-limit' : 'other';
+  if (type === 'turn.failed') {
+    const err = e['error'];
+    const message = err !== null && typeof err === 'object' && !Array.isArray(err) ? (err as Record<string, unknown>)['message'] : undefined;
+    return isUsageLimitMessage(message) ? 'failed-limit' : 'other';
+  }
+  return 'other';
 }
 
 /**

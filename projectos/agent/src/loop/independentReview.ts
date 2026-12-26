@@ -53,6 +53,7 @@ import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
 import {
   canonicalProvider,
+  canonicalIso,
   expiryFor,
   gatekeeperOverlap,
   gatekeeperProviderOf,
@@ -409,7 +410,7 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
         baseHead: subject.baseHead,
         briefSha256,
         workerId: evidence.workerId,
-        selectedAt: input.now,
+        selectedAt: sys.now(),
         previousWorkerId: previous,
         answered: true,
         dispatches: 1,
@@ -488,7 +489,7 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
     baseHead: subject.baseHead,
     briefSha256,
     workerId: pick.worker.workerId,
-    selectedAt: input.now,
+    selectedAt: sys.now(),
     previousWorkerId: previous,
     answered: false,
     dispatches: 0,
@@ -849,7 +850,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       const rules = [...new Set(refusedList.map((c) => c.rule).filter((r) => CHECKOUT_LEAVE_RULES.includes(r)))];
       if (keptDir !== null) {
         noteRefusedCommands(sys, keptDir, input.sessionId, {
-          at: input.now,
+          at: canonicalIso(input.now),
           nonce,
           denied: reviewerDenialNames(outcome.stdout).slice(0, 10).map((n) => inert(n, 120)),
           commands: refusedList.map((c) => `${CHECKOUT_LEAVE_RULES.includes(c.rule) ? c.rule : 'other'}: ${c.command.slice(0, 240)}`),
