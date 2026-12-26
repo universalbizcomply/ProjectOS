@@ -610,14 +610,65 @@ describe('contract 10A — the Codex classification (O1)', () => {
     expect(out?.kind).not.toBe('usageLimited');
   });
 
-  it('a failure whose message reads "usage limit reached" is not classified either: the Codex frame carries no code this loop has identified', () => {
-    const out = codexCliAdapter.review?.(
-      codexSys(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'usage limit reached' } })),
-      codexWorker,
-      brief,
-      'review it',
-      { nonce: NONCE },
+  const LIMIT = 'You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Mar 3rd, 2027 9:15 PM.';
+  const limitFrame = { type: 'turn.failed', error: { message: LIMIT } };
+  const runOf = (stdout: string) => codexCliAdapter.review?.(codexSys(stdout), codexWorker, brief, 'review it', { nonce: NONCE });
+
+  it('the exact four-line usage-limit stream is classified, with the reset time parsed as local time and no URL carried on', () => {
+    const out = runOf(
+      jsonl(
+        { type: 'thread.started', thread_id: 't' },
+        { type: 'turn.started' },
+        { type: 'error', message: LIMIT },
+        limitFrame,
+      ),
     );
+    expect(out?.kind).toBe('usageLimited');
+    if (out?.kind !== 'usageLimited') return;
+    expect(out.resetAt).toBe(new Date(2027, 2, 3, 21, 15).toISOString());
+    expect(out.detail).not.toMatch(/https?:/);
+  });
+
+  it('the same limit text inside an agent_message that completed the turn is not a limit: it is read as the reply it is', () => {
+    const out = runOf(
+      jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: { id: 'm', type: 'agent_message', text: LIMIT } }, { type: 'turn.completed' }),
+    );
+    expect(out?.kind).not.toBe('usageLimited');
+  });
+
+  it('the limit text in turn.failed after a command_execution item is not a limit: the model acted, so the stream is not one', () => {
+    const out = runOf(
+      jsonl(
+        { type: 'thread.started', thread_id: 't' },
+        { type: 'item.started', item: { id: 'c', type: 'command_execution', command: 'ls', status: 'in_progress' } },
+        { type: 'item.completed', item: { id: 'c', type: 'command_execution', command: 'ls', exit_code: 0, status: 'completed' } },
+        limitFrame,
+      ),
+    );
+    expect(out?.kind).not.toBe('usageLimited');
+  });
+
+  it('a turn.failed with a different message is an ordinary failure, not a limit', () => {
+    const out = runOf(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'the model could not be reached' } }));
+    expect(out?.kind).toBe('refused');
+    if (out?.kind === 'refused') expect(out.detail).toContain('the model could not be reached');
+  });
+
+  it('a usage-limit text whose reset time does not parse is still a limit, with no reset time', () => {
+    const out = runOf(
+      jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'You\u2019ve hit your usage limit. Try again later.' } }),
+    );
+    expect(out?.kind).toBe('usageLimited');
+    if (out?.kind === 'usageLimited') expect(out.resetAt).toBeNull();
+  });
+
+  it('a usage-limit text with an apostrophe written as a plain quote is classified too', () => {
+    const out = runOf(jsonl({ type: 'turn.failed', error: { message: "You've hit your usage limit." } }));
+    expect(out?.kind).toBe('usageLimited');
+  });
+
+  it('a failure reading only "usage limit reached" is not the usage-limit text: it is refused, not limited', () => {
+    const out = runOf(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'turn.failed', error: { message: 'usage limit reached' } }));
     expect(out?.kind).toBe('refused');
   });
 });
