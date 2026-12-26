@@ -649,6 +649,13 @@ const MUTATIONS = [
     { from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return write(\n", to: "  const written = write(\n" },
     { from: "    done.map((d) => d.record),\n    log,\n  );\n", to: "    done.map((d) => d.record),\n    log,\n  );\n  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return written;\n" },
   ] },
+  // GC9-01 (delta). Reachable: a review-only pass in which every section is durably kept and the stop is engaged before the record is
+  // written (the F21 state). Before: the flag is true, the refusal is returned, nothing is written. After: the flag starts false, so the
+  // refusal never fires and the record is written under the engaged stop, with a log line that wrongly says a section could not be kept.
+  { name: "durable-flag-starts-false", rule: "PS-20", rel: INDEP_REL, from: "  let allKept = true;\n", to: "  let allKept = false;\n" },
+  // GC9-01 (delta). The same state. Before: refused, nothing written. After: the flag is cleared just before the check, whatever the
+  // sections' saves answered, so the record is written under the engaged stop.
+  { name: "durable-flag-cleared-before-check", rule: "PS-20", rel: INDEP_REL, from: "  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n", to: "  allKept = false;\n  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n" },
   // GC9-01 state (the same as pre-write-check-removed, every section durably kept). Reachable: a review-only pass (keptDir set) in which every
   // section is kept, with the stop engaged before the record is written. Before: the guard runs for a review-only pass and refuses. After: the
   // guard runs only for an ordinary run (keptDir null), which never has kept sections, so a review-only pass writes its record under the engaged
@@ -1054,6 +1061,13 @@ function check(raw) {
   // GC9-01: a section whose kept result could not be saved clears the durable flag (the flag is what the refusal above is conditioned on).
   if (!PIN.notKeptSequence.test(indep)) {
     E("PS-20", "a section whose kept result could not be saved does not clear the durable flag, so the record can be refused under a stop that loses that section's answer");
+  }
+  // GC9-01 (delta): the durable flag starts TRUE, before the section loop, and is named exactly three times (its declaration, the
+  // not-kept clear, the refusal's condition). A flag that starts false, or is cleared anywhere else, turns the refusal off for a pass
+  // whose sections are all durably kept, which is the state F21 exists for.
+  const allKeptAt = codeOffset("PS-20", indep, "let allKept = true;");
+  if (allKeptAt < 0 || !inOrder([allKeptAt, codeOffset("PS-20", indep, PIN.sectionLoop)]) || codeOffsets("PS-20", indep, "allKept").length !== 3) {
+    E("PS-20", "the durable flag does not start true before the sections, or is written somewhere other than the not-kept branch, so the refusal before the record can be turned off while every section is durably kept");
   }
   // C9-05 (contract 9), GC9-03: the record is written at the call sites of `write` and the reviewer record at those of `writeReviewerRecord`.
   // What is counted: every executable IDENTIFIER TOKEN `write` (a name, a call, a property or key such as `.write` or `write?.(`; never a
