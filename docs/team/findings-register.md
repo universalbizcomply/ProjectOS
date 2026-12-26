@@ -222,3 +222,42 @@ Contract: #14 `8075852117`. Validators only. The platform-stop validator pins th
 **Follow-ups.** F21 (a source matter: the stop is not asked again when the remaining sections are all kept) and F22 (MP-2c's body, raw text to the scanner's locator in two validators, kernel-followup's unreadability baseline, one lex per check).
 
 **Cost of disagreement:** 7 seat sessions (2 discussion, 2 critic, 2 delta of which 1 answered, 1 stand-in), 4 writer sessions, 1 failed cycle, no time waiting for Murad before the merge card.
+
+## Stop before the record, and validator leftovers (F21, F22; contract 9) — closed by a root-cause decision after two failed reads; one recorded dissent
+
+Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit throughout; at Murad's direction (#14 `8080421097`) the second seat was ChatGPT's ordinary chat, recorded as "ChatGPT chat", never as Codex. It read the branch from GitHub and ran the validators itself in memory.
+
+**F21 (source).** In `sectioned()` (`independentReview.ts`), when kept sections are in use the platform stop is asked once more immediately before the review record is written. An engaged stop returns a halted refusal and writes nothing, but only while every section completed in the pass is durably kept (`allKept`); if a section's answer could not be saved, the record is written and the log says so, because that answer exists nowhere else. Reason for the check: the reviewer and evidence records are inside the candidate digest, so a record written under a stop strands review-only re-entry. Not guarded, on purpose: the write of an ordinary or single-session review (a refusal there would discard a paid session). Both seats accept that as a logged follow-up (F24).
+
+**F22 and two leftovers of contract 8 (validators).** MP-2c is one uninterrupted sequence of 11 parts from `const upstream` through the fetch, the counts, the parse and the refusal. Platform-stop and boot-continue blank comments with the scanner; a file the scanner cannot read is a failure of its own (`PS-READ`, `BC-READ`) and no pin sees unstripped text. Kernel-followup tracks baseline unreadability apart from baseline rule failures. PS-20: the F21 sequence (H5), executable identifier counts for the record writers, H1 anchored to the opening of the review-input object, one `try` and one `finally` in the enclosing function, the durable flag starting true and named three times. Mutations killed: boot-continue 51, kernel-platform-stop 140, kernel-followup 254, context-manager 315, kernel-role-review 55, proposal-door-wiring 115. Not done: one lex per check; kernel-followup's own older comment stripper.
+
+**Reads and findings.**
+
+| Id | Reader | Finding | Disposition |
+|---|---|---|---|
+| C9-01, C9-03 | Gemini | `code()` fell back to raw text when the scanner refused a file, so commented-out code satisfied pins and unreadable mutations were credited | corrected: empty text and a file-level failure |
+| C9-02, C9-04 | Gemini | MP-2c accepted a refusal before an emptied guard, an `else if`, an enclosing condition | corrected: one sequence, three mutations |
+| C9-05 | Gemini | PS-20 did not bound the record-writing calls | corrected |
+| GC9-01 | ChatGPT chat | HIGH, source: the F21 refusal was conditioned on a checkpoint folder existing, not on every answer being saved; a save failure under a stop lost a paid rejection | corrected: `allKept`; tests at section and runner level |
+| GC9-02 | ChatGPT chat | HIGH: MP-2c pinned the refusal, not the comparison feeding it (`HEAD...${expectedBranch}` stayed green) | corrected: the producers are in the sequence |
+| GC9-03 | ChatGPT chat | MEDIUM: the write count missed `write?.(` | corrected: identifier counts |
+| C8-01, C8-04 | ChatGPT chat (its check of contract 8 on main: 5 of 7 closed) | a wrapper around all three adjacent properties; an outer `finally` overriding the halted result | corrected in this contract |
+
+**Root cause (both seats agreed, #14 `8097850265`).** F21's guard named the wrong fact. And text pins cannot be finished by review: each read finds the next spelling or wrapper. Stopping rule frozen before the batch: one batch, one delta answering CLOSED or OPEN for the five registered items plus regression; a new text-pin variant is logged for F20 and is not blocking.
+
+**Delta on `bbf6fc07`.** ChatGPT chat: five of five CLOSED, no regression, APPROVE WITH FINDINGS. Gemini: five of five CLOSED, BLOCK on one item it classed as a regression: the durable flag's start and writes were unpinned. That was pinned in `ff8332a6` (two mutations). Gemini's confirmation: the two original reproductions are closed, but it keeps BLOCK because the clearing block can be moved next to the check with a redeclared `kept`, or imitated by a string, and PS-20 stays green.
+
+**Lead decision and recorded dissent.** Under the frozen stopping rule those two remaining edits are new text-pin variants (Gemini itself listed the string form under "for F20" in the same delta; ChatGPT chat classed the flag's protection as F20 input, not blocking). The contract is closed without another batch. Gemini's dissent (BLOCK) is recorded here and put to Murad at the merge card as residual C9-R3.
+
+**Residuals for the owner's acceptance.**
+- C9-R1: on a tree already red because a file is unreadable, "must not contain" rules see empty text and pass, so extra lines follow the `PS-READ` / `BC-READ` line. Never green.
+- C9-R2 (older than this contract): an earlier live section fails to save and the stop then refuses the next section before any record exists, so that paid answer is lost; the same if a kept file disappears between passes.
+- C9-R3: the condition of the F21 refusal can be defeated by a mistaken edit that moves or imitates the flag-clearing block while PS-20 stays green. The runtime behaviour on this commit is correct and tested; the weakness is in the checker.
+
+**Inputs handed to F20** (approved by Murad, Card 89): C9-R3's two reproductions; a direct `sys.writeText` or bracket-accessed writer; a computed spread overriding `haltCheck`; an alias or wrapper of `runIndependentReview`; a shadowed `upstream` around the MP-2c sequence; the new F21 test titles are not in the validator's test list.
+
+**Lesson.** A fallback that keeps a check running on input it could not read turns "cannot judge" into "judged on the wrong text". And a guard is only as good as the fact its condition names.
+
+**Checks on `ff8332a6`.** Six structural validators exit 0; 61 clause-deletion runs, 0 defects (several witness-only, marked in the proof files); all 114 validators same as main. On `bbf6fc07` (the last commit that changes source or tests): typecheck exit 0; agent suite 5,926 passed, 11 skipped, one test file that cannot load (same on main).
+
+**Cost of disagreement:** 9 seat sessions (Gemini: critic, delta, root cause, delta, confirmation; ChatGPT chat: critic, root cause, delta; plus its contract 8 check), 5 writer sessions, 2 failed reads, about 12 hours waiting for a second seat.

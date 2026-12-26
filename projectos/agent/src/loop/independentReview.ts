@@ -571,6 +571,9 @@ export function runIndependentReview(sys: System, root: string, input: Independe
   }
   const sectioned = (): IndependentReviewResult => {
   const done: { readonly record: SectionRecord; readonly findings: readonly ReviewFinding[] }[] = [];
+  // EVERY COMPLETED SECTION IS DURABLY KEPT (GC9-01): false once a section's answer could not be saved, so that answer exists only in
+  // this pass. Then the record is written even under an engaged stop, so the answer is not lost (see the F21 check before the record).
+  let allKept = true;
   // KEPT SECTIONS (contract 4). What a section of THIS review is bound to: the candidate and everything assigned, the base,
   // the brief, both workers, the reviews asked for, the whole plan, and the section's own instruction without its nonce
   // (which carries its paths, their sizes and every earlier finding). A kept section is used only under the same binding.
@@ -682,7 +685,10 @@ export function runIndependentReview(sys: System, root: string, input: Independe
         log.push(`  ${named}: ${kept.section.record.verdict}${kept.section.findings.length === 0 ? '' : ` (${kept.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (a kept result for this section was already there; it stands, and the answer just given is not used)`);
         continue;
       }
-      if (kept.kind === 'not-kept') log.push(`  ${named}: could not be kept for a later pass (${kept.why}); nothing else is affected`);
+      if (kept.kind === 'not-kept') {
+        log.push(`  ${named}: could not be kept for a later pass (${kept.why}); nothing else is affected`);
+        allKept = false;
+      }
     }
     log.push(`  ${named}: ${got.verdict}${renamed.length === 0 ? '' : ` (${renamed.map((f) => `${f.severity} ${f.id}`).join(', ')})`}`);
   }
@@ -693,6 +699,16 @@ export function runIndependentReview(sys: System, root: string, input: Independe
     return { ok: false, problems: [`no section said what became of ${undisposed.length} earlier finding(s) (${named}): each called it out of its scope; the review is not complete${keptDir === null ? '' : `. The kept sections of this session are in ${keptDir}/${input.sessionId}; while they stand, a later pass takes the same answers`}`], log };
   }
   const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));
+  // THE STOP IS ASKED ONCE MORE BEFORE THE RECORD IS WRITTEN (F21). A section taken from a kept result was not asked about the stop,
+  // and the stop may have engaged during the last live section, so no record is written under an engaged stop. The sections that
+  // completed stay kept: a later pass that is allowed to run takes them again without a dispatch. The refusal applies only while
+  // EVERY completed section is durably kept (`allKept`). If one could not be kept, its answer exists nowhere else, so the record is
+  // written anyway and the log says so (GC9-01).
+  if (keptDir !== null) {
+    const halted = input.haltCheck?.() ?? null;
+    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };
+    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');
+  }
   return write(
     input.nonce ?? randomBytes(16).toString('hex'),
     aggregateVerdict(done.map((d) => d.record.verdict)),

@@ -86,6 +86,8 @@ interface WorldOptions {
   diagnostics?: unknown;
   /** When given, the reviewer is the REAL Codex adapter and this is what the Codex executable printed for each dispatch. */
   codex?: (instruction: string, call: number, section: string) => ExecResult;
+  /** The folder kept sections live in, outside the checkout (a review-only pass). Files under it persist in this world, and a pass lock is held. */
+  kept?: string;
 }
 
 /** A review world: `sizes` is path to bytes. The adapter records every instruction it was given. */
@@ -101,6 +103,7 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   const dirty: string[] = [...Object.keys(sizes), ...Object.keys(opts.contents ?? {})];
   const instructions: string[] = [];
   let halts = 0;
+  const inKept = (path: string): boolean => opts.kept !== undefined && path.startsWith(`${opts.kept}/`);
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${opts.head?.() ?? HEAD}\n`, stderr: '' };
@@ -118,11 +121,19 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     now: () => '2026-12-24T01:00:00Z',
     readText: (path) => files[path] ?? null,
     writeText: (path, text) => { files[path] = text; },
-    exists: (path) => !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`)),
+    exists: (path) => (inKept(path) ? files[path] !== undefined : !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`))),
     listDir: () => [],
     renameFile: () => true,
-    createExclusive: () => true,
-    removeFile: () => true,
+    createExclusive: (path, text) => {
+      if (!inKept(path)) return true;
+      if (files[path] !== undefined) return false;
+      files[path] = text;
+      return true;
+    },
+    removeFile: (path) => {
+      if (inKept(path)) delete files[path];
+      return true;
+    },
     exec: (cmd, args) => {
       if (cmd === 'git') return git(args);
       const instruction = instructions[instructions.length - 1];
@@ -155,6 +166,7 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     sessionId: SESSION, brief, implementer: w('impl'), reviewer: reviewerSeat, outstanding: [REVIEW], now: '2026-12-24T01:00:00Z', nonce,
     ...(opts.earlier !== undefined ? { earlierFindings: opts.earlier } : {}),
     ...(opts.earlierFromSections === true ? { earlierFromSections: true } : {}),
+    ...(opts.kept !== undefined ? { keptSections: { dir: opts.kept } } : {}),
     haltCheck: () => { halts += 1; return opts.halt?.(halts) ?? null; },
   });
   const run = (): IndependentReviewResult => rerun();
@@ -1409,6 +1421,123 @@ describe('Card 69 test 7 — the one repeat, per section, and the platform stop'
     const r = w.run();
     expect(!r.ok && r.halted).toEqual(['STOP']);
     expect(w.instructions.map(sectionOf)).toEqual(['records-1', 'files-1']);
+  });
+});
+
+describe('Card 69 test 10 — a review-only pass with kept sections asks the stop before its record is written (F21)', () => {
+  const KEPT = '/installation-kept/review-checkpoints';
+  const RECORD = `${ROOT}/${DIR}/${SESSION}.reviewer.json`;
+  type Fixture = { files: Record<string, string>; instructions: string[]; recordText: () => string | undefined; halts: () => number; run: () => IndependentReviewResult };
+  const keptFiles = (w: Fixture) => Object.keys(w.files).filter((f) => f.startsWith(`${KEPT}/`)).sort();
+  const keptOf = (w: Fixture, key: string) => keptFiles(w).filter((f) => f.startsWith(`${KEPT}/${SESSION}/${key}.`));
+  const snapshot = (w: Fixture) => JSON.stringify(keptFiles(w).map((f) => [f, w.files[f]]));
+  // Pass A keeps all five sections (the stop is not engaged). Pass B's reviewer, asked for files-2 only, engages the stop.
+  const engagedDuringFiles2 = () => {
+    let armed = false;
+    let stop = false;
+    const w = world(BIG, { kept: KEPT, halt: () => (stop ? ['PLATFORM STOP'] : null), reply: (i, _n, s) => { if (armed && s === 'files-2') stop = true; return say(i); } });
+    expect(w.run().ok).toBe(true);
+    expect(keptFiles(w)).toHaveLength(5);
+    // The three earlier sections are not kept (as after a pass that could not keep them); the two later ones are.
+    for (const key of ['records-1', 'files-1', 'files-2']) delete w.files[keptOf(w, key)[0] as string];
+    delete w.files[RECORD];
+    armed = true;
+    return { w, lift: () => { stop = false; } };
+  };
+
+  it('(1) a stop that engages during an earlier live section: the later kept sections are not asked, the refusal is returned, no record is written', () => {
+    const { w } = engagedDuringFiles2();
+    const later = ['files-3', 'integration'].map((k) => w.files[keptOf(w, k)[0] as string]);
+    const asked = w.instructions.length;
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.halted).toEqual(['PLATFORM STOP']);
+    expect(r.problems).toEqual(['the review was stopped before its record was written; nothing is credited']);
+    expect(w.instructions.slice(asked).map(sectionOf)).toEqual(['records-1', 'files-1', 'files-2']);
+    expect(w.recordText()).toBeUndefined();
+    // Completed sections stay kept, the later ones unchanged.
+    expect(keptFiles(w)).toHaveLength(5);
+    expect(['files-3', 'integration'].map((k) => w.files[keptOf(w, k)[0] as string])).toEqual(later);
+  });
+
+  it('(1b) every section kept and the stop engaged: no section is asked, no record is written, the kept sections are untouched', () => {
+    let stop = false;
+    const w = world(BIG, { kept: KEPT, halt: () => (stop ? ['PLATFORM STOP'] : null) });
+    expect(w.run().ok).toBe(true);
+    const asked = w.instructions.length;
+    delete w.files[RECORD];
+    const before = snapshot(w);
+    stop = true;
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.halted).toEqual(['PLATFORM STOP']);
+    expect(w.instructions).toHaveLength(asked);
+    expect(w.recordText()).toBeUndefined();
+    expect(snapshot(w)).toBe(before);
+  });
+
+  it('(2) once the stop is lifted, the same review-only pass completes from the kept sections with zero reviewer dispatches', () => {
+    const { w, lift } = engagedDuringFiles2();
+    expect(w.run().ok).toBe(false);
+    const asked = w.instructions.length;
+    lift();
+    const again = w.run();
+    expect(again.ok).toBe(true);
+    expect(w.instructions).toHaveLength(asked);
+    expect(w.recordText()).toBeDefined();
+    expect(again.ok && again.record.verdict).toBe('APPROVE');
+  });
+
+  it('(4) an ordinary sectioned review, with no kept sections, asks the stop before each section and not again: unchanged', () => {
+    const w = world(BIG, { halt: () => null });
+    expect(w.run().ok).toBe(true);
+    expect(w.instructions).toHaveLength(5);
+    expect(w.halts()).toBe(5);
+  });
+
+  // GC9-01: the LAST live section rejects, the stop engages while it is at work, and its kept result cannot be saved. The
+  // rejection is the only copy of that answer, so the record is written with it (the stop is not allowed to lose it).
+  const lastRejects = (stop: { on: boolean }) => world(BIG, {
+    kept: KEPT,
+    halt: () => (stop.on ? ['PLATFORM STOP'] : null),
+    reply: (i, _n, s) => {
+      if (s !== 'integration') return say(i);
+      stop.on = true;
+      return say(i, { verdict: 'REJECT', findings: [rawFinding('X-1', 'HIGH')] });
+    },
+  });
+  const integrationAsked = (w: Fixture) => w.instructions.map(sectionOf).filter((s) => s === 'integration').length;
+
+  it('(a) the last live section rejects, the stop engages during it, and its save fails: the record is written with the rejection, the log says why, and the section is asked once', () => {
+    const stop = { on: false };
+    const w = lastRejects(stop);
+    // The kept result for the section cannot be created: keepSection answers not-kept.
+    const create = w.sys.createExclusive;
+    w.sys.createExclusive = (path, text) => (path.includes('/integration.') ? false : create(path, text));
+    const r = w.run();
+    expect(integrationAsked(w)).toBe(1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.record.verdict).toBe('REJECT');
+    expect(r.record.findings.map((f) => f.severity)).toEqual(['HIGH']);
+    expect(JSON.parse(w.recordText() as string).verdict).toBe('REJECT');
+    expect(r.log?.some((l) => l.includes("section 'integration' (5 of 5): could not be kept for a later pass"))).toBe(true);
+    expect(r.log?.join('\n')).toContain('the record is written although the stop is engaged, because a section could not be kept for a later pass');
+  });
+
+  it('(b) the same rejection with its save working: the stop engaged during the last live section halts the review, nothing is written, the rejection is kept', () => {
+    const stop = { on: false };
+    const w = lastRejects(stop);
+    const r = w.run();
+    expect(integrationAsked(w)).toBe(1);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.halted).toEqual(['PLATFORM STOP']);
+    expect(r.problems).toEqual(['the review was stopped before its record was written; nothing is credited']);
+    expect(w.recordText()).toBeUndefined();
+    expect(keptFiles(w)).toHaveLength(5);
   });
 });
 

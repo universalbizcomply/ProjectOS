@@ -69,7 +69,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { writesTo, executableIndexOf } = require("./lib/source-scan.cjs");
+const { writesTo, executableIndexOf, stripped } = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 
@@ -195,6 +195,8 @@ const TESTS = {
 let MUTATED = null;
 /** The rules that `check` found unreadable by the scanner in the text it last checked (contract 7, C7-05). */
 let UNREADABLE_RULES = new Set();
+/** The scanner's reason for each source that stripped() cannot read, keyed by its path (contract 9, C9-01): reported as BC-READ. */
+let FILE_WHY = new Map();
 
 function read(rel) {
   if (MUTATED !== null && Object.prototype.hasOwnProperty.call(MUTATED, rel)) return MUTATED[rel];
@@ -205,44 +207,18 @@ function read(rel) {
 /**
  * Strip comments, so a rule is never satisfied — or broken — by prose describing it.
  *
- * STRING-AWARE. A regex stripper treats `/**` inside a template literal (`${rel}/**`) as a comment
- * opener and swallows real code up to the next `*\/`, so a pin could pass or fail by accident of
- * ordering. This walks the text, skipping quoted strings and templates (keeping them), and removes
- * only comments outside them. A regex literal containing a quote is not modelled; the rules below
- * never depend on a regex literal's interior being stripped.
+ * Contract 9 (FU-3): the comments are blanked by the scanner's stripped(), which keeps every offset of the text, so the offsets read from this
+ * text and from the scanner's lookups agree. Contract 9 (C9-01, C9-03): when stripped() fails for a source (an unterminated comment, or valid
+ * code the scanner fails closed on, such as a regex statement after a closing brace), that is a FILE-LEVEL unreadability, whether or not any
+ * scanner lookup reads the file. The text is then "" (never the raw text, where a commented-out check still satisfies a pin), the file is
+ * reported as BC-READ on the real tree, and no mutation of it is credited as a kill in the mutation harness.
  */
-function code(text) {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    const n = text[i + 1];
-    if (c === "/" && n === "*") {
-      const end = text.indexOf("*/", i + 2);
-      out += " ";
-      i = end < 0 ? text.length : end + 2;
-      continue;
-    }
-    if (c === "/" && n === "/" && text[i - 1] !== ":") {
-      const end = text.indexOf("\n", i);
-      i = end < 0 ? text.length : end;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`") {
-      let j = i + 1;
-      while (j < text.length && text[j] !== c) {
-        if (text[j] === "\\") j += 1;
-        else if (c !== "`" && text[j] === "\n") break;
-        j += 1;
-      }
-      out += text.slice(i, j + 1);
-      i = j + 1;
-      continue;
-    }
-    out += c;
-    i += 1;
-  }
-  return out;
+function code(rel, text) {
+  const blanked = stripped(text);
+  if (blanked.ok) return blanked.text;
+  FILE_WHY.set(rel, blanked.why);
+  UNREADABLE_RULES.add(`file:${rel}`);
+  return "";
 }
 
 /** The body of one top-level function, from its signature to the next top-level declaration. */
@@ -309,6 +285,42 @@ function codeSlice(text, from, to, rule) {
   return a >= 0 && b > a ? text.slice(a, b) : null;
 }
 
+/**
+ * An UNINTERRUPTED executable sequence (contract 9, C9-02, C9-04; the form of PS-20 in the platform-stop validator): the first part occurs
+ * once as code, and every later part follows the one before it with whitespace only between. The text is comment-blanked (code()). Returns
+ * the offset of each part, or null. A scanner failure marks `rule` unreadable.
+ */
+function sequenceAt(text, parts, rule) {
+  const first = codeOffset(text, parts[0], rule);
+  if (first < 0) return null;
+  const escape = (s) => s.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`^${parts.map((p) => `(${escape(p)})`).join("\\s*")}`, "d");
+  const m = pattern.exec(text.slice(first));
+  if (m === null) return null;
+  return m.indices.slice(1).map((ix) => first + ix[0]);
+}
+
+/**
+ * MP-2c's parts (contract 9, C9-02, C9-04; GC9-02). ONE uninterrupted sequence, from the fully qualified remote ref through the fetch, the
+ * ahead-behind count, its parse, the unreadable-or-unparsed refusal, the ahead-or-behind guard, its refusal, the closing brace and the statement
+ * after it. Each part begins where the one before ends (whitespace only between) on the comment-blanked text, so a string's content is matched
+ * too: the ref, the `HEAD...${upstream}` range, the rev-list flags and the parse regex are pinned exactly, as written. The first part is code
+ * (no string token), so the sequence is anchored by executableIndexOf; the parts after it may hold template literals.
+ */
+const MP2C_PARTS = [
+  "const upstream =",
+  "`refs/remotes/${expectedRemote}/${expectedBranch}`;",
+  "const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);",
+  "if (!fetched.ok) return refuseNow([`the remote '${expectedRemote}' could not be reached`]);",
+  "const counts = git(sys, root, ['rev-list', '--left-right', '--count', `HEAD...${upstream}`]);",
+  "const m = /^(\\d+)\\s+(\\d+)$/.exec(counts.out);",
+  "if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);",
+  "if (m[1] !== '0' || m[2] !== '0') {",
+  "return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);",
+  "}",
+  "const stoppedBeforeRecordsCommit = platformStopRefusal(sys, request.platformStopStateDir, STOP_BEFORE_ACT);",
+];
+
 /** F17. The edits of a mutation: its `edits` when it has them (a multi-edit move), else its single `from`/`to`. */
 function editsOf(m) {
   return m.edits ? m.edits.map((e) => [e.from, e.to]) : [[m.from, m.to]];
@@ -347,6 +359,7 @@ function ruleSet(problems) {
 
 function check() {
   UNREADABLE_RULES = new Set();
+  FILE_WHY = new Map();
   const errors = [];
   const E = (m) => errors.push(m);
   const files = {};
@@ -356,7 +369,7 @@ function check() {
       E(`${rel} is missing`);
       return errors;
     }
-    files[rel] = code(raw.replace(/\r\n/g, "\n"));
+    files[rel] = code(rel, raw.replace(/\r\n/g, "\n"));
   }
 
   // (1) PROSE OWNER GATES BIND. The brief carries the classified gates, an unclassifiable reservation
@@ -722,9 +735,15 @@ function check() {
   const foreignIfAt = codeOffsetWhere(ownFn, "if (foreign.length > 0) {", "if (foreign.length > 0) {\n    return refuseNow(", "MP-2b");
   const addAt = stagedAt("MP-2b");
   if (foreignAt < 0 || foreignIfAt < foreignAt || addAt < 0 || foreignIfAt > addAt) E("MP-2b: a records commit can carry a path that is not one of the caller's records");
-  const aheadAt = codeOffsetWhere(ownFn, "if (m[1] !==", "if (m[1] !== '0' || m[2] !== '0') {", "MP-2c");
+  // Contract 9 (C9-02, C9-04, F22): MP-2c is ONE uninterrupted executable sequence, the form PS-20 takes in the platform-stop validator: the
+  // the remote ref, the fetch, the ahead-behind count and its parse, the guard's refusal, the guard header, its refusal, the guard's closing
+  // brace and the statement after it, each beginning where the one before ends (whitespace only between; comments are blanked, string contents
+  // are not). Removing the fetch, an ahead-behind range that names the local branch, a parse that reads a fixed '0 0', or a statement inserted
+  // between the count and the guard breaks it, as does a refusal moved into another guard, an emptied guard, an `else if` after an empty branch,
+  // or a guard inside an enclosing conditional. The sequence starts at the code statement `const upstream =`.
+  const records2c = sequenceAt(ownFn, MP2C_PARTS, "MP-2c");
   const addAtFor2c = stagedAt("MP-2c");
-  if (aheadAt < 0 || addAtFor2c < 0 || aheadAt > addAtFor2c) E("MP-2c: a records commit can be made on a head the remote does not already hold");
+  if (records2c === null || addAtFor2c < 0 || addAtFor2c <= records2c[records2c.length - 1]) E("MP-2c: a records commit can be made on a head the remote does not already hold");
   if (!/const parent = git\(sys, root, \['rev-parse', 'HEAD~1'\]\);\s*if \(!parent\.ok \|\| parent\.out !== head\.out\) \{/.test(ownFn) ||
       !/const upstream = `refs\/remotes\/\$\{expectedRemote\}\/\$\{expectedBranch\}`;/.test(ownFn)) {
     E("MP-2f: the records push can carry a commit other than the records commit, or reads a shadowable remote ref");
@@ -836,7 +855,7 @@ function check() {
   const zt = {};
   for (const rel of [CORE_AUTHORITY_REL, CORE_TRANSPORT_REL, CLOSURE_WAIT_REL, CLOSURE_TURN_REL, GK_CONFIG_REL, CORE_MODE_REL]) {
     const raw = read(rel);
-    zt[rel] = raw === null ? "" : code(raw.replace(/\r\n/g, "\n"));
+    zt[rel] = raw === null ? "" : code(rel, raw.replace(/\r\n/g, "\n"));
     if (raw === null) E(`ZT: ${rel} is missing`);
   }
   // ZT-1: the owner's grant is a delegable scope that is NOT a closure scope, so on its own it closes nothing.
@@ -906,10 +925,10 @@ function check() {
   }
   // ZT-6: the closure prompt tells the authority the time of the question, in the priced and the sent body alike.
   const responses13 = read(CLOSURE_RESPONSES_REL);
-  const respCode = responses13 === null ? "" : code(responses13.replace(/\r\n/g, "\n"));
+  const respCode = responses13 === null ? "" : code(CLOSURE_RESPONSES_REL, responses13.replace(/\r\n/g, "\n"));
   if (!/instructions: closureSystemInstruction\(request, config\.askedAt\),/.test(respCode) ||
       !/at or just after \$\{askedAt\}, the time this question was asked/.test(respCode) ||
-      ((zt[CLOSURE_TURN_REL].match(/^\s*askedAt: input\.at,$/gm) || []).length !== 2)) {
+      ((zt[CLOSURE_TURN_REL].match(/^\s*askedAt: input\.at,[ \t]*$/gm) || []).length !== 2)) {
     E("ZT-6: the closure prompt no longer tells the authority when the question was asked, or the priced and sent bodies differ");
   }
   // ZT-5: a closure answer's decidedAt is judged against the window of its question, and an answer
@@ -965,7 +984,7 @@ function check() {
   const tr = {};
   for (const rel of [GK_TURN_REL, GK_CONFIG_REL, RECEIPTS_REL]) {
     const raw = read(rel);
-    tr[rel] = raw === null ? "" : code(raw.replace(/\r\n/g, "\n"));
+    tr[rel] = raw === null ? "" : code(rel, raw.replace(/\r\n/g, "\n"));
     if (raw === null) E(`TR: ${rel} is missing`);
   }
   // TR-1: the awaiting-closure line is true whether or not the closure route carries on and closes the phase.
@@ -1043,15 +1062,21 @@ function check() {
 
   // (9) PROVEN.
   for (const [rel, needles] of Object.entries(TESTS)) {
-    const t = read(rel);
-    if (t === null) {
+    const raw = read(rel);
+    if (raw === null) {
       E(`BC-9: ${rel} is missing`);
       continue;
     }
+    // Contract 9 (C9-01): the needles are checked against the comment-blanked test file; an unreadable one is BC-READ, never a pass.
+    const t = code(rel, raw.replace(/\r\n/g, "\n"));
     for (const n of needles) if (!t.includes(n)) E(`BC-9: ${rel} no longer proves "${n}"`);
   }
   // Contract 8 (N4): a rule whose lookup the scanner could not read is an error in its own right, never a silent -1.
-  for (const rule of UNREADABLE_RULES) E(`${rule}: the scanner cannot read the source for this rule, so it is not judged`);
+  for (const [rel, why] of FILE_WHY) E(`BC-READ: ${rel} is unreadable: the scanner cannot read the source (${why}), so no pin is checked against its unstripped text; an error, never a pass`);
+  for (const rule of UNREADABLE_RULES) {
+    if (rule.startsWith("file:")) continue;
+    E(`${rule}: the scanner cannot read the source for this rule, so it is not judged`);
+  }
   return errors;
 }
 
@@ -1237,6 +1262,43 @@ const TRUTH_MUTATIONS = [
     { from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n",
       to: "  const aheadNote = `if (m[1] !== '0' || m[2] !== '0') {`;\n" },
   ] },
+  // MP-2c, body emptied (contract 9, FU-1, F22): the header of the ahead-or-behind guard is kept and its refusal statement is removed.
+  // Reachable: local HEAD ahead of, or behind, its upstream when the records commit is attempted. Before: refused, nothing staged or
+  // committed. After: the guard is empty, so the records are staged and committed on that unreconciled head.
+  { name: "ahead-behind-body-emptied", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n", to: "  if (m[1] !== '0' || m[2] !== '0') {\n  }\n" },
+  // MP-2c (contract 9, C9-02): the refusal moved into an EARLIER `&&` guard, and the `||` guard emptied under its own header. Reachable: local
+  // HEAD ahead of its upstream but not behind it (or the reverse) when the records commit is attempted. Before: refused, nothing staged or
+  // committed. After: the `&&` guard refuses only when both counts differ, and the `||` guard is empty, so the records are staged and committed
+  // on the unreconciled head. Compiler-accepted. (The old header-only check took the empty `||` guard's slice as "" and stayed green.)
+  { name: "ahead-behind-refusal-moved-into-and-guard", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n", to: "  if (m[1] !== '0' && m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n  if (m[1] !== '0' || m[2] !== '0') {\n  }\n" },
+  // MP-2c (contract 9, C9-04): the guard becomes an `else if` after an EMPTY `run-records` branch. Reachable: a run-records commit (the run's own
+  // records) on a head ahead of or behind its upstream. Before: refused. After: the guard is skipped for run-records, which are committed on the
+  // unreconciled head. Compiler-accepted ('run-records' is an OwnRecordsKind).
+  { name: "ahead-behind-guard-else-if-after-empty-run-records", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n", to: "  if (request.kind === 'run-records') {\n  } else if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n" },
+  // MP-2c (contract 9, C9-04): the guard inside an enclosing conditional that exempts the closure decision. Reachable: a closure-decision commit
+  // (carrying the owner's grant) on a head ahead of or behind its upstream. Before: refused. After: the guard is not reached for that kind, so the
+  // decision is committed on the unreconciled head. Compiler-accepted ('closure-decision' is an OwnRecordsKind).
+  { name: "ahead-behind-guard-inside-enclosing-conditional", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n", to: "  if (request.kind !== 'closure-decision') {\n  if (m[1] !== '0' || m[2] !== '0') {\n    return refuseNow([`HEAD is ${m[1]} ahead and ${m[2]} behind '${upstream}'; ProjectOS commits its records only on a pushed, reconciled head`]);\n  }\n  }\n" },
+  // MP-2c (GC9-02, reviewer's reproduction): the ahead-behind range compares local HEAD with the local branch of the same name, not with the
+  // fetched remote ref. Reachable: one local commit never pushed, plus dirty ProjectOS records. Before: REFUSED, nothing staged. After: HEAD...HEAD
+  // counts 0 0, the refusal never fires, and the records commit is made and pushed together with the unpushed commit. Compiler-accepted.
+  { name: "ahead-behind-range-compares-local-branch", rule: "MP-2c", rel: TECHNICAL_REL, from: "`HEAD...${upstream}`", to: "`HEAD...${expectedBranch}`" },
+  // MP-2c (GC9-02, fetch skipped): the fetch is replaced by a local no-op. Reachable: the remote moved since the last fetch, so the remote ref is
+  // stale. Before: the counts reflect the fetched remote and a behind head is refused. After: the stale ref is compared, a behind head passes, and
+  // the records are committed on it. Compiler-accepted (both are GitResult).
+  { name: "fetch-skipped-stale-remote-ref", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);\n", to: "  const fetched = git(sys, root, ['rev-parse', 'HEAD']);\n" },
+  // MP-2c (GC9-02, fetch made conditional): the fetch runs only for run-records. Reachable: the same state for every other kind (a closure-tail or
+  // post-close commit on a head that is behind a remote that moved). Before: fetched and refused. After: the stale ref is compared and the commit
+  // is made. Compiler-accepted ('run-records' is an OwnRecordsKind).
+  { name: "fetch-made-conditional", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const fetched = git(sys, root, ['fetch', '--quiet', expectedRemote]);\n", to: "  const fetched = request.kind === 'run-records' ? git(sys, root, ['fetch', '--quiet', expectedRemote]) : git(sys, root, ['rev-parse', 'HEAD']);\n" },
+  // MP-2c (GC9-02, parse fixed): the count is parsed from a constant, so both counts read '0' whatever git said. Reachable: the same state as the
+  // range mutation (one local commit never pushed). Before: REFUSED. After: both counts read 0, the guard is not taken, and the records are committed
+  // on the unpushed head. Compiler-accepted (exec takes a string).
+  { name: "parse-reads-fixed-zero-counts", rule: "MP-2c", rel: TECHNICAL_REL, from: "  const m = /^(\\d+)\\s+(\\d+)$/.exec(counts.out);\n", to: "  const m = /^(\\d+)\\s+(\\d+)$/.exec('0 0');\n" },
+  // MP-2c (GC9-02, adjacency): a behaviour-neutral block that shadows `upstream` (no second `const upstream =`, so only adjacency is at stake) is inserted between the count's parse and the guard. Nothing it does
+  // changes the counts or the guard, so only the sequence's adjacency can catch it. Before: no statement between the parse and the guard. After:
+  // the statement sits there, and a later edit could reassign what the guard reads. Compiler-accepted (block scope).
+  { name: "statement-inserted-between-parse-and-guard", rule: "MP-2c", rel: TECHNICAL_REL, from: "  if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);\n", to: "  { let upstream = 'refs/remotes/origin/main'; void upstream; }\n  if (!counts.ok || m === null) return refuseNow([`the relationship between HEAD and '${upstream}' could not be established`]);\n" },
   // BC-5: the programme-continue answer of every OTHER selection stop (owner decision, blocked phase, defect) gains `continue: true`
   // after a string copy of the refusal boundary, which ends the inspected slice early. The copy is a reasons line, so it is printed too.
   // Reachable: a selection stop other than AWAITING_CLOSURE and PROGRAMME_COMPLETE (for instance PHASE_BLOCKED). Before: the programme
@@ -1286,7 +1348,7 @@ function selfTestDetail(table, rules, baseUnreadable = new Set()) {
       MUTATED = saved;
     }
     if (unreadable.length > 0) {
-      errors.push(`TR-M: mutation '${m.name}' made the source unreadable to the scanner (${unreadable.join(", ")}); that is an error, never a kill`);
+      errors.push(`TR-M: mutation '${m.name}' made the source unreadable to the scanner (${unreadable.map((r) => (r.startsWith("file:") ? `file ${r.slice(5)}` : r)).join(", ")}); that is an error, never a kill`);
       continue;
     }
     if (!fired.includes(m.rule)) errors.push(`TR-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
@@ -1327,8 +1389,19 @@ function proofF17() {
     { name: "proof-unreadable-write-scan", rule: "BC-8n", rel: RUNNER_REL, from: GRANT_RESET, to: GRANT_RESET + "    const probeList = [writeGrantSpent = false];\n" },
     // Contract 8 (N4): a converted ZT-3 lookup the scanner cannot read is reported as unreadable, through ZT-3's own flag, while BC-8a is failing.
     { name: "proof-unreadable-converted-rule", rule: "ZT-3", rel: CLOSURE_WAIT_REL, from: "): readonly string[] {\n  if (identity === null) {", to: "): readonly string[] {\n  const unreadableConverted = 'open;\n  if (identity === null) {" },
+    // Contract 9 (FU-3, F22): an UNTERMINATED block comment at the end of runner.ts (after its last comment closer). Before: code() cut the
+    // rest of the text at the opener, so TR-3 read a clean source and was not reported (only BC-8n's raw read was). After: stripped() fails,
+    // the scanner cannot read the text for TR-3, so TR-3 is named as unreadable, and the probe is reported and never credited.
+    { name: "proof-unterminated-comment", rule: "TR-3", rel: RUNNER_REL, from: "  return { ok: true, lines, phaseId, sessionId, stop, attempts, degraded: degradedOutcome };\n}\n", to: "  return { ok: true, lines, phaseId, sessionId, stop, attempts, degraded: degradedOutcome };\n}\n/* open\n" },
     // Contract 8 (N4): an unreadable lookup made by codeOffsetWhere (MP-2b's executable prefix) is reported through its rule's own flag.
     { name: "proof-unreadable-where-lookup", rule: "MP-2b", rel: TECHNICAL_REL, from: "  const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));", to: "  const unreadableWhere = 'open;\n  const foreign = dirty.filter((p) => p.endsWith('/') || !request.isOwnRecord(p));" },
+    // Contract 9 (C9-03, the residual): an UNTERMINATED comment at the END of technicalContinuation.ts, after the last function any rule reads. Before:
+    // no lookup reached the comment, so the file read clean and the probe was silent. After: the file is BC-READ on its own and the probe is
+    // reported as unreadable, never credited.
+    { name: "proof-unterminated-comment-technical-end", rule: "MP-2c", rel: TECHNICAL_REL, from: "    platformStopStateDir,\n  });\n}\n", to: "    platformStopStateDir,\n  });\n}\n/* open\n" },
+    // Contract 9 (C9-01, C9-03): a COMPILING edit the scanner fails closed on (a regex statement after a closing brace) in workers.ts, which no
+    // scanner lookup reads. Before: the raw text was used. After: the file is BC-READ on its own, and the probe is reported, never credited.
+    { name: "proof-unstrippable-workers-source", rule: "BC-8x", rel: WORKERS_REL, from: "export function toolGrantProblems(", to: "if (false) {\n}\n/^x$/.test('x');\nexport function toolGrantProblems(" },
     { name: "proof-unreadable-source", rule: "TR-3", rel: RUNNER_REL, from: "if (dryRun) {\n    lines.push('DRY RUN", to: "const unreadableProbe = 'open;\n  if (dryRun) {\n    lines.push('DRY RUN" },
   ];
   // The unreadable probe runs FIRST: it leaves its flag set until the next check() resets it, so a reset that is missing
@@ -1342,6 +1415,11 @@ function proofF17() {
     if (!rules.has("BC-8a")) return ["TR-PROOF: the edited copy does not make BC-8a fail, so the proof has no red rule"];
     const d = selfTestDetail(probes, rules, baseUnreadable);
     const problems = [];
+    // Contract 9 (C9-03, the residual, C9-01): the two file-level probes are reported as unreadable on the red tree, and never credited.
+    for (const name of ["proof-unterminated-comment-technical-end", "proof-unstrippable-workers-source"]) {
+      if (d.killed.includes(name)) problems.push(`'${name}' is credited as killed while BC-8a is failing`);
+      if (!d.notExercised.includes(name) && !d.errors.some((e) => e.includes(`'${name}'`) && e.includes("made the source unreadable"))) problems.push(`'${name}' is not reported as unreadable while BC-8a is failing`);
+    }
     // The probes read the real tree, so one of them may already be stale there; that is reported by the self-test itself.
     const reported = (name, text) => d.errors.some((e) => e.includes(`'${name}'`) && e.includes(text));
     if (!reported("proof-stale-anchor", "exactly once")) problems.push("a stale anchor is not reported");
@@ -1353,7 +1431,12 @@ function proofF17() {
     if (d.killed.includes("proof-unreadable-write-scan")) problems.push("a write scan that fails closed is credited as killed");
     if (!reported("proof-unreadable-write-scan", "made the source unreadable")) problems.push("a write scan that fails closed is not reported");
     if (d.killed.includes("proof-unreadable-where-lookup")) problems.push("an unreadable codeOffsetWhere lookup is credited as killed while BC-8a is failing");
-    if (!reported("proof-unreadable-where-lookup", "made the source unreadable") || !reported("proof-unreadable-where-lookup", "MP-2b")) problems.push("an unreadable codeOffsetWhere lookup is not reported as MP-2b while BC-8a is failing");
+    if (!reported("proof-unreadable-where-lookup", "made the source unreadable") || !reported("proof-unreadable-where-lookup", TECHNICAL_REL)) problems.push("an unreadable codeOffsetWhere lookup is not reported as MP-2b while BC-8a is failing");
+    // Contract 9 (FU-3): the unterminated comment is reported as unreadable BY TR-3 (its own read of the runner), never credited.
+    if (d.killed.includes("proof-unterminated-comment")) problems.push("an unterminated block comment is credited as killed while BC-8a is failing");
+    if (!d.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable") && e.includes(RUNNER_REL))) {
+      problems.push("an unterminated block comment is not reported as unreadable (runner.ts) while BC-8a is failing");
+    }
     if (d.killed.includes("proof-unreadable-converted-rule")) problems.push("an unreadable converted ZT-3 lookup is credited as killed while BC-8a is failing");
     if (!reported("proof-unreadable-converted-rule", "made the source unreadable")) problems.push("an unreadable converted ZT-3 lookup is not reported while BC-8a is failing");
     if (!d.killed.includes("awaiting-closure-denies-continuation") && !reported("awaiting-closure-denies-continuation", "no longer applies")) {
@@ -1408,12 +1491,27 @@ function proofF17() {
       MUTATED = { ...(saved ?? {}), [CLOSURE_WAIT_REL]: read(CLOSURE_WAIT_REL).replace(/\r\n/g, "\n").replace("): readonly string[] {\n  if (identity === null) {", "): readonly string[] {\n  const unreadableBase = 'open;\n  if (identity === null) {") };
       const baseRules = ruleSet(check());
       const baseUnreadable = new Set(UNREADABLE_RULES);
-      if (!baseUnreadable.has("ZT-3")) problems.push("the unreadable baseline edit does not make ZT-3 unreadable");
+      if (!baseUnreadable.has(`file:${CLOSURE_WAIT_REL}`)) problems.push("the unreadable baseline edit does not make its file unreadable");
       else {
         const unrelated = TRUTH_MUTATIONS.find((m) => m.name === "awaiting-closure-denies-continuation");
         const d4 = selfTestDetail([unrelated], baseRules, baseUnreadable);
         if (!d4.killed.includes(unrelated.name)) problems.push("an unrelated mutation is not killed while an unreadable pristine source is in the baseline");
       }
+    }
+    // Contract 9 (C9-01, C9-03, the residual): on the PRISTINE tree the two file-level probes are reported as unreadable and never credited.
+    MUTATED = saved;
+    const quietProbes = probes.filter((p) => p.name === "proof-unterminated-comment-technical-end" || p.name === "proof-unstrippable-workers-source");
+    // A source the scanner cannot strip is a BC-READ failure of the check itself, not only a refusal of the probe.
+    MUTATED = { ...(saved ?? {}), [WORKERS_REL]: read(WORKERS_REL).replace(/\r\n/g, "\n") + "\nif (false) {\n}\n/^x$/.test('x');\n" };
+    const directBcRead = check();
+    MUTATED = saved;
+    if (!directBcRead.some((e) => e.startsWith(`BC-READ: ${WORKERS_REL} is unreadable`))) problems.push("a source the scanner cannot strip is not a BC-READ failure of the check");
+    const quietRules = ruleSet(check());
+    const quietUnreadable = new Set(UNREADABLE_RULES);
+    const dq = selfTestDetail(quietProbes, quietRules, quietUnreadable);
+    for (const p of quietProbes) {
+      if (dq.killed.includes(p.name)) problems.push(`'${p.name}' is credited as killed on the pristine tree`);
+      if (!dq.notExercised.includes(p.name) && !dq.errors.some((e) => e.includes(`'${p.name}'`) && e.includes("made the source unreadable") && e.includes(p.rel))) problems.push(`'${p.name}' is not reported as unreadable on the pristine tree`);
     }
     MUTATED = saved;
     return problems.map((p) => `TR-PROOF: ${p}`);

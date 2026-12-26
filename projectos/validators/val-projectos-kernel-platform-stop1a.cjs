@@ -44,7 +44,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { executableIndexOf } = require("./lib/source-scan.cjs");
+const { executableIndexOf, stripped } = require("./lib/source-scan.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const STOP_REL = "projectos/agent/src/loop/platformStop.ts";
@@ -119,6 +119,15 @@ const TESTS = {
     "[PLATFORM-STOP] a stop engaged while a refused worker was out means the reviewer is not paid to look",
     "[PLATFORM-STOP] degraded mode spends no grant when the stop is engaged while the reviewer is being reached",
     "[PLATFORM-STOP] an owner receipt is never burned on a passage the stop will refuse",
+    // Card 69 test 10 (F21): the stop is asked once more before a review-only pass writes its record.
+    "[F21] a stop engaged during the last live section of a resumed pass: the pass halts with no reviewer record and no evidence written; once the stop is lifted the same pass completes from the kept sections",
+  ],
+  "projectos/agent/test/sectionedReview.test.ts": [
+    // Card 69 test 10 (F21), the four tests of its describe block.
+    "a stop that engages during an earlier live section: the later kept sections are not asked, the refusal is returned, no record is written",
+    "every section kept and the stop engaged: no section is asked, no record is written, the kept sections are untouched",
+    "once the stop is lifted, the same review-only pass completes from the kept sections with zero reviewer dispatches",
+    "an ordinary sectioned review, with no kept sections, asks the stop before each section and not again: unchanged",
   ],
   "projectos/agent/test/mcpBridge.test.ts": [
     "[PLATFORM-STOP] stop-work really engages the platform stop, and says what it cannot undo",
@@ -314,8 +323,21 @@ const PIN_TABLE = {
   afterAttempt: "if (got === null) return { ok: false, problems: [`${named} was not obtained`], log };",
   // Contract 8 (P1, H1-H4): each UNINTERRUPTED executable sequence, matched by sequenceAt on comment-blanked text. The parts are
   // consecutive statements with whitespace only between them, so a conditional wrapper, a brace or an extra token breaks the match.
-  // H1: the spread before the stop check, the check, and the spread after it, in the review object of the first dispatch.
+  // H1 (C8-01): the review object of the first dispatch, from its opening through its third property. Every property between the
+  // opening and the stop check is a part, so no conditional wrapper can sit anywhere inside the object (a wrapper that encloses only
+  // the kept-sections spread, the check and the digest spread leaves the sequence broken at its opening). The check is part 11.
+  // A smaller pin that starts at the kept-sections spread would let a wrapper open above it and still hold the three properties.
   haltSequence: [
+    "runIndependentReview(sys, root, {",
+    "sessionId,",
+    "brief,",
+    "implementer: resolution.worker,",
+    "reviewer: resolveReviewer(context, options.adapters ?? BUILT_IN_ADAPTERS),",
+    "outstanding: outstandingIndependent,",
+    "now: sys.now(),",
+    "earlierFindings: earlierReviewFindings,",
+    "...(earlierFromSections ? { earlierFromSections: true } : {}),",
+    "...(reviewOnlyOn !== null ? { heldToCandidateDigest: reviewOnlyOn.reviewedCandidateDigest, dispositionsRequired: true } : {}),",
     "...(reviewOnlyOn !== null && keptSectionsDir !== null ? { keptSections: { dir: keptSectionsDir } } : {}),",
     "haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),",
     "...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),",
@@ -339,6 +361,25 @@ const PIN_TABLE = {
     "if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);",
     "}",
   ],
+  // H5 (contract 8, F21; GC9-01): where a kept section was taken, the stop is asked once more before the record is written, and the
+  // refusal applies only while every completed section is durably kept (`allKept`). The statement that gives the performed reviews,
+  // the guard, its check, its refusal, the log line for a record written under an engaged stop, the closing brace and `return write(`
+  // are one uninterrupted sequence. It starts at the performed-reviews statement, which occurs once; a guard on its own would not
+  // (`if (keptDir !== null) {` recurs).
+  beforeWriteSequence: [
+    "const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));",
+    "if (keptDir !== null) {",
+    "const halted = input.haltCheck?.() ?? null;",
+    "if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };",
+    "if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');",
+    "}",
+    "return write(",
+  ],
+  // H5 (GC9-01): a section whose kept result could not be saved clears the durable flag, so the record is written under an engaged stop
+  // and no answer is lost. The flag is cleared in the not-kept branch, which is not inside the H5 sequence, so it is pinned here.
+  // A regex, not sequenceAt: the first part holds a string literal, which the scanner's code-offset lookup does not accept as code.
+  // Matched on the comment-blanked text; the log line is one line, so `.*` stops at its own end.
+  notKeptSequence: /if \(kept\.kind === 'not-kept'\) \{\s*log\.push\(.*\);\s*allKept = false;\s*\}/,
   tryHead: /\btry \{\s*$/,
 };
 
@@ -545,7 +586,7 @@ const MUTATIONS = [
   // Reachable: the stop engages before section 2. Before: the refusal carries `halted`, and the runner halts on it (haltMidRun). After: the
   // refusal has no `halted`, so the runner takes its ordinary review-failure branch (REVIEW_OUTSTANDING, the review's problems as the reason)
   // and the run is not halted by the stop at that point.
-  { name: "halted-dropped-from-refusal", rule: "PS-20", rel: INDEP_REL, from: ", halted, log };", to: ", log };" },
+  { name: "halted-dropped-from-refusal", rule: "PS-20", rel: INDEP_REL, from: "      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], halted, log };", to: "      if (halted !== null) return { ok: false, problems: [`the review was stopped before ${named} was asked for; nothing is credited`], log };" },
   // Reachable: the stop engages before section 2, and the review is sectioned. Before: `return sectioned();` passes the result, halted included, to
   // the runner. After: the result is re-wrapped without `halted`, so the runner treats the stop as an ordinary failure.
   { name: "sectioned-result-rewrapped-without-halted", rule: "PS-20", rel: INDEP_REL, from: "    return sectioned();", to: "    const result = sectioned();\n    if (!result.ok) return { ok: false, problems: result.problems, ...(result.log === undefined ? {} : { log: result.log }) };\n    return result;" },
@@ -580,6 +621,68 @@ const MUTATIONS = [
   // section is dispatched twice. The `try {` head, the `return sectioned();` line and the finally sequence are all unchanged, so only the count
   // of `sectioned(` as code refuses it. Compiler-accepted.
   { name: "sectioned-called-twice", rule: "PS-20", rel: INDEP_REL, from: "  try {\n    return sectioned();", to: "  void sectioned();\n  try {\n    return sectioned();" },
+  // F21 (contract 8, H5). Reachable: a review-only pass in which every section is kept (or the last live section ended while the stop was
+  // engaged), with the stop engaged before the record is written. Before: the guard asks the stop, and the refusal (halted set) ends the review
+  // with no record written. After: the guard is gone, so `return write(` writes the reviewer record and the evidence under an engaged stop.
+  // Compiler-accepted (the guard is an ordinary statement).
+  // GC9-01 state: a review-only pass in which every section is durably kept (or, after the fix, one could not be kept and the record is
+  // written anyway), and the stop is engaged before the record is written. Before: the guard asks the stop and refuses with `halted` while
+  // every section is kept. After: the guard is gone, so `return write(` writes the reviewer record and the evidence under an engaged stop.
+  { name: "pre-write-check-removed", rule: "PS-20", rel: INDEP_REL, from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n", to: "" },
+  // GC9-01 state (as above), with every section durably kept. Before: the refusal carries `halted`, so the runner halts on the stop. After: the
+  // refusal has no `halted`, so the review returns an ordinary failure, and the runner does not see the stop from it. Nothing is written either way.
+  { name: "pre-write-refusal-without-halted", rule: "PS-20", rel: INDEP_REL, from: "    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };", to: "    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], log };" },
+  // GC9-01, the refusal's condition weakened back to the kept folder alone (the state before the fix). Reachable: a review-only pass in which the
+  // last live section's kept result could not be saved (so not every section is durably kept), and the stop is engaged before the record is written.
+  // Before: the record is written with the rejection, and the log says the stop is engaged. After: the refusal applies whenever the folder is
+  // set, so nothing is written and the rejection, which exists nowhere else, is lost. Killed by H5, whose part 3 is the guard's own text.
+  { name: "pre-write-condition-weakened-to-kept-dir", rule: "PS-20", rel: INDEP_REL, from: "    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };", to: "    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };" },
+  // GC9-01, the not-kept result no longer clears the durable flag. Reachable: the same state as the mutation above (the last live section's kept
+  // result could not be saved, and the stop is engaged before the record). Before: the not-kept branch clears the flag, so the record is written
+  // under the stop. After: the flag stays true, so the refusal is taken and nothing is written; the answer is lost. Killed by the notKept pin.
+  { name: "not-kept-does-not-clear-durable-flag", rule: "PS-20", rel: INDEP_REL, from: "        allKept = false;\n", to: "" },
+  // GC9-01 state (every section durably kept, the stop engaged before the record). Reachable: the same state as pre-write-check-removed.
+  // Before: the refusal is returned before the record is written. After: `write` runs first, so the reviewer record IS written under the
+  // engaged stop; the check follows and returns the halted result, which prevents the runner from writing the evidence record. The write
+  // is not undone. Compiler-accepted (`written` is the write's own result, returned unchanged).
+  { name: "check-moved-after-write", rule: "PS-20", rel: INDEP_REL, edits: [
+    { from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return write(\n", to: "  const written = write(\n" },
+    { from: "    done.map((d) => d.record),\n    log,\n  );\n", to: "    done.map((d) => d.record),\n    log,\n  );\n  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return written;\n" },
+  ] },
+  // GC9-01 (delta). Reachable: a review-only pass in which every section is durably kept and the stop is engaged before the record is
+  // written (the F21 state). Before: the flag is true, the refusal is returned, nothing is written. After: the flag starts false, so the
+  // refusal never fires and the record is written under the engaged stop, with a log line that wrongly says a section could not be kept.
+  { name: "durable-flag-starts-false", rule: "PS-20", rel: INDEP_REL, from: "  let allKept = true;\n", to: "  let allKept = false;\n" },
+  // GC9-01 (delta). The same state. Before: refused, nothing written. After: the flag is cleared just before the check, whatever the
+  // sections' saves answered, so the record is written under the engaged stop.
+  { name: "durable-flag-cleared-before-check", rule: "PS-20", rel: INDEP_REL, from: "  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n", to: "  allKept = false;\n  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n" },
+  // GC9-01 state (the same as pre-write-check-removed, every section durably kept). Reachable: a review-only pass (keptDir set) in which every
+  // section is kept, with the stop engaged before the record is written. Before: the guard runs for a review-only pass and refuses. After: the
+  // guard runs only for an ordinary run (keptDir null), which never has kept sections, so a review-only pass writes its record under the engaged
+  // stop. Compiler-accepted.
+  { name: "guard-narrowed-to-ordinary-runs", rule: "PS-20", rel: INDEP_REL, from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return write(", to: "  if (keptDir === null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null && allKept) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n    if (halted !== null) log.push('  the record is written although the stop is engaged, because a section could not be kept for a later pass');\n  }\n  return write(" },
+  // C9-05 (contract 9, PS-20 H5): an early `return write(` on the sectioned path, placed before the performed-reviews statement and so before the
+  // stop is asked once more. Reachable: every section is taken from a kept result (keptDir set, done.length === total) and the stop is engaged
+  // before the record is written. Before: the stop is asked, the write is refused, nothing is written. After: the early return writes the
+  // reviewer record and the evidence under the engaged stop. Compiler-accepted (the same arguments as the write below it).
+  { name: "early-sectioned-write-before-stop", rule: "PS-20", rel: INDEP_REL, from: "  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n", to: "  if (keptDir !== null && done.length === total) {\n    return write(\n      input.nonce ?? randomBytes(16).toString('hex'),\n      aggregateVerdict(done.map((d) => d.record.verdict)),\n      requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r))),\n      done.flatMap((d) => d.findings),\n      done.map((d) => d.record),\n      log,\n    );\n  }\n  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n" },
+  // GC9-03. The same early write as early-sectioned-write-before-stop, spelt with an optional call. Reachable: every section taken from a kept
+  // result (keptDir set, done.length === total) and the stop engaged before the record is written. Before: the stop is asked, the write is
+  // refused, nothing is written. After: `write?.(` writes the reviewer record and the evidence under the engaged stop. The old call-spelling
+  // count (`write(`) does not see it; the identifier count does, since `write` is a token either way. Compiler-accepted (`write` is a function).
+  { name: "early-sectioned-write-before-stop-optional-call", rule: "PS-20", rel: INDEP_REL, from: "  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n", to: "  if (keptDir !== null && done.length === total) {\n    return write?.(\n      input.nonce ?? randomBytes(16).toString('hex'),\n      aggregateVerdict(done.map((d) => d.record.verdict)),\n      requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r))),\n      done.flatMap((d) => d.findings),\n      done.map((d) => d.record),\n      log,\n    );\n  }\n  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n" },
+  // C8-01 (H1). The reviewer's edit: the three properties of the first dispatch's review object (the kept-sections spread, the stop check and
+  // the digest spread) wrapped in one conditional spread. Reachable: an ORDINARY sectioned review (reviewOnlyOn null, so the wrapper is empty)
+  // and the stop engaged during section 1. Before: the review object carries haltCheck, which is asked before section 2's session, so section 2
+  // is not dispatched. After: the wrapper makes the whole object conditional, so section 2 is dispatched under the stop. Before the H1 pin
+  // extension this wrapper stayed green, because the three parts stayed uninterrupted inside it.
+  { name: "halt-check-wrapped-in-conditional-spread", rule: "PS-20", rel: RUNNER_REL, from: "          ...(reviewOnlyOn !== null && keptSectionsDir !== null ? { keptSections: { dir: keptSectionsDir } } : {}),\n          // A sectioned review is several dispatches; each one, and each repeat, is held to the platform stop (Card 69).\n          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),\n          ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),\n", to: "          ...(reviewOnlyOn !== null ? {\n          ...(reviewOnlyOn !== null && keptSectionsDir !== null ? { keptSections: { dir: keptSectionsDir } } : {}),\n          // A sectioned review is several dispatches; each one, and each repeat, is held to the platform stop (Card 69).\n          haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),\n          ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),\n          } : {}),\n" },
+  // C8-04 (H4). The reviewer's edit: an outer try/finally around the inner one, whose finally returns a plain failure when the stop is engaged.
+  // Reachable: a sectioned review halted by the stop with a halted result from a section while the stop stays engaged. Before: the result from
+  // `return sectioned();` carries `halted`, so the runner takes its halted branch and stops. After: the outer finally overrides the result with an
+  // ordinary failure without `halted`, so the runner takes its ordinary review-failure branch. Judged by reading: not compiled (TypeScript accepts
+  // a return in finally; no-unsafe-finally is a lint rule, not a compile error).
+  { name: "outer-finally-overrides-halted", rule: "PS-20", rel: INDEP_REL, from: "  try {\n    return sectioned();\n  } finally {\n    if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);\n  }\n}", to: "  try {\n    try {\n      return sectioned();\n    } finally {\n      if (keptDir !== null) releasePassLock(sys, keptDir, input.sessionId);\n    }\n  } finally {\n    if ((input.haltCheck?.() ?? null) !== null) return { ok: false, problems: ['the sectioned review was stopped'] };\n  }\n}" },
 ];
 
 function read(rel) {
@@ -587,39 +690,20 @@ function read(rel) {
   return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8").replace(/\r\n/g, "\n") : null;
 }
 
-/** Strip comments outside strings — the same walk `val-projectos-kernel-cost-cap1a` uses. */
-function code(text) {
-  let out = "";
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    const n = text[i + 1];
-    if (c === "/" && n === "*") {
-      const end = text.indexOf("*/", i + 2);
-      out += " ";
-      i = end < 0 ? text.length : end + 2;
-      continue;
-    }
-    if (c === "/" && n === "/" && text[i - 1] !== ":") {
-      const end = text.indexOf("\n", i);
-      i = end < 0 ? text.length : end;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`") {
-      let j = i + 1;
-      while (j < text.length && text[j] !== c) {
-        if (text[j] === "\\") j += 1;
-        else if (c !== "`" && text[j] === "\n") break;
-        j += 1;
-      }
-      out += text.slice(i, j + 1);
-      i = j + 1;
-      continue;
-    }
-    out += c;
-    i += 1;
-  }
-  return out;
+/**
+ * The text with its comments blanked by the scanner's stripped() (contract 9, FU-3): the same offsets as the raw text, so every offset
+ * read from it is comparable with the others. Contract 9 (C9-01, C9-03): when stripped() fails for a source (an unterminated comment, or
+ * valid code the scanner fails closed on, such as a regex statement after a closing brace), that is a FILE-LEVEL unreadability, whether or
+ * not any scanner lookup reads the file. The text is then "" (never the raw text, where a commented-out check still satisfies a pin), and
+ * the file is reported as PS-READ on the real tree and is never credited as a kill in the mutation harness.
+ */
+function code(rel, text) {
+  // A shebang line is not code (host.mjs begins with one): it is blanked to spaces, so the offsets are unchanged.
+  const blanked = stripped(text.replace(/^#![^\n]*/, (m) => " ".repeat(m.length)));
+  if (blanked.ok) return blanked.text;
+  FILE_WHY.set(rel, blanked.why);
+  UNREADABLE.add(`PS-READ@${rel}`);
+  return "";
 }
 
 /** A function's text from its declaration to the next top-level declaration — enough to scope a count. */
@@ -629,6 +713,13 @@ function fnSpan(text, name) {
   const rest = text.slice(start + 1);
   const next = rest.search(/\n(export )?(function |const [A-Z_]+ =|type |interface )/);
   return next < 0 ? text.slice(start) : text.slice(start, start + 1 + next);
+}
+
+/** The [start, end) offsets of a top-level function in `text`: the span fnSpan gives, as offsets in the same text (for code offsets). */
+function fnRange(text, name) {
+  const start = text.search(new RegExp(String.raw`(export )?function ${name}\(`));
+  if (start < 0) return null;
+  return [start, start + fnSpan(text, name).length];
 }
 
 // A missing PIN entry must fail loudly, not search the source for the text "undefined" (V6).
@@ -646,6 +737,8 @@ const all = (src, pins) => pins.every((p) => has(src, p));
 let UNREADABLE = new Set();
 /** The source name of each comment-blanked text the last `check` scanned, keyed by its text. */
 let SOURCE_OF = new Map();
+/** The scanner's reason for each source that stripped() cannot read, keyed by its path (contract 9, C9-01): reported as PS-READ. */
+let FILE_WHY = new Map();
 
 /** Records that the scanner could not read `text` for `rule`. */
 function markUnreadable(rule, text) {
@@ -738,6 +831,7 @@ function check(raw) {
   const errors = [];
   UNREADABLE = new Set();
   SOURCE_OF = new Map();
+  FILE_WHY = new Map();
   const E = (rule, msg) => errors.push([rule, `${rule}: ${msg}`]);
   const src = {};
   for (const rel of SOURCES) {
@@ -745,7 +839,7 @@ function check(raw) {
       E("PS-0", `${rel} is missing`);
       return errors;
     }
-    src[rel] = code(raw[rel]);
+    src[rel] = code(rel, raw[rel]);
     SOURCE_OF.set(src[rel], rel);
   }
   const stopSrc = src[STOP_REL];
@@ -909,7 +1003,8 @@ function check(raw) {
   if (!inOrder(dispatchAt)) E("PS-20", "a sectioned review is not asked the platform stop inside the object of its dispatch, before its first call");
   const haltSeq = sequenceAt("PS-20", runner, PIN.haltSequence);
   const haltIdentifierAt = codeOffsets("PS-20", runner, "haltCheck").filter((o) => o > dispatchAt[1] && o < dispatchAt[3]);
-  if (haltSeq === null || haltSeq[1] !== dispatchAt[2] || haltIdentifierAt.length !== 1) {
+  // The check is part 11 of the sequence (part 0 is the object's opening, the same text as the reviewObject pin).
+  if (haltSeq === null || haltSeq[11] !== dispatchAt[2] || haltIdentifierAt.length !== 1) {
     E("PS-20", "the stop check is not an unconditional property of the sectioned review's object (a conditional spread, or a second `haltCheck`, holds it)");
   }
   // H2 (contract 8): the first dispatch, its log line and the first halted return are one uninterrupted sequence, and the repeat's
@@ -938,12 +1033,57 @@ function check(raw) {
   // H4 (contract 8): `return sectioned();` is the one result of the review, returned from `try`; `finally` holds the one cleanup
   // statement and nothing else. `sectioned(` is counted as code: its definition is `const sectioned = (...) =>`, which holds no
   // such text, so the count is the calls, and there must be exactly one.
+  // C8-04: the `try` and `finally` keywords are counted as code inside runIndependentReview's own span (the whole file's offsets, filtered
+  // to the span; the span is never passed to the scanner), so a second try/finally around the result is an error. Only whitespace and the
+  // function's closing brace may follow the pinned finally block.
   const finallyAt = sequenceAt("PS-20", indep, PIN.finallySequence);
   const sectionedCalls = codeOffsets("PS-20", indep, "sectioned(");
-  if (finallyAt === null || !PIN.tryHead.test(indep.slice(0, finallyAt[0])) || sectionedCalls.length !== 1) {
-    E("PS-20", "a sectioned review's result is not passed up to the run unchanged (it is not the one return of try, with finally holding only the cleanup)");
+  const reviewSpan = fnRange(indep, "runIndependentReview");
+  const inReview = (o) => reviewSpan !== null && o >= reviewSpan[0] && o < reviewSpan[1];
+  const tryKeywords = codeOffsets("PS-20", indep, "try").filter(inReview);
+  const finallyKeywords = codeOffsets("PS-20", indep, "finally").filter(inReview);
+  const tailAfterFinally = finallyAt === null || reviewSpan === null ? "" : indep.slice(finallyAt[3] + 1, reviewSpan[1]);
+  if (finallyAt === null || !PIN.tryHead.test(indep.slice(0, finallyAt[0])) || sectionedCalls.length !== 1 ||
+      tryKeywords.length !== 1 || finallyKeywords.length !== 1 || !/^\s*\}\s*$/.test(tailAfterFinally)) {
+    E("PS-20", "a sectioned review's result is not passed up to the run unchanged (it is not the one return of try, with finally holding only the cleanup, and nothing but the function's closing brace after it)");
+  }
+  // H5 (contract 8, F21): the record is written only after the stop has been asked once more, in one uninterrupted sequence, and
+  // that sequence comes after the statement that follows the attempt loop (the last section's settling).
+  const beforeWriteSeq = sequenceAt("PS-20", indep, PIN.beforeWriteSequence);
+  const beforeWriteChain = beforeWriteSeq !== null && inOrder([
+    codeOffsetWhere("PS-20", indep, PIN.afterAttemptHead, PIN.afterAttempt),
+    beforeWriteSeq[0] ?? -1,
+    beforeWriteSeq[6] ?? -1,
+  ]);
+  if (!beforeWriteChain) {
+    E("PS-20", "a sectioned review can write its record under an engaged stop: the stop is not asked once more before `return write(` when a kept section was taken, the refusal is not made only while every section is durably kept, or its refusal does not carry the halt");
+  }
+  // GC9-01: a section whose kept result could not be saved clears the durable flag (the flag is what the refusal above is conditioned on).
+  if (!PIN.notKeptSequence.test(indep)) {
+    E("PS-20", "a section whose kept result could not be saved does not clear the durable flag, so the record can be refused under a stop that loses that section's answer");
+  }
+  // GC9-01 (delta): the durable flag starts TRUE, before the section loop, and is named exactly three times (its declaration, the
+  // not-kept clear, the refusal's condition). A flag that starts false, or is cleared anywhere else, turns the refusal off for a pass
+  // whose sections are all durably kept, which is the state F21 exists for.
+  const allKeptAt = codeOffset("PS-20", indep, "let allKept = true;");
+  if (allKeptAt < 0 || !inOrder([allKeptAt, codeOffset("PS-20", indep, PIN.sectionLoop)]) || codeOffsets("PS-20", indep, "allKept").length !== 3) {
+    E("PS-20", "the durable flag does not start true before the sections, or is written somewhere other than the not-kept branch, so the refusal before the record can be turned off while every section is durably kept");
+  }
+  // C9-05 (contract 9), GC9-03: the record is written at the call sites of `write` and the reviewer record at those of `writeReviewerRecord`.
+  // What is counted: every executable IDENTIFIER TOKEN `write` (a name, a call, a property or key such as `.write` or `write?.(`; never a
+  // string, template or comment, and never part of a longer name such as `writeReviewerRecord`, since the scanner needs token boundaries).
+  // The real source has three: the declaration `const write = (`, and two calls (the single-session path and the sectioned path's
+  // `return write(`). `writeReviewerRecord` has two: the import, and one call inside `write`. Any early `return write?.(`, a third `write`,
+  // or a second `writeReviewerRecord` changes the count and is an error.
+  if (codeOffsets("PS-20", indep, "write").length !== 3 || codeOffsets("PS-20", indep, "writeReviewerRecord").length !== 2) {
+    E("PS-20", "the review's record can be written at a call site the pins do not count: a `write` identifier other than the three, or a second `writeReviewerRecord` identifier, may write under an engaged stop");
+  }
+  // PS-READ (contract 9, C9-01, C9-03): a source the scanner cannot strip is an error of its own, naming the file and the scanner's reason.
+  for (const [rel, why] of FILE_WHY) {
+    E("PS-READ", `${rel} is unreadable: the scanner cannot read the source (${why}), so no pin is checked against its unstripped text; an error, never a pass`);
   }
   for (const key of UNREADABLE) {
+    if (key.startsWith("PS-READ@")) continue;
     E(key.slice(0, key.indexOf("@")), "the scanner cannot read the source, so this rule cannot be checked (an error, never a kill)");
   }
   return errors;
@@ -987,7 +1127,7 @@ function selfTestDetail(raw, table, rules) {
     // is compared, and whether or not another rule already fails on the baseline.
     const newlyUnreadable = [...UNREADABLE].filter((key) => !baselineUnreadable.has(key));
     if (newlyUnreadable.length > 0) {
-      const named = newlyUnreadable.map((key) => key.replace("@", " on ")).join(", ");
+      const named = newlyUnreadable.map((key) => (key.startsWith("PS-READ@") ? `file ${key.slice("PS-READ@".length)}` : key.replace("@", " on "))).join(", ");
       errors.push(`PS-M: mutation '${m.name}' made the source unreadable to the scanner (${named}); that is an error, never a kill`);
       continue;
     }
@@ -1011,6 +1151,11 @@ function selfTest(raw) {
 function proofF17(raw) {
   PROOF_RAN = true;
   const UNREADABLE_PROBE = { name: "proof-unreadable-halt-source", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    let got: Extract<SessionResult, { ok: true }> | null = null;\n    const unreadableProbe = 'open;" };
+  const UNTERMINATED_COMMENT_PROBE = { name: "proof-unterminated-comment", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    /* open\n    let got: Extract<SessionResult, { ok: true }> | null = null;" };
+  // Contract 9 (C9-01, C9-03): a COMPILING edit the scanner fails closed on (a regex statement after a closing brace), in platformStop.ts, which
+  // no scanner lookup reads. Before: stripped() fails, the raw text is used, and a commented-out check would satisfy its pin. After: the file is
+  // PS-READ on its own, and the probe is reported as unreadable, never credited.
+  const UNSTRIPPABLE_PROBE = { name: "proof-unstrippable-stop-source", rule: "PS-6", rel: STOP_REL, from: "export function platformStopPath(stateDir: string): string {", to: "if (false) {\n}\n/^x$/.test('x');\nexport function platformStopPath(stateDir: string): string {" };
   const probes = [
     MUTATIONS.find((m) => m.name === "environment-home"),
     MUTATIONS.find((m) => m.name === "cli-gate-removed"),
@@ -1022,6 +1167,11 @@ function proofF17(raw) {
     // An unreadable source (contract 8, N4): an unterminated string makes the halt path's source unreadable to the scanner. PS-20 is
     // then marked unreadable, the probe is reported and never credited, and the same probe is reported while PS-19 already fails.
     UNREADABLE_PROBE,
+    // Contract 9 (FU-3): an UNTERMINATED block comment is unreadable too. The anchor is after the file's last comment closer, so the
+    // comment never closes. Before the change, code() cut the rest of the file at the `/*` and PS-20 failed on the missing text, which
+    // credited the probe as a kill; now the scanner reads the source as unreadable and the probe is reported, never credited.
+    UNTERMINATED_COMMENT_PROBE,
+    UNSTRIPPABLE_PROBE,
   ];
   if (probes.some((p) => p === undefined)) return ["PS-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [STOP_REL]: raw[STOP_REL] + "\nconst probeDirectory = os.homedir();\n" };
@@ -1039,12 +1189,26 @@ function proofF17(raw) {
   }
   // Unreadable source (N4): with PS-19 already failing (the red copy above), the unreadable probe is reported, and never credited.
   if (d.killed.includes("proof-unreadable-halt-source")) problems.push("a mutated source the scanner cannot read is credited as killed");
+  if (d.killed.includes("proof-unterminated-comment")) problems.push("a mutated source with an unterminated block comment is credited as killed");
+  if (!d.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable"))) {
+    problems.push("a mutated source with an unterminated block comment is not reported as unreadable");
+  }
   if (!d.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
     problems.push("an unreadable mutated source is not reported while another rule fails");
   }
   // The same probe on the pristine tree (no other rule failing) is reported too, and never credited.
-  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE], ruleSet(check(raw)));
+  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE, UNTERMINATED_COMMENT_PROBE, UNSTRIPPABLE_PROBE], ruleSet(check(raw)));
+  if (quiet.killed.includes("proof-unterminated-comment")) problems.push("an unterminated block comment is credited as killed on the pristine tree");
+  if (!quiet.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable"))) {
+    problems.push("an unterminated block comment is not reported as unreadable on the pristine tree");
+  }
   if (quiet.killed.includes("proof-unreadable-halt-source")) problems.push("an unreadable mutated source is credited as killed on the pristine tree");
+  // C9-01/C9-03: the unstrippable file is a PS-READ failure of the real check, on the red tree and on the pristine tree, and is never credited.
+  const unstrippedText = { ...raw, [STOP_REL]: raw[STOP_REL].replace(UNSTRIPPABLE_PROBE.from, () => UNSTRIPPABLE_PROBE.to) };
+  if (!check(unstrippedText).some(([rule, msg]) => rule === "PS-READ" && msg.includes(STOP_REL))) problems.push("a source the scanner cannot strip is not a PS-READ failure of the check");
+  if (d.killed.includes("proof-unstrippable-stop-source") || quiet.killed.includes("proof-unstrippable-stop-source")) problems.push("an unstrippable source is credited as killed");
+  if (!d.notExercised.includes(UNSTRIPPABLE_PROBE.name) && !d.errors.some((e) => e.includes("'proof-unstrippable-stop-source'") && e.includes("made the source unreadable"))) problems.push("an unstrippable source is not reported while another rule fails");
+  if (!quiet.notExercised.includes(UNSTRIPPABLE_PROBE.name) && !quiet.errors.some((e) => e.includes("'proof-unstrippable-stop-source'") && e.includes("made the source unreadable"))) problems.push("an unstrippable source is not reported on the pristine tree");
   if (!quiet.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
     problems.push("an unreadable mutated source is not reported on the pristine tree");
   }
@@ -1105,7 +1269,12 @@ function run() {
       errors.push(`PS-T: ${rel} is missing`);
       continue;
     }
-    for (const n of needles) if (!t.includes(n)) errors.push(`PS-T: ${rel} no longer proves "${n}"`);
+    const blanked = stripped(t);
+    if (!blanked.ok) {
+      errors.push(`PS-READ: ${rel} is unreadable: the scanner cannot read the source (${blanked.why}); its needles are not checked against unstripped text`);
+      continue;
+    }
+    for (const n of needles) if (!blanked.text.includes(n)) errors.push(`PS-T: ${rel} no longer proves "${n}"`);
   }
   return errors;
 }

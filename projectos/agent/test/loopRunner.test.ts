@@ -5217,6 +5217,68 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(recordOf(p).verdict).toBe('APPROVE');
   });
 
+  it('[F21] a stop engaged during the last live section of a resumed pass: the pass halts with no reviewer record and no evidence written; once the stop is lifted the same pass completes from the kept sections', () => {
+    const p = preserved();
+    const first = pass(p, { reply: lastSectionDenied });
+    expect(first.asked).toHaveLength(3);
+    const reviewerBefore = p.sys.read(sessionFile('reviewer'));
+    const evidenceBefore = p.sys.read(sessionFile('evidence'));
+    // Only the integration section is asked; the stop engages while the reviewer is at work on it, so its answer is kept but nothing is written.
+    const second = pass(p, { options: { platformStopStateDir: STOP_DIR }, reply: (i) => { engage(p.sys); return approving(i); } });
+    expect(second.asked.map(sectionOf)).toEqual(['integration']);
+    expect(second.r.ok).toBe(false);
+    expect(second.text).toContain(PLATFORM_STOP_STATEMENT);
+    expect(second.calls).toEqual([]);
+    expect(second.published).toEqual([]);
+    expect(second.written.filter((w) => w.endsWith(`${SESSION}.reviewer.json`) || w.endsWith(`${SESSION}.evidence.json`))).toEqual([]);
+    expect(p.sys.read(sessionFile('reviewer'))).toBe(reviewerBefore);
+    expect(p.sys.read(sessionFile('evidence'))).toBe(evidenceBefore);
+    // The completed section stays kept: all three sections are now kept.
+    expect(keptFiles(p)).toHaveLength(3);
+    // The stop is lifted, and the same pass completes with no reviewer asked.
+    p.sys.removeFile(`${STOP_DIR}/platform-stop.json`);
+    const third = pass(p, { options: { platformStopStateDir: STOP_DIR } });
+    expect(third.r.ok).toBe(true);
+    expect(third.asked).toEqual([]);
+    expect(third.calls).toEqual([]);
+    expect(third.text.match(/kept from an earlier pass of this same candidate; not asked for again/g)).toHaveLength(3);
+    expect(recordOf(p).verdict).toBe('APPROVE');
+  });
+
+  it('[F21, GC9-01] the same state, but the last live section rejects and its kept result cannot be saved: the reviewer record holds the rejection, the evidence binds it, and nothing is dispatched while the stop stays engaged', () => {
+    const p = preserved();
+    const first = pass(p, { reply: lastSectionDenied });
+    expect(first.asked).toHaveLength(3);
+    // The kept result of the last section cannot be created, so that answer is in no kept record.
+    const create = p.sys.createExclusive;
+    p.sys.createExclusive = (path, c) => (path.includes('/integration.') ? false : create(path, c));
+    const second = pass(p, {
+      options: { platformStopStateDir: STOP_DIR },
+      reply: (i) => {
+        engage(p.sys);
+        return line(i, { verdict: 'REJECT', findings: [{ id: 'R1', severity: 'HIGH', category: 'security', summary: 'the last section rejects' }], dispositions: ANSWERED });
+      },
+    });
+    expect(second.asked.map(sectionOf)).toEqual(['integration']);
+    expect(second.text).toContain('the record is written although the stop is engaged, because a section could not be kept for a later pass');
+    // The rejection is the review's answer: the run ends on it (REVIEW_OUTSTANDING), and no gatekeeper question is put.
+    expect(second.r.ok).toBe(false);
+    expect(second.text).toContain('STOPPED (REVIEW_OUTSTANDING)');
+    expect(second.text).toContain("the independent reviewer 'independent-reviewer' returned REJECT: HIGH reviewer:integration/1.R1");
+    expect(second.published).toEqual([]);
+    expect(recordOf(p).verdict).toBe('REJECT');
+    // The evidence that names the reviewer record binds the record as written, rejection and all.
+    const record = p.sys.read(sessionFile('reviewer')) ?? '';
+    expect(JSON.parse(p.sys.read(sessionFile('evidence')) ?? '{}')).toMatchObject({ reviewerSha256: createHash('sha256').update(record, 'utf8').digest('hex') });
+    // The stop stays engaged: a further pass is refused at entry, and asks no reviewer and no gatekeeper.
+    const after = pass(p, { options: { platformStopStateDir: STOP_DIR } });
+    expect(after.r.ok).toBe(false);
+    expect(after.text).toContain(PLATFORM_STOP_STATEMENT);
+    expect(after.asked).toEqual([]);
+    expect(after.calls).toEqual([]);
+    expect(after.published).toEqual([]);
+  });
+
   // CHECKED-CANDIDATE (contract 3, issue #14 comment 8051118896; invariants I1 to I7).
 
   type Checked = { digest: string; pathCount: number; attempt: number };

@@ -1097,6 +1097,10 @@ function runMutations(raw, table, stats) {
   stats.notExercised = [];
   stats.stale = [];
   const pristineResults = check(raw);
+  // Contract 9 (C8-07, N4): baseline UNREADABILITY is kept apart from the baseline rule failures. A rule that already fails for a readable
+  // reason is not thereby unreadable on the baseline. Every unreadable tuple in this harness reads the runner (the same source), so a rule
+  // is a (rule, source) pair here.
+  const baselineUnreadable = new Set(pristineResults.filter((r) => r[2] === true).map((r) => r[0]));
   const baseline = new Set(pristineResults.map(([rule]) => rule));
   for (const m of table) {
     const pristine = raw[m.rel] === null || raw[m.rel] === undefined ? null : raw[m.rel].replace(/\r\n/g, "\n");
@@ -1138,7 +1142,7 @@ function runMutations(raw, table, stats) {
     let mutated = pristine;
     for (const s of [...spans].reverse()) mutated = mutated.slice(0, s.at) + s.e.to + mutated.slice(s.end);
     const results = check({ ...raw, [m.rel]: mutated });
-    if (results.some((r) => r[2] === true && !baseline.has(r[0]))) {
+    if (results.some((r) => r[2] === true && !baselineUnreadable.has(r[0]))) {
       errors.push(`FU-M: mutation '${m.name}' made the source unreadable to the token scanner; it is not counted as killed`);
       continue;
     }
@@ -1196,6 +1200,23 @@ function f17Proof(raw, stats = {}) {
   runMutations(unreadableRaw, [unrelated], unreadableStats);
   if (!unreadableStats.killed.includes(unrelated.name)) errors.push(`F17 proof: the unrelated mutation '${unrelated.name}' was not killed on the unreadable tree`);
 
+  // Contract 9 (C8-07, N4): the rules that report unreadability already fail on the baseline for a readable reason (CB-4 and RC-1 here:
+  // the first is a stray assignment, the second a broken rejection budget), and a probe of another rule (GK-1, a pin) leaves the runner
+  // unreadable. Before: both reporters were baseline failures, so their unreadable tuples were not counted and GK-1 was credited as killed.
+  // After: unreadability is compared with the baseline's unreadability, so the probe is newly unreadable and is refused, never credited.
+  const rejectBudget = MUTATIONS.find((m) => m.name === "rejection-budget-unbounded");
+  const redReporters = { ...raw, [RUNNER_REL]: runnerLF.replace(EDIT, `${EDIT}\n    checkedCandidate = precheckCandidate;`).replace(rejectBudget.from, () => rejectBudget.to) };
+  const redRules = check(redReporters);
+  const gk1 = { name: "f17-proof-newly-unreadable-beside-red-reporters", rule: "GK-1", rel: RUNNER_REL, from: PIN.askEmptySaid, to: "'open;" };
+  if (!["CB-4", "RC-1"].every((r) => redRules.some((x) => x[0] === r)) || redRules.some((x) => x[2] === true)) {
+    errors.push("F17 proof: the C8-07 baseline does not make CB-4 and RC-1 fail for a readable reason");
+  } else {
+    const c07Stats = {};
+    const c07Errors = runMutations(redReporters, [gk1], c07Stats);
+    if (c07Stats.killed.includes(gk1.name)) errors.push("F17 proof: a mutation that makes the runner newly unreadable is credited as killed while its reporting rules already fail");
+    // FU-a (contract 9): a probe whose own rule (GK-1) already fails on this tree is set aside as not exercised, so no unreadable report is due.
+    if (!c07Stats.notExercised.includes(gk1.name) && !c07Errors.some((e) => e.includes(`'${gk1.name}'`) && e.includes("made the source unreadable"))) errors.push("F17 proof: a mutation that makes the runner newly unreadable is not reported while its reporting rules already fail");
+  }
   const missing = f17Proof({ ...raw, [RUNNER_REL]: null }, {});
   if (missing.length !== 0) errors.push("F17 proof: a missing runner must make the proof skip cleanly, with no error of its own");
   return errors;
