@@ -261,3 +261,25 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 **Checks on `ff8332a6`.** Six structural validators exit 0; 61 clause-deletion runs, 0 defects (several witness-only, marked in the proof files); all 114 validators same as main. On `bbf6fc07` (the last commit that changes source or tests): typecheck exit 0; agent suite 5,926 passed, 11 skipped, one test file that cannot load (same on main).
 
 **Cost of disagreement:** 9 seat sessions (Gemini: critic, delta, root cause, delta, confirmation; ChatGPT chat: critic, root cause, delta; plus its contract 8 check), 5 writer sessions, 2 failed reads, about 12 hours waiting for a second seat.
+
+## Reviewer seats with substitution (contract 10A, PR #76) — closed by the owner's decision after a root-cause session; one recorded dissent
+
+**Scope.** Shared machinery only: provider table, ordered reviewer list, substitution on a usage limit before any answer, seat pins and limit marks outside the checkout, the Codex limit rule, records. No new seat; project configuration unchanged. Contract and cards on #14: `8099973922`, `8100004024` (Cards 92a–d).
+
+**Reads.** Full review of `dc5b4a9a`: Gemini BLOCK, ChatGPT chat BLOCK; 13 merged findings R1–R13 (#14 `8101851337`). Delta on `3b857826`: Gemini 13 of 13 closed; ChatGPT chat BLOCK with R5, R6, R8, R11 open in narrower forms and two regressions, DR-01 (a checkout file could name the reviewer seat) and DR-02 (#14 `8102956495`). Targeted delta on `15be6a84`: Gemini all six closed, APPROVE WITH FINDINGS; ChatGPT chat five closed, R6 open in one form, no regression, BLOCK (#14 `8104015159`).
+
+**Root causes (both seats agreed).** Deny-lists where allow-lists were needed (limit stream, timestamps). The lead's own instruction to recover a seat from reviewer records, which live in the untrusted checkout. Two copies of the selection logic. A fix batch too large, with tests written from the same understanding as the code; one seat's delta followed the checklist instead of attacking the new code. Guarantees pushed into single-seat projects with no trusted state folder.
+
+**Worst first-draft defect.** R1: pins and marks were checked against the checkout folder, so on the real file system nothing would have been written; the suite was green because the tests' fake file system lacked the production guard. Real-file-system tests were added.
+
+**Decisions.** Card 93: corrective batch (exact four-frame limit stream; canonical timestamps; no seat identity from the checkout; one selection routine), residuals C10A-RA and C10A-RB accepted. Card 94: residual C10A-RC accepted and PR #76 merged with ChatGPT chat's dissent recorded: it holds that a pinned review must not fall back to single-seat mode when the host later provides no state folder at all.
+
+**Residuals accepted by the owner.** C10A-RA, C10A-RB, C10A-RC, as written in `docs/reviewer-seats.md`.
+
+**Follow-ups logged.** Four-digit-year check in the timestamp rule; `canonicalIso` rejecting instead of rolling impossible dates; outside-checkout guard in the earlier-review presence check; clearer stop wording for a no-substitution round; stricter thread id and message equality in the limit frames; a kept-section test with a valid historical checkpoint; gatekeeper evidence summary showing the new fields; seat-list check before the implementer runs; one lock over select-dispatch-update; refusing a host with no state folder (would close C10A-RC and remove C10A-RA); syntax-tree pins for the seat wrapper (F20).
+
+**Lesson.** State read from the candidate checkout may only ever make a run more restrictive. And a fake file system in tests must carry the same guards as the real one, or a placement bug stays invisible.
+
+**Checks on `15be6a84`.** Typecheck exit 0; agent suite 6,059 passed, 11 skipped, one file cannot load (same on main); all 114 validators same as main; lead's break-tests 6 of 7 caught, 1 redundant layer.
+
+**Cost of disagreement.** 8 seat sessions (two discussions, two full reads, two deltas, two root-cause answers, two targeted deltas across both seats), 4 writer sessions, 2 failed reads, about five and a half hours elapsed.

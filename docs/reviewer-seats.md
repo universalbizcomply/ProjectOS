@@ -131,5 +131,10 @@ are never deleted to make a review run. Delete one only when the session is aban
   still stop the review.
 - **C10A-RB (accepted, Card 93, 26 Dec 2026).** A review started before this machinery has no pin. It continues on the project's primary
   configured seat, and that round is not eligible for substitution.
+- **C10A-RC (accepted, Card 94, 26 Dec 2026; ChatGPT chat dissents).** A review that already has a pin, on a host that later
+  provides no state folder at all (for example the application-data location is missing or invalid), falls back to the single-seat
+  mode of C10A-RA: with a committed configuration naming a different single reviewer, that reviewer is asked and the earlier pin is
+  not seen. Both triggers are in what the threat model trusts (the host and the owner's committed configuration); no candidate
+  content or model answer can cause either. Closing it fully means refusing every review on a host with no state folder.
 - A clock that has gone back treats a mark as expired, as the rule above says. That is deliberate: a mark whose time cannot be trusted
   does not hold a seat out.
