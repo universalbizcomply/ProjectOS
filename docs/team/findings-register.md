@@ -222,3 +222,29 @@ Contract: #14 `8075852117`. Validators only. The platform-stop validator pins th
 **Follow-ups.** F21 (a source matter: the stop is not asked again when the remaining sections are all kept) and F22 (MP-2c's body, raw text to the scanner's locator in two validators, kernel-followup's unreadability baseline, one lex per check).
 
 **Cost of disagreement:** 7 seat sessions (2 discussion, 2 critic, 2 delta of which 1 answered, 1 stand-in), 4 writer sessions, 1 failed cycle, no time waiting for Murad before the merge card.
+
+## Stop before the record, and validator leftovers (F21, F22; contract 9) — DRAFT: not frozen, Codex has not seen it
+
+Draft built while the Codex seat was at its usage limit. Contract not yet recorded; the discussion answer from the second seat is owed.
+
+**F21 (source).** `sectioned()` in `independentReview.ts` asks the platform stop once more immediately before the review record is written, when kept sections are in use; an engaged stop returns a halted refusal and writes nothing. Reason: the reviewer and evidence records are inside the candidate digest, so a record written under a stop strands review-only re-entry (Gemini, F21 discussion). The same write in ordinary reviews (no kept sections) is deliberately not guarded: a refusal there would discard a paid reviewer session. That choice is open for the second seat.
+
+**F22 (validators).** MP-2c is one uninterrupted executable sequence from the statement before the ahead-or-behind guard to the statement after it. Platform-stop and boot-continue blank comments with the scanner; a file the scanner cannot read is a failure of its own (`PS-READ`, `BC-READ`), no pin sees unstripped text, and a mutation that makes a file unreadable is reported, never credited. Kernel-followup tracks baseline unreadability apart from baseline rule failures. PS-20 pins the F21 sequence and the number of record-writing calls. Not done: one lex per check; kernel-followup's own older comment stripper.
+
+**Early critic read (Gemini only) on `7b1a1758`: BLOCK.**
+
+| Id | Severity | Finding | Disposition |
+|---|---|---|---|
+| C9-01 | HIGH | When the scanner refused a file (it refuses some valid code), `code()` fell back to raw text, so commented-out code satisfied pins | corrected: empty text and a file-level failure |
+| C9-02 | HIGH | MP-2c accepted a refusal placed before an emptied guard (a negative span read as empty) | corrected: one sequence; mutation kept |
+| C9-03 | MEDIUM | A mutation making an unscanned file unreadable was credited as a kill | corrected with C9-01; three proof probes |
+| C9-04 | MEDIUM | MP-2c found its guard in isolation; an `else if` or an enclosing condition stayed green | corrected with C9-02; two mutations kept |
+| C9-05 | LOW | PS-20 did not bound the record-writing calls | corrected: counts pinned; mutation kept |
+
+**Delta check (Gemini) on `63611864`: APPROVE WITH FINDINGS.** All five closed. One new LOW finding, accepted as residual **C9-R1**: on a tree already red because a file is unreadable, "must not contain" rules see empty text and pass, so the mutation harness and the proof print extra "survived" or "no red rule" lines after the `PS-READ` / `BC-READ` line. The validator is never green in that state.
+
+**Lesson.** A fallback that keeps a check running on input it could not read turns "cannot judge" into "judged on the wrong text". Unreadable input must be its own failure.
+
+**Declared.** New mutation texts were read against the source, not compiled. Several clause-deletion entries are witness-only (marked in the proof files).
+
+**Checks on `63611864`.** Six structural validators exit 0 (boot-continue 46, platform-stop 133, kernel-followup 254, context-manager 315, role-review 55, door-wiring 115); 43 of 43 clause-deletion runs, 0 defects; all 114 validators same as main; typecheck exit 0; agent suite 5,923 passed, 11 skipped.
