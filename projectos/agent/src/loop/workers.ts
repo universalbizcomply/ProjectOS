@@ -134,6 +134,26 @@ export type WorkerOutcome =
       readonly detail: string;
       /** As on a completed run, when the adapter refused after reading a stream. Nothing decides on them. */
       readonly reviewDiagnostics?: unknown;
+      /**
+       * True when the stream held an ANSWER to this dispatch, even one the adapter withholds or supersedes (R2). The content is not
+       * carried. The review never moves to another seat on account of a refusal that answered, and the loop records the answer.
+       */
+      readonly answered?: boolean;
+    }
+  | {
+      /**
+       * THE PROVIDER REFUSED WITH A USAGE LIMIT BEFORE PRODUCING ANY ANSWER (contract 10A, obligation O1).
+       *
+       * The only outcome that lets the loop try another reviewer seat, and it is the ADAPTER's claim, made only from the
+       * provider's own structured failure channel. It carries no output: an adapter may return it only when it has produced
+       * no answer and no tool was denied, so there is nothing in it for the loop to read. Candidate text, command output
+       * and assistant messages never produce it. `resetAt` is the provider's own reset time, when it states one.
+       */
+      readonly kind: 'usageLimited';
+      readonly detail: string;
+      readonly resetAt: string | null;
+      /** As on a refusal, when the adapter read a stream. Nothing decides on them. */
+      readonly reviewDiagnostics?: unknown;
     };
 
 /**
@@ -910,6 +930,7 @@ function readWorkers(context: GovernedContext): {
   readonly workers: readonly AuthorisedWorker[];
   readonly defaultWorkerId: string | null;
   readonly reviewerWorkerId: string | null;
+  readonly reviewerWorkerIds: readonly string[];
   readonly problems: readonly string[];
 } {
   const execution = (context.config as unknown as Record<string, unknown>)['execution'];
@@ -918,6 +939,7 @@ function readWorkers(context: GovernedContext): {
       workers: [],
       defaultWorkerId: null,
       reviewerWorkerId: null,
+      reviewerWorkerIds: [],
       problems: [
         'this project authorises no execution worker (project-config has no `execution.workers`), so the loop has nothing it may start',
       ],
@@ -997,7 +1019,31 @@ function readWorkers(context: GovernedContext): {
   if (declaredReviewer !== null && declaredReviewer === declaredDefault) {
     problems.push(`execution.reviewerWorkerId '${declaredReviewer}' is also the default implementer; a worker never reviews its own work`);
   }
-  return { workers, defaultWorkerId: declaredDefault, reviewerWorkerId: declaredReviewer, problems };
+  // THE ORDERED REVIEWER LIST (contract 10A, O3). Optional: absent, the list is `[reviewerWorkerId]` exactly as before. When both
+  // are given they must agree: `reviewerWorkerId` is the first entry, so no reader can see two different primaries. The adapter
+  // of each entry, and the provider of each, are checked where adapters are known (`resolveReviewerSeats`).
+  const listRaw = block['reviewerWorkerIds'];
+  let reviewerList: readonly string[] = [];
+  if (listRaw !== undefined) {
+    if (!Array.isArray(listRaw) || listRaw.length === 0 || listRaw.some((id) => typeof id !== 'string' || id === '')) {
+      problems.push('execution.reviewerWorkerIds must be a non-empty array of worker ids');
+    } else {
+      reviewerList = listRaw as string[];
+      const repeated = reviewerList.find((id, i) => reviewerList.indexOf(id) !== i);
+      if (repeated !== undefined) problems.push(`execution.reviewerWorkerIds names '${repeated}' more than once`);
+      for (const id of reviewerList) {
+        if (!workers.some((w) => w.workerId === id)) problems.push(`execution.reviewerWorkerIds entry '${id}' is not one of the authorised workers`);
+        if (id === declaredDefault) problems.push(`execution.reviewerWorkerIds entry '${id}' is also the default implementer; a worker never reviews its own work`);
+      }
+      if (declaredReviewer !== null && declaredReviewer !== reviewerList[0]) {
+        problems.push(
+          `execution.reviewerWorkerId '${declaredReviewer}' must be the first entry of execution.reviewerWorkerIds when both are given (the first entry is '${reviewerList[0]}')`,
+        );
+      }
+    }
+  }
+  const effectiveReviewer = reviewerList[0] ?? declaredReviewer;
+  return { workers, defaultWorkerId: declaredDefault, reviewerWorkerId: effectiveReviewer, reviewerWorkerIds: reviewerList, problems };
 }
 
 /**
@@ -1047,11 +1093,19 @@ export function authorisedWorkers(context: GovernedContext):
       readonly workers: readonly AuthorisedWorker[];
       readonly defaultWorkerId: string | null;
       readonly reviewerWorkerId: string | null;
+      /** The declared ordered list (contract 10A), empty when the config declares none. */
+      readonly reviewerWorkerIds: readonly string[];
     }
   | { readonly ok: false; readonly problems: readonly string[] } {
   const r = readWorkers(context);
   if (r.problems.length > 0) return { ok: false, problems: r.problems };
-  return { ok: true, workers: r.workers, defaultWorkerId: r.defaultWorkerId, reviewerWorkerId: r.reviewerWorkerId };
+  return {
+    ok: true,
+    workers: r.workers,
+    defaultWorkerId: r.defaultWorkerId,
+    reviewerWorkerId: r.reviewerWorkerId,
+    reviewerWorkerIds: r.reviewerWorkerIds,
+  };
 }
 
 /**
@@ -1100,7 +1154,7 @@ export function resolveWorker(
   } else {
     // The configured reviewer (D11) is never picked implicitly as the implementer, so adding one to a
     // single-worker project does not make the choice ambiguous.
-    const implementers = loaded.workers.filter((w) => w.workerId !== loaded.reviewerWorkerId);
+    const implementers = loaded.workers.filter((w) => w.workerId !== loaded.reviewerWorkerId && !loaded.reviewerWorkerIds.includes(w.workerId));
     if (implementers.length !== 1) {
       return {
         ok: false,

@@ -43,7 +43,7 @@ import { ownAccount } from './support/ownAccount.js';
 const GIT = resolveBoundGit(process.env) as string;
 const PHASE = 'E2E-OWNER-WAIT1A';
 const OWNER = 'Murad';
-const NOW = '2026-09-02T13:00:00Z';
+const NOW = '2026-09-02T13:00:00.000Z';
 
 const made: string[] = [];
 afterEach(() => {

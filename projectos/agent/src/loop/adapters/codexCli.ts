@@ -233,6 +233,12 @@ export interface CodexRun {
   readonly turnCompleted: boolean;
   readonly failure: string | null;
   /**
+   * SET ONLY WHEN THE STREAM IS A USAGE LIMIT (O1, the coordinator rule): a `turn.failed` frame whose message says "You've hit
+   * your usage limit", no `turn.completed`, and no item frame of any kind. The model never acted, so no candidate content can
+   * have shaped the stream. `resetAt` is the parsed reset time as an ISO string, or null when the text does not parse.
+   */
+  readonly usageLimit: { readonly resetAt: string | null } | null;
+  /**
    * Why the reviewer's ANSWER cannot be used, or null (REVIEWER-ANSWER-INTEGRITY). Set when any completed message was
    * withheld, or when this dispatch's marker was written in a message that was not the last or in more than one message.
    * It is a refusal of the review, said once and never asked about again. It names no part of any message.
@@ -674,6 +680,11 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   let reads = 0;
   let turnCompleted = false;
   let failure: string | null = null;
+  // O1, ALLOW-LIST (C1a): the limit is recognised only for the exact qualified stream, in this order and with nothing else: every
+  // line is tagged (see `limitFrameTag`), and only the four-tag sequence below is a limit. Any other line, including any line that is
+  // not a JSON object, is tagged 'other' and so rules the limit out.
+  const limitShape: string[] = [];
+  let limitMessage: string | null = null;
   const beyond = new Map<string, string>();
   // The first few refused commands, screened and made inert, for a person to read afterwards. They decide nothing.
   const refusedCommands = new Map<string, { readonly rule: CheckoutLeaveRule | 'other'; readonly command: string }>();
@@ -693,20 +704,33 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     waits: 0, fileChanges: 0, mcpToolCalls: 0, webSearches: 0, otherToolCalls: 0, otherItems: 0,
   };
   for (const line of stdout.split(/\r?\n/)) {
+    if (line.trim() === '') continue;
     let ev: unknown;
     try {
       ev = JSON.parse(line);
     } catch {
+      limitShape.push('other');
       continue;
     }
-    if (ev === null || typeof ev !== 'object' || Array.isArray(ev)) continue;
+    if (ev === null || typeof ev !== 'object' || Array.isArray(ev)) {
+      limitShape.push('other');
+      continue;
+    }
     const e = ev as Record<string, unknown>;
     const type = e['type'];
+    const tag = limitFrameTag(e);
+    limitShape.push(tag);
+    if (tag === 'failed-limit') limitMessage = String((e['error'] as Record<string, unknown>)['message']);
     if (type === 'thread.started' && typeof e['thread_id'] === 'string') threadId = e['thread_id'];
     else if (type === 'turn.completed') turnCompleted = true;
-    else if (type === 'turn.failed') failure = inert((e['error'] as Record<string, unknown> | undefined)?.['message']) || 'the turn failed';
-    else if (type === 'error') failure = inert(e['message']) || 'the run reported an error';
-    else if (type === 'item.started' || type === 'item.completed') {
+    else if (type === 'turn.failed') {
+      const raw = (e['error'] as Record<string, unknown> | undefined)?.['message'];
+      failure = inert(raw) || 'the turn failed';
+    } else if (type === 'error') failure = inert(e['message']) || 'the run reported an error';
+    else if (typeof type === 'string' && type.startsWith('item.')) {
+      // An item frame is tagged 'other' above, so it rules the limit out (R5, C1a).
+      // Only started and completed frames are read for the accounting below, as before; an update is counted and nothing else.
+      if (type !== 'item.started' && type !== 'item.completed') continue;
       const item = e['item'];
       if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
       const it = item as Record<string, unknown>;
@@ -816,7 +840,60 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     withheld: withheld === null ? 'none' : withheld.rule,
     withheldDetail: withheld === null ? 0 : withheld.detail,
   });
-  return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, answerRefusal, answered, diagnostics };
+  return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, usageLimit: limitShapeIsLimit(limitShape) && limitMessage !== null ? { resetAt: usageLimitResetAt(limitMessage) } : null, answerRefusal, answered, diagnostics };
+}
+
+const USAGE_LIMIT_PREFIX = /^You[\u2019']ve hit your usage limit/;
+const USAGE_LIMIT_RESET = /try again at ([A-Za-z]{3,9}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) (\d{1,2}):(\d{2}) (AM|PM)/;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** The usage-limit text Codex reports in a `turn.failed` frame (O1). Either apostrophe is accepted. */
+function isUsageLimitMessage(raw: unknown): boolean {
+  return typeof raw === 'string' && USAGE_LIMIT_PREFIX.test(raw);
+}
+
+/** The four tags of the exact usage-limit stream, in order (C1a). */
+const LIMIT_SHAPE = ['thread', 'turn', 'error-limit', 'failed-limit'] as const;
+
+function limitShapeIsLimit(shape: readonly string[]): boolean {
+  return shape.length === LIMIT_SHAPE.length && LIMIT_SHAPE.every((tag, i) => shape[i] === tag);
+}
+
+/**
+ * The tag of one whole JSON object line for the usage-limit test (C1a). Only the four frames the limit stream is made of get a
+ * tag of their own, and each is tagged only when its required fields have the required types; everything else is 'other'.
+ */
+function limitFrameTag(e: Record<string, unknown>): string {
+  const type = e['type'];
+  if (type === 'thread.started') return typeof e['thread_id'] === 'string' && e['thread_id'] !== '' ? 'thread' : 'other';
+  if (type === 'turn.started') return 'turn';
+  if (type === 'error') return isUsageLimitMessage(e['message']) ? 'error-limit' : 'other';
+  if (type === 'turn.failed') {
+    const err = e['error'];
+    const message = err !== null && typeof err === 'object' && !Array.isArray(err) ? (err as Record<string, unknown>)['message'] : undefined;
+    return isUsageLimitMessage(message) ? 'failed-limit' : 'other';
+  }
+  return 'other';
+}
+
+/**
+ * The reset time in that text, read as LOCAL time of this host: the CLI gives no zone. Returns an ISO string, or null when
+ * the text does not parse; the 24-hour clamp and the 60-minute default apply either way (O7).
+ */
+function usageLimitResetAt(raw: string): string | null {
+  const m = USAGE_LIMIT_RESET.exec(raw);
+  if (m === null) return null;
+  const month = MONTHS.indexOf((m[1] ?? '').slice(0, 3).toLowerCase());
+  const day = Number(m[2]);
+  const year = Number(m[3]);
+  const hour12 = Number(m[4]);
+  const minute = Number(m[5]);
+  if (month < 0 || hour12 < 1 || hour12 > 12 || minute > 59 || day < 1 || day > 31) return null;
+  const hour = (hour12 % 12) + (m[6] === 'PM' ? 12 : 0);
+  const at = new Date(year, month, day, hour, minute);
+  // Date rolls an impossible day (Feb 30) into the next month; such a text does not parse.
+  if (at.getMonth() !== month || Number.isNaN(at.getTime())) return null;
+  return at.toISOString();
 }
 
 /**
@@ -862,7 +939,7 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
     // decoded, so a marker written with escapes and a withheld message are both seen; a run that had answered is refused, and
     // its raw streams, which may hold what was withheld, are not handed on.
     if (partial.answerRefusal !== null || partial.answered) {
-      return { kind: 'refused', detail: partial.answerRefusal ?? CODEX_ANSWERED_THEN_TIMED_OUT, reviewDiagnostics: partial.diagnostics };
+      return { kind: 'refused', detail: partial.answerRefusal ?? CODEX_ANSWERED_THEN_TIMED_OUT, reviewDiagnostics: partial.diagnostics, answered: true };
     }
     // WHAT A COMMAND PRINTED IS NOT THE REVIEWER SPEAKING (critic finding T2-C01). The loop looks for this dispatch's marker in
     // what it is handed, to decide whether a run that said nothing may be asked once more; a command that printed the marker
@@ -888,11 +965,18 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
   const reviewDiagnostics = run.diagnostics;
   // THE ADAPTER'S OWN REFUSAL, and so terminal: the loop never asks again after one (C and D). Before the exit code is
   // looked at, so a run that failed after writing a withheld message does not hand its raw stream on (critic finding G-01).
-  if (run.answerRefusal !== null) return { kind: 'refused', detail: run.answerRefusal, reviewDiagnostics };
+  // `answered` (R2): an answer existed, withheld or superseded or not, so the loop never moves the review on account of this run.
+  // Only the fact is reported; the withheld content itself is not.
+  if (run.answerRefusal !== null) return { kind: 'refused', detail: run.answerRefusal, reviewDiagnostics, answered: true };
+  // THE USAGE LIMIT (O1): a subscription seat that cannot answer. Classified only on the stream's whole shape (readCodexEvents),
+  // before the exit code, since the CLI exits non-zero on it. Its message, and the URLs in it, are not carried on.
+  if (run.usageLimit !== null) {
+    return { kind: 'usageLimited', detail: 'the Codex reviewer reports a usage limit on its subscription', resetAt: run.usageLimit.resetAt, reviewDiagnostics };
+  }
   // A non-zero exit is reported as one; the loop refuses it. Nothing is read out of its output: it is handed on as it came.
   if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics };
-  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics };
-  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics };
+  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics, answered: run.answered };
+  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics, answered: run.answered };
   // What was refused goes BESIDE the outcome (critic finding C4-C03): the envelope is searched for the reviewer's answer, and
   // a command is the reviewer's own text, so it is never put where that search, or any other reading of the reply, can see it.
   const refusedCommands = run.refusedCommands !== undefined && run.refusedCommands.length > 0 ? { refusedCommands: run.refusedCommands } : {};

@@ -30,6 +30,7 @@ import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
 import { resolveTechnicalDelegation } from './gatekeeperConfig.js';
+import { committedGatekeeperDecider, resolveReviewerSeats } from './reviewerSeats.js';
 import { selectNextPhase, selectionStopLines, type SelectionStop } from './selection.js';
 import { phaseScopeText } from '../workforce/facts.js';
 import { workforceForRun } from '../workforce/orchestrator.js';
@@ -447,6 +448,8 @@ const CANDIDATE_ENTRIES_SHOWN = 200;
  */
 function describeWorkerOutcome(o: WorkerOutcome): { stop: LoopStop | null; line: string } {
   if (o.kind === 'refused') return { stop: { code: 'WORKER_REFUSED', detail: o.detail }, line: `worker refused: ${o.detail}` };
+  // A usage limit is a review outcome only (contract 10A); a phase worker that reports one is refused, as any refusal is.
+  if (o.kind === 'usageLimited') return { stop: { code: 'WORKER_REFUSED', detail: o.detail }, line: `worker refused: ${o.detail}` };
   if (o.kind === 'timedOut') {
     const seconds = Math.round(o.afterMs / 1000);
     return {
@@ -2798,6 +2801,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     let reviewerRecordSha256: string | null = null;
     let reviewerProblems: readonly string[] = [];
     const outstandingIndependent = independentReviews(required).filter((r) => !turnFacts.reviewsRecorded.includes(r));
+    // THE GATEKEEPER'S DECIDER, from the COMMITTED config (contract 10A, O4, R10). The working copy is not trusted for it: a disagreement
+    // leaves the decider unknown, and the run says so.
+    const gatekeeper = committedGatekeeperDecider(sys, root);
+    if (gatekeeper.note !== null) lines.push(`  ${gatekeeper.note}`);
     // NO INDEPENDENT REVIEWER IS STARTED UNDER A STOP: it is a worker dispatch like any other.
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
@@ -2820,6 +2827,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           haltCheck: () => platformStopRefusal(sys, stopDir, STOP_AFTER_WORK),
           ...(expectedCandidateDigest !== undefined ? { expectedCandidateDigest } : {}),
           ...(expectedAssignedDigest !== undefined ? { expectedAssignedDigest } : {}),
+          // The ordered seats (contract 10A): one seat today, exactly as above; a declared list is checked and walked in order.
+          reviewerSeats: resolveReviewerSeats(context, options.adapters ?? BUILT_IN_ADAPTERS),
+          seatStateDir: keptSectionsState,
+          gatekeeperDecidedBy: gatekeeper.decidedBy,
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
@@ -2830,7 +2841,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // when the reviewer's output carries no answer to its dispatch at all (it ran out of time, or finished without a verdict
       // line). Any answer is final, so an objection is never asked again. The second dispatch is a fresh reviewer with a fresh
       // nonce, held to the first dispatch's candidate digest (a changed candidate is refused, not reviewed); it costs no
-      // correction, and whatever it returns stands: there is no third. Both attempts are in the run log.
+      // correction, and whatever it returns stands: there is no third. Both attempts are in the run log. A usage limit on this second
+      // dispatch never moves the review to another seat: the seat loop moves only on the first dispatch of a candidate (contract 10A, R3).
       if (!reviewed.ok && reviewed.retryable === true && reviewed.candidateDigest !== undefined) {
         for (const p of reviewed.problems) lines.push(`  independent review not obtained (first attempt): ${p}`);
         const haltedRetry = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
@@ -2853,6 +2865,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           ...(turnFacts.acceptedLow.length > 0 ? { acceptedLowFindings: turnFacts.acceptedLow } : {}),
         });
         lines.push(`  independent review by ${reviewed.record.reviewerWorkerId}: ${reviewed.record.verdict}`);
+        if (reviewed.record.reviewerProvider !== undefined) {
+          lines.push(
+            `  reviewer seat: ${reviewed.record.reviewerWorkerId} (${reviewed.record.reviewerKind}, provider ${reviewed.record.reviewerProvider ?? 'unknown'}); ` +
+              `gatekeeper provider overlap: ${String(reviewed.record.gatekeeperProviderOverlap ?? 'unknown')}`,
+          );
+        }
         turnFacts = { ...turnFacts, reviewsRecorded: creditedReviews(required, findings.value.reviews, reviewerRecord) };
         decision = decideContinuation({ ...turnFacts, ownerGatesSatisfied: [...paidOwnerGates.keys()] });
         // A REJECTION STAYS REVIEW_OUTSTANDING, whose route offers no "proceed" (ECC SECURITY H1).

@@ -1033,12 +1033,12 @@ function check(raw) {
   // H4 (contract 8): `return sectioned();` is the one result of the review, returned from `try`; `finally` holds the one cleanup
   // statement and nothing else. `sectioned(` is counted as code: its definition is `const sectioned = (...) =>`, which holds no
   // such text, so the count is the calls, and there must be exactly one.
-  // C8-04: the `try` and `finally` keywords are counted as code inside runIndependentReview's own span (the whole file's offsets, filtered
+  // C8-04: the `try` and `finally` keywords are counted as code inside the review body's span (`reviewOnce`, which `runIndependentReview` wraps since contract 10A; the whole file's offsets, filtered
   // to the span; the span is never passed to the scanner), so a second try/finally around the result is an error. Only whitespace and the
   // function's closing brace may follow the pinned finally block.
   const finallyAt = sequenceAt("PS-20", indep, PIN.finallySequence);
   const sectionedCalls = codeOffsets("PS-20", indep, "sectioned(");
-  const reviewSpan = fnRange(indep, "runIndependentReview");
+  const reviewSpan = fnRange(indep, "reviewOnce");
   const inReview = (o) => reviewSpan !== null && o >= reviewSpan[0] && o < reviewSpan[1];
   const tryKeywords = codeOffsets("PS-20", indep, "try").filter(inReview);
   const finallyKeywords = codeOffsets("PS-20", indep, "finally").filter(inReview);
