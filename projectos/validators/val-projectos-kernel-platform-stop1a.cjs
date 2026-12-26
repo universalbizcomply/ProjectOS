@@ -119,6 +119,15 @@ const TESTS = {
     "[PLATFORM-STOP] a stop engaged while a refused worker was out means the reviewer is not paid to look",
     "[PLATFORM-STOP] degraded mode spends no grant when the stop is engaged while the reviewer is being reached",
     "[PLATFORM-STOP] an owner receipt is never burned on a passage the stop will refuse",
+    // Card 69 test 10 (F21): the stop is asked once more before a review-only pass writes its record.
+    "[F21] a stop engaged during the last live section of a resumed pass: the pass halts with no reviewer record and no evidence written; once the stop is lifted the same pass completes from the kept sections",
+  ],
+  "projectos/agent/test/sectionedReview.test.ts": [
+    // Card 69 test 10 (F21), the four tests of its describe block.
+    "a stop that engages during an earlier live section: the later kept sections are not asked, the refusal is returned, no record is written",
+    "every section kept and the stop engaged: no section is asked, no record is written, the kept sections are untouched",
+    "once the stop is lifted, the same review-only pass completes from the kept sections with zero reviewer dispatches",
+    "an ordinary sectioned review, with no kept sections, asks the stop before each section and not again: unchanged",
   ],
   "projectos/agent/test/mcpBridge.test.ts": [
     "[PLATFORM-STOP] stop-work really engages the platform stop, and says what it cannot undo",
@@ -611,6 +620,11 @@ const MUTATIONS = [
   // Before: the guard runs for a review-only pass and refuses. After: the guard runs only for an ordinary run (keptDir null), which never has kept
   // sections, so a review-only pass writes its record under the engaged stop. Compiler-accepted.
   { name: "guard-narrowed-to-ordinary-runs", rule: "PS-20", rel: INDEP_REL, from: "  if (keptDir !== null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return write(", to: "  if (keptDir === null) {\n    const halted = input.haltCheck?.() ?? null;\n    if (halted !== null) return { ok: false, problems: ['the review was stopped before its record was written; nothing is credited'], halted, log };\n  }\n  return write(" },
+  // C9-05 (contract 9, PS-20 H5): an early `return write(` on the sectioned path, placed before the performed-reviews statement and so before the
+  // stop is asked once more. Reachable: every section is taken from a kept result (keptDir set, done.length === total) and the stop is engaged
+  // before the record is written. Before: the stop is asked, the write is refused, nothing is written. After: the early return writes the
+  // reviewer record and the evidence under the engaged stop. Compiler-accepted (the same arguments as the write below it).
+  { name: "early-sectioned-write-before-stop", rule: "PS-20", rel: INDEP_REL, from: "  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n", to: "  if (keptDir !== null && done.length === total) {\n    return write(\n      input.nonce ?? randomBytes(16).toString('hex'),\n      aggregateVerdict(done.map((d) => d.record.verdict)),\n      requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r))),\n      done.flatMap((d) => d.findings),\n      done.map((d) => d.record),\n      log,\n    );\n  }\n  const performed = requested.filter((r) => done.every((d) => d.record.reviewsPerformed.includes(r)));\n" },
 ];
 
 function read(rel) {
@@ -620,13 +634,18 @@ function read(rel) {
 
 /**
  * The text with its comments blanked by the scanner's stripped() (contract 9, FU-3): the same offsets as the raw text, so every offset
- * read from it is comparable with the others. An unterminated comment makes stripped() fail; the text is then returned as
- * it is, and the scanner's own lookups on it fail too, which marks their rule unreadable (an error, never a kill). A raw walk
- * here would have cut the rest of the file at an unterminated `/*`, and the scanner would never have seen it.
+ * read from it is comparable with the others. Contract 9 (C9-01, C9-03): when stripped() fails for a source (an unterminated comment, or
+ * valid code the scanner fails closed on, such as a regex statement after a closing brace), that is a FILE-LEVEL unreadability, whether or
+ * not any scanner lookup reads the file. The text is then "" (never the raw text, where a commented-out check still satisfies a pin), and
+ * the file is reported as PS-READ on the real tree and is never credited as a kill in the mutation harness.
  */
-function code(text) {
-  const blanked = stripped(text);
-  return blanked.ok ? blanked.text : text;
+function code(rel, text) {
+  // A shebang line is not code (host.mjs begins with one): it is blanked to spaces, so the offsets are unchanged.
+  const blanked = stripped(text.replace(/^#![^\n]*/, (m) => " ".repeat(m.length)));
+  if (blanked.ok) return blanked.text;
+  FILE_WHY.set(rel, blanked.why);
+  UNREADABLE.add(`PS-READ@${rel}`);
+  return "";
 }
 
 /** A function's text from its declaration to the next top-level declaration — enough to scope a count. */
@@ -653,6 +672,8 @@ const all = (src, pins) => pins.every((p) => has(src, p));
 let UNREADABLE = new Set();
 /** The source name of each comment-blanked text the last `check` scanned, keyed by its text. */
 let SOURCE_OF = new Map();
+/** The scanner's reason for each source that stripped() cannot read, keyed by its path (contract 9, C9-01): reported as PS-READ. */
+let FILE_WHY = new Map();
 
 /** Records that the scanner could not read `text` for `rule`. */
 function markUnreadable(rule, text) {
@@ -745,6 +766,7 @@ function check(raw) {
   const errors = [];
   UNREADABLE = new Set();
   SOURCE_OF = new Map();
+  FILE_WHY = new Map();
   const E = (rule, msg) => errors.push([rule, `${rule}: ${msg}`]);
   const src = {};
   for (const rel of SOURCES) {
@@ -752,7 +774,7 @@ function check(raw) {
       E("PS-0", `${rel} is missing`);
       return errors;
     }
-    src[rel] = code(raw[rel]);
+    src[rel] = code(rel, raw[rel]);
     SOURCE_OF.set(src[rel], rel);
   }
   const stopSrc = src[STOP_REL];
@@ -961,7 +983,18 @@ function check(raw) {
   if (!beforeWriteChain) {
     E("PS-20", "a sectioned review can write its record under an engaged stop: the stop is not asked once more before `return write(` when a kept section was taken, or its refusal does not carry the halt");
   }
+  // C9-05 (contract 9): the record is written at exactly two call sites, the single-session path and the sectioned path's one `return write(`,
+  // and the reviewer record is written at one (inside write). Counted as code offsets, so a third `write(` (an early return before the stop
+  // is asked) or a second `writeReviewerRecord(` is an error. The counts are the real source's: 2 and 1.
+  if (codeOffsets("PS-20", indep, "write(").length !== 2 || codeOffsets("PS-20", indep, "writeReviewerRecord(").length !== 1) {
+    E("PS-20", "the review's record can be written at a call site the pins do not count: a `write(` other than the two calls, or a second `writeReviewerRecord(`, may write under an engaged stop");
+  }
+  // PS-READ (contract 9, C9-01, C9-03): a source the scanner cannot strip is an error of its own, naming the file and the scanner's reason.
+  for (const [rel, why] of FILE_WHY) {
+    E("PS-READ", `${rel} is unreadable: the scanner cannot read the source (${why}), so no pin is checked against its unstripped text; an error, never a pass`);
+  }
   for (const key of UNREADABLE) {
+    if (key.startsWith("PS-READ@")) continue;
     E(key.slice(0, key.indexOf("@")), "the scanner cannot read the source, so this rule cannot be checked (an error, never a kill)");
   }
   return errors;
@@ -1005,7 +1038,7 @@ function selfTestDetail(raw, table, rules) {
     // is compared, and whether or not another rule already fails on the baseline.
     const newlyUnreadable = [...UNREADABLE].filter((key) => !baselineUnreadable.has(key));
     if (newlyUnreadable.length > 0) {
-      const named = newlyUnreadable.map((key) => key.replace("@", " on ")).join(", ");
+      const named = newlyUnreadable.map((key) => (key.startsWith("PS-READ@") ? `file ${key.slice("PS-READ@".length)}` : key.replace("@", " on "))).join(", ");
       errors.push(`PS-M: mutation '${m.name}' made the source unreadable to the scanner (${named}); that is an error, never a kill`);
       continue;
     }
@@ -1030,6 +1063,10 @@ function proofF17(raw) {
   PROOF_RAN = true;
   const UNREADABLE_PROBE = { name: "proof-unreadable-halt-source", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    let got: Extract<SessionResult, { ok: true }> | null = null;\n    const unreadableProbe = 'open;" };
   const UNTERMINATED_COMMENT_PROBE = { name: "proof-unterminated-comment", rule: "PS-20", rel: INDEP_REL, from: "    let got: Extract<SessionResult, { ok: true }> | null = null;", to: "    /* open\n    let got: Extract<SessionResult, { ok: true }> | null = null;" };
+  // Contract 9 (C9-01, C9-03): a COMPILING edit the scanner fails closed on (a regex statement after a closing brace), in platformStop.ts, which
+  // no scanner lookup reads. Before: stripped() fails, the raw text is used, and a commented-out check would satisfy its pin. After: the file is
+  // PS-READ on its own, and the probe is reported as unreadable, never credited.
+  const UNSTRIPPABLE_PROBE = { name: "proof-unstrippable-stop-source", rule: "PS-6", rel: STOP_REL, from: "export function platformStopPath(stateDir: string): string {", to: "if (false) {\n}\n/^x$/.test('x');\nexport function platformStopPath(stateDir: string): string {" };
   const probes = [
     MUTATIONS.find((m) => m.name === "environment-home"),
     MUTATIONS.find((m) => m.name === "cli-gate-removed"),
@@ -1045,6 +1082,7 @@ function proofF17(raw) {
     // comment never closes. Before the change, code() cut the rest of the file at the `/*` and PS-20 failed on the missing text, which
     // credited the probe as a kill; now the scanner reads the source as unreadable and the probe is reported, never credited.
     UNTERMINATED_COMMENT_PROBE,
+    UNSTRIPPABLE_PROBE,
   ];
   if (probes.some((p) => p === undefined)) return ["PS-PROOF: a probe mutation is no longer in the table"];
   const red = { ...raw, [STOP_REL]: raw[STOP_REL] + "\nconst probeDirectory = os.homedir();\n" };
@@ -1070,12 +1108,18 @@ function proofF17(raw) {
     problems.push("an unreadable mutated source is not reported while another rule fails");
   }
   // The same probe on the pristine tree (no other rule failing) is reported too, and never credited.
-  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE, UNTERMINATED_COMMENT_PROBE], ruleSet(check(raw)));
+  const quiet = selfTestDetail(raw, [UNREADABLE_PROBE, UNTERMINATED_COMMENT_PROBE, UNSTRIPPABLE_PROBE], ruleSet(check(raw)));
   if (quiet.killed.includes("proof-unterminated-comment")) problems.push("an unterminated block comment is credited as killed on the pristine tree");
   if (!quiet.errors.some((e) => e.includes("'proof-unterminated-comment'") && e.includes("made the source unreadable"))) {
     problems.push("an unterminated block comment is not reported as unreadable on the pristine tree");
   }
   if (quiet.killed.includes("proof-unreadable-halt-source")) problems.push("an unreadable mutated source is credited as killed on the pristine tree");
+  // C9-01/C9-03: the unstrippable file is a PS-READ failure of the real check, on the red tree and on the pristine tree, and is never credited.
+  const unstrippedText = { ...raw, [STOP_REL]: raw[STOP_REL].replace(UNSTRIPPABLE_PROBE.from, () => UNSTRIPPABLE_PROBE.to) };
+  if (!check(unstrippedText).some(([rule, msg]) => rule === "PS-READ" && msg.includes(STOP_REL))) problems.push("a source the scanner cannot strip is not a PS-READ failure of the check");
+  if (d.killed.includes("proof-unstrippable-stop-source") || quiet.killed.includes("proof-unstrippable-stop-source")) problems.push("an unstrippable source is credited as killed");
+  if (!d.notExercised.includes(UNSTRIPPABLE_PROBE.name) && !d.errors.some((e) => e.includes("'proof-unstrippable-stop-source'") && e.includes("made the source unreadable"))) problems.push("an unstrippable source is not reported while another rule fails");
+  if (!quiet.notExercised.includes(UNSTRIPPABLE_PROBE.name) && !quiet.errors.some((e) => e.includes("'proof-unstrippable-stop-source'") && e.includes("made the source unreadable"))) problems.push("an unstrippable source is not reported on the pristine tree");
   if (!quiet.errors.some((e) => e.includes("'proof-unreadable-halt-source'") && e.includes("made the source unreadable"))) {
     problems.push("an unreadable mutated source is not reported on the pristine tree");
   }
@@ -1136,7 +1180,12 @@ function run() {
       errors.push(`PS-T: ${rel} is missing`);
       continue;
     }
-    for (const n of needles) if (!t.includes(n)) errors.push(`PS-T: ${rel} no longer proves "${n}"`);
+    const blanked = stripped(t);
+    if (!blanked.ok) {
+      errors.push(`PS-READ: ${rel} is unreadable: the scanner cannot read the source (${blanked.why}); its needles are not checked against unstripped text`);
+      continue;
+    }
+    for (const n of needles) if (!blanked.text.includes(n)) errors.push(`PS-T: ${rel} no longer proves "${n}"`);
   }
   return errors;
 }

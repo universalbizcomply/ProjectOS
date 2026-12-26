@@ -1214,7 +1214,8 @@ function f17Proof(raw, stats = {}) {
     const c07Stats = {};
     const c07Errors = runMutations(redReporters, [gk1], c07Stats);
     if (c07Stats.killed.includes(gk1.name)) errors.push("F17 proof: a mutation that makes the runner newly unreadable is credited as killed while its reporting rules already fail");
-    if (!c07Errors.some((e) => e.includes(`'${gk1.name}'`) && e.includes("made the source unreadable"))) errors.push("F17 proof: a mutation that makes the runner newly unreadable is not reported while its reporting rules already fail");
+    // FU-a (contract 9): a probe whose own rule (GK-1) already fails on this tree is set aside as not exercised, so no unreadable report is due.
+    if (!c07Stats.notExercised.includes(gk1.name) && !c07Errors.some((e) => e.includes(`'${gk1.name}'`) && e.includes("made the source unreadable"))) errors.push("F17 proof: a mutation that makes the runner newly unreadable is not reported while its reporting rules already fail");
   }
   const missing = f17Proof({ ...raw, [RUNNER_REL]: null }, {});
   if (missing.length !== 0) errors.push("F17 proof: a missing runner must make the proof skip cleanly, with no error of its own");
