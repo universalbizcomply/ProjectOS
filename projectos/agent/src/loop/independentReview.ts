@@ -296,7 +296,7 @@ function moveSeatPin(
   if (read.kind !== 'ok') return { error: 'the seat record cannot be read to move the review to another seat; no review is asked for' };
   const round = read.pin.rounds.find((r) => r.candidateDigest === limited.candidateDigest && r.baseHead === limited.baseHead && r.briefSha256 === limited.briefSha256);
   // THE LIMIT MUST COME BACK FROM THE DISPATCH THAT SET THE SEAT IN FLIGHT (R2): this seat, nothing answered, and exactly one dispatch begun on it, still pending.
-  if (round === undefined || round.workerId !== limited.workerId || round.answered || round.dispatches !== 1 || !round.pending) {
+  if (round === undefined || round.noSubstitution === true || round.workerId !== limited.workerId || round.answered || round.dispatches !== 1 || !round.pending) {
     return { error: `the seat record does not show that the only dispatch to '${limited.workerId}' for this candidate is the one that was limited, so the review is not moved; no review is asked for` };
   }
   round.workerId = move.to;
@@ -308,44 +308,20 @@ function moveSeatPin(
 }
 
 /**
- * A seat that already reviewed THIS candidate, as the evidence on disk names it: this session's reviewer record for the same base and
- * candidate, or a kept section of this review bound to the same candidate and base (R6). Either means an answer exists, so the seat is
- * adopted as the pin and does not move. Null when there is no such evidence.
+ * Whether an earlier review of this session is in the checkout, by PRESENCE only (C2b). The checkout is untrusted, so no field of a
+ * reviewer record or kept section is read and no seat is taken from either: their existence alone makes the review more restrictive
+ * (the primary seat, no substitution). Null when neither exists.
  */
-function seatEvidence(sys: System, root: string, input: IndependentReviewInput, subject: ReviewSubject): { readonly workerId: string; readonly source: string } | null {
-  const recordText = sys.readText(reviewerPath(root, input.sessionId));
-  if (recordText !== null) {
-    try {
-      const r = JSON.parse(recordText) as Record<string, unknown>;
-      if (r['candidateDigest'] === subject.candidateDigest && r['baseHead'] === subject.baseHead && typeof r['reviewerWorkerId'] === 'string') {
-        return { workerId: r['reviewerWorkerId'], source: "this session's reviewer record for this candidate" };
-      }
-    } catch {
-      // A record that is not JSON names no seat; the rest of the evidence is still looked at.
-    }
-  }
-  if (input.keptSections !== undefined && outsideCheckout(root, input.keptSections.dir)) {
-    const folder = `${input.keptSections.dir}/${input.sessionId}`;
-    for (const name of sys.listDir(folder)) {
-      const text = sys.readText(`${folder}/${name}`);
-      if (text === null) continue;
-      try {
-        const kept = JSON.parse(text) as Record<string, unknown>;
-        // The binding's order is `bindingText`'s: base at 3, candidate at 4, reviewer worker at 9.
-        const bound = typeof kept['binding'] === 'string' ? (JSON.parse(kept['binding']) as unknown[]) : null;
-        if (bound !== null && bound[3] === subject.baseHead && bound[4] === subject.candidateDigest && typeof bound[9] === 'string') {
-          return { workerId: bound[9], source: 'a kept section of this review for this candidate' };
-        }
-      } catch {
-        // Not a kept section of this binding: it names no seat.
-      }
-    }
+function earlierReviewEvidence(sys: System, root: string, input: IndependentReviewInput): string | null {
+  if (sys.exists(reviewerPath(root, input.sessionId))) return "this session's reviewer record in the checkout";
+  if (input.keptSections !== undefined && sys.listDir(`${input.keptSections.dir}/${input.sessionId}`).length > 0) {
+    return 'kept sections of this session';
   }
   return null;
 }
 
 /**
- * THE SEAT FOR THIS CANDIDATE (O5, O6): the pinned seat when this candidate has one (or the seat its evidence names); else the first eligible
+ * THE SEAT FOR THIS CANDIDATE (O5, O6): the pinned seat when this candidate has one; else, for an earlier review (C2b), the primary seat; else the first eligible
  * seat that is not marked limited. Read-only: nothing is written until the first dispatch. A stop names every seat and why.
  */
 type SeatChoice =
@@ -375,6 +351,11 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
     return lim;
   };
   if (base === null) {
+    // C2c: a folder the host PROVIDES but that cannot be used (inside the checkout, or empty) is a stop, for one seat as for many. Only a
+    // host that provides no such place at all (null or absent) keeps the single-seat legacy operation, which is the accepted residual C10A-RA.
+    if (input.seatStateDir !== undefined && input.seatStateDir !== null) {
+      return { kind: 'stop', problems: ['the ProjectOS state folder this review is given cannot be used (it is inside the checkout, or empty); no review is asked for, and the owner must look at the host setup'] };
+    }
     if (multi) {
       return { kind: 'stop', problems: ['a reviewer seat list longer than one keeps each review on one seat, in ProjectOS\'s state folder outside the checkout; none is available here, so no review is asked for'] };
     }
@@ -400,25 +381,29 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
   }
   const pin = read.kind === 'ok' ? read.pin : null;
   const previous = pin === null || pin.rounds.length === 0 ? null : (pin.rounds[pin.rounds.length - 1] as SeatPinRound).workerId;
-  // READ FIRST, ALWAYS (R6): a pin for this candidate decides, whatever the list now holds. With none, evidence that an answer exists decides.
+  // READ FIRST, ALWAYS (R6): a pin for this candidate decides, whatever the list now holds. The checkout never chooses a seat (C2a): with no pin, only the earlier-review rule applies.
   let pinned = pin?.rounds.find((r) => r.candidateDigest === subject.candidateDigest && r.baseHead === subject.baseHead && r.briefSha256 === briefSha256);
-  if (pinned === undefined) {
-    const evidence = seatEvidence(sys, root, input, subject);
-    if (evidence !== null) {
+  // AN EARLIER REVIEW (C2b): no pin exists for this session at all, yet the checkout shows that a review of it began before pins. Its
+  // seat is the PRIMARY one (the first configured, which is `reviewerWorkerId`), and the round forbids substitution. Presence only.
+  if (pinned === undefined && pin === null && base !== null) {
+    const earlier = earlierReviewEvidence(sys, root, input);
+    if (earlier !== null) {
+      const primary = seats[0] as ReviewerSeat;
       pinned = {
         candidateDigest: subject.candidateDigest,
         baseHead: subject.baseHead,
         briefSha256,
-        workerId: evidence.workerId,
+        workerId: primary.worker.workerId,
         selectedAt: sys.now(),
         previousWorkerId: previous,
-        answered: true,
-        dispatches: 1,
+        answered: false,
+        dispatches: 0,
         pending: false,
         skips: [],
         moves: [],
+        noSubstitution: true,
       };
-      notes.push(`  the seat for this candidate is '${evidence.workerId}', taken from ${evidence.source}; that review answered, so the candidate is pinned to that seat and does not move`);
+      notes.push(`  an earlier review of this session is in the checkout (${earlier}); this review is held to the primary seat '${primary.worker.workerId}', and no other seat is asked for it`);
     }
   }
   if (pinned !== undefined) {
@@ -933,10 +918,12 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
    * first dispatch it was given for it (O5(b), R2, R3). The problem says which, so a stop is plain about why nothing moves.
    */
   const limitedResult = (u: NonNullable<Extract<SessionResult, { ok: false }>['usageLimit']>, problems: readonly string[]): IndependentReviewResult => {
-    const moveable = !answeredSeat && dispatchFirst;
+    const moveable = !answeredSeat && dispatchFirst && activeRound?.noSubstitution !== true;
     const usageLimited = { workerId: u.workerId, candidateDigest: u.candidateDigest, baseHead: subject.baseHead, briefSha256, detail: u.detail, resetAt: u.resetAt, moveable };
     const why = answeredSeat
       ? `the reviewer '${u.workerId}' reports a usage limit (${u.detail}) after it had answered this candidate; the review resumes on the same seat, and no other seat is asked, so nothing is credited`
+      : activeRound?.noSubstitution === true
+        ? `the reviewer '${u.workerId}' reports a usage limit (${u.detail}); this review is an earlier review of the session, held to its primary seat, so it is not moved to another seat and nothing is credited`
       : !dispatchFirst
         ? `the reviewer '${u.workerId}' reports a usage limit (${u.detail}) on a later dispatch of this review, not its first; the review is not moved to another seat, so nothing is credited`
         : null;

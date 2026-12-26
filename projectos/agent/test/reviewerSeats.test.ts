@@ -788,6 +788,81 @@ describe('contract 10A — canonical timestamps (C1b)', () => {
   });
 });
 
+// C2 (DR-01): seat identity comes ONLY from the pin in ProjectOS's state folder. The checkout is untrusted: a reviewer record or a kept
+// section in it can make a review more restrictive (an earlier review, on the primary seat, with no substitution), never choose a seat.
+describe('contract 10A — no seat identity from the checkout (C2, DR-01)', () => {
+  const RECORD = `${ROOT}/.projectops/execution/${SESSION}.reviewer.json`;
+  // The candidate's own digests and brief hash, taken from a probe run that is not part of any test below.
+  const probe = () => {
+    const p = world();
+    p.recordOf(p.run([p.seats.A(), p.seats.B()]));
+    return (fileText(p, PIN) as { rounds: { candidateDigest: string; baseHead: string; briefSha256: string }[] }).rounds[0] as {
+      candidateDigest: string;
+      baseHead: string;
+      briefSha256: string;
+    };
+  };
+  const fabricatedRecord = (round: { candidateDigest: string; baseHead: string }) =>
+    JSON.stringify({ schemaVersion: '1', sessionId: SESSION, candidateDigest: round.candidateDigest, baseHead: round.baseHead, reviewerWorkerId: 'seat-b' });
+
+  it('DR-01: a fabricated checkout reviewer record naming seat B does not choose B: the primary A is dispatched, B never, and the round forbids substitution', () => {
+    const round = probe();
+    const w = world({ files: { [RECORD]: fabricatedRecord(round) } });
+    const r = w.recordOf(w.run([w.seats.A(), w.seats.B()]));
+    expect(w.dispatches).toEqual(['seat-a']);
+    expect(r.reviewerWorkerId).toBe('seat-a');
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a', noSubstitution: true }] });
+  });
+
+  it('DR-01: the same record, and a genuine usage limit from the primary: the review stops, and B is never asked', () => {
+    const round = probe();
+    const w = world({ files: { [RECORD]: fabricatedRecord(round) }, replies: { 'seat-a': () => limit('usage limit reached') } });
+    const r = w.run([w.seats.A(), w.seats.B()]);
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+
+  it('DR-01: kept-section evidence in the checkout names no seat either: the primary is used, and the round forbids substitution', () => {
+    const w = world({ files: { [`${KEPT}/${SESSION}/anything.json`]: '{"binding":"[]","reviewerWorkerId":"seat-b"}' }, keptSections: true });
+    w.run([w.seats.A(), w.seats.B()], { keptSections: { dir: KEPT } });
+    expect(w.dispatches[0]).toBe('seat-a');
+    expect(w.dispatches).not.toContain('seat-b');
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a', noSubstitution: true }] });
+  });
+
+  it('C2d: an established pin naming seat B stays on B with two seats, and with a list that no longer names B the review stops: A is never chosen', () => {
+    const round = probe();
+    const pinned = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, rounds: [{ ...round, workerId: 'seat-b', selectedAt: NOW, previousWorkerId: null, answered: false, dispatches: 0, pending: false, skips: [], moves: [] }] });
+    const two = world({ files: { [PIN]: pinned } });
+    two.run([two.seats.A(), two.seats.B()]);
+    expect(two.dispatches[0]).toBe('seat-b');
+    const one = world({ files: { [PIN]: pinned } });
+    const r = one.run([one.seats.A()]);
+    expect(r.ok).toBe(false);
+    expect(one.dispatches).toEqual([]);
+  });
+
+  it('C2c: a state folder that is provided but unusable (inside the checkout) stops a single seat too: nothing is dispatched', () => {
+    const w = world();
+    const r = w.run([w.seats.A()], { seatStateDir: `${ROOT}/state` });
+    expect(r.ok).toBe(false);
+    expect(w.dispatches).toEqual([]);
+  });
+
+  it('C2c: no state folder at all (the platform gives none) and a single seat: the review runs as it did before pins', () => {
+    const w = world();
+    const r = w.recordOf(w.run([w.seats.A()], { seatStateDir: null }));
+    expect(r.reviewerWorkerId).toBe('seat-a');
+    expect(w.dispatches).toEqual(['seat-a']);
+  });
+
+  it('C2c: a pin write that fails for a single seat stops the review, and nothing falls back to the legacy path', () => {
+    const w = world({ failPinRenameFrom: 1 });
+    const r = w.run([w.seats.A()]);
+    expect(r.ok).toBe(false);
+  });
+});
+
 describe('contract 10A — records (O8)', () => {
   it('a record written before contract 10A still parses, and a record with the new fields parses too', () => {
     const old = {
@@ -1110,16 +1185,17 @@ describe('R6 — the pin is read first, always, and a single seat keeps one too'
     expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
   });
 
-  it('with the pin gone, a reviewer record for the same candidate names the seat: it is adopted, and its answer cannot be moved', () => {
+  it('C2b: with the pin gone, the checkout record of an earlier review holds the review to the primary seat: a limit on it stops, with no substitution', () => {
     let mode: 'say' | 'limit' = 'say';
     const w = world({ replies: { 'seat-a': (c) => (mode === 'say' ? say(c.instruction) : limit()) } });
     w.recordOf(w.run([w.seats.A(), w.seats.B()]));
     delete w.files[PIN];
     mode = 'limit';
-    const r = w.run([w.seats.B(), w.seats.A()]);
+    const r = w.run([w.seats.A(), w.seats.B()]);
     expect(r.ok).toBe(false);
     expect(w.dispatches).toEqual(['seat-a', 'seat-a']);
-    expect(r.ok ? '' : r.problems.join(' ')).toMatch(/after it had answered this candidate/);
+    expect(r.ok ? '' : r.problems.join(' ')).toMatch(/held to its primary seat/);
+    expect(fileText(w, PIN)).toMatchObject({ rounds: [{ workerId: 'seat-a', noSubstitution: true }] });
   });
 
   it('without a usable state folder a single seat still reviews, and the log says that no pin could be kept', () => {

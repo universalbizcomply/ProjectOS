@@ -162,7 +162,7 @@ function world(opts: WorldOpts = {}) {
     },
     read: (p) => files[p] ?? null,
     cwd: () => ROOT,
-    now: () => '2026-08-11T19:00:00Z',
+    now: () => '2026-08-11T19:00:00.000Z',
     readText: (p) => files[p] ?? null,
     writeText: (p, c) => {
       writes.push(p);
@@ -342,7 +342,7 @@ function attestation(over: Record<string, boolean> = {}): Record<string, boolean
  * earlier worker. Fixing pid and the fake clock keeps the id derivable here rather than hardcoded.
  */
 const FACTS = { pid: 4242, ppid: 1717, argv: ['C:/node.exe', 'projectos.js', 'run', '--execute'], cwd: 'C:/dev/x' };
-const NOW = '2026-08-11T19:00:00Z';
+const NOW = '2026-08-11T19:00:00.000Z';
 const RUN_ID = invocationIdFor(PHASE, NOW, FACTS.pid).slice(0, 8);
 const SESSION = `${PHASE}-${HEAD.slice(0, 12)}-${RUN_ID}`;
 /** The id a RESUME addresses: same phase and commit, with no run discriminator. */
@@ -5127,13 +5127,13 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   it('[contract 4, K7; critic G-01] a folder for kept sections that is inside the checkout, or not an absolute path, is not used at all', () => {
     for (const dir of [`${ROOT}/src/.state`, `${ROOT}`, 'relative/state', `${ROOT}/../proj/.state`]) {
       const p = preserved();
+      // C2c: the folder is PROVIDED but cannot be used, so the review stops before any section is asked, for the owner to look at
+      // the host setup. Nothing is kept under it, and the next pass stops the same way.
       const first = pass(p, { options: { contextStateDir: dir }, reply: lastSectionDenied });
-      expect(first.asked).toHaveLength(3);
+      expect(first.asked).toHaveLength(0);
       expect(first.written.filter((w) => w.includes('review-checkpoints') || w.includes('refused-commands'))).toEqual([]);
-      // Nothing was kept, so the next pass asks for every section, as it did before sections were kept.
       const second = pass(p, { options: { contextStateDir: dir } });
-      expect(second.asked).toHaveLength(3);
-      expect(recordOf(p).verdict).toBe('APPROVE');
+      expect(second.asked).toHaveLength(0);
     }
   });
 

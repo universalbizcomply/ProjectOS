@@ -51,14 +51,20 @@ seat is chosen, kept, and recorded.
    checkout, named by session id, and created exclusively. The pin records the candidate digest, the base commit, the seat, whether
    that seat has answered, and any moves. A later pass for the same session and candidate, whether a restart, a retry, a resume, a
    review-only pass, a limit expiry or a reordered list, uses the same seat. A seat that has answered never moves, and an answer is
-   recorded before anything can move: a refusal that says it answered counts, and so does a verdict that parsed and an adopted kept
-   answer. A pin is read first, always, so a configured list that changed cannot supersede an established review; with no pin, a
-   reviewer record or kept section for the same candidate names the seat, and that seat is adopted. A pin that cannot be read, has no
-   round, or holds a malformed round or move stops the review for the owner; it is never replaced.
+   recorded before anything can move: a refusal that says it answered counts, and so does a verdict that parsed and a kept
+   answer. A pin is read first, always, so a configured list that changed cannot supersede an established review. The checkout never
+   chooses a seat: a reviewer record or kept section in it is never read for a seat. When no pin exists for the session at all but the
+   checkout holds a reviewer record or kept section for the session (an earlier review, begun before pins), the review is held to the
+   primary seat, its round is marked `noSubstitution`, and a limit on it stops the review. A pin that cannot be read, has no round, or
+   holds a malformed round or move stops the review for the owner; it is never replaced. Timestamps in marks and pins must be canonical
+   (`YYYY-MM-DDTHH:mm:ss.sssZ`, the form `toISOString` writes), so an impossible date or a time without milliseconds is malformed.
+   When the host gives a state folder that cannot be used (inside the checkout, or empty), the review stops, for one seat as for many.
+   Only a host that gives no state folder at all keeps the single-seat legacy operation (residual C10A-RA below).
 7. **Correction rounds.** A changed candidate is a new obligation, and the loop may choose a seat afresh. The record then names the
    previous round's seat if it differs, so the gatekeeper can see the change.
 8. **Records (O8).** Every reviewer record names the reviewer's worker id and kind, both providers, `providerDistinct`, the gatekeeper's
-   provider overlap, and, where they happened, the moves and the previous round's seat. The run log names the seat and the overlap.
+   provider overlap, and, where they happened, the moves (`seatSubstitutions`), the seats passed over (`seatSkips`) and the previous
+   round's seat. The run log names the seat and the overlap.
    Records written before this change still parse.
 
 Every new dispatch honours the platform stop, checked before the substitute is asked. The existing one same-seat repeat after a lost
@@ -105,11 +111,13 @@ are never deleted to make a review run. Delete one only when the session is aban
 
 ## Honest limits
 
-- **Only the Codex adapter classifies a usage limit (O1).** `codex-cli` reports one when its stream has a `turn.failed` frame whose
-  message begins "You've hit your usage limit" (either apostrophe), with no `turn.completed` frame, and with no item frame of any kind
-  (`item.started`, `item.updated`, `item.completed`) and no unreadable line anywhere in the stream. A stream that acted, completed,
-  or has any unclear line is an ordinary failure. The classification is made whatever the exit code: a real limited run exits non-zero.
-  The reset time is read from "try again at <Mon> <D>, <YYYY> <h>:<mm> AM/PM" as LOCAL time, since the CLI gives no zone; a text that
+- **Only the Codex adapter classifies a usage limit (O1), and only an exact stream.** `codex-cli` reports one only when every
+  non-empty stdout line is a JSON object and the lines are, in this order and with nothing else: one `thread.started` with a
+  `thread_id`, one `turn.started`, one `error` whose message is the usage-limit text ("You've hit your usage limit", either apostrophe),
+  and one `turn.failed` whose error message is that text. Any other line, any repeat or missing frame, or any item or completion
+  frame is an ordinary failure. The classification is made whatever the exit code: a real limited run exits non-zero.
+  The reset time is read from "try again at <Mon> <D><ordinal>, <YYYY> <h>:<mm> AM/PM" (for example "Mar 3rd, 2027 9:15 PM") as LOCAL
+  time, since the CLI gives no zone; a text that
   does not parse gives no reset time. The 24-hour clamp and the 60-minute default apply either way. The message and its URLs are not
   stored. No other adapter classifies a limit yet; a limit from one of them is an ordinary failure until its own fixtures exist.
 - **Ordinary sectioned reviews keep no durable sections.** Kept sections exist only for a review-only pass. In an ordinary sectioned review,
@@ -118,5 +126,10 @@ are never deleted to make a review run. Delete one only when the session is aban
   ends before the outcome is written, the next pass treats that seat as possibly answered: it does not move, and the review stays on
   the same seat.
 - The state files are tamperable by the owner's own account. That is accepted in the threat model.
+- **C10A-RA (accepted, Card 93, 26 Dec 2026).** A single-seat project whose host gives no ProjectOS state folder at all has no pin, as
+  on main: a different single reviewer committed by the owner reviews. An unusable folder, an unreadable pin, or a failed pin write
+  still stop the review.
+- **C10A-RB (accepted, Card 93, 26 Dec 2026).** A review started before this machinery has no pin. It continues on the project's primary
+  configured seat, and that round is not eligible for substitution.
 - A clock that has gone back treats a mark as expired, as the rule above says. That is deliberate: a mark whose time cannot be trusted
   does not hold a seat out.

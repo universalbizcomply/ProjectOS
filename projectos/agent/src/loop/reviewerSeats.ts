@@ -327,6 +327,11 @@ export interface SeatPinRound {
   /** Seats passed over when this round was chosen, with why. Logged again on each resumed pass (O8). */
   readonly skips: SeatSkip[];
   readonly moves: SeatMove[];
+  /**
+   * True for a round an earlier review of this session began before any pin existed (C2b): its seat is the primary one, and a
+   * limit on it never moves the review to another seat. Absent or false otherwise.
+   */
+  readonly noSubstitution?: boolean;
 }
 
 export interface SeatPin {
@@ -382,6 +387,7 @@ function wholeRound(r: Partial<SeatPinRound> | null): boolean {
     isText(r.workerId) &&
     wholeAt(r.selectedAt) &&
     (r.previousWorkerId === null || isText(r.previousWorkerId)) &&
+    (r.noSubstitution === undefined || typeof r.noSubstitution === 'boolean') &&
     typeof r.answered === 'boolean' &&
     typeof r.pending === 'boolean' &&
     Number.isSafeInteger(r.dispatches) &&
