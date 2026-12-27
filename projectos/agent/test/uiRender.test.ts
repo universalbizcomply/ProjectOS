@@ -277,7 +277,9 @@ describe('R6: an exact payload is shown exactly, or no decision is offered for i
   });
 
   it('a line break in the single-line type refuses the payload', () => {
-    const c = card({ id: 'card_r6type01', what: 'Change' }, { category: 'internal', exactPayload: { type: 'change\nfake', summary: 'Update notes' } });
+    // A type that is not one of the store's kinds, with a line break in it: the cast is the test's own, to build the bad value.
+    const badType = 'change\nfake' as unknown as 'change';
+    const c = card({ id: 'card_r6type01', what: 'Change' }, { category: 'internal', exactPayload: { type: badType, summary: 'Update notes' } });
     const html = renderPage(snap({ cards: [c] }));
     expect(html).not.toContain(offered('card_r6type01'));
     expect(html).not.toContain('[U+000A]');
