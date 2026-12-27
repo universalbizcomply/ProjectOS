@@ -52,11 +52,15 @@ const bodyStmts = (p, fnIndex = 0) => p.sf.statements[fnIndex].body.statements;
 const tail = (p, i) => identsNamed(p, "x")[i];
 
 // ---- loader (C1) ----
-const stubPackage = (dir, version, main = "lib/typescript.js") => {
+const stubPackage = (dir, version, main = "lib/typescript.js", libSource = "module.exports = {};\n") => {
   fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "typescript", version, main }));
-  fs.writeFileSync(path.join(dir, "lib", "typescript.js"), "module.exports = {};\n");
+  fs.writeFileSync(path.join(dir, "lib", "typescript.js"), libSource);
 };
+// A compiler stub that passes the version and entry checks, so the test reaches the parser-version and probe checks.
+const COMPILER_STUB = (version, diagnostics) =>
+  `module.exports = { version: ${JSON.stringify(version)}, ScriptKind: { TS: 3 }, SyntaxKind: {}, ScriptTarget: { Latest: 99 },
+  createSourceFile: () => ({ parseDiagnostics: ${diagnostics} }) };\n`;
 const junction = (target, link) => {
   fs.mkdirSync(path.dirname(link), { recursive: true });
   fs.symlinkSync(target, link, "junction");
@@ -115,13 +119,15 @@ add("loader: package version '5e0' is refused (only a plain major-5 form passes)
   withScratch("ts-ast", (base) => {
     const repo = path.join(base, "repo");
     stubPackage(path.join(repo, "projectos", "agent", "node_modules", "typescript"), "5e0");
-    return expectUnreadable(A.parseFromRoot(repo, "const x = 1;", "a.ts"), "loader");
+    const r = A.parseFromRoot(repo, "const x = 1;", "a.ts");
+    return expectUnreadable(r, "loader") || (/major 5/.test(r.why) ? null : `refused for another reason: ${r.why}`);
   }));
 add("loader: package version 6.0.0 is refused", () =>
   withScratch("ts-ast", (base) => {
     const repo = path.join(base, "repo");
     stubPackage(path.join(repo, "projectos", "agent", "node_modules", "typescript"), "6.0.0");
-    return expectUnreadable(A.parseFromRoot(repo, "const x = 1;", "a.ts"), "loader");
+    const r = A.parseFromRoot(repo, "const x = 1;", "a.ts");
+    return expectUnreadable(r, "loader") || (/major 5/.test(r.why) ? null : `refused for another reason: ${r.why}`);
   }));
 
 // A root with no node_modules at all (a fresh empty folder).
@@ -580,6 +586,161 @@ add("reformatting: the same write forms and reached declarations under spacing a
     if (JSON.stringify(rows) !== JSON.stringify(want)) return `${JSON.stringify(v)} gave ${JSON.stringify(rows)}`;
   }
   return null;
+});
+
+// ---- loader and parser checks, each with a stub that passes every earlier check ----
+add("loader: a package that says 5 whose compiler reports version 6 is refused (the parser's own version)", () =>
+  withScratch("ts-ast", (base) => {
+    const repo = path.join(base, "repo");
+    stubPackage(path.join(repo, "projectos", "agent", "node_modules", "typescript"), "5.0.0", "lib/typescript.js", COMPILER_STUB("6.0.0", "[{}]"));
+    const r = A.parseFromRoot(repo, "const x = 1;", "a.ts");
+    return expectUnreadable(r, "loader") || (/not a TypeScript 5 compiler/.test(r.why) ? null : `refused for another reason: ${r.why}`);
+  }));
+add("loader: a compiler that reports no syntax diagnostics at all is refused (the probe)", () =>
+  withScratch("ts-ast", (base) => {
+    const repo = path.join(base, "repo");
+    stubPackage(path.join(repo, "projectos", "agent", "node_modules", "typescript"), "5.0.0", "lib/typescript.js", COMPILER_STUB("5.0.0", "[]"));
+    const r = A.parseFromRoot(repo, "const x = 1;", "a.ts");
+    return expectUnreadable(r, "loader") || (/syntax errors as diagnostics/.test(r.why) ? null : `refused for another reason: ${r.why}`);
+  }));
+// ---- parse and input ----
+add("input: a fake parse result (status ok, no tree) given to writesTo is unreadable (input), not an internal error", () =>
+  expectUnreadable(A.writesTo({ status: "ok" }, "x"), "input"));
+add("input: a fake node (a SourceFile kind with no position) is not a node (unsupported, never ok with zero results)", () => {
+  const ts = A.loadTypeScript().ts;
+  return expectStatus(A.callsTo({ kind: ts.SyntaxKind.SourceFile }, "x"), "unsupported");
+});
+add("input: a detached node (no source file above it) is unsupported", () => {
+  const ts = A.loadTypeScript().ts;
+  return expectStatus(A.identifierNodes(ts.factory.createIdentifier("x"), "x"), "unsupported");
+});
+add("input: writesTo with a name that is not an identifier is unsupported (not ok with no writes)", () =>
+  expectStatus(A.writesTo(P("x = 1;"), "a.b"), "unsupported"));
+add("input: a bogus name passed to functionBody is unsupported", () => expectStatus(A.functionBody(P("function f() {}"), 42), "unsupported"));
+// ---- memo bound by characters (the entry-count bound alone does not cover it) ----
+add("memo: a single text longer than the character bound is not kept in the memo", () => {
+  A.clearCache();
+  const big = "/*" + "a".repeat(8000001) + "*/ const z = 1;";
+  const r = P(big);
+  const s = A.cacheStats();
+  if (r.status !== "ok") return `status ${r.status}: ${r.why}`;
+  return s.chars <= s.maxChars ? null : `memo holds ${s.chars} characters against a bound of ${s.maxChars}`;
+});
+// ---- ambient, blockers, and reference positions ----
+add("ambient: a parameter default inside `declare function` is not an executable write", () => expectRows(W("declare function f(x = 1): void;", "x"), []));
+add("blocker: a direct eval refuses writes and bindings for the whole file", () => {
+  const p = P('eval("var x = 2"); let x = 0; x = 1;');
+  return expectStatus(A.writesTo(p, "x"), "unsupported") || expectStatus(A.bindingOf(p, identsNamed(p, "x")[2]), "unsupported");
+});
+add("valueReference: a qualified-name left part (N in N.b) is not a value reference", () => {
+  const p = P("let N = 0; import a = N.b;");
+  return expectStatus(A.bindingOf(p, identsNamed(p, "N")[1]), "unsupported");
+});
+add("valueReference: a binding element's property name (a in {a: x}) is not a value reference", () => {
+  const p = P("let a = 1; const { a: x } = o; x;");
+  return expectStatus(A.bindingOf(p, identsNamed(p, "a")[1]), "unsupported");
+});
+add("writes: a prefix ! and typeof and unary minus on x are not writes", () =>
+  expectRows(W("let x = 0; !x; typeof x; -x;", "x"), [[at("let x = 0; !x; typeof x; -x;", "x = 0"), "declaration", "let", at("let x = 0; !x; typeof x; -x;", "x = 0")]]));
+add("guard: a throw inside a loop in the range skips the guard (ok false)", () => {
+  const { s } = gb("function f() { a(); for (;;) { throw e; } g(); b(); }");
+  const r = A.guardedBetween(s[0], s[3], s[2]);
+  return r.status === "ok" && r.guarded === false ? null : `got ${r.status} ${r.guarded}`;
+});
+
+add("ambient: the parser flags every node of a declaration file (why the file test is redundant under this compiler)", () => {
+  const ts = A.loadTypeScript().ts;
+  const sf = P("var x = 1; function g(a = 1) { let q = 2; }", "types.d.ts").sf;
+  let unflagged = 0;
+  const visit = (n) => {
+    if (!(n.flags & ts.NodeFlags.Ambient)) unflagged++;
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return unflagged === 0 ? null : `${unflagged} nodes of a declaration file are not flagged ambient`;
+});
+
+// ---- added after the mutation table: each kills a mutation that survived the first cases ----
+add("sloppy-only: a block function with no other declaration still refuses the name (single declaration)", () => {
+  const p = P("if (a) { function x() {} } x;");
+  return expectStatus(A.bindingOf(p, identsNamed(p, "x").pop()), "unsupported") || expectStatus(A.writesTo(p, "x"), "unsupported");
+});
+add("scope: writesTo with a scope reports only the writes inside it", () => {
+  const src = "function f() { x = 1; } x = 2;";
+  const p = P(src);
+  const r = A.writesTo(p, "x", p.sf.statements[0]);
+  return r.status === "ok" && r.writes.length === 1 && r.writes[0].start === at(src, "x = 1") ? null : `got ${r.status} ${JSON.stringify(rowsOf(r))}`;
+});
+add("case block: a let in one case clause is visible in another (CaseBlock region)", () => {
+  const src = "switch (a) { case 1: let x = 1; break; case 2: x = 2; }";
+  return expectRows(W(src, "x"), [
+    [at(src, "x = 1"), "declaration", "let", at(src, "x = 1")],
+    [at(src, "x = 2"), "assign", "let", at(src, "x = 1")],
+  ]);
+});
+add("var in a body is not visible in a parameter default (var region is the body)", () => {
+  const src = "function f(a = (x = 1)) { var x = 2; }";
+  return expectRows(W(src, "x"), [
+    [at(src, "x = 1"), "assign", null, null],
+    [at(src, "x = 2"), "declaration", "var", at(src, "x = 2")],
+  ]);
+});
+add("named function expression does not leak to a sibling of its enclosing declaration", () => {
+  const p = P("const a = [function x() {}, x];");
+  return expectNoDecl(A.bindingOf(p, identsNamed(p, "x")[1]));
+});
+add("enclosing 'function' returns the nearest function-like ancestor (asserted kind)", () => {
+  const p = P("function f() { a(); }");
+  const r = A.enclosing(identsNamed(p, "a")[0], "function");
+  return r.status === "ok" && r.node.kind === p.ts.SyntaxKind.FunctionDeclaration ? null : `status ${r.status}`;
+});
+add("calls: a tagged template with a computed tag counts as a computed callee", () => {
+  const r = A.callsTo(P("a[k]`x`;").sf, "sys.w");
+  return r.count === 0 && r.computedCallees === 1 ? null : `count ${r.count}, computedCallees ${r.computedCallees}`;
+});
+add("guard: from after the operation (iT <= iF) is unsupported", () => {
+  const { s } = gb("function f() { a(); b(); g(); }");
+  return expectStatus(A.guardedBetween(s[1], s[0], s[2]), "unsupported");
+});
+add("guard: the guard equal to the operation is unsupported", () => {
+  const { s } = gb("function f() { a(); g(); b(); }");
+  return expectStatus(A.guardedBetween(s[0], s[2], s[2]), "unsupported");
+});
+add("guard: a throw in the range skips the guard (ok false)", () => {
+  const { s } = gb("function f() { a(); if (c) throw e; g(); b(); }");
+  const r = A.guardedBetween(s[0], s[3], s[2]);
+  return r.status === "ok" && r.guarded === false ? null : `got ${r.status} ${r.guarded}`;
+});
+add("guard: a labelled break whose target is inside the range does not skip the guard (ok true)", () => {
+  const { s } = gb("function f() { a(); out: for (;;) { break out; } g(); b(); }");
+  const r = A.guardedBetween(s[0], s[3], s[2]);
+  return r.status === "ok" && r.guarded === true ? null : `got ${r.status} ${r.guarded}`;
+});
+add("memo: the least recently used entry is evicted, not the one just reused", () => {
+  A.clearCache();
+  const keep = "const keepLru = 1;";
+  const first = P(keep).sf;
+  for (let i = 0; i < 31; i++) P(`const lru${i} = ${i};`);
+  P(keep);
+  for (let i = 0; i < 3; i++) P(`const more${i} = ${i};`);
+  return P(keep).sf === first ? null : "the reused entry was evicted (first in, first out, not least recently used)";
+});
+add("forms: a destructuring parameter default is a parameter-default write (param binding asserted)", () => {
+  const src = "function g({ x = 2 }) {}";
+  return expectRows(W(src, "x"), [[at(src, "x = 2"), "parameter-default", "param", at(src, "x = 2")]]);
+});
+add("forms: a spread target, an object spread target and a parenthesised target are writes", () => {
+  const a = W("let x; [...x] = a;", "x");
+  const b = W("let x; ({ ...x } = o);", "x");
+  const c = W("let x; (x) = 1;", "x");
+  const fa = a.writes ? a.writes.map((w) => w.form).join(",") : a.status;
+  const fb = b.writes ? b.writes.map((w) => w.form).join(",") : b.status;
+  const fc = c.writes ? c.writes.map((w) => w.form).join(",") : c.status;
+  return fa === "destructuring-assign" && fb === "destructuring-assign" && fc === "assign" ? null : `forms ${fa} | ${fb} | ${fc}`;
+});
+add("bindingOf: a non-identifier node is unsupported, not a declaration of undefined", () => {
+  const p = P("x;");
+  return expectStatus(A.bindingOf(p, p.sf.statements[0]), "unsupported");
 });
 
 // ---- real sources (kept) ----
