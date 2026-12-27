@@ -160,6 +160,15 @@ function isolatedGitEnv(isolation: { readonly indexFile?: string }): NodeJS.Proc
   };
 }
 
+/** What `statWithin` found at a path. See the member's own note. */
+export interface WithinStat {
+  readonly kind: 'file' | 'dir' | 'nothing' | 'no';
+  /** The file's size in bytes, for `file`; 0 otherwise. */
+  readonly size: number;
+  /** The entry's link count, for `file` and `dir`; 0 otherwise. A file with more than one name is shared with another path. */
+  readonly links: number;
+}
+
 export interface System {
   cwd(): string;
   /** Current time as an ISO-8601 string. */
@@ -186,6 +195,15 @@ export interface System {
    * round 8). Optional, as `regularFileWithin` is, and absent means yes. Never throws; anything it cannot tell is no.
    */
   nothingAt?(path: string): boolean;
+  /**
+   * What is at `path`, reached from `root` ONE FOLDER AT A TIME with no link followed on the way, and the entry's own size
+   * and link count (UI-1 page only; additive, and no other caller uses it). `file`: a regular file; `dir`: a real folder;
+   * `nothing`: no entry, with every folder above it real; `no`: a link, a junction, a device, a folder on the way that is not
+   * a real folder, or anything that could not be told. Optional: absent means the caller refuses.
+   */
+  statWithin?(root: string, path: string): WithinStat;
+  /** The entry names in a real folder, or `null` when it cannot be listed. Unlike `listDir`, never `[]` for a failure. Optional. */
+  listDirStrict?(path: string): readonly string[] | null;
   /**
    * May a file be WRITTEN at `path` without the write landing anywhere but there: every folder from `root` down a real
    * folder, and at the path either nothing, or a regular file that has no other name? (Card 69, structured review round 10:
@@ -539,6 +557,42 @@ function plainEntryWithin(root: string, path: string): 'file' | 'nothing' | 'no'
   }
 }
 
+const NO_ENTRY: WithinStat = { kind: 'no', size: 0, links: 0 };
+
+/**
+ * `statWithin`: every step from the root down is looked at with `lstat`, so a link or junction on the way is `no` even when
+ * it points at a folder inside the root. A folder missing on the way is `nothing` (nothing lies below it, and every folder
+ * above it was checked as real). Anything else is `no`.
+ */
+function statEntryWithin(root: string, path: string): WithinStat {
+  try {
+    const named = relative(root, path);
+    if (named === '' || named === '..' || named.startsWith(`..${sep}`) || isAbsolute(named)) return NO_ENTRY;
+    const steps = named.split(sep);
+    let at = root;
+    for (const [i, step] of steps.entries()) {
+      at = join(at, step);
+      const last = i === steps.length - 1;
+      let entry;
+      try {
+        entry = lstatSync(at);
+      } catch (error) {
+        return (error as { code?: unknown } | null)?.code === 'ENOENT' ? { kind: 'nothing', size: 0, links: 0 } : NO_ENTRY;
+      }
+      if (entry.isSymbolicLink()) return NO_ENTRY;
+      if (last) {
+        if (entry.isDirectory()) return { kind: 'dir', size: 0, links: entry.nlink };
+        if (entry.isFile()) return { kind: 'file', size: entry.size, links: entry.nlink };
+        return NO_ENTRY;
+      }
+      if (!entry.isDirectory()) return NO_ENTRY;
+    }
+    return NO_ENTRY;
+  } catch {
+    return NO_ENTRY;
+  }
+}
+
 export const nodeSystem: System = {
   cwd() {
     if (processRoot === null) {
@@ -626,6 +680,16 @@ export const nodeSystem: System = {
       return readdirSync(path);
     } catch {
       return [];
+    }
+  },
+  statWithin(root, path) {
+    return statEntryWithin(root, path);
+  },
+  listDirStrict(path) {
+    try {
+      return readdirSync(path);
+    } catch {
+      return null;
     }
   },
   renameFile(from, to) {
