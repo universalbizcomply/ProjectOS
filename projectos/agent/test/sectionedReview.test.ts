@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BASELINE_NOT_WRITTEN, DELTA_EARLIER_NOT_WHOLE, STALE_KEPT_ANSWER, STORED_STRING_WITHHELD, candidateStillReviewed, countLines, reviewBaselineAnchors, reviewedDigest, runIndependentReview, storedString, type IndependentReviewResult } from '../src/loop/independentReview.js';
-import { reviewBaselinePath } from '../src/loop/reviewerSeats.js';
+import { BASELINE_NOT_WRITTEN, DELTA_EARLIER_NOT_WHOLE, STALE_KEPT_ANSWER, STORED_STRING_WITHHELD, candidateStillReviewed, countLines, reviewAnchorKind, reviewBaselineAnchors, reviewedDigest, runIndependentReview, storedString, type IndependentReviewResult } from '../src/loop/independentReview.js';
+import { ATTESTATION_STATEMENT, readReviewAttestation, reviewAttestationPath, reviewBaselinePath, writeReviewAttestation } from '../src/loop/reviewerSeats.js';
 import { computeCandidateIdentity } from '../src/loop/candidateIdentity.js';
 import {
   DELTA_BAR,
@@ -105,6 +105,8 @@ interface WorldOptions {
   extraVouched?: readonly string[];
   /** Read at every call: the digest of the earlier reviewer record the loop holds (contract 11, C: GC11-05). */
   earlierSha256?: string;
+  /** Read at every call: how the owner attestation anchors a delta review (contract 11, C). */
+  deltaAnchor?: 'owner-attestation';
 }
 
 /** A review world: `sizes` is path to bytes. The adapter records every instruction it was given. */
@@ -195,6 +197,7 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     ...(opts.stateDir !== undefined ? { seatStateDir: opts.stateDir } : {}),
     ...(opts.extraVouched !== undefined ? { vouchedDigests: opts.extraVouched } : {}),
     ...(opts.earlierSha256 !== undefined ? { earlierRecordSha256: opts.earlierSha256 } : {}),
+    ...(opts.deltaAnchor !== undefined ? { deltaAnchor: opts.deltaAnchor } : {}),
     ...(opts.earlierFromSections === true ? { earlierFromSections: true } : {}),
     ...(opts.kept !== undefined ? { keptSections: { dir: opts.kept } } : {}),
     haltCheck: () => { halts += 1; return opts.halt?.(halts) ?? null; },
@@ -2382,5 +2385,106 @@ describe('contract 11 C: the corrective batch (GC11-01 to GC11-06, and the owner
     const w = world(BIG, { stateDir: STATE, reply: (i) => say(i, { verdict: 'REJECT', reviews: [], findings: [rawFinding('R1', 'MEDIUM')] }) });
     expect(w.run().ok).toBe(true);
     expect(w.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeUndefined();
+  });
+
+  it('attestation: a malformed digest, a second attestation and an attestation beside a real baseline are each refused; one is written whole', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'ABC', '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'A'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    const written = writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z');
+    expect(written.ok).toBe(true);
+    expect(readReviewAttestation(w.sys, STATE, SESSION)).toMatchObject({ sessionId: SESSION, recordSha256: 'e'.repeat(64), statement: ATTESTATION_STATEMENT });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'f'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    const withBaseline = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(withBaseline.run().ok).toBe(true);
+    expect(writeReviewAttestation(withBaseline.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+  });
+
+  it('attestation: a digest that matches the checkout record anchors as an attestation; a mismatch or a malformed attestation anchors nothing', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+    writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBe('attestation');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'f'.repeat(64))).toBeNull();
+    w.files[reviewAttestationPath(STATE, SESSION) ?? ''] = '{"not":"an attestation"}';
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+  });
+
+  it('attestation: an attested delta review lists no paths, and its record says it was anchored by the owner', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, deltaAnchor: 'owner-attestation', reply: (i) => say(i, resolved) });
+    const rec = recordOf(w.run());
+    expect(rec.deltaAnchor).toBe('owner-attestation');
+    expect(w.instructions[0]).toContain(DELTA_NO_BASELINE);
+    const plain = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, reply: (i) => say(i, resolved) });
+    expect(recordOf(plain.run()).deltaAnchor).toBeUndefined();
+  });
+
+  it('F2: a baseline of another record is the only anchor once it exists: a matching attestation anchors nothing beside it', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(true);
+    expect(w.run().ok).toBe(true);
+    expect(w.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeDefined();
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, recordSha(w.recordText()))).toBe('baseline');
+  });
+
+  it('F1: the gatekeeper evidence summary carries the delta flag and the owner anchor of an attested delta review', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, deltaAnchor: 'owner-attestation', reply: (i) => say(i, resolved) });
+    const summary = reviewerSummary(recordOf(w.run()));
+    expect(summary).toMatchObject({ deltaReview: true, deltaAnchor: 'owner-attestation' });
+    const plain = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, reply: (i) => say(i, resolved) });
+    const plainSummary = reviewerSummary(recordOf(plain.run()));
+    expect(plainSummary).toMatchObject({ deltaReview: true });
+    expect(plainSummary).not.toHaveProperty('deltaAnchor');
+  });
+
+  describe('F5: the attestation is read back as strictly as a baseline', () => {
+    const valid = { schemaVersion: '1', sessionId: SESSION, recordSha256: 'e'.repeat(64), statement: ATTESTATION_STATEMENT, attestedAt: '2026-12-24T01:00:00.000Z' };
+    const readText = (text: string) => {
+      const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+      w.files[reviewAttestationPath(STATE, SESSION) ?? ''] = text;
+      return readReviewAttestation(w.sys, STATE, SESSION);
+    };
+    const json = (o: Record<string, unknown>) => `${JSON.stringify(o, null, 2)}\n`;
+
+    it('the whole record is read; each field is a check of its own', () => {
+      expect(readText(json(valid))).toMatchObject({ recordSha256: 'e'.repeat(64), attestedAt: valid.attestedAt });
+      for (const key of Object.keys(valid)) {
+        const rest: Record<string, unknown> = { ...valid };
+        delete rest[key];
+        expect(readText(json(rest)), `without ${key}`).toBeNull();
+      }
+    });
+
+    it.each([
+      ['schemaVersion 2', { schemaVersion: '2' }],
+      ['another session', { sessionId: 'PROJECTOS-OTHER-PHASE1A-3e057cd17b03-ae26b4a8' }],
+      ['an upper-case digest', { recordSha256: 'E'.repeat(64) }],
+      ['a short digest', { recordSha256: 'e'.repeat(63) }],
+      ['another statement', { statement: 'the owner says so' }],
+      ['an attestedAt that is not a time', { attestedAt: 'yesterday' }],
+      ['an attestedAt that is an impossible date', { attestedAt: '2026-13-40T00:00:00.000Z' }],
+      ['a key nobody wrote', { extra: 1 }],
+    ])('refused: %s', (_name, change) => {
+      expect(readText(json({ ...valid, ...change }))).toBeNull();
+    });
+
+    it('refused: a duplicate key, whose last value would otherwise win', () => {
+      const text = json(valid).replace('"recordSha256"', `"recordSha256": "${'f'.repeat(64)}",\n  "recordSha256"`);
+      expect(readText(text)).toBeNull();
+    });
+  });
+
+  it('attestation: only the owner command and the reviewer seat file name the attestation writer or its folder', () => {
+    const src = join(process.cwd(), 'src');
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
+      const p = join(dir, n);
+      return statSync(p).isDirectory() ? walk(p) : n.endsWith('.ts') ? [p] : [];
+    });
+    const files = walk(src).map((p) => ({ path: relative(process.cwd(), p).replace(/\\/g, '/'), text: readFileSync(p, 'utf8') }));
+    const writers = files.filter((f) => f.text.includes('writeReviewAttestation')).map((f) => f.path).sort();
+    expect(writers).toEqual(['src/commands/review.ts', 'src/loop/reviewerSeats.ts']);
+    const folder = files.filter((f) => f.text.includes('review-attestations')).map((f) => f.path).sort();
+    expect(folder).toEqual(['src/loop/reviewerSeats.ts']);
   });
 });

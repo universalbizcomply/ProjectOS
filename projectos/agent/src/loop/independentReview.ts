@@ -63,6 +63,7 @@ import {
   gatekeeperOverlap,
   gatekeeperProviderOf,
   providerKey,
+  readReviewAttestation,
   readReviewBaseline,
   readSeatPin,
   seatIneligibility,
@@ -207,6 +208,8 @@ export interface IndependentReviewInput {
   readonly deltaReview?: boolean;
   /** The digest of the earlier reviewer record the loop holds (GC11-05): a baseline names changed paths only if it is that record's. */
   readonly earlierRecordSha256?: string | null;
+  /** How the owner's attestation anchors this delta review (contract 11, C). Set by the loop, for a review-only pass only. */
+  readonly deltaAnchor?: 'owner-attestation';
 }
 
 export type IndependentReviewResult =
@@ -364,11 +367,23 @@ export function changedSince(baseline: readonly CandidateEntry[], now: readonly 
  * record from the checkout, so it may start a delta review only when the trusted baseline names the same record. False whenever there is
  * no usable state folder, no baseline, no digest, or the baseline cannot be read whole.
  */
-export function reviewBaselineAnchors(sys: System, root: string, dir: string | null | undefined, sessionId: string, recordSha256: string | null): boolean {
+export function reviewAnchorKind(sys: System, root: string, dir: string | null | undefined, sessionId: string, recordSha256: string | null): 'baseline' | 'attestation' | null {
   const base = usableSeatStateDir(root, dir);
-  if (base === null || recordSha256 === null) return false;
-  const baseline = parseReviewBaseline(readReviewBaseline(sys, base, sessionId), sessionId, null);
-  return baseline !== null && baseline.recordSha256 === recordSha256;
+  if (base === null || recordSha256 === null) return null;
+  // A BASELINE THAT EXISTS IS THE ONLY ANCHOR (F2): one of another record, or one that cannot be read, anchors nothing, and the owner's
+  // attestation is not consulted beside it. Only a session with no baseline at all can be anchored by the attestation.
+  const baselineText = readReviewBaseline(sys, base, sessionId);
+  if (baselineText !== null) {
+    const baseline = parseReviewBaseline(baselineText, sessionId, null);
+    return baseline !== null && baseline.recordSha256 === recordSha256 ? 'baseline' : null;
+  }
+  // THE OWNER'S ATTESTATION (contract 11, C): it anchors the same record and nothing more; no paths come from it.
+  const attested = readReviewAttestation(sys, base, sessionId);
+  return attested !== null && attested.recordSha256 === recordSha256 ? 'attestation' : null;
+}
+
+export function reviewBaselineAnchors(sys: System, root: string, dir: string | null | undefined, sessionId: string, recordSha256: string | null): boolean {
+  return reviewAnchorKind(sys, root, dir, sessionId, recordSha256) !== null;
 }
 
 /** Are the bytes about to be sealed for the gatekeeper still the bytes the reviewer reviewed? */
@@ -1086,6 +1101,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       recordedAt: input.now,
       ...(followUps.length > 0 ? { followUps } : {}),
       ...(delta ? { deltaReview: true as const } : {}),
+      ...(delta && input.deltaAnchor === 'owner-attestation' ? { deltaAnchor: 'owner-attestation' as const } : {}),
       ...(sections !== undefined ? { sections, sectionsPlanned: sectionsPlanned ?? sections.length } : {}),
     };
     const problems = reviewerRecordProblems(record, subject, nonce);

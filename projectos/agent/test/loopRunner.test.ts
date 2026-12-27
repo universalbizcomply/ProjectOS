@@ -37,7 +37,8 @@ import { APPROVED_PILOT_POLICY } from '@projectos/core';
 import { PLATFORM_STOP_STATEMENT } from '../src/loop/platformStop.js';
 import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
-import { DELTA_BAR } from '../src/loop/reviewRoles.js';
+import { DELTA_BAR, DELTA_NO_BASELINE } from '../src/loop/reviewRoles.js';
+import { ATTESTATION_STATEMENT } from '../src/loop/reviewerSeats.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
 import type { InteractiveHandoff, InteractiveQuestion } from '../src/loop/interactiveGatekeeper.js';
@@ -5179,6 +5180,41 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(second.asked).toEqual([]);
     expect(second.text).not.toContain('kept from an earlier pass');
   });
+
+  // ATTESTATION-TESTS-BEGIN (contract 11, C, Card 99: removed from the first commit of the batch)
+  const ATT_DIR = 'C:/state/attest-runner';
+  const attestationJson = (digest: string) => `${JSON.stringify({ schemaVersion: '1', sessionId: SESSION, recordSha256: digest, statement: ATTESTATION_STATEMENT, attestedAt: '2026-12-24T01:00:00.000Z' }, null, 2)}\n`;
+  const digestOf = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+  const attestPath = `${ATT_DIR}/review-attestations/${SESSION}.json`;
+
+  it('[attestation, Card 99; critic T1] a review-only pass of the attested record runs as a delta review through the runner, and its record says so', () => {
+    const control = preserved();
+    const unattested = pass(control, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(unattested.asked.length).toBeGreaterThan(0);
+    expect(unattested.asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
+    const p = preserved();
+    const rec = p.sys.read(sessionFile('reviewer')) ?? '';
+    p.sys.writeText(attestPath, attestationJson(digestOf(rec)));
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.length).toBeGreaterThan(0);
+    expect(done.asked.every((i) => i.includes(DELTA_BAR) && i.includes(DELTA_NO_BASELINE))).toBe(true);
+    expect(JSON.parse(p.sys.read(sessionFile('reviewer')) ?? '{}')).toMatchObject({ deltaReview: true, deltaAnchor: 'owner-attestation' });
+  });
+
+  it('[attestation; critic clause 8] an attestation is never the anchor of a run that is not review-only', () => {
+    const p = preserved();
+    p.sys.writeText(attestPath, attestationJson(digestOf(p.sys.read(sessionFile('reviewer')) ?? '')));
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const adapters: AdapterRegistry = { [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => { asked.push(i); return approving(i); } } };
+    const g = gate(p.sys, null);
+    runLoop(p.sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps, resumeSessionId: SESSION, contextStateDir: ATT_DIR });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(p.sys.read(sessionFile('reviewer')) ?? '').not.toContain('owner-attestation');
+  });
+
+  // ATTESTATION-TESTS-END
 
   it('[contract 4, K7] a pass writes its kept sections and its note outside the checkout only', () => {
     const p = preserved();

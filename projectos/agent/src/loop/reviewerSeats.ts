@@ -17,6 +17,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { System } from '../system.js';
+import { nodeInstallationStateDir } from '../nodeRuntimeRoot.js';
 import type { GovernedContext } from '../governedContext.js';
 import { readCommittedJson } from '../planApproval.js';
 import { outsideCheckout } from './reviewCheckpoints.js';
@@ -499,4 +500,84 @@ export function writeReviewBaseline(sys: System, root: string, dir: string, sess
 export function readReviewBaseline(sys: System, dir: string, sessionId: string): string | null {
   const path = reviewBaselinePath(dir, sessionId);
   return path === null ? null : sys.readText(path);
+}
+
+/** What an owner attestation says, fixed: it vouches for one earlier record and for nothing about the candidate (contract 11, C, Card 99). */
+export const ATTESTATION_STATEMENT = 'the owner attests that the earlier reviewer record with this digest is the last complete review of this session; no candidate baseline exists for it';
+
+/** One owner attestation as it is read back whole. */
+export interface ReviewAttestation {
+  readonly schemaVersion: '1';
+  readonly sessionId: string;
+  readonly recordSha256: string;
+  readonly statement: string;
+  readonly attestedAt: string;
+}
+
+export function reviewAttestationPath(dir: string, sessionId: string): string | null {
+  return SAFE_NAME.test(sessionId) ? `${dir}/review-attestations/${sessionId}.json` : null;
+}
+
+/**
+ * The attestation of one session, read back whole or not at all, and read as strictly as a baseline: the file must be exactly the
+ * bytes `writeReviewAttestation` writes for the fields it holds. That refuses an unknown key, a duplicate key (`JSON.parse` would keep
+ * the last one), a field of the wrong type, a digest that is not 64 lowercase hex, and an `attestedAt` that is not a real time.
+ */
+export function readReviewAttestation(sys: System, dir: string, sessionId: string): ReviewAttestation | null {
+  const path = reviewAttestationPath(dir, sessionId);
+  const text = path === null ? null : sys.readText(path);
+  if (text === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const a = parsed as Record<string, unknown>;
+  if (a['schemaVersion'] !== '1' || a['sessionId'] !== sessionId || a['statement'] !== ATTESTATION_STATEMENT) return null;
+  if (typeof a['recordSha256'] !== 'string' || !/^[0-9a-f]{64}$/.test(a['recordSha256'])) return null;
+  if (typeof a['attestedAt'] !== 'string' || isoTime(a['attestedAt']) === null) return null;
+  const attestation = { schemaVersion: '1' as const, sessionId, recordSha256: a['recordSha256'], statement: ATTESTATION_STATEMENT, attestedAt: a['attestedAt'] };
+  if (text !== attestationText(attestation)) return null;
+  return attestation;
+}
+
+/** The bytes of an attestation: the one shape the writer writes and the reader accepts. */
+function attestationText(a: { readonly schemaVersion: '1'; readonly sessionId: string; readonly recordSha256: string; readonly statement: string; readonly attestedAt: string }): string {
+  return `${JSON.stringify({ schemaVersion: a.schemaVersion, sessionId: a.sessionId, recordSha256: a.recordSha256, statement: a.statement, attestedAt: a.attestedAt }, null, 2)}\n`;
+}
+
+/**
+ * The folder the trusted state of the review is kept in: the installation's own folder, unless the caller names one. The loop and the
+ * owner's command both resolve it here, so the command can never write where the loop does not read.
+ */
+export function reviewStateDirOf(named: string | null | undefined): string | null {
+  return named === undefined ? nodeInstallationStateDir() : named;
+}
+
+/**
+ * Write the owner's attestation of one earlier record. Refused, and nothing is written, when the state folder is not usable, the
+ * digest is not 64 lowercase hex characters, a candidate baseline already exists for the session, or an attestation already exists
+ * (none is ever overwritten). Called only by the owner's command: the loop and the workers never call it.
+ */
+export function writeReviewAttestation(
+  sys: System,
+  root: string,
+  dir: string,
+  sessionId: string,
+  recordSha256: string,
+  attestedAt: string,
+): { readonly ok: true; readonly path: string; readonly text: string } | { readonly ok: false; readonly problem: string } {
+  if (!outsideCheckout(root, dir)) return { ok: false, problem: 'the state folder is not usable (it must be an absolute folder outside the repository)' };
+  const path = reviewAttestationPath(dir, sessionId);
+  if (path === null) return { ok: false, problem: 'the session id does not make a safe file name' };
+  if (!/^[0-9a-f]{64}$/.test(recordSha256)) return { ok: false, problem: 'the record digest is not 64 lowercase hexadecimal characters' };
+  if (readReviewBaseline(sys, dir, sessionId) !== null) return { ok: false, problem: 'a candidate baseline already exists for this session, so no attestation is written' };
+  if (sys.exists(path)) return { ok: false, problem: 'an attestation already exists for this session; it is not overwritten' };
+  const text = attestationText({ schemaVersion: '1', sessionId, recordSha256, statement: ATTESTATION_STATEMENT, attestedAt });
+  // ONE EXCLUSIVE CREATE: the filesystem refuses a second attestation, so two owner runs cannot both write one (the pre-check above
+  // only gives the clearer words).
+  if (!sys.createExclusive(path, text)) return { ok: false, problem: 'the attestation could not be written, or an attestation already exists for this session; none is overwritten' };
+  return { ok: true, path, text };
 }

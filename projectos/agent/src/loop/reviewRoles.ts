@@ -119,6 +119,11 @@ export interface ReviewerRecord {
   /** True on a record of a DELTA review (contract 11, B): one made of a complete earlier record, held to the delta bar. Absent otherwise. */
   readonly deltaReview?: true;
   /**
+   * Set when the delta review's earlier record was vouched for by the OWNER (contract 11, C, `review attest-earlier`), and no
+   * candidate baseline exists for it. Absent otherwise. It says how the delta was anchored; it does not change what passes.
+   */
+  readonly deltaAnchor?: 'owner-attestation';
+  /**
    * Present only on a SECTIONED review (Card 69): what each section was assigned and answered, so the audit shows the
    * coverage. The fields above are the aggregate the loop computed, and they alone are what credit, closure and the seal read.
    */
@@ -394,6 +399,9 @@ export function reviewerSummary(record: ReviewerRecord) {
     verdict: record.verdict,
     reviewsPerformed: record.reviewsPerformed,
     findings: record.findings.map((f) => ({ id: f.id, severity: f.severity, category: f.category })),
+    // How the record is delta-reviewed, so the gatekeeper can tell an owner-attested delta from a baseline-anchored one (critic F1).
+    ...(record.deltaReview === true ? { deltaReview: true } : {}),
+    ...(record.deltaAnchor !== undefined ? { deltaAnchor: record.deltaAnchor } : {}),
     // The follow-ups of a delta review reach the gatekeeper too, at their true severity (contract 11, B). Absent when there are none.
     ...(record.followUps !== undefined && record.followUps.length > 0
       ? { followUps: record.followUps.map((f) => ({ id: f.id, severity: f.severity, category: f.category })) }

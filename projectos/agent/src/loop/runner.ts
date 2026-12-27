@@ -30,7 +30,7 @@ import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
 import { resolveTechnicalDelegation } from './gatekeeperConfig.js';
-import { committedGatekeeperDecider, resolveReviewerSeats } from './reviewerSeats.js';
+import { committedGatekeeperDecider, resolveReviewerSeats, reviewStateDirOf } from './reviewerSeats.js';
 import { selectNextPhase, selectionStopLines, type SelectionStop } from './selection.js';
 import { phaseScopeText } from '../workforce/facts.js';
 import { workforceForRun } from '../workforce/orchestrator.js';
@@ -117,7 +117,7 @@ import {
   reviewerSummary,
   type ReviewerRecord,
 } from './reviewRoles.js';
-import { candidateStillReviewed, reviewBaselineAnchors, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { candidateStillReviewed, reviewAnchorKind, reviewedDigest, runIndependentReview } from './independentReview.js';
 import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
@@ -848,7 +848,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   ]);
   const workOf = (entries: CandidateIdentity['entries']): CandidateIdentity['entries'] => entries.filter((e) => !lifecyclePaths.has(e.path));
   // Where a review-only pass keeps the completed sections of its review: ProjectOS's own installation state, never the checkout.
-  const keptSectionsState = options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir;
+  const keptSectionsState = reviewStateDirOf(options.contextStateDir);
   const keptSectionsDir = keptSectionsState === null ? null : `${keptSectionsState}/review-checkpoints`;
   // WHAT A REVIEW-ONLY PASS STANDS ON, established before anything is written or asked (`reviewOnly.ts`).
   let reviewOnlyOn: ReviewOnlyGround | null = null;
@@ -1052,13 +1052,15 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let earlierComplete = reviewOnlyOn?.earlierComplete ?? false;
   /**
    * The delta flag of the next review (contract 11, B and C). A delta needs an earlier record with findings to answer, and that record
-   * complete. A review-only pass also needs the trusted state to vouch for that very record, by a baseline. Nothing read from the
-   * checkout turns delta mode on by itself.
+   * complete. A review-only pass also needs the trusted state to vouch for that very record: by a baseline, or by the owner's attestation
+   * (the only case that says so in the record). Nothing read from the checkout turns delta mode on by itself.
    */
-  const deltaOptions = (): { readonly deltaReview?: true } => {
+  const deltaOptions = (): { readonly deltaReview?: true; readonly deltaAnchor?: 'owner-attestation' } => {
     if (earlierReviewFindings.length === 0 || !earlierComplete) return {};
     if (reviewOnlyOn === null) return { deltaReview: true };
-    return reviewBaselineAnchors(sys, root, keptSectionsState, sessionId, earlierRecordSha256) ? { deltaReview: true } : {};
+    const kind = reviewAnchorKind(sys, root, keptSectionsState, sessionId, earlierRecordSha256);
+    if (kind === null) return {};
+    return kind === 'attestation' ? { deltaReview: true, deltaAnchor: 'owner-attestation' } : { deltaReview: true };
   };
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
