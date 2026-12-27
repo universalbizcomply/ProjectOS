@@ -16,6 +16,8 @@ export interface PageOptions extends GatherInput {
   readonly refreshMs?: number;
 }
 
+const processClock = (): number => Date.now();
+
 export interface Page {
   html(): Promise<string>;
 }
@@ -34,17 +36,19 @@ function failedSnapshot(reason: string): UiSnapshot {
 
 export function createPage(opts: PageOptions): Page {
   const ttl = opts.refreshMs ?? DEFAULT_REFRESH_MS;
+  const clock = opts.clock ?? processClock;
   let cached: { readonly at: number; readonly snap: UiSnapshot } | null = null;
   const gathered = (): UiSnapshot => {
-    if (cached !== null && ttl > 0 && Date.now() - cached.at < ttl) return cached.snap;
+    if (cached !== null && ttl > 0 && clock() - cached.at < ttl) return cached.snap;
     let snap: UiSnapshot;
     try {
-      snap = gatherSnapshot(opts);
+      snap = gatherSnapshot({ ...opts, clock });
     } catch {
       snap = failedSnapshot('an internal read failed');
     }
-    // STAMPED AFTER THE GATHER, so the reuse window is measured from when the data was read, not from when it began.
-    cached = { at: Date.now(), snap };
+    // STAMPED AFTER THE GATHER, so the reuse window is measured from when the data was read, not from when it began (UI-1
+    // item B5): a gather that takes longer than the window is not reused as if it were fresh.
+    cached = { at: clock(), snap };
     return snap;
   };
   return {

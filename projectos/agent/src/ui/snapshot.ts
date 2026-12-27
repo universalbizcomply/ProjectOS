@@ -81,6 +81,8 @@ export interface GatherInput {
   readonly source: TenantSource;
   /** Limits for this gather. Tests lower them; the page uses the defaults. */
   readonly limits?: Partial<GatherLimits>;
+  /** The clock the gather's time allowance is measured by. The page passes its own; the default is the process clock. */
+  readonly clock?: () => number;
 }
 
 function objectOf(text: string | null): Record<string, unknown> | null {
@@ -118,22 +120,17 @@ function approvalOf(name: string, obj: Record<string, unknown> | null): ReadAppr
   return { id, state, gated, prohibited, requestedAt, what };
 }
 
-/** The checkout's project status, from the CONFIGURED current-state file only (never by comparing timestamps across files). */
-export function projectStatusOf(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits = DEFAULT_LIMITS): ProjectStatus {
-  const none = (note: string, problems: string[] = []): ProjectStatus => ({
-    projectId: project,
-    status: 'unknown',
-    rawStatus: null,
-    since: null,
-    blockers: [],
-    waiting: [],
-    waitingTotal: 0,
-    pendingOther: [],
-    pendingOtherTotal: 0,
-    problems,
-    note,
-  });
+/** The configured current-state record, or the reason it is not recorded. `state` is null whenever it could not be read. */
+interface CurrentState {
+  readonly state: Record<string, unknown> | null;
+  readonly note: string;
+}
 
+function currentStateOf(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits, problems: string[]): CurrentState {
+  const none = (note: string, problem?: string): CurrentState => {
+    if (problem !== undefined) problems.push(problem);
+    return { state: null, note };
+  };
   const cfgJson = objectOf(nar.sys.readText(configPath(root)));
   const cfg = cfgJson === null ? null : parseProjectConfig(cfgJson);
   if (cfg === null || !cfg.ok) return none('not recorded: the project configuration could not be read');
@@ -147,14 +144,27 @@ export function projectStatusOf(nar: NarrowedSystem, root: string, project: stri
   const st = nar.fileState(statePath);
   if (st.kind === 'nothing') return none('not recorded: the declared current-state file does not exist');
   if (st.kind !== 'file' || st.links !== 1) {
-    return none('not recorded: the declared current-state file is a link, a junction or shared with another name', ['the current-state file could not be read']);
+    return none('not recorded: the declared current-state file is a link, a junction or shared with another name', 'the current-state file could not be read');
   }
-  if (st.size > limits.stateBytes) return none('not recorded: the declared current-state file is larger than this page reads', ['the current-state file is too large to read']);
+  if (st.size > limits.stateBytes) return none('not recorded: the declared current-state file is larger than this page reads', 'the current-state file is too large to read');
   const state = objectOf(nar.sys.readText(statePath));
-  if (state === null) return none('not recorded: the declared current-state file could not be read', ['the current-state file is not a readable record']);
+  if (state === null) return none('not recorded: the declared current-state file could not be read', 'the current-state file is not a readable record');
   if (state['projectId'] !== project) return none('not recorded: the declared current-state file names another project');
+  return { state, note: '' };
+}
 
-  const problems: string[] = [];
+interface ReadApprovals {
+  readonly read: readonly ReadApproval[];
+  /** False when the folder or a file of it could not be read in full: then nothing can say nothing waits for the owner. */
+  readonly complete: boolean;
+  readonly unreadable: number;
+}
+
+/**
+ * Every approval of this project that can be read. Read whatever the state of the current-state file: a missing or
+ * unreadable state file does not hide readable pending approvals (UI-1 item R5).
+ */
+function approvalsOf(nar: NarrowedSystem, root: string, limits: GatherLimits, problems: string[]): ReadApprovals {
   const dir = join(root, '.projectops', 'approvals');
   let complete = true;
   let names: string[] = [];
@@ -181,11 +191,32 @@ export function projectStatusOf(nar: NarrowedSystem, root: string, project: stri
     }
   }
   if (unreadable > 0) problems.push(`${unreadable} approval file(s) could not be read`);
+  return { read, complete, unreadable };
+}
 
-  const pending = read.filter((a) => a.state === 'pending');
+/** The checkout's project status, from the CONFIGURED current-state file only (never by comparing timestamps across files). */
+export function projectStatusOf(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits = DEFAULT_LIMITS): ProjectStatus {
+  const problems: string[] = [];
+  const current = currentStateOf(nar, root, project, limits, problems);
+  const approvals = approvalsOf(nar, root, limits, problems);
+
+  const pending = approvals.read.filter((a) => a.state === 'pending');
   const waiting = pending.filter((a) => a.gated || a.prohibited);
   const other = pending.filter((a) => !(a.gated || a.prohibited));
   const entry = (a: ReadApproval): PendingApproval => ({ id: a.id, requestedAt: a.requestedAt, what: a.what });
+  const listed = {
+    waiting: waiting.slice(0, limits.pendingShown).map(entry),
+    waitingTotal: waiting.length,
+    pendingOther: other.slice(0, limits.pendingShown).map(entry),
+    pendingOtherTotal: other.length,
+    problems,
+  };
+
+  const state = current.state;
+  if (state === null) {
+    // No readable current state: the status is not recorded, whatever the approvals say. The approvals are still shown.
+    return { projectId: project, status: 'unknown', rawStatus: null, since: null, blockers: [], ...listed, note: current.note };
+  }
 
   const rawStatus = typeof state['currentStatus'] === 'string' ? state['currentStatus'] : null;
   const since = typeof state['lastUpdated'] === 'string' && core.utcInstantMs(state['lastUpdated']) !== null ? state['lastUpdated'] : null;
@@ -202,25 +233,13 @@ export function projectStatusOf(nar: NarrowedSystem, root: string, project: stri
     note = rawStatus === null ? 'not recorded: the state file gives no status' : 'the state file gives a status but no active phase';
   }
   // Without every approval read, nothing can say that nothing waits for the owner: so a status that would say so is not shown.
-  if (!complete || unreadable > 0) {
+  if (!approvals.complete || approvals.unreadable > 0) {
     if (status === 'done' || status === 'in-flight' || status === 'unknown') {
       status = 'unknown';
       note = 'not recorded: approvals could not all be read, so whether anything waits for the owner is not known';
     }
   }
-  return {
-    projectId: project,
-    status,
-    rawStatus,
-    since,
-    blockers,
-    waiting: waiting.slice(0, limits.pendingShown).map(entry),
-    waitingTotal: waiting.length,
-    pendingOther: other.slice(0, limits.pendingShown).map(entry),
-    pendingOtherTotal: other.length,
-    problems,
-    note,
-  };
+  return { projectId: project, status, rawStatus, since, blockers, ...listed, note };
 }
 
 /** One of this tenant's projects, read as far as the page can read it. Never a project of another tenant. */
@@ -230,10 +249,10 @@ function ownProjectOf(sys: System, p: { readonly projectId: string; readonly dom
   if (folder.kind === 'nothing') return { ...base, rootPresent: false, head: null, headNote: 'the folder is not on this computer' };
   if (folder.kind !== 'dir') return { ...base, rootPresent: false, head: null, headNote: 'the folder is a link, a junction or not a folder, so it is not read' };
   if (!realRegisteredFolder(sys, p.governedRoot)) {
-    return { ...base, rootPresent: true, head: null, headNote: 'the folder is not its own real checkout (a second spelling, a link, or no git folder), so it is not read' };
+    return { ...base, rootPresent: true, head: null, headNote: 'the folder is not its own real checkout (a second spelling, a link, a pointer, or no plain git folder), so it is not read' };
   }
   const r = gitIn(uiSystem(sys, [p.governedRoot], budget), p.governedRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (r.code === 0 && r.stdout.trim() !== '') return { ...base, rootPresent: true, head: r.stdout.trim().slice(0, 120), headNote: 'read from git' };
+  if (r.code === 0 && r.failure === undefined && r.stdout.trim() !== '') return { ...base, rootPresent: true, head: r.stdout.trim().slice(0, 120), headNote: 'read from git' };
   return { ...base, rootPresent: true, head: null, headNote: budget.spentReason() ?? 'git did not answer' };
 }
 
@@ -248,7 +267,7 @@ function ownProjectsOf(sys: System, registries: InstallationRegistries, tenant: 
 /** Gather the whole snapshot. Never throws: every failure is an explicit state in the result. */
 export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const limits: GatherLimits = { ...DEFAULT_LIMITS, ...(input.limits ?? {}) };
-  const budget = new Budget(limits);
+  const budget = new Budget(limits, input.clock ?? (() => Date.now()));
   const id = deriveIdentity({ sys: input.sys, root: input.root, source: input.source }, budget);
   if (!id.ok) {
     return {
@@ -269,9 +288,10 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   } catch (error) {
     integrity = { ok: false, reason: `the inbox could not be read (${inertPlain((error as Error)?.message ?? 'unknown').slice(0, 160)})` };
   }
-  // A read the budget refused, anywhere in the inbox, makes the inbox unavailable: a partial inbox is never shown as whole.
+  // A read the budget refused, anywhere in the inbox, makes the inbox unavailable whatever the store answered: a partial inbox
+  // is never shown as whole, and the reason says the allowance ran out, not that a record is damaged (UI-1 item R4, R8).
   const spent = budget.spentReason();
-  if (spent !== null && integrity.ok) integrity = { ok: false, reason: `the inbox could not be read in full: ${spent}` };
+  if (spent !== null) integrity = { ok: false, reason: `the inbox could not be read in full: ${spent}` };
   if (!integrity.ok) cards = [];
 
   let projects: ProjectStatus[];

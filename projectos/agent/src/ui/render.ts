@@ -12,7 +12,7 @@ import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
 import type { ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
-import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST } from './text.js';
+import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends UiSnapshot {
@@ -129,14 +129,14 @@ function stopBanner(stop: PlatformStopRead): string {
 export function exactShowProblem(p: core.ExactPayload): string | null {
   const storeProblem = payloadShowProblem(p);
   if (storeProblem !== null) return storeProblem;
-  const texts: string[] = [p.type];
-  for (const v of [p.channel, p.recipientDisplay, p.payeeDisplay, p.body, p.summary]) if (typeof v === 'string') texts.push(v);
-  for (const [k, v] of Object.entries(p.details ?? {})) texts.push(k, String(v));
-  for (const t of texts) {
-    if (UNSAFE_MULTI_TEST.test(normalisedLineBreaks(t))) {
-      return 'it holds a character that cannot be shown exactly (a control, a direction mark or an invisible character)';
-    }
-  }
+  const unshowable = 'it holds a character that cannot be shown exactly (a control, a direction mark or an invisible character)';
+  // Every field that is ONE line on the page is tested with the single-line rule: a tab or a line break in it would be
+  // shown as a stand-in, which is not the value (UI-1 item B9, Gemini delta finding 2). Only the two free-text fields may
+  // hold line breaks, and their CRLF is read as one.
+  const singleLine: string[] = [p.type, String(p.channel ?? ''), String(p.recipientDisplay ?? ''), String(p.payeeDisplay ?? '')];
+  for (const [k, v] of Object.entries(p.details ?? {})) singleLine.push(k, String(v));
+  for (const t of singleLine) if (UNSAFE_SINGLE_TEST.test(t)) return unshowable;
+  for (const t of [p.body, p.summary]) if (typeof t === 'string' && UNSAFE_MULTI_TEST.test(normalisedLineBreaks(t))) return unshowable;
   return null;
 }
 
@@ -161,7 +161,7 @@ function payloadBlock(card: core.DecisionCard): { readonly html: string; readonl
   if (p.summary !== undefined) rows.push(`<pre class="exact">${shown(p.summary, true)}</pre>`);
   for (const [k, v] of Object.entries(p.details ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const kind = typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : 'yes/no';
-    rows.push(`<p>${shown(k)} (${kind}): <span class="exact">${shown(String(v))}</span></p>`);
+    rows.push(`<p><span class="exact">${shown(k)}</span> (${kind}): <span class="exact">${shown(String(v))}</span></p>`);
   }
   rows.push(`<p class="fp">fingerprint: ${shown(card.payloadHash)}</p>`);
   return { exact: true, html: rows.join('') };
