@@ -2323,7 +2323,7 @@
       "projectos/agent/src",
       "projectos/agent/package-lock.json"
     ],
-    "pathsSource": "evidence-tiers-json (speed declarations or one-time trace)",
+    "pathsSource": "declared in this entry only (no speed-cache declaration and no trace: the speed cache always runs this validator)",
     "measuredMs": 551,
     "timingSource": "measured: run() cold, one process, this branch (F20 slice 1 part one)"
   }

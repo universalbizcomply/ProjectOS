@@ -327,8 +327,8 @@ function buildInputMap() {
   map["val-projectos-stage4-exit-proof1a"] = ["docs", "projectos/agent", "projectos/security", "projectos/speed", "projectos/validators"];
   map["val-projectos-provider-roles1a"] = [".projectops", "projectos/agent", "projectos/core", "projectos/speed", "projectos/validators"];
   map["val-projectos-connector-contract1a"] = ["docs", "projectos/connectors", "projectos/core", "projectos/credentials", "projectos/schemas", "projectos/security", "projectos/speed", "projectos/validators"];
-  // The parser is read from projectos/agent/node_modules; its version is pinned by the agent's lock file, so that file is the input.
-  map["val-projectos-ts-ast-helper1a"] = ["projectos/agent/package-lock.json", "projectos/agent/src", "projectos/validators"];
+  // val-projectos-ts-ast-helper1a is NOT declared: its run is ~0.55 s (under the one-second rule above), and no trace of its reads exists,
+  // so the speed cache always runs it. Its parser lives in projectos/agent/node_modules, which the cache does not hash.
 
   return map;
 }
