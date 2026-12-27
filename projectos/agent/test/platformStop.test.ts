@@ -317,6 +317,8 @@ const READ_ONLY_UNDER_STOP: readonly (readonly string[])[] = [
   ['inbox'],
   ['inbox', 'list', '--history'],
   ['inbox', 'show', '--id', 'card_x'],
+  ['ui', 'serve'],
+  ['ui', 'serve', '--port', '0'],
   ['closure'],
   ['closure', 'status', '--id', 'P'],
   ['phase'],

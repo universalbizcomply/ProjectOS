@@ -27,9 +27,9 @@ export const GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_FILTER_DRIVERS = 32;
 
 /** The read-only subcommands the page may run. Anything else is refused, and nothing is forwarded. */
-const READ_ONLY_GIT = new Set(['diff', 'log', 'ls-tree', 'hash-object', 'rev-parse', 'symbolic-ref']);
+const READ_ONLY_GIT = new Set(['diff', 'log', 'ls-tree', 'hash-object', 'rev-parse', 'symbolic-ref', 'show']);
 /** Subcommands that could render a repository's own text conversion or external program; these switch it off. */
-const NO_EXTERNAL_PROGRAM = new Set(['diff', 'log']);
+const NO_EXTERNAL_PROGRAM = new Set(['diff', 'log', 'show']);
 const WRITE_FLAGS = new Set(['-w', '--stdin', '--stdin-paths', '--literally']);
 
 export interface NarrowStats {
@@ -101,8 +101,11 @@ export function uiSystem(sys: System, root: string): NarrowedSystem {
     },
     exec: (cmd, args): ExecResult => {
       if (cmd !== 'git') return refuse('only git is run from the page');
-      if (args[0] !== '-C' || args[1] !== root) return refuse('a git call must name this checkout and no other');
-      const sub = args[2];
+      // One leading flag is allowed: --no-replace-objects, which only ever makes git read the objects it names.
+      const lead = args[0] === '--no-replace-objects' ? ['--no-replace-objects'] : [];
+      const at = lead.length;
+      if (args[at] !== '-C' || args[at + 1] !== root) return refuse('a git call must name this checkout and no other');
+      const sub = args[at + 2];
       if (typeof sub !== 'string' || !READ_ONLY_GIT.has(sub)) return refuse(`git ${String(sub)} is not a read the page makes`);
       if (sub === 'hash-object' && args.some((a) => WRITE_FLAGS.has(a))) return refuse('hash-object may not write objects');
       if (drivers === undefined) drivers = filterDrivers(sys, root);
@@ -126,11 +129,12 @@ export function uiSystem(sys: System, root: string): NarrowedSystem {
         '-c',
         'credential.helper=',
         ...overrides,
+        ...lead,
         '-C',
         root,
         sub,
         ...(NO_EXTERNAL_PROGRAM.has(sub) ? ['--no-ext-diff', '--no-textconv'] : []),
-        ...args.slice(3),
+        ...args.slice(at + 3),
       ];
       return sys.exec('git', argv, { isolatedGit: {}, timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_OUTPUT_BYTES });
     },

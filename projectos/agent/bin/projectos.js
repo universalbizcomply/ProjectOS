@@ -11,8 +11,11 @@
  *     working directory is a legitimate input rather than an accident. The library takes it as a
  *     value; it never reads `process.cwd()` itself, because a packaged daemon has no meaningful cwd
  *     and must not derive a governed location from wherever it happened to be started.
+ *
+ * `ui serve` is the one command that is a SERVER. `cli.run()` stays synchronous and pure, so the server is
+ * started here, asynchronously, and this process stays alive until it is stopped (UI-1 amendment 1).
  */
-import { run } from '../dist/cli.js';
+import { run, parseArgs } from '../dist/cli.js';
 import { nodeSystem, setProcessRoot } from '../dist/system.js';
 import { installNodeGovernanceEngines } from '../dist/nodeGovernanceEngines.js';
 
@@ -21,8 +24,27 @@ setProcessRoot(process.cwd());
 
 const argv = process.argv.slice(2);
 const ctx = { sys: nodeSystem, root: nodeSystem.cwd() };
-const result = run(ctx, argv);
-for (const line of result.lines) {
-  console.log(line);
+
+const parsed = argv[0] === 'ui' ? parseArgs(argv) : null;
+if (parsed !== null && parsed.positionals[0] === 'serve') {
+  const { serveUi } = await import('../dist/commands/ui.js');
+  const served = await serveUi(ctx, parsed.flags);
+  for (const line of served.lines) {
+    console.log(line);
+  }
+  if (served.handle === undefined) {
+    process.exit(served.code);
+  }
+  const handle = served.handle;
+  const stop = () => {
+    handle.close().then(() => process.exit(0));
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+} else {
+  const result = run(ctx, argv);
+  for (const line of result.lines) {
+    console.log(line);
+  }
+  process.exit(result.code);
 }
-process.exit(result.code);

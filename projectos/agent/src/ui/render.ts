@@ -212,7 +212,7 @@ export function renderPage(snap: UiSnapshot): string {
         .map((c) => {
           const s = cardStatusOf(c, asOf);
           const decided = c.decision === null ? '' : ` Decided ${shown(c.decision.at)} by ${shown(c.decision.by)}.`;
-          return `<li>${shown(s.label)}. ${shown(core.categoryLabel(c.category))}: ${shown(c.what)}.${decided}</li>`;
+          return `<li><strong>${shown(s.label)}</strong> ${shown(core.categoryLabel(c.category))}: ${shown(c.what)}.${decided}</li>`;
         })
         .join('')
     : '';

@@ -162,6 +162,16 @@ describe('B: filesystem containment', () => {
     expect(html).not.toContain('Reply to a client');
   });
 
+  it('a folder on the way that is a junction is not listed: the listing itself is refused', () => {
+    const root = checkoutWithCards();
+    const outside = scratch('outside-audit');
+    writeFileSync(join(outside, '000001.json'), '{}');
+    const audit = auditDir(root, TENANT);
+    rmSync(audit, { recursive: true, force: true });
+    symlinkSync(outside, audit, 'junction');
+    expect(() => uiSystem(nodeSystem, root).sys.listDir(audit)).toThrow(/UNREADABLE/);
+  });
+
   it('the narrowed reads refuse traversal: a path outside the checkout reads as absent and lists as refused', () => {
     const root = checkoutWithCards();
     const narrow = uiSystem(nodeSystem, root).sys;

@@ -155,7 +155,9 @@ function projectStatuses(sys: System, root: string, project: string): ProjectSta
 }
 
 function ownProjectsOf(sys: System, installRoot: string, tenant: string): { ok: true; projects: OwnProject[] } | { ok: false; reason: string } {
-  const reg = readInstallationRegistries(sys, installRoot);
+  // The committed registry is read through git (`committedBytes`), so the installation is read through the same narrowed
+  // System as the checkout: the same read-only subcommands, no repository filters, no external programs.
+  const reg = readInstallationRegistries(uiSystem(sys, installRoot).sys, installRoot);
   if (!reg.ok) return { ok: false, reason: 'the installation tenant registry could not be read' };
   const projects: OwnProject[] = [];
   // ONLY THE CHECKOUT'S OWN TENANT (D4). Every other tenant's entries are dropped here, before anything is read.

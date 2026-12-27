@@ -105,6 +105,7 @@ export const HELP: readonly string[] = [
   '  research --job <id> --prompt-file <path> --cwd <dir> --out <path>  Route one research job to the researcher worker (spends quota)',
   '  usage summary [--phase <ID>] [--since <DATE>] [--format md|json]  Tokens, turns and cost per phase and role, against the Card 8 targets (read-only)',
   '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
+  '  ui serve [--port N]          The decision inbox and status, read-only, on this computer only (http://127.0.0.1:N/)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];
@@ -158,6 +159,8 @@ export function readOnlyUnderPlatformStop(command: string, positionals: readonly
       return sub === undefined;
     case 'inbox':
       return sub === undefined || sub === 'list' || sub === 'show';
+    case 'ui':
+      return sub === 'serve';
     default:
       return false;
   }
@@ -186,6 +189,8 @@ export function run(ctx: CommandContext, argv: readonly string[]): CommandResult
       return inbox(ctx, flags, positionals);
     case 'usage':
       return usage(ctx, flags, positionals);
+    case 'ui':
+      return { code: 1, lines: ['REFUSED: `projectos ui serve` is a server, started by the command-line entrypoint, not by this command table. Run: projectos ui serve'] };
     case 'phase':
       return phase(ctx, flags, positionals);
     case 'approve':
