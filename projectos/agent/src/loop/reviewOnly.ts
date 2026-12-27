@@ -57,6 +57,8 @@ export interface ReviewOnlyGround {
   /** The findings of the review the session last obtained, to be answered one by one. Empty when there was none. */
   readonly earlierFindings: readonly ReviewFinding[];
   readonly earlierFromSections: boolean;
+  /** The SHA-256 of the earlier reviewer record's text as it stands in the checkout, or null when there is none (contract 11). */
+  readonly earlierRecordSha256: string | null;
   readonly candidateDigest: string;
   /** The recorded candidate as a review names it (`reviewedDigest`): the review is held to this, at every dispatch. */
   readonly reviewedCandidateDigest: string;
@@ -305,6 +307,7 @@ export function reviewOnlyGround(
   const reviewerText = sys.readText(reviewerFile);
   let earlierFindings: readonly ReviewFinding[] = [];
   let earlierFromSections = false;
+  let earlierRecordSha256: string | null = null;
   if (reviewerText === null && paths.includes(rel(root, reviewerFile))) {
     return no(`the gate request ${requestId} recorded a reviewer record for session '${input.sessionId}' and none can be read now, so the findings it held cannot be carried`);
   }
@@ -315,6 +318,7 @@ export function reviewOnlyGround(
     if (earlier.value.sessionId !== input.sessionId || earlier.value.phaseId !== input.phaseId) return no(`the reviewer record of session '${input.sessionId}' is about another session or phase`);
     earlierFindings = earlier.value.findings;
     earlierFromSections = earlier.value.sections !== undefined;
+    earlierRecordSha256 = sha256(reviewerText);
   }
 
   // 9. NAMED AGAIN, AFTER EVERYTHING WAS READ (critic pass, C4). The records above were read one by one after the candidate was
@@ -325,5 +329,5 @@ export function reviewOnlyGround(
     return no(`the candidate changed while the records of session '${input.sessionId}' were being read; nothing that was read is relied on and nothing is reviewed`);
   }
 
-  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(whole, input.sessionId), checkedCandidate: checked } };
+  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, earlierRecordSha256, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(whole, input.sessionId), checkedCandidate: checked } };
 }

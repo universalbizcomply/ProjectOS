@@ -1046,6 +1046,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const earlierReviewFindings: ReviewFinding[] = [...(reviewOnlyOn?.earlierFindings ?? [])];
   // Whether those findings are a sectioned review's (Card 69): a later single session must then be shown all of them whole.
   let earlierFromSections = reviewOnlyOn?.earlierFromSections ?? false;
+  // The digest of the earlier reviewer record (contract 11, A): a value the loop computed, vouched to the next reviewer.
+  let earlierRecordSha256: string | null = reviewOnlyOn?.earlierRecordSha256 ?? null;
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -2831,6 +2833,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           reviewerSeats: resolveReviewerSeats(context, options.adapters ?? BUILT_IN_ADAPTERS),
           seatStateDir: keptSectionsState,
           gatekeeperDecidedBy: gatekeeper.decidedBy,
+          ...(earlierRecordSha256 !== null ? { vouchedDigests: [earlierRecordSha256] } : {}),
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
@@ -2902,6 +2905,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             if (reviewed.record.sections !== undefined) earlierReviewFindings.length = 0;
             earlierFromSections = reviewed.record.sections !== undefined;
             earlierReviewFindings.push(...reviewed.record.findings);
+            earlierRecordSha256 = reviewed.recordSha256;
             lines.push(
               `  rejected review ${reviewed.recordSha256}: ${reviewed.record.verdict}${rejected === '' ? '' : ` (${rejected})`}`,
               `  correcting after the independent review rejected the work (correction ${attempts} of ${MAX_CORRECTION_ATTEMPTS}); ` +

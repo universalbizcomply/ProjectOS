@@ -29,10 +29,13 @@ import {
   isWaitCall,
   onlyMissingFileReads,
   readCodexEvents,
+  redactVouchedDigests,
   sandboxProblem,
+  VOUCHED_DIGEST_TOKEN,
+  vouchedDigestSet,
 } from '../src/loop/adapters/codexCli.js';
 import { BUILT_IN_ADAPTERS } from '../src/loop/adapters/claudeCodeCli.js';
-import { parseReviewerVerdict, reviewDiagnosticsLine, reviewerText, verdictMarker } from '../src/loop/reviewRoles.js';
+import { markerCount, parseReviewerVerdict, reviewDiagnosticsLine, reviewerText, verdictMarker } from '../src/loop/reviewRoles.js';
 import type { AuthorisedWorker, WorkerSession } from '../src/loop/workers.js';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import type { ExecOptions, ExecResult, System } from '../src/system.js';
@@ -1215,3 +1218,122 @@ describe('Card 62 — a review is not lost to the adapter\'s own false alarms', 
     expect(notStarted?.reviewDiagnostics).toBeUndefined();
   });
 });
+
+describe('contract 11 A: a vouched digest is exempt, and nothing else is', () => {
+  // The loop computes these; the adapter is handed them and never finds them in the text itself.
+  const DIGEST = 'a1'.repeat(32);
+  const OTHER = 'b2'.repeat(32);
+  const CTX = { root: ROOT, instruction: INSTRUCTION };
+  const vouched = { ...CTX, vouchedDigests: [DIGEST] };
+  const head = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }];
+  const done = { type: 'turn.completed' };
+  const cmd = (id: string) => ({ type: 'item.completed', item: { id, type: 'command_execution', command: 'git diff', exit_code: 0, status: 'completed' } });
+  const say = (text: string) => ({ type: 'item.completed', item: { id: `m-${text.length}`, type: 'agent_message', text } });
+  const streamOf = (...messages: string[]) => jsonl(...head, cmd('c1'), ...messages.map(say), done);
+  const REF = `Record field "candidateSha256" in .projectops/execution/s.evidence.json holds ${DIGEST}.`;
+  const KEPT_REPLY = `${REF}\nReviewed.\n${VERDICT_LINE}`;
+
+  it('a reply whose only long run is a vouched digest is kept: the token is there, the value is nowhere, and nothing is withheld', () => {
+    const run = readCodexEvents(streamOf(KEPT_REPLY), vouched);
+    expect(run.answerRefusal).toBeNull();
+    expect(run.lastMessage).toContain(VOUCHED_DIGEST_TOKEN);
+    expect(run.lastMessage).not.toContain(DIGEST);
+    expect(run.diagnostics).toMatchObject({ withheld: 'none', withheldDetail: 0, redactedDigests: 1 });
+    expect(run.beyondReading).toEqual([]);
+    expect(codexReviewEnvelope(run)).not.toContain(DIGEST);
+    expect(reviewDiagnosticsLine(run.diagnostics)).toContain('reply withheld: no; vouched digests redacted: 1');
+  });
+
+  it('through the adapter: the kept reply and every outcome field carry the token and never the value', () => {
+    const { sys } = fakeSystem(ok(streamOf(KEPT_REPLY)));
+    const outcome = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE, vouchedDigests: [DIGEST] });
+    expect(outcome?.kind).toBe('completed');
+    expect(JSON.stringify(outcome)).not.toContain(DIGEST);
+    expect(JSON.stringify(outcome)).toContain(VOUCHED_DIGEST_TOKEN);
+    const text = reviewerText((outcome as { stdout: string }).stdout);
+    expect(parseReviewerVerdict(text, NONCE)).toMatchObject({ ok: true, verdict: 'APPROVE' });
+  });
+
+  it('an unvouched 64-hex run in the same reply is still withheld, as it was before', () => {
+    const run = readCodexEvents(streamOf(`${REF} and ${OTHER}\n${VERDICT_LINE}`), vouched);
+    expect(run.lastMessage).toBeNull();
+    expect(run.answerRefusal).toBe(CODEX_ANSWER_WITHHELD);
+    expect(run.diagnostics).toMatchObject({ withheld: 'long-run', withheldDetail: 64, redactedDigests: 0 });
+    expect(run.beyondReading).toContain(CODEX_REPLY_WITHHELD);
+  });
+
+  it('a vouched digest together with an unvouched run is withheld whole, whichever comes first', () => {
+    const otherFirst = readCodexEvents(streamOf(`${OTHER} then ${DIGEST}\n${VERDICT_LINE}`), vouched);
+    const digestFirst = readCodexEvents(streamOf(`${DIGEST} then ${OTHER}\n${VERDICT_LINE}`), vouched);
+    for (const run of [otherFirst, digestFirst]) {
+      expect(run.lastMessage).toBeNull();
+      expect(run.diagnostics.withheld).toBe('long-run');
+    }
+  });
+
+  it('a vouched digest together with a named credential pattern is withheld: the named patterns read the whole text first', () => {
+    const run = readCodexEvents(streamOf(`${REF} and the key sk-proj-abcdefghijklmnop0123\n${VERDICT_LINE}`), vouched);
+    expect(run.lastMessage).toBeNull();
+    expect(run.diagnostics).toMatchObject({ withheld: 'named', redactedDigests: 0 });
+  });
+
+  it('a credential shape in an EARLIER message withholds the review even when the last message is clean', () => {
+    const run = readCodexEvents(streamOf('the key sk-proj-abcdefghijklmnop0123 was read', `Clean.\n${VERDICT_LINE}`), vouched);
+    expect(run.lastMessage).toBeNull();
+    expect(run.answerRefusal).toBe(CODEX_ANSWER_WITHHELD);
+    expect(run.diagnostics.withheld).toBe('named');
+  });
+
+  it('the first withheld message is the rule reported, as before: a later named hit withholds the same reply but is not the one named', () => {
+    const run = readCodexEvents(streamOf(`an unvouched ${OTHER}`, `the key sk-proj-abcdefghijklmnop0123`, `Clean.\n${VERDICT_LINE}`), vouched);
+    expect(run.lastMessage).toBeNull();
+    expect(run.diagnostics.withheld).toBe('long-run');
+  });
+
+  it.each([
+    ['upper case', DIGEST.toUpperCase()],
+    ['63 characters', DIGEST.slice(1)],
+    ['65 characters', `${DIGEST}0`],
+    ['the value with one character changed', `${DIGEST.slice(0, 63)}0`],
+  ])('a near miss of a vouched digest (%s) is withheld', (_name, near) => {
+    const run = readCodexEvents(streamOf(`The value is ${near}.\n${VERDICT_LINE}`), vouched);
+    expect(run.lastMessage).toBeNull();
+    expect(run.diagnostics.withheld).toBe('long-run');
+    expect(run.diagnostics.redactedDigests).toBe(0);
+  });
+
+  it('the verdict marker is untouched: a vouched digest inside the verdict line is redacted there and the marker still counts once', () => {
+    const line = `${verdictMarker(NONCE)}{"verdict": "APPROVE", "reviews": ["code-review"], "findings": [{"id": "f1", "severity": "LOW", "category": "record", "summary": "see ${DIGEST}"}]}`;
+    const run = readCodexEvents(streamOf(line), { ...vouched, nonce: NONCE });
+    expect(run.answerRefusal).toBeNull();
+    expect(run.answered).toBe(true);
+    expect(markerCount(run.lastMessage ?? '', NONCE)).toBe(1);
+    const parsed = parseReviewerVerdict(reviewerText(codexReviewEnvelope(run)), NONCE);
+    expect(parsed).toMatchObject({ ok: true, verdict: 'APPROVE', findings: [{ severity: 'LOW', summary: `see ${VOUCHED_DIGEST_TOKEN}` }] });
+  });
+
+  it('with no vouched set the same reply is withheld exactly as before, and so is every other caller that never passes one', () => {
+    expect(readCodexEvents(streamOf(KEPT_REPLY), CTX).diagnostics).toMatchObject({ withheld: 'long-run', redactedDigests: 0 });
+    expect(readCodexEvents(streamOf(KEPT_REPLY), { ...CTX, vouchedDigests: [] }).lastMessage).toBeNull();
+    expect(credentialRule(DIGEST, INSTRUCTION)).toEqual({ rule: 'long-run', detail: 64 });
+    expect(credentialRule(DIGEST, INSTRUCTION, new Set([DIGEST]))).toBeNull();
+    expect(credentialShaped(DIGEST, INSTRUCTION)).toBe(true);
+  });
+
+  it('only exact 64-lowercase-hex values enter the set; anything else is dropped', () => {
+    expect(vouchedDigestSet([DIGEST, DIGEST.toUpperCase(), `sha256:${DIGEST}`, DIGEST.slice(1), `${DIGEST}0`, 'not hex at all'])).toEqual(new Set([DIGEST]));
+    expect(vouchedDigestSet(undefined).size).toBe(0);
+  });
+
+  it('redaction replaces only whole runs equal to a vouched digest, and reports how many', () => {
+    expect(redactVouchedDigests(`x ${DIGEST} y ${DIGEST}`, new Set([DIGEST]))).toEqual({ text: `x ${VOUCHED_DIGEST_TOKEN} y ${VOUCHED_DIGEST_TOKEN}`, count: 2 });
+    expect(redactVouchedDigests(`x ${DIGEST}0 y`, new Set([DIGEST]))).toEqual({ text: `x ${DIGEST}0 y`, count: 0 });
+    expect(redactVouchedDigests(`x ${DIGEST}`, new Set())).toEqual({ text: `x ${DIGEST}`, count: 0 });
+    // The token must not itself be a hit for any rule the reviewer's reply is judged by.
+    expect(credentialRule(VOUCHED_DIGEST_TOKEN, INSTRUCTION)).toBeNull();
+    expect(VOUCHED_DIGEST_TOKEN.length).toBeLessThan(30);
+    expect(VOUCHED_DIGEST_TOKEN).toMatch(/^[\x20-\x7e]+$/);
+    expect(VOUCHED_DIGEST_TOKEN).not.toMatch(/["\\]/);
+  });
+});
+

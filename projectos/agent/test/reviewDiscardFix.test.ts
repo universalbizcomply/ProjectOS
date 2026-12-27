@@ -30,7 +30,7 @@ const DIR = '.projectops/execution';
 
 const DIAG: ReviewDiagnostics = {
   itemsStarted: 24, itemsCompleted: 27, execStarted: 16, execCompleted: 16, commands: 8, reads: 8, commandProblems: 0, surplus: 0, emptyWrappers: 8, unmatchedWrappers: 8,
-  waits: 1, fileChanges: 0, mcpToolCalls: 0, webSearches: 0, otherToolCalls: 0, otherItems: 0, withheldDetail: 0,
+  waits: 1, fileChanges: 0, mcpToolCalls: 0, webSearches: 0, otherToolCalls: 0, otherItems: 0, withheldDetail: 0, redactedDigests: 0,
   turnCompleted: true, withheld: 'none',
 };
 

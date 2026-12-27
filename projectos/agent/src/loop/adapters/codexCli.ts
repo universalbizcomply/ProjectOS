@@ -262,6 +262,12 @@ export interface CodexReviewContext {
    * message is examined for a marker, and the last message is the reply as before.
    */
   readonly nonce?: string;
+  /**
+   * VOUCHED DIGESTS (contract 11, commit A): 64-lowercase-hex SHA-256 values the TRUSTED LOOP computed for this review (a hash
+   * of content it read, never a string scanned out of the checkout). A whole run equal to one is not a hit: in a stored reply
+   * it is replaced by `VOUCHED_DIGEST_TOKEN`. Absent: every run is judged exactly as before.
+   */
+  readonly vouchedDigests?: readonly string[];
 }
 
 /** The refusal for a message that was withheld. Names no part of the text. */
@@ -645,18 +651,56 @@ const OWN_IDENTIFIER: readonly RegExp[] = [
   /^(?=.{26,64}$)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[0-9a-f]{12}-[0-9a-f]{8}$/,
 ];
 
-/** Which rule finds this text credential-shaped, or null. The answer names a rule and a number, never the text. */
-export function credentialRule(text: string, instruction = ''): { readonly rule: 'named' | 'long-run'; readonly detail: number } | null {
+/**
+ * Which rule finds this text credential-shaped, or null. The answer names a rule and a number, never the text.
+ *
+ * `vouched` (VOUCHED DIGESTS, see `vouchedDigestSet`): a whole run equal to one of them is not a hit. It is exempt only
+ * in the long-run rule, after the named patterns have read the whole text, and only as an exact member of the set.
+ * Callers that are not reading a reviewer's reply (the refused-command screen) pass nothing and stay strict.
+ */
+export function credentialRule(text: string, instruction = '', vouched: ReadonlySet<string> = NO_VOUCHED): { readonly rule: 'named' | 'long-run'; readonly detail: number } | null {
   const named = CREDENTIAL_CONTENT.findIndex((re) => re.test(text));
   if (named !== -1) return { rule: 'named', detail: named };
   for (const [run] of text.matchAll(LONG_RUN)) {
     if (instruction.includes(run)) continue;
     if (OWN_IDENTIFIER.some((re) => re.test(run))) continue;
+    if (vouched.has(run)) continue;
     const hex = run.length > 40 && /^[0-9a-f]+$/i.test(run);
     const mixed = /[0-9]/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run);
     if (hex || mixed) return { rule: 'long-run', detail: run.length };
   }
   return null;
+}
+
+/** No vouched digests: the default for every caller that is not judging a reviewer's reply. */
+const NO_VOUCHED: ReadonlySet<string> = new Set<string>();
+
+/** The token a vouched digest is replaced by in a stored reply. It names only the length of what it replaced. */
+export const VOUCHED_DIGEST_TOKEN = '[digest:64]';
+
+/**
+ * The vouched digests the loop handed over, as the exact set the exemption reads: 64 lowercase hex characters each, and
+ * nothing else. A value of any other shape is dropped, so a near miss (upper case, another length, a `sha256:` prefix)
+ * can never be exempt.
+ */
+export function vouchedDigestSet(values: readonly string[] | undefined): ReadonlySet<string> {
+  return new Set((values ?? []).filter((v) => /^[0-9a-f]{64}$/.test(v)));
+}
+
+/**
+ * The reply text with every WHOLE run that is a vouched digest replaced by `VOUCHED_DIGEST_TOKEN`, and how many were replaced.
+ * Only runs the long-run rule would read are candidates (`LONG_RUN`), so a digest inside a longer run is not replaced: that
+ * longer run is judged by `credentialRule` and withheld. The reply's verdict marker is not a run that can match.
+ */
+export function redactVouchedDigests(text: string, vouched: ReadonlySet<string>): { readonly text: string; readonly count: number } {
+  if (vouched.size === 0) return { text, count: 0 };
+  let count = 0;
+  const redacted = text.replace(LONG_RUN, (run) => {
+    if (!vouched.has(run)) return run;
+    count += 1;
+    return VOUCHED_DIGEST_TOKEN;
+  });
+  return { text: redacted, count };
 }
 
 /** The denial a withheld reply is reported as. Names no part of the text. */
@@ -676,6 +720,10 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
   // whether it was credential-shaped, and whether it carried this dispatch's marker. No message text is kept or joined.
   let messages = 0;
   let firstWithheld: { readonly rule: 'named' | 'long-run'; readonly detail: number } | null = null;
+  // The vouched digests, as the exact set (commit A). Empty when none were handed over, and then nothing changes.
+  const vouched = vouchedDigestSet(context?.vouchedDigests);
+  // The reply the loop will read: the last message, with its vouched digests replaced by a token, and how many that was.
+  let lastRedactions = 0;
   const bearing: number[] = [];
   let reads = 0;
   let turnCompleted = false;
@@ -766,10 +814,13 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         }
       } else if (itemType === 'agent_message') {
         if (type === 'item.completed' && typeof it['text'] === 'string') {
-          lastMessage = it['text'];
-          messages += 1;
-          const rule = credentialRule(it['text'], context?.instruction ?? '');
+          // Judged on the RAW text, marker included, exactly as before; only the stored reply is redacted, and only after this.
+          const rule = credentialRule(it['text'], context?.instruction ?? '', vouched);
           if (rule !== null && firstWithheld === null) firstWithheld = rule;
+          const redacted = redactVouchedDigests(it['text'], vouched);
+          lastMessage = redacted.text;
+          lastRedactions = redacted.count;
+          messages += 1;
           if (context?.nonce !== undefined && markerCount(it['text'], context.nonce) > 0) bearing.push(messages);
         }
       } else if (itemType === 'error') {
@@ -815,10 +866,12 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     seen.unmatchedWrappers += 1;
     beyond.set(wrapper, CODEX_UNREPORTED_EXEC);
   }
-  // HIGH 1(c). The reply is withheld whole, not redacted: a redaction would still pass the rest of a
-  // reply written by a reviewer that read a credential, and the findings inside it would still be credited.
-  // ANY message, not only the last (C): a withheld message followed by a clean one is still a reviewer that wrote something
-  // this loop will not read, and the clean one is not credited in its place.
+  // HIGH 1(c). A reply that carries credential-shaped content is withheld WHOLE, not redacted: a redaction would still pass the rest
+  // of a reply written by a reviewer that read a credential, and the findings inside it would still be credited. The one exception
+  // (contract 11, A) is a run that is exactly a vouched digest: that is not a credential, and it is replaced by a token in the stored
+  // reply and counted in `redactedDigests`. A named pattern in ANY message withholds the review, as does an unvouched run in any
+  // message (C): a withheld message followed by a clean one is still a reviewer that wrote something this loop will not read.
+  // A reply with one vouched digest AND one unvouched run is withheld whole, since the unvouched run is judged on its own.
   const withheld = firstWithheld as { readonly rule: 'named' | 'long-run'; readonly detail: number } | null;
   if (withheld !== null) {
     lastMessage = null;
@@ -839,6 +892,8 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     turnCompleted,
     withheld: withheld === null ? 'none' : withheld.rule,
     withheldDetail: withheld === null ? 0 : withheld.detail,
+    // Vouched digests replaced in the reply the loop reads (none when it was withheld). Counted for a person; nothing decides on it.
+    redactedDigests: withheld === null ? lastRedactions : 0,
   });
   return { threadId, lastMessage, reads, beyondReading, refusedCommands: [...refusedCommands.values()], turnCompleted, failure, usageLimit: limitShapeIsLimit(limitShape) && limitMessage !== null ? { resetAt: usageLimitResetAt(limitMessage) } : null, answerRefusal, answered, diagnostics };
 }
@@ -1007,7 +1062,7 @@ export const codexCliAdapter: WorkerAdapter = {
     return { kind: 'refused', detail: CODEX_NOT_AN_IMPLEMENTER };
   },
 
-  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string, dispatch?: { readonly nonce: string }): WorkerOutcome {
+  review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string, dispatch?: { readonly nonce: string; readonly vouchedDigests?: readonly string[] }): WorkerOutcome {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
     // An empty or flag-like shared instruction is passed through unprefixed, so `codexReviewArgv` still
@@ -1024,7 +1079,8 @@ export const codexCliAdapter: WorkerAdapter = {
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
       })),
       worker.timeoutMs,
-      { root: brief.repository.root, instruction, ...(dispatch !== undefined ? { nonce: dispatch.nonce } : {}) },
+      { root: brief.repository.root, instruction, ...(dispatch !== undefined ? { nonce: dispatch.nonce } : {}),
+        ...(dispatch?.vouchedDigests !== undefined ? { vouchedDigests: dispatch.vouchedDigests } : {}) },
     );
   },
 };

@@ -388,7 +388,8 @@ export const REVIEW_PATHS_SHOWN = 100;
  *   - `unmatchedWrappers`: the times the adapter found a wrapper unmatched (a completion with no start, or an empty
  *     wrapper left after the surplus);
  *   - `reads`, `surplus`, `emptyWrappers`: the adapter's own accounting, reported as it stands: commands credited as
- *     reads, commands beyond the open wrappers, and wrappers that reported no command before the surplus is applied.
+ *     reads, commands beyond the open wrappers, and wrappers that reported no command before the surplus is applied;
+ *   - `redactedDigests`: vouched digests the adapter replaced in the reply it kept (contract 11), 0 when the reply was withheld.
  */
 export const REVIEW_DIAGNOSTIC_COUNTS = [
   'itemsStarted',
@@ -408,6 +409,7 @@ export const REVIEW_DIAGNOSTIC_COUNTS = [
   'otherToolCalls',
   'otherItems',
   'withheldDetail',
+  'redactedDigests',
 ] as const;
 export type ReviewDiagnosticCount = (typeof REVIEW_DIAGNOSTIC_COUNTS)[number];
 export const REVIEW_WITHHELD_RULES = ['none', 'named', 'long-run'] as const;
@@ -460,9 +462,17 @@ export function reviewDiagnosticsLine(value: unknown): string | null {
     `commands ${n.commands} completed, ${n.reads} read, ${n.commandProblems} refused; ` +
     `empty wrappers ${n.emptyWrappers}, surplus commands ${n.surplus}, unmatched wrappers ${n.unmatchedWrappers}; waits ${n.waits}; ` +
     `file changes ${n.fileChanges}, MCP calls ${n.mcpToolCalls}, web searches ${n.webSearches}, other tool calls ${n.otherToolCalls}, other items ${n.otherItems}; ` +
-    `turn completed ${turn ? 'yes' : 'no'}; reply withheld: ${withheld}`
+    `turn completed ${turn ? 'yes' : 'no'}; reply withheld: ${withheld}; vouched digests redacted: ${n.redactedDigests}`
   );
 }
+
+/**
+ * Said in every reviewer instruction (contract 11, A). A record file is read in full by the loop and may hold a digest of
+ * content; a reviewer that reproduces one makes its reply carry a long identifier, which the loop then has to judge.
+ */
+const RECORD_CITATION_RULE =
+  'Where a record file under .projectops supports a point, cite its repository-relative path and the name of the field you relied on; ' +
+  'do not reproduce a full digest or any other long identifier from it. ';
 
 /** How many earlier findings the instruction names, and how much of each. The argv is bounded. */
 export const EARLIER_FINDINGS_SHOWN = 12;
@@ -518,6 +528,7 @@ export function reviewInstruction(
     // A correction is granted only the files its instruction names by path (EXIT-PROOF1A, third run).
     // The example is a changed path, which the implementer controls: quoted, as the list above is (ECC SECURITY F3).
     `In each summary, cite every file by its repository-relative path${shown[0] === undefined ? '' : ` (for example ${JSON.stringify(shown[0])})`}, not its bare name. ` +
+    RECORD_CITATION_RULE +
     'End your reply with exactly one line: ' +
     `${verdictMarker(nonce)}{"verdict": "APPROVE"|"CONCERNS"|"REJECT", "reviews": [the reviews you performed], ` +
     '"findings": [{"id", "severity" of CRITICAL|HIGH|MEDIUM|LOW, "category", "summary"}]}'
@@ -857,6 +868,7 @@ export function sectionReviewInstruction(
     `If you cannot finish your section, do not guess: give the verdict "${REVIEW_INCOMPLETE}" and say what you did not cover. ` +
     'Write that line once only, when the section is finished: a reply with more than one such line is refused, and so is any change of answer after it. ' +
     `In each summary, cite every file by its repository-relative path${example === undefined ? '' : ` (for example ${JSON.stringify(example)})`}, not its bare name. ` +
+    RECORD_CITATION_RULE +
     'End your reply with exactly one line: ' +
     `${verdictMarker(nonce)}{"verdict": "APPROVE"|"CONCERNS"|"REJECT", "reviews": [the reviews you performed], ` +
     '"findings": [{"id", "severity" of CRITICAL|HIGH|MEDIUM|LOW, "category", "summary"}]' +

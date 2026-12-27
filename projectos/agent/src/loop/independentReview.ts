@@ -142,6 +142,12 @@ export interface IndependentReviewInput {
    * single-session review does not call it; its caller checks before the dispatch and before the one repeat, as it always has.
    */
   readonly haltCheck?: () => readonly string[] | null;
+  /**
+   * VOUCHED DIGESTS (contract 11, A): SHA-256 values (64 lowercase hex) the loop computed from records it wrote for this review,
+   * such as the digest of an earlier reviewer record it holds. They are added to the ones this review computes itself and handed
+   * to the adapter, which may then pass a reply that carries one of them whole. Never read from the checkout.
+   */
+  readonly vouchedDigests?: readonly string[];
 }
 
 export type IndependentReviewResult =
@@ -714,10 +720,12 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   // A present path that cannot be read as text counts as nothing for the size (Card 69), so a candidate at or under the
   // bound is reviewed exactly as it always was; in a sectioned review the same path is a refusal. Bytes that are not UTF-8
   // are read back as U+FFFD, three bytes each, so their length says nothing: such a file is one that could not be read.
-  const measure = (entries: readonly CandidateEntry[]): { readonly assigned: string; readonly sized: readonly SectionPath[]; readonly unsized: readonly string[]; readonly notPlain: readonly string[] } => {
+  const measure = (entries: readonly CandidateEntry[]): { readonly assigned: string; readonly sized: readonly SectionPath[]; readonly unsized: readonly string[]; readonly notPlain: readonly string[]; readonly fileDigests: readonly string[] } => {
     const text = createHash('sha256');
     const unsized: string[] = [];
     const notPlain: string[] = [];
+    // The SHA-256 of each file's text, as this loop computed it (contract 11, A): the vouched digests a reply may carry without withholding.
+    const fileDigests: string[] = [];
     const sized: SectionPath[] = entries.map((e) => {
       // NOTHING IS READ THROUGH A LINK OR OUTSIDE THE REPOSITORY (rounds 6 and 7). `identify` has already refused a candidate
       // that names such a path, before git hashed it; the read here follows links too, so it asks again for itself and does
@@ -729,16 +737,27 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       const regular = e.state === 'deleted' || (sys.regularFileWithin?.(root, `${root}/${e.path}`) ?? true);
       if (!regular) notPlain.push(e.path);
       const read = e.state === 'deleted' || !regular ? null : sys.readText(`${root}/${e.path}`);
-      text.update(`${JSON.stringify(e.path)} ${read === null ? '-' : createHash('sha256').update(read, 'utf8').digest('hex')}\n`, 'utf8');
+      const fileDigest = read === null ? null : createHash('sha256').update(read, 'utf8').digest('hex');
+      if (fileDigest !== null) fileDigests.push(fileDigest);
+      text.update(`${JSON.stringify(e.path)} ${fileDigest ?? '-'}\n`, 'utf8');
       if (e.state === 'deleted') return { path: e.path, state: 'deleted', bytes: 0, lines: 0 };
       const content = read === null || read.includes('\uFFFD') ? null : read;
       if (content === null) unsized.push(e.path);
       const body = content ?? '';
       return { path: e.path, state: 'present', bytes: Buffer.byteLength(body, 'utf8'), lines: countLines(body) };
     });
-    return { assigned: createHash('sha256').update(`${candidateDigest(entries)}\n${text.digest('hex')}`, 'utf8').digest('hex'), sized, unsized, notPlain };
+    return { assigned: createHash('sha256').update(`${candidateDigest(entries)}\n${text.digest('hex')}`, 'utf8').digest('hex'), sized, unsized, notPlain, fileDigests };
   };
-  const { assigned, sized, unsized, notPlain } = measure(before.identity.entries);
+  const { assigned, sized, unsized, notPlain, fileDigests } = measure(before.identity.entries);
+  // VOUCHED DIGESTS (contract 11, A): every value here is one this loop computed for this review, from the candidate it measured or
+  // from the records it wrote. The reviewer's reply may carry one of them whole without its reply being withheld. None is read out of text.
+  const vouchedDigests: readonly string[] = [
+    assigned,
+    subject.candidateDigest.replace(/^sha256:/, ''),
+    briefSha256,
+    ...fileDigests,
+    ...(input.vouchedDigests ?? []),
+  ];
   if (notPlain.length > 0) {
     return {
       ok: false,
@@ -794,7 +813,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         readonly usageLimit?: { readonly workerId: string; readonly candidateDigest: string; readonly baseHead: string; readonly briefSha256: string; readonly detail: string; readonly resetAt: string | null };
       };
   const session = (instruction: string, nonce: string): SessionResult => {
-    const outcome = review(sys, worker, input.brief, instruction, { nonce });
+    const outcome = review(sys, worker, input.brief, instruction, { nonce, vouchedDigests });
 
     // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
     // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the

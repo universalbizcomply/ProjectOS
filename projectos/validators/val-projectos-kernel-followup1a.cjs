@@ -259,7 +259,7 @@ const PIN_TABLE = {
   envelopeTurns: "num_turns: 1 + run.reads,",
   envelopeDenials: "permission_denials: run.beyondReading.map((t) => ({ tool_name: t })),",
   sharedParse: "const text = reviewerText(outcome.stdout);\n    const parsed = parseReviewerVerdict(text, nonce);",
-  sharedDispatch: "const outcome = review(sys, worker, input.brief, instruction, { nonce });",
+  sharedDispatch: "const outcome = review(sys, worker, input.brief, instruction, { nonce, vouchedDigests });",
   // CX-4 (C6): the adapter is bound once, and each of the two session sources passes its own instruction and the nonce.
   reviewBinding: "let review: ReviewFn = reviewOf(choice.seat);",
   reviewOneSession: "const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);",
@@ -286,7 +286,7 @@ const PIN_TABLE = {
   // CX-10 (HIGH 1c)
   // The withholding is per message: every agent message is scanned as it is read, the first withheld one is kept, and any
   // withheld message withholds the whole reply (the final reply is not credited in place of it).
-  perMessageScan: "const rule = credentialRule(it['text'], context?.instruction ?? '');\n          if (rule !== null && firstWithheld === null) firstWithheld = rule;",
+  perMessageScan: "const rule = credentialRule(it['text'], context?.instruction ?? '', vouched);\n          if (rule !== null && firstWithheld === null) firstWithheld = rule;",
   // The bridge from the scan to the withholding (C6): the first withheld message is what the reply is withheld for.
   withheldBridge: "const withheld = firstWithheld as { readonly rule: 'named' | 'long-run'; readonly detail: number } | null;",
   withheld: "if (withheld !== null) {\n    lastMessage = null;\n    beyond.set(`${CODEX_REPLY_WITHHELD}#reply`, CODEX_REPLY_WITHHELD);",
