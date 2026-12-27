@@ -206,7 +206,7 @@ const MUTATIONS = [
   { name: "verdict-parsed-from-raw-stdout", rule: "RR-4", rel: REVIEW_REL,
     from: "const text = reviewerText(outcome.stdout);", to: "const text = outcome.stdout;" },
   { name: "verdict-not-bound-to-nonce", rule: "RR-4", rel: REVIEW_REL,
-    from: "const parsed = parseReviewerVerdict(text, nonce);", to: "const parsed = parseReviewerVerdict(text, '');" },
+    from: "const parsed = parseReviewerVerdict(text, nonce, { delta });", to: "const parsed = parseReviewerVerdict(text, '', { delta });" },
   { name: "nonzero-exit-accepted", rule: "RR-18", rel: REVIEW_REL,
     from: "if (outcome.exitCode !== 0) return", to: "if (false) return" },
   { name: "reviewer-not-denied", rule: "RR-14", rel: ADAPTER_REL,
@@ -286,7 +286,7 @@ function check(raw) {
   }
   if (!review.includes("reviewedDigest(after.identity.entries, input.sessionId) !== subject.candidateDigest") ||
       !review.includes("const nonce = input.nonce ?? randomBytes(16).toString('hex');") ||
-      !/const text = reviewerText\(outcome\.stdout\);\s*const parsed = parseReviewerVerdict\(text, nonce\);/.test(review) ||
+      !/const text = reviewerText\(outcome\.stdout\);\s*const parsed = parseReviewerVerdict\(text, nonce, \{ delta \}\);/.test(review) ||
       !review.includes("reviewerRecordProblems(record, subject, nonce)")) {
     E("RR-4", "the review is no longer bound to a fresh nonce, the unchanged candidate and a checked record");
   }
