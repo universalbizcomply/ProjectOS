@@ -38,7 +38,8 @@ import { PLATFORM_STOP_STATEMENT } from '../src/loop/platformStop.js';
 import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
 import { DELTA_BAR, DELTA_NO_BASELINE } from '../src/loop/reviewRoles.js';
-import { ATTESTATION_STATEMENT } from '../src/loop/reviewerSeats.js';
+import { reviewedDigest } from '../src/loop/independentReview.js';
+import { ATTESTATION_STATEMENT, reviewBaselinePath } from '../src/loop/reviewerSeats.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
 import type { InteractiveHandoff, InteractiveQuestion } from '../src/loop/interactiveGatekeeper.js';
@@ -4231,9 +4232,21 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   };
 
   /** The preserved session: rejected, corrected, the second review unfinished, the gate asked and refused. */
-  const preserved = (shape: { readonly ownerGates?: readonly string[]; readonly grows?: boolean; readonly frozenHash?: boolean; readonly workerLow?: boolean; readonly grantsValidator?: boolean; readonly seed?: (sys: Live) => void } = {}) => {
+  const preserved = (shape: { readonly ownerGates?: readonly string[]; readonly grows?: boolean; readonly frozenHash?: boolean; readonly workerLow?: boolean; readonly grantsValidator?: boolean; readonly seed?: (sys: Live) => void; readonly historical?: { readonly sections: number; readonly sectionsPlanned?: number; readonly reviewsPerformed?: readonly string[] } } = {}) => {
     const sys = liveWorld(shape.ownerGates, shape.frozenHash === true, shape.workerLow === true, shape.grantsValidator === true);
     shape.seed?.(sys);
+    if (shape.historical !== undefined) {
+      // CARD 101 (C11D-01): the reviewer record is written in its pre-sectionsPlanned shape, so the gate request records that shape.
+      const plainWrite = sys.writeText;
+      const { sections, sectionsPlanned, reviewsPerformed } = shape.historical;
+      sys.writeText = (path, text) => {
+        if (path !== `${ROOT}/.projectops/execution/${SESSION}.reviewer.json`) return plainWrite(path, text);
+        const rec = JSON.parse(text) as Record<string, unknown> & { reviewsRequested: string[]; findings: { id: string }[] };
+        const list = Array.from({ length: sections }, (_v, i) => cardSection(`s-${i + 1}`, i === 0 ? 'REJECT' : 'APPROVE', rec.reviewsRequested, i === 0 ? rec.findings.map((f) => f.id) : []));
+        const next = { ...rec, verdict: 'REJECT', sections: list, ...(reviewsPerformed === undefined ? {} : { reviewsPerformed: [...reviewsPerformed] }), ...(sectionsPlanned === undefined ? {} : { sectionsPlanned }) };
+        plainWrite(path, `${JSON.stringify(next, null, 2)}\n`);
+      };
+    }
     const { registry, calls } = fakeAdapter();
     const base = registry[WORKER_KIND] as WorkerAdapter;
     let reviews = 0;
@@ -5232,6 +5245,79 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     runLoop(p.sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps, resumeSessionId: SESSION, contextStateDir: ATT_DIR });
     expect(asked.length).toBeGreaterThan(0);
     expect(p.sys.read(sessionFile('reviewer')) ?? '').not.toContain('owner-attestation');
+  });
+
+  // CARD 101 (C11D-01): a historical sectioned record (written before sectionsPlanned existed) anchors a review-only delta ONLY by the
+  // owner's attestation, and never by a baseline or in a run that is not review-only. The record is written in that shape by the first
+  // run itself (`preserved({ historical })`), so the gate request records it and the candidate stays the one that was checked.
+  const cardSection = (key: string, verdict: string, reviews: readonly string[], findingIds: readonly string[]) => ({
+    key,
+    kind: 'files',
+    paths: [{ path: 'src/a.ts', state: 'modified', bytes: 10, lines: 2 }],
+    nonce: 'c'.repeat(32),
+    verdict,
+    reviewsPerformed: [...reviews],
+    findingIds: [...findingIds],
+    dispositions: [],
+  });
+  const recordDigest = (p: Preserved): string => digestOf(p.sys.read(sessionFile('reviewer')) ?? '');
+
+  it('[Card 101, C11D-01 (a)] a historical nine-section record with a real attestation anchors a review-only pass as a delta, with no-baseline wording', () => {
+    const p = preserved({ historical: { sections: 9 } });
+    expect(recordOf(p).sections).toHaveLength(9);
+    p.sys.writeText(attestPath, attestationJson(recordDigest(p)));
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.length).toBeGreaterThan(0);
+    expect(done.asked.every((i) => i.includes(DELTA_BAR) && i.includes(DELTA_NO_BASELINE))).toBe(true);
+    expect(JSON.parse(p.sys.read(sessionFile('reviewer')) ?? '{}')).toMatchObject({ deltaReview: true, deltaAnchor: 'owner-attestation' });
+  });
+
+  it('[Card 101, C11D-01 (b)] the same historical record with no attestation is not a delta', () => {
+    const p = preserved({ historical: { sections: 9 } });
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.length).toBeGreaterThan(0);
+    expect(done.asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
+  });
+
+  it('[Card 101, C11D-01 (c)] the same historical record with an attestation, in a run that is not review-only, is not a delta', () => {
+    const p = preserved({ historical: { sections: 9 } });
+    p.sys.writeText(attestPath, attestationJson(recordDigest(p)));
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    const asked: string[] = [];
+    const adapters: AdapterRegistry = { [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => { asked.push(i); return approving(i); } } };
+    const g = gate(p.sys, null);
+    runLoop(p.sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: g.deps, resumeSessionId: SESSION, contextStateDir: ATT_DIR });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
+  });
+
+  it('[Card 101, C11D-01 (d)] the historical record with an attestation AND a baseline that names it is not a delta: the baseline is not the owner\'s vouching', () => {
+    const p = preserved({ historical: { sections: 9 } });
+    p.sys.writeText(attestPath, attestationJson(recordDigest(p)));
+    const baselinePath = reviewBaselinePath(ATT_DIR, SESSION) ?? '';
+    p.sys.writeText(baselinePath, `${JSON.stringify({ schemaVersion: '1', sessionId: SESSION, baseHead: 'a'.repeat(40), candidateDigest: reviewedDigest([], SESSION), recordSha256: recordDigest(p), entries: [] }, null, 2)}\n`);
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.length).toBeGreaterThan(0);
+    expect(done.asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
+  });
+
+  it.each([
+    ['zero sections', { sections: 0 }],
+    ['a requested review not performed', { sections: 9, reviewsPerformed: [] }],
+  ] as const)('[Card 101, C11D-01 (e)] a historical record with %s, with an attestation, is not a delta', (_name, historical) => {
+    const p = preserved({ historical: { ...historical } });
+    p.sys.writeText(attestPath, attestationJson(recordDigest(p)));
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
+  });
+
+  it('[Card 101, C11D-01 (f)] a NEW-format record that says nine planned and holds eight sections, with an attestation, is not a delta', () => {
+    const p = preserved({ historical: { sections: 8, sectionsPlanned: 9 } });
+    p.sys.writeText(attestPath, attestationJson(recordDigest(p)));
+    const done = pass(p, { options: { contextStateDir: ATT_DIR }, reply: approving });
+    expect(done.asked.length).toBeGreaterThan(0);
+    expect(done.asked.some((i) => i.includes(DELTA_BAR))).toBe(false);
   });
 
   // ATTESTATION-TESTS-END

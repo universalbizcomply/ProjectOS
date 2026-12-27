@@ -1373,3 +1373,36 @@ describe('contract 11 C (GC11-01): a vouched digest is not stored or refused in 
     expect(JSON.stringify(outcome)).not.toContain(DIGEST);
   });
 });
+
+describe('contract 11 repair (Card 101): C11D-01, a vouched digest in a failure message', () => {
+  const DIGEST = 'c3'.repeat(32);
+  const CTX = { root: ROOT, instruction: INSTRUCTION, vouchedDigests: [DIGEST] };
+  // The three spellings of the repro: the digest joined to letters before it, after a colon, and to a letter after it.
+  it.each([
+    ['joined to sha256 before it', `sha256${DIGEST}`],
+    ['joined to sha256: before it', `sha256:${DIGEST}`],
+    ['joined to a letter after it', `${DIGEST}x`],
+  ])('the digest is not in the stop detail, end to end, when it is %s', (_name, message) => {
+    const { sys } = fakeSystem(ok(jsonl({ type: 'turn.failed', error: { message } })));
+    const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE, vouchedDigests: [DIGEST] });
+    expect(r?.kind).toBe('refused');
+    expect(JSON.stringify(r)).not.toContain(DIGEST);
+  });
+
+  it.each([
+    ['joined to sha256 before it', `sha256${DIGEST}`],
+    ['joined to a letter after it', `${DIGEST}x`],
+  ])('the digest is not in the failure text read from the stream, when it is %s', (_name, message) => {
+    const run = readCodexEvents(jsonl({ type: 'turn.failed', error: { message } }), CTX);
+    expect(run.failure).not.toBeNull();
+    expect(run.failure ?? '').not.toContain(DIGEST);
+  });
+
+  it('a failure message whose remainder is credential-shaped is withheld, and no part of it is kept', () => {
+    const { sys } = fakeSystem(ok(jsonl({ type: 'turn.failed', error: { message: `${DIGEST} access_token=abc` } })));
+    const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE, vouchedDigests: [DIGEST] });
+    expect(r?.kind).toBe('refused');
+    expect(JSON.stringify(r)).not.toContain('access_token');
+    expect(JSON.stringify(r)).not.toContain(DIGEST);
+  });
+});

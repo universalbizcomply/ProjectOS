@@ -109,6 +109,9 @@ interface WorldOptions {
   deltaAnchor?: 'owner-attestation';
 }
 
+/** CARD 101: a review baseline or attestation is a file that exists or does not; `exists` is answered for it from the files, as on disk. */
+const REVIEW_STATE_FILE = /\/review-(baselines|attestations)\//;
+
 /** A review world: `sizes` is path to bytes. The adapter records every instruction it was given. */
 function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {}) {
   const brief = {
@@ -123,6 +126,8 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   const instructions: string[] = [];
   let halts = 0;
   const inKept = (path: string): boolean => (opts.kept !== undefined && path.startsWith(`${opts.kept}/`)) || (opts.stateDir !== undefined && path.startsWith(`${opts.stateDir}/`));
+  /** CARD 101: paths that exist but cannot be read (a test may add to this after the world is made). */
+  const unreadable = new Set<string>();
   const dispatches: unknown[] = [];
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
@@ -141,9 +146,10 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   const sys: System = {
     cwd: () => ROOT,
     now: () => clock,
-    readText: (path) => files[path] ?? null,
+    // CARD 101 (C11D-02): a file that exists and cannot be read is `unreadable` here, as on disk; an absent review record is absent.
+    readText: (path) => (unreadable.has(path) ? null : files[path] ?? null),
     writeText: (path, text) => { files[path] = text; },
-    exists: (path) => (inKept(path) ? files[path] !== undefined : !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`))),
+    exists: (path) => (unreadable.has(path) ? true : REVIEW_STATE_FILE.test(path) ? files[path] !== undefined : inKept(path) ? files[path] !== undefined : !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`))),
     listDir: (path) => (inKept(path) ? Object.keys(files).filter((f) => f.startsWith(`${path}/`) && !f.slice(path.length + 1).includes('/')).map((f) => f.slice(path.length + 1)) : []),
     renameFile: (from, to) => {
       if (files[from] === undefined) return false;
@@ -209,7 +215,7 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     if (!now.ok) throw new Error('the fixture candidate could not be named');
     return reviewedDigest(now.identity.entries, SESSION);
   };
-  return { rerun, candidateDigest, run, instructions, dispatches, sys, dirty, files, brief, recordText, halts: () => halts };
+  return { rerun, candidateDigest, run, instructions, dispatches, sys, dirty, files, brief, recordText, halts: () => halts, unreadable };
 }
 
 /** Run 13 in small: three source files and two records, 300 KB in all. Sections: records-1, files-1, files-2, files-3, integration. */
@@ -2487,5 +2493,84 @@ describe('contract 11 C: the corrective batch (GC11-01 to GC11-06, and the owner
     expect(writers).toEqual(['src/commands/review.ts', 'src/loop/reviewerSeats.ts']);
     const folder = files.filter((f) => f.text.includes('review-attestations')).map((f) => f.path).sort();
     expect(folder).toEqual(['src/loop/reviewerSeats.ts']);
+  });
+});
+
+describe('contract 11 repair (Card 101): C11D-02, C11D-06 and C11D-05', () => {
+  const DIGEST = 'a1'.repeat(32);
+  const CLOCK = '2026-12-24T01:00:00.000Z';
+  const KEPT = 'C:/state/kept-c101';
+  const EARLIER = [finding('E1', 'HIGH')];
+  const resolved = { dispositions: [{ id: 'E1', status: 'RESOLVED', reason: 'checked the corrected file' }] };
+
+  // C11D-02: a baseline that exists and cannot be read is not an absent one. Creation and consumption both refuse it.
+  it('C11D-02: a matching attestation is not an anchor while the baseline beside it exists and cannot be read', () => {
+    const w = world({}, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, DIGEST, CLOCK).ok).toBe(true);
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, DIGEST)).toBe('attestation');
+    w.unreadable.add(reviewBaselinePath(STATE, SESSION) ?? '');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, DIGEST)).toBeNull();
+  });
+
+  it('C11D-02: no attestation is written beside a baseline that exists and cannot be read', () => {
+    const w = world({}, { stateDir: STATE });
+    w.unreadable.add(reviewBaselinePath(STATE, SESSION) ?? '');
+    const r = writeReviewAttestation(w.sys, ROOT, STATE, SESSION, DIGEST, CLOCK);
+    expect(r.ok).toBe(false);
+    expect(w.files[reviewAttestationPath(STATE, SESSION) ?? '']).toBeUndefined();
+  });
+
+  // C11D-06: an older kept answer of this candidate and section that cannot be read stops the pass; the file is named.
+  it('C11D-06: an older kept file of this section that cannot be read stops the pass, names its path, and asks nothing', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const older = Object.keys(first.files).filter((p) => p.startsWith(`${KEPT}/`) && p.includes('/records-1.'));
+    expect(older).toHaveLength(1);
+    const second = world(BIG, { kept: KEPT, earlier: EARLIER });
+    Object.assign(second.files, first.files);
+    second.unreadable.add(older[0] ?? '');
+    const r = second.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(older[0] ?? '');
+    expect(second.instructions).toHaveLength(0);
+  });
+
+  // C11D-06: the stale check also runs when the CURRENT file is there but unusable.
+  it('C11D-06: an unusable kept file at the current binding beside a valid older kept rejection stops the pass and asks nothing', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const probe = world(BIG, { kept: KEPT, earlier: EARLIER, reply: (i) => say(i, resolved) });
+    expect(probe.run().ok).toBe(true);
+    const current = Object.keys(probe.files).find((p) => p.startsWith(`${KEPT}/`) && p.includes('/records-1.') && first.files[p] === undefined);
+    expect(current).toBeDefined();
+    const third = world(BIG, { kept: KEPT, earlier: EARLIER });
+    Object.assign(third.files, first.files);
+    third.files[current ?? ''] = '{ not json';
+    const r = third.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(STALE_KEPT_ANSWER);
+    expect(third.instructions).toHaveLength(0);
+  });
+
+  // C11D-05: a line the seat log holds is not overwritten by the baseline note. A sectioned review's seat log always holds its section line.
+  it('C11D-05: a sectioned review whose baseline cannot be written says so in its log', () => {
+    const b = world(BIG, { stateDir: STATE });
+    const plainWrite = b.sys.writeText;
+    b.sys.writeText = (path, text) => { if (!path.includes('review-baselines')) plainWrite(path, text); };
+    const r = b.run() as { readonly ok: boolean; readonly log?: readonly string[] };
+    expect(r.ok).toBe(true);
+    expect(r.log ?? []).toContain(BASELINE_NOT_WRITTEN);
+  });
+
+  // C11D-05, single session: the seat log holds the earlier-review seat note, and the note still survives.
+  it('C11D-05: a single-session review with seat-log lines says the baseline was not written, beside those lines', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, reply: (i) => say(i, { verdict: 'REJECT', findings: [rawFinding('R1', 'MEDIUM')] }) });
+    const plainWrite = w.sys.writeText;
+    w.sys.writeText = (path, text) => { if (!path.includes('review-baselines')) plainWrite(path, text); };
+    const r = w.run() as { readonly ok: boolean; readonly log?: readonly string[] };
+    expect(r.ok).toBe(true);
+    const log = r.log ?? [];
+    expect(log.some((line) => line.includes('an earlier review of this session is in the checkout'))).toBe(true);
+    expect(log).toContain(BASELINE_NOT_WRITTEN);
   });
 });

@@ -2,13 +2,13 @@
  * `projectos review attest-earlier` (contract 11, C, Card 99): argument parsing, exit codes, the session and digest checks, and the
  * state folder it writes under. Each test runs in its own temporary checkout and state folder, so nothing outside them is touched.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { review } from '../src/commands/review.js';
 import type { CommandContext } from '../src/context.js';
-import { ATTESTATION_STATEMENT, reviewAttestationPath, reviewStateDirOf } from '../src/loop/reviewerSeats.js';
+import { ATTESTATION_STATEMENT, reviewAttestationPath, reviewBaselinePath, reviewStateDirOf } from '../src/loop/reviewerSeats.js';
 import { nodeInstallationStateDir } from '../src/nodeRuntimeRoot.js';
 import { nodeSystem } from '../src/system.js';
 
@@ -94,5 +94,18 @@ describe('review attest-earlier: the state folder is the one the loop reads', ()
     expect(reviewStateDirOf(undefined)).toBe(nodeInstallationStateDir());
     expect(reviewStateDirOf('C:/state/named')).toBe('C:/state/named');
     expect(reviewStateDirOf(null)).toBeNull();
+  });
+});
+
+describe('review attest-earlier: a baseline that is there and cannot be read (Card 101, C11D-02)', () => {
+  it('refuses, says nothing was written, and writes no attestation, when the baseline path is there and cannot be read', () => {
+    const { state, run } = setup();
+    // A directory at the baseline's own path: it exists, and reading it as a file fails. That is not the same as no baseline.
+    const baseline = reviewBaselinePath(state, SESSION) ?? '';
+    mkdirSync(baseline, { recursive: true });
+    const r = run(attest());
+    expect(r.code).toBe(2);
+    expect(r.lines.join('\n')).toContain('Nothing was written.');
+    expect(existsSync(reviewAttestationPath(state, SESSION) ?? '')).toBe(false);
   });
 });

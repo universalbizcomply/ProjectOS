@@ -502,6 +502,20 @@ export function readReviewBaseline(sys: System, dir: string, sessionId: string):
   return path === null ? null : sys.readText(path);
 }
 
+/**
+ * CARD 101 (C11D-02): what the session's baseline is, as far as the trusted state can tell. A file that exists and cannot be read is
+ * NOT absent. Only `absent` lets an attestation be written or used beside it; `unreadable` refuses both.
+ */
+export type ReviewBaselineState = { readonly kind: 'absent' } | { readonly kind: 'present'; readonly text: string } | { readonly kind: 'unreadable' };
+
+export function readReviewBaselineState(sys: System, dir: string, sessionId: string): ReviewBaselineState {
+  const path = reviewBaselinePath(dir, sessionId);
+  if (path === null) return { kind: 'unreadable' };
+  const text = sys.readText(path);
+  if (text !== null) return { kind: 'present', text };
+  return sys.exists(path) ? { kind: 'unreadable' } : { kind: 'absent' };
+}
+
 /** What an owner attestation says, fixed: it vouches for one earlier record and for nothing about the candidate (contract 11, C, Card 99). */
 export const ATTESTATION_STATEMENT = 'the owner attests that the earlier reviewer record with this digest is the last complete review of this session; no candidate baseline exists for it';
 
@@ -573,7 +587,9 @@ export function writeReviewAttestation(
   const path = reviewAttestationPath(dir, sessionId);
   if (path === null) return { ok: false, problem: 'the session id does not make a safe file name' };
   if (!/^[0-9a-f]{64}$/.test(recordSha256)) return { ok: false, problem: 'the record digest is not 64 lowercase hexadecimal characters' };
-  if (readReviewBaseline(sys, dir, sessionId) !== null) return { ok: false, problem: 'a candidate baseline already exists for this session, so no attestation is written' };
+  const baseline = readReviewBaselineState(sys, dir, sessionId);
+  if (baseline.kind === 'present') return { ok: false, problem: 'a candidate baseline already exists for this session, so no attestation is written' };
+  if (baseline.kind === 'unreadable') return { ok: false, problem: 'a candidate baseline for this session is there, or cannot be told apart from absent, and it cannot be read, so no attestation is written' };
   if (sys.exists(path)) return { ok: false, problem: 'an attestation already exists for this session; it is not overwritten' };
   const text = attestationText({ schemaVersion: '1', sessionId, recordSha256, statement: ATTESTATION_STATEMENT, attestedAt });
   // ONE EXCLUSIVE CREATE: the filesystem refuses a second attestation, so two owner runs cannot both write one (the pre-check above

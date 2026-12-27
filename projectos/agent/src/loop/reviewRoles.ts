@@ -924,6 +924,19 @@ export function completeEarlierReview(r: { readonly reviewsRequested: readonly s
 }
 
 /**
+ * CARD 101 (C11D-01): a HISTORICAL sectioned record, written before the plan total was stored (`sectionsPlanned` absent). It is
+ * complete by the same tests as `completeEarlierReview` except the plan total, which it cannot state. Nothing here vouches for it:
+ * the runner lets it anchor a delta ONLY through the owner's attestation, and never through a baseline or in a run that is not
+ * review-only. A record that states a plan is never historical, so the strict rule above still decides every record ProjectOS writes.
+ */
+export function historicalRecordAttestable(r: { readonly reviewsRequested: readonly string[]; readonly reviewsPerformed: readonly string[]; readonly sections?: unknown; readonly sectionsPlanned?: number }): boolean {
+  if (r.sectionsPlanned !== undefined || r.sections === undefined) return false;
+  if (r.reviewsRequested.length === 0) return false;
+  if (!r.reviewsRequested.every((review) => r.reviewsPerformed.includes(review))) return false;
+  return Array.isArray(r.sections) && r.sections.length > 0;
+}
+
+/**
  * GC11-04: in a DELTA review, a verdict of APPROVE or CONCERNS cannot stand beside a STILL_OPEN disposition or a finding left in
  * the findings list (a blocking one, of any severity). It is a REJECT, and the findings the reviewer wrote are kept. Outside a
  * delta review nothing here applies, so the caller calls it only for one.

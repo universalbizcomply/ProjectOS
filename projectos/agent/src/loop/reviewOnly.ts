@@ -34,7 +34,7 @@ import type { System } from '../system.js';
 import type { WorkerBrief } from './brief.js';
 import { candidateDigest, computeCandidateIdentity } from './candidateIdentity.js';
 import { reviewedDigest } from './independentReview.js';
-import { completeEarlierReview } from './reviewRoles.js';
+import { completeEarlierReview, historicalRecordAttestable } from './reviewRoles.js';
 import { GATEKEEPER_INTERACTIVE_REL, repeatedKeyIn } from './gatekeeperHandoff.js';
 import { evidenceDigest } from './gatekeeperTurn.js';
 import { attemptEffectsPath, namedProtected, reconcileAttempts } from './attemptLedger.js';
@@ -62,6 +62,8 @@ export interface ReviewOnlyGround {
   readonly earlierRecordSha256: string | null;
   /** Whether that record is complete (GC11-02): every review it asked for performed, and a sectioned record with its sections. Only a complete record anchors a delta. */
   readonly earlierComplete: boolean;
+  /** CARD 101 (C11D-01): the earlier record is a complete historical sectioned record (see `historicalRecordAttestable`). */
+  readonly earlierHistorical: boolean;
   readonly candidateDigest: string;
   /** The recorded candidate as a review names it (`reviewedDigest`): the review is held to this, at every dispatch. */
   readonly reviewedCandidateDigest: string;
@@ -312,6 +314,7 @@ export function reviewOnlyGround(
   let earlierFromSections = false;
   let earlierRecordSha256: string | null = null;
   let earlierComplete = false;
+  let earlierHistorical = false;
   if (reviewerText === null && paths.includes(rel(root, reviewerFile))) {
     return no(`the gate request ${requestId} recorded a reviewer record for session '${input.sessionId}' and none can be read now, so the findings it held cannot be carried`);
   }
@@ -324,6 +327,7 @@ export function reviewOnlyGround(
     earlierFromSections = earlier.value.sections !== undefined;
     earlierRecordSha256 = sha256(reviewerText);
     earlierComplete = completeEarlierReview(earlier.value);
+    earlierHistorical = historicalRecordAttestable(earlier.value);
   }
 
   // 9. NAMED AGAIN, AFTER EVERYTHING WAS READ (critic pass, C4). The records above were read one by one after the candidate was
@@ -334,5 +338,5 @@ export function reviewOnlyGround(
     return no(`the candidate changed while the records of session '${input.sessionId}' were being read; nothing that was read is relied on and nothing is reviewed`);
   }
 
-  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, earlierRecordSha256, earlierComplete, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(whole, input.sessionId), checkedCandidate: checked } };
+  return { ok: true, ground: { evidence: sessionEvidence, checks, findingsText, effectsText, earlierFindings, earlierFromSections, earlierRecordSha256, earlierComplete, earlierHistorical, candidateDigest: now.identity.digest, reviewedCandidateDigest: reviewedDigest(whole, input.sessionId), checkedCandidate: checked } };
 }

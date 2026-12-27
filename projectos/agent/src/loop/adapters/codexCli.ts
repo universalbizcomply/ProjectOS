@@ -705,12 +705,19 @@ export function redactVouchedDigests(text: string, vouched: ReadonlySet<string>)
   return { text: redacted, count };
 }
 
+/** The words kept for a failure whose remainder is credential-shaped (CARD 101, C11D-01): none of that text is printed. */
+const FAILURE_WITHHELD = 'provider failure text withheld (credential-shaped); the text is not printed';
+
 /**
- * A failure's words as they are kept and printed: inert, and with every vouched digest replaced by the token, so a refusal
- * detail never carries a digest the loop computed (contract 11, C: GC11-01).
+ * A failure's words as they are kept and printed (contract 11, C: GC11-01). CARD 101 (C11D-01): EVERY occurrence of every vouched
+ * digest is replaced by the token, whatever is joined to it (a digest after `sha256`, after `sha256:`, or before a letter is still that
+ * digest). The remainder is then judged as any reply is, and a credential-shaped remainder is withheld, not printed.
  */
-function failureWords(raw: unknown, vouched: ReadonlySet<string>): string {
-  return inert(redactVouchedDigests(typeof raw === 'string' ? raw : '', vouched).text);
+function failureWords(raw: unknown, vouched: ReadonlySet<string>, instruction: string): string {
+  let text = typeof raw === 'string' ? raw : '';
+  for (const digest of vouched) text = text.split(digest).join(VOUCHED_DIGEST_TOKEN);
+  if (credentialRule(text, instruction) !== null) return FAILURE_WITHHELD;
+  return inert(text);
 }
 
 /** The denial a withheld reply is reported as. Names no part of the text. */
@@ -783,8 +790,8 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     else if (type === 'turn.completed') turnCompleted = true;
     else if (type === 'turn.failed') {
       const raw = (e['error'] as Record<string, unknown> | undefined)?.['message'];
-      failure = failureWords(raw, vouched) || 'the turn failed';
-    } else if (type === 'error') failure = failureWords(e['message'], vouched) || 'the run reported an error';
+      failure = failureWords(raw, vouched, context?.instruction ?? '') || 'the turn failed';
+    } else if (type === 'error') failure = failureWords(e['message'], vouched, context?.instruction ?? '') || 'the run reported an error';
     else if (typeof type === 'string' && type.startsWith('item.')) {
       // An item frame is tagged 'other' above, so it rules the limit out (R5, C1a).
       // Only started and completed frames are read for the accounting below, as before; an update is counted and nothing else.
@@ -837,7 +844,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         // AN ERROR ITEM IS A FAILURE, NOT A DENIAL — the conservative choice of the two. A failure refuses
         // the review at this adapter, before any reply is translated or handed to the loop, and its reason
         // says what happened; a denial would let the reply be enveloped and would misname the cause.
-        if (failure === null) failure = failureWords(it['message'], vouched) || 'the run reported an error item';
+        if (failure === null) failure = failureWords(it['message'], vouched, context?.instruction ?? '') || 'the run reported an error item';
       } else if (isExecWrapper(it)) {
         if (type === 'item.started') seen.execStarted += 1;
         else seen.execCompleted += 1;

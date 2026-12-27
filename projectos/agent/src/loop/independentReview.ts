@@ -65,6 +65,7 @@ import {
   providerKey,
   readReviewAttestation,
   readReviewBaseline,
+  readReviewBaselineState,
   readSeatPin,
   seatIneligibility,
   seatLimit,
@@ -372,9 +373,11 @@ export function reviewAnchorKind(sys: System, root: string, dir: string | null |
   if (base === null || recordSha256 === null) return null;
   // A BASELINE THAT EXISTS IS THE ONLY ANCHOR (F2): one of another record, or one that cannot be read, anchors nothing, and the owner's
   // attestation is not consulted beside it. Only a session with no baseline at all can be anchored by the attestation.
-  const baselineText = readReviewBaseline(sys, base, sessionId);
-  if (baselineText !== null) {
-    const baseline = parseReviewBaseline(baselineText, sessionId, null);
+  // CARD 101 (C11D-02): a baseline that is there and cannot be read is not absent, so the attestation is not consulted beside it.
+  const baselineState = readReviewBaselineState(sys, base, sessionId);
+  if (baselineState.kind === 'unreadable') return null;
+  if (baselineState.kind === 'present') {
+    const baseline = parseReviewBaseline(baselineState.text, sessionId, null);
     return baseline !== null && baseline.recordSha256 === recordSha256 ? 'baseline' : null;
   }
   // THE OWNER'S ATTESTATION (contract 11, C): it anchors the same record and nothing more; no paths come from it.
@@ -1120,7 +1123,6 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     // ONLY A COMPLETE REVIEW LEAVES ONE (GC11-02): the same predicate the runner uses to decide whether this record may anchor a delta.
     const anchor = completeEarlierReview(record);
     const stateBase = usableSeatStateDir(root, input.seatStateDir);
-    const baselineNote: string[] = [];
     if (anchor && stateBase !== null) {
       const baseline = {
         schemaVersion: '1',
@@ -1131,9 +1133,10 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         entries: before.identity.entries.map((e) => ({ path: e.path, state: e.state, blob: e.blob, mode: e.mode })),
       };
       // A FAILED WRITE IS SAID, NOT FATAL (GC11-05): the old baseline stays, and the record check above keeps it from being used.
-      if (!writeReviewBaseline(sys, root, stateBase, subject.sessionId, `${JSON.stringify(baseline, null, 2)}\n`)) baselineNote.push(BASELINE_NOT_WRITTEN);
+      // CARD 101 (C11D-05): the note goes on the SHARED seat log, which every result carries whole; a private copy was overwritten by it.
+      if (!writeReviewBaseline(sys, root, stateBase, subject.sessionId, `${JSON.stringify(baseline, null, 2)}\n`)) seatLog.push(BASELINE_NOT_WRITTEN);
     }
-    return { ok: true, record, recordSha256, anchor, ...(log !== undefined || baselineNote.length > 0 ? { log: [...(log ?? []), ...baselineNote] } : {}) };
+    return { ok: true, record, recordSha256, anchor, ...(log !== undefined ? { log } : {}) };
   };
 
   /**
@@ -1374,8 +1377,13 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         return { ok: false, problems: [`a kept record for ${named} is there and could not be read; it may hold a rejection, so the section is not asked for again and the review is not continued. Nothing is credited`], log };
       }
       // AN EARLIER ANSWER OF THIS CANDIDATE UNDER ANOTHER BINDING (GC11-06): not asked for again, and not replaced; the owner decides.
-      if (held.kind === 'none' && staleKeptAnswer(sys, keptDir, bindingOf(section, place))) {
-        return { ok: false, problems: [STALE_KEPT_ANSWER], log };
+      // CARD 101 (C11D-06): also when the current file is there but unusable, since the older answer is then the one on record.
+      if (held.kind !== 'kept') {
+        const older = staleKeptAnswer(sys, keptDir, bindingOf(section, place));
+        if (older.kind === 'stale') return { ok: false, problems: [STALE_KEPT_ANSWER], log };
+        if (older.kind === 'unclassified') {
+          return { ok: false, problems: [`a kept record for ${named} is at ${older.path} and cannot be read or classified; it may hold a rejection, so the section is not asked for again and the review is not continued. The owner must recover that file. Nothing is credited`], log };
+        }
       }
       if (held.kind === 'kept') {
         // A kept answer is an answer of this seat, whichever pass gave it (R6): it is recorded, so the seat does not move.

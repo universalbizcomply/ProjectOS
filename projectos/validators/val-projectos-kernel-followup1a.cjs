@@ -265,6 +265,8 @@ const PIN_TABLE = {
   reviewOneSession: "const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);",
   sectionSession: "const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier, deltaInstruction);",
   sectionOne: "const one = session(instruction, nonce);",
+  // CARD 101 (C11D-03): the single-session dispatch passes its instruction, not only the construction of it.
+  reviewOneDispatch: "const one = session(singleInstruction, nonce);",
   scrub: "scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,",
   credentialRefused: "if (CREDENTIAL_SHAPED.test(arg)) {",
   bounded: "timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,",
@@ -311,7 +313,8 @@ const PIN_TABLE = {
   sandboxDenied: "if (item['status'] === 'failed' && SANDBOX_REFUSAL.test(",
   neutralNoError: "const NEUTRAL_ITEMS: ReadonlySet<string> = new Set(['agent_message', 'reasoning', 'todo_list']);",
   errorItemFails: "} else if (itemType === 'error') {",
-  errorItemFailure: "if (failure === null) failure = failureWords(it['message'], vouched) || 'the run reported an error item';",
+  // CARD 101 (C11D-01): failureWords now takes the instruction, so that a credential-shaped remainder is judged as a reply is.
+  errorItemFailure: "if (failure === null) failure = failureWords(it['message'], vouched, context?.instruction ?? '') || 'the run reported an error item';",
   // RV-1 (MEDIUM 4)
   agentsOverride: "AGENTS(\\.override)?\\.md$|\\.agents(\\/|$)|",
   readOnlyWords: "'You may only read: you hold no write grant, and any shell you are given is read-only; change nothing. ' +",
@@ -517,6 +520,7 @@ const MUTATIONS = [
   { name: "loop-bypasses-shared-parser", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedParse, to: "const parsed = { ok: true, verdict: 'APPROVE', reviews: requested, findings: [] } as const;" },
   { name: "dispatch-binding-stubbed", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewBinding, to: "let review: ReviewFn = ((() => ({ kind: 'completed' })) as never);" },
   { name: "dispatch-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewOneSession, to: "const singleInstruction = '';" },
+  { name: "dispatch-argument-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewOneDispatch, to: "const one = session('', nonce);" },
   { name: "section-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.sectionSession, to: "const instruction = '';" },
   { name: "dispatch-nonce-dropped", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedDispatch, to: "const outcome = review(sys, worker, input.brief, instruction);" },
   { name: "section-session-nonce-dropped", rule: "CX-4", rel: REVIEW_REL, from: PIN.sectionOne, to: "const one = session(instruction, '');" },
@@ -892,7 +896,7 @@ function check(raw) {
   const forked = /parseReviewerVerdict|verdictMarker|reviewerText|PROJECTOS-REVIEW/.test(cx);
   if (forked || ![PIN.envelopeResult, PIN.envelopeTurns, PIN.envelopeDenials].every((p) => cx.includes(p)) ||
       !src[REVIEW_REL].includes(PIN.sharedParse) || !src[REVIEW_REL].includes(PIN.sharedDispatch) ||
-      !["reviewBinding", "reviewOneSession", "sectionSession", "sectionOne"].every((p) => src[REVIEW_REL].includes(PIN[p]))) {
+      !["reviewBinding", "reviewOneSession", "reviewOneDispatch", "sectionSession", "sectionOne"].every((p) => src[REVIEW_REL].includes(PIN[p]))) {
     E("CX-4", "the Codex reply is not read by the loop's one shared reviewer parser, or its envelope misreports reads or denials");
   }
   if (!cx.includes(PIN.scrub) || !cx.includes(PIN.credentialRefused) || /\benv\s*:/.test(cx) || CREDENTIAL_LITERALS.test(cx)) {
