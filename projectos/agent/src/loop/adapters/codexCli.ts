@@ -665,6 +665,8 @@ export function credentialRule(text: string, instruction = '', vouched: Readonly
     if (instruction.includes(run)) continue;
     if (OWN_IDENTIFIER.some((re) => re.test(run))) continue;
     if (vouched.has(run)) continue;
+    // A3: a vouched digest inside a LONGER run is not exempt, and is withheld: the run is not the digest, so it is judged as what it may hide.
+    if ([...vouched].some((digest) => run.includes(digest))) return { rule: 'long-run', detail: run.length };
     const hex = run.length > 40 && /^[0-9a-f]+$/i.test(run);
     const mixed = /[0-9]/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run);
     if (hex || mixed) return { rule: 'long-run', detail: run.length };
@@ -701,6 +703,14 @@ export function redactVouchedDigests(text: string, vouched: ReadonlySet<string>)
     return VOUCHED_DIGEST_TOKEN;
   });
   return { text: redacted, count };
+}
+
+/**
+ * A failure's words as they are kept and printed: inert, and with every vouched digest replaced by the token, so a refusal
+ * detail never carries a digest the loop computed (contract 11, C: GC11-01).
+ */
+function failureWords(raw: unknown, vouched: ReadonlySet<string>): string {
+  return inert(redactVouchedDigests(typeof raw === 'string' ? raw : '', vouched).text);
 }
 
 /** The denial a withheld reply is reported as. Names no part of the text. */
@@ -773,8 +783,8 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
     else if (type === 'turn.completed') turnCompleted = true;
     else if (type === 'turn.failed') {
       const raw = (e['error'] as Record<string, unknown> | undefined)?.['message'];
-      failure = inert(raw) || 'the turn failed';
-    } else if (type === 'error') failure = inert(e['message']) || 'the run reported an error';
+      failure = failureWords(raw, vouched) || 'the turn failed';
+    } else if (type === 'error') failure = failureWords(e['message'], vouched) || 'the run reported an error';
     else if (typeof type === 'string' && type.startsWith('item.')) {
       // An item frame is tagged 'other' above, so it rules the limit out (R5, C1a).
       // Only started and completed frames are read for the accounting below, as before; an update is counted and nothing else.
@@ -827,7 +837,7 @@ export function readCodexEvents(stdout: string, context: CodexReviewContext | nu
         // AN ERROR ITEM IS A FAILURE, NOT A DENIAL — the conservative choice of the two. A failure refuses
         // the review at this adapter, before any reply is translated or handed to the loop, and its reason
         // says what happened; a denial would let the reply be enveloped and would misname the cause.
-        if (failure === null) failure = inert(it['message']) || 'the run reported an error item';
+        if (failure === null) failure = failureWords(it['message'], vouched) || 'the run reported an error item';
       } else if (isExecWrapper(it)) {
         if (type === 'item.started') seen.execStarted += 1;
         else seen.execCompleted += 1;

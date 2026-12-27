@@ -262,7 +262,7 @@ const PIN_TABLE = {
   sharedDispatch: "const outcome = review(sys, worker, input.brief, instruction, { nonce, vouchedDigests });",
   // CX-4 (C6): the adapter is bound once, and each of the two session sources passes its own instruction and the nonce.
   reviewBinding: "let review: ReviewFn = reviewOf(choice.seat);",
-  reviewOneSession: "const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction), nonce);",
+  reviewOneSession: "const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);",
   sectionSession: "const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier, deltaInstruction);",
   sectionOne: "const one = session(instruction, nonce);",
   scrub: "scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,",
@@ -311,7 +311,7 @@ const PIN_TABLE = {
   sandboxDenied: "if (item['status'] === 'failed' && SANDBOX_REFUSAL.test(",
   neutralNoError: "const NEUTRAL_ITEMS: ReadonlySet<string> = new Set(['agent_message', 'reasoning', 'todo_list']);",
   errorItemFails: "} else if (itemType === 'error') {",
-  errorItemFailure: "if (failure === null) failure = inert(it['message']) || 'the run reported an error item';",
+  errorItemFailure: "if (failure === null) failure = failureWords(it['message'], vouched) || 'the run reported an error item';",
   // RV-1 (MEDIUM 4)
   agentsOverride: "AGENTS(\\.override)?\\.md$|\\.agents(\\/|$)|",
   readOnlyWords: "'You may only read: you hold no write grant, and any shell you are given is read-only; change nothing. ' +",
@@ -516,7 +516,7 @@ const MUTATIONS = [
   { name: "denials-dropped", rule: "CX-4", rel: CODEX_REL, from: PIN.envelopeDenials, to: "permission_denials: []," },
   { name: "loop-bypasses-shared-parser", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedParse, to: "const parsed = { ok: true, verdict: 'APPROVE', reviews: requested, findings: [] } as const;" },
   { name: "dispatch-binding-stubbed", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewBinding, to: "let review: ReviewFn = ((() => ({ kind: 'completed' })) as never);" },
-  { name: "dispatch-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewOneSession, to: "const one = session('', nonce);" },
+  { name: "dispatch-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.reviewOneSession, to: "const singleInstruction = '';" },
   { name: "section-instruction-blanked", rule: "CX-4", rel: REVIEW_REL, from: PIN.sectionSession, to: "const instruction = '';" },
   { name: "dispatch-nonce-dropped", rule: "CX-4", rel: REVIEW_REL, from: PIN.sharedDispatch, to: "const outcome = review(sys, worker, input.brief, instruction);" },
   { name: "section-session-nonce-dropped", rule: "CX-4", rel: REVIEW_REL, from: PIN.sectionOne, to: "const one = session(instruction, '');" },

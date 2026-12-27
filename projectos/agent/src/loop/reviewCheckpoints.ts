@@ -151,6 +151,47 @@ export function readKeptSection(sys: System, dir: string, binding: SectionBindin
   return { kind: 'kept', section: { record: record as unknown as SectionRecord, findings: findings as unknown as readonly ReviewFinding[] } };
 }
 
+/** Where the candidate digest and the section key sit in the binding text (`bindingText`, in that order). */
+const BINDING_CANDIDATE_AT = 4;
+const BINDING_SECTION_KEY_AT = 13;
+
+/**
+ * GC11-06: is there a kept answer of THIS candidate and THIS section under a different binding (an earlier build's instruction, or
+ * another set of earlier findings)? Each kept file holds its binding text, so the candidate and the section are read from the file
+ * itself, and no hash is needed. Only whole kept records are believed: a file that does not read back whole is not an answer here.
+ */
+export function staleKeptAnswer(sys: System, dir: string, binding: SectionBinding): boolean {
+  if (!SAFE_NAME.test(binding.sessionId) || !SAFE_NAME.test(binding.sectionKey)) return false;
+  const folder = `${dir}/${binding.sessionId}`;
+  const current = keptSectionPath(dir, binding);
+  for (const name of sys.listDir(folder)) {
+    if (!name.startsWith(`${binding.sectionKey}.`) || !name.endsWith('.json')) continue;
+    const path = `${folder}/${name}`;
+    if (path === current) continue;
+    const text = sys.readText(path);
+    if (text === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (!isObject(parsed)) continue;
+    const { sha256: recorded, ...rest } = parsed;
+    if (typeof recorded !== 'string' || recorded !== sha(JSON.stringify(rest))) continue;
+    if (typeof rest['binding'] !== 'string') continue;
+    let fields: unknown;
+    try {
+      fields = JSON.parse(rest['binding']);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(fields)) continue;
+    if (fields[BINDING_CANDIDATE_AT] === binding.candidateDigest && fields[BINDING_SECTION_KEY_AT] === binding.sectionKey) return true;
+  }
+  return false;
+}
+
 export type KeepResult =
   | { readonly kind: 'kept' }
   /** A whole kept section of this binding was already there. It stands; the caller uses IT and not its own result (K4). */

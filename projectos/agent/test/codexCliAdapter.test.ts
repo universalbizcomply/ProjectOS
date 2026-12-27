@@ -1342,3 +1342,34 @@ describe('contract 11 A: a vouched digest is exempt, and nothing else is', () =>
   });
 });
 
+
+describe('contract 11 C (GC11-01): a vouched digest is not stored or refused in plain text, however it is written', () => {
+  const DIGEST = 'a1'.repeat(32);
+  const head = [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.started' }];
+  const say = (text: string) => ({ type: 'item.completed', item: { id: `m-${text.length}`, type: 'agent_message', text } });
+  const escaped = (s: string) => [...s].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+
+  it('a reply whose verdict line writes a vouched digest with unicode escapes passes the raw check: the decoded judgement must be the one that sees it', () => {
+    const line = `${verdictMarker(NONCE)}{"verdict":"REJECT","reviews":["code-review"],"findings":[{"id":"F1","severity":"HIGH","category":"c","summary":"value ${escaped(DIGEST)}"}]}`;
+    const run = readCodexEvents(jsonl(...head, say(line), { type: 'turn.completed' }), { root: ROOT, instruction: INSTRUCTION, vouchedDigests: [DIGEST] });
+    expect(run.answerRefusal).toBeNull();
+    expect(run.lastMessage).toContain(escaped(DIGEST));
+  });
+
+  it('a failure frame whose message carries a vouched digest is refused without its value: the refusal is stored and printed', () => {
+    const failing = jsonl(...head, { type: 'turn.failed', error: { message: `the reviewer hit ${DIGEST} in a file` } });
+    const { sys } = fakeSystem(ok(failing));
+    const outcome = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE, vouchedDigests: [DIGEST] });
+    expect(outcome?.kind).toBe('refused');
+    expect(JSON.stringify(outcome)).not.toContain(DIGEST);
+    expect(JSON.stringify(outcome)).toContain(VOUCHED_DIGEST_TOKEN);
+  });
+
+  it('an error item whose message carries a vouched digest is refused without its value', () => {
+    const failing = jsonl(...head, { type: 'item.completed', item: { id: 'e1', type: 'error', message: `bad ${DIGEST}` } }, { type: 'turn.completed' });
+    const { sys } = fakeSystem(ok(failing));
+    const outcome = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION, { nonce: NONCE, vouchedDigests: [DIGEST] });
+    expect(outcome?.kind).toBe('refused');
+    expect(JSON.stringify(outcome)).not.toContain(DIGEST);
+  });
+});

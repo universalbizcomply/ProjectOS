@@ -1048,6 +1048,18 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let earlierFromSections = reviewOnlyOn?.earlierFromSections ?? false;
   // The digest of the earlier reviewer record (contract 11, A): a value the loop computed, vouched to the next reviewer.
   let earlierRecordSha256: string | null = reviewOnlyOn?.earlierRecordSha256 ?? null;
+  // Whether that record is complete (contract 11, C: GC11-02). It is set with the record, and it is one of the conditions of a delta review.
+  let earlierComplete = reviewOnlyOn?.earlierComplete ?? false;
+  /**
+   * The delta flag of the next review (contract 11, B and C). A delta needs an earlier record with findings to answer, and that record
+   * complete. A review-only pass also needs the trusted state to vouch for that very record, by a baseline. Nothing read from the
+   * checkout turns delta mode on by itself.
+   */
+  const deltaOptions = (): { readonly deltaReview?: true } => {
+    if (earlierReviewFindings.length === 0 || !earlierComplete) return {};
+    if (reviewOnlyOn === null) return { deltaReview: true };
+    return reviewBaselineAnchors(sys, root, keptSectionsState, sessionId, earlierRecordSha256) ? { deltaReview: true } : {};
+  };
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -2833,11 +2845,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           reviewerSeats: resolveReviewerSeats(context, options.adapters ?? BUILT_IN_ADAPTERS),
           seatStateDir: keptSectionsState,
           gatekeeperDecidedBy: gatekeeper.decidedBy,
-          ...(earlierRecordSha256 !== null ? { vouchedDigests: [earlierRecordSha256] } : {}),
-          // DELTA MODE (contract 11, B): the earlier record handed on has findings to answer, and for a review-only pass the trusted state
-          // vouches for that very record. Nothing read from the checkout turns delta mode on by itself.
-          ...(earlierReviewFindings.length > 0 && (reviewOnlyOn === null || reviewBaselineAnchors(sys, root, keptSectionsState, sessionId, earlierRecordSha256))
-            ? { deltaReview: true } : {}),
+          ...(earlierRecordSha256 !== null ? { vouchedDigests: [earlierRecordSha256], earlierRecordSha256 } : {}),
+          // DELTA MODE (contract 11, B and C): see `deltaOptions`.
+          ...deltaOptions(),
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
@@ -2910,6 +2920,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             earlierFromSections = reviewed.record.sections !== undefined;
             earlierReviewFindings.push(...reviewed.record.findings);
             earlierRecordSha256 = reviewed.recordSha256;
+            earlierComplete = reviewed.anchor;
             lines.push(
               `  rejected review ${reviewed.recordSha256}: ${reviewed.record.verdict}${rejected === '' ? '' : ` (${rejected})`}`,
               `  correcting after the independent review rejected the work (correction ${attempts} of ${MAX_CORRECTION_ATTEMPTS}); ` +
