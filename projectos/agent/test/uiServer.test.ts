@@ -288,6 +288,31 @@ describe('bounded git work (invariant 11, item G)', () => {
     await Promise.all(Array.from({ length: 6 }, () => send(hMany.port, 'GET', '/', `127.0.0.1:${hMany.port}`)));
     expect(many.gitRuns.length).toBe(oneLoad);
   });
+
+  it('R7c: the reuse window runs from when a SLOW gather finished, not from when it began (stamped after the gather)', async () => {
+    const fx = governed();
+    const counted = spying();
+    let now = 0;
+    let slowOnce = true;
+    // The first gather takes 2.5 s of the page's clock (the window is 2 s): a stamp taken before the gather would be stale
+    // by the time the next request arrives, and the second request would gather again.
+    const sys: System = {
+      ...counted.sys,
+      readText: (p: string) => {
+        if (slowOnce && p.endsWith('current-state.json')) {
+          slowOnce = false;
+          now += 2500;
+        }
+        return counted.sys.readText(p);
+      },
+    };
+    const page = createPage({ sys, root: fx.root, source: { installRoot: fx.inst.root, stateDir: fx.inst.stateDir }, refreshMs: 2000, clock: () => now });
+    await page.html();
+    const afterFirst = counted.gitRuns.length;
+    expect(afterFirst, 'the first gather ran git').toBeGreaterThan(0);
+    await page.html();
+    expect(counted.gitRuns.length, 'the second request is answered from the first gather, which finished just now').toBe(afterFirst);
+  });
 });
 
 describe('the command: options and words are refused, never ignored (no way to reach the page from elsewhere)', () => {

@@ -255,6 +255,52 @@ describe('payload: shown in full or refused, never truncated', () => {
     expect(html).toContain('cannot be shown in full');
     expect(html).not.toContain(huge.slice(0, 50));
     expect(html).toContain('it cannot be decided from here');
+    expect(html, 'no decide command for a payload that cannot be shown in full').not.toContain('projectos inbox decide');
+  });
+});
+
+describe('R6: an exact payload is shown exactly, or no decision is offered for it (Gemini delta finding 2)', () => {
+  const offered = (id: string): string => `projectos inbox decide --id ${id}`;
+
+  it('a tab in a single-line recipient refuses the payload: no decide command, and no stand-in appears', () => {
+    const c = card({ id: 'card_r6tab001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam\tLee', body: 'Hi' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('cannot be shown in full');
+    expect(html).not.toContain(offered('card_r6tab001'));
+    expect(html).not.toContain('[U+0009]');
+  });
+
+  it('a tab in a single-line payee refuses the payload', () => {
+    const c = card({ id: 'card_r6tab002', what: 'Pay' }, { category: 'money', kind: 'payment', cost: { amountPence: 1000, display: core.formatPounds(1000) }, exactPayload: { type: 'payment', amountPence: 1000, payeeDisplay: 'Acme\tLtd' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6tab002'));
+  });
+
+  it('a line break in the single-line type refuses the payload', () => {
+    const c = card({ id: 'card_r6type01', what: 'Change' }, { category: 'internal', exactPayload: { type: 'change\nfake', summary: 'Update notes' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6type01'));
+    expect(html).not.toContain('[U+000A]');
+  });
+
+  it('a tab in a detail value refuses the payload (a detail is one line)', () => {
+    const c = card({ id: 'card_r6det001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'Hi', details: { Ref: 'a\tb' } } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6det001'));
+  });
+
+  it('a detail key keeps its exact spacing: it is rendered inside the exact span', () => {
+    const c = card({ id: 'card_r6det002', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'Hi', details: { 'two  spaces': 'v' } } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('<span class="exact">two  spaces</span>');
+    expect(html).toContain(offered('card_r6det002'));
+  });
+
+  it('a tab inside the multi-line body is shown as it is, and its decision is offered', () => {
+    const c = card({ id: 'card_r6body1', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'col1\tcol2' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('col1\tcol2');
+    expect(html).toContain(offered('card_r6body1'));
   });
 });
 

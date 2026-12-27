@@ -113,7 +113,8 @@ describe('folders: only the allowed ones are reachable', () => {
   it('a folder listing above the entry ceiling throws UNREADABLE', () => {
     const base = scratch('many');
     mkdirSync(join(base, 'approvals'), { recursive: true });
-    const sys: System = { ...nodeSystem, listDirStrict: () => Array.from({ length: 2001 }, (_, i) => `f${String(i)}.json`) };
+    // The bounded listing reports "over" for a folder past the bound (it never returns the names of a whole huge folder).
+    const sys: System = { ...nodeSystem, listDirBounded: () => ({ kind: 'over' }) };
     const nar = uiSystem(sys, [base]);
     expect(() => nar.sys.listDir(join(base, 'approvals'))).toThrow(/more than 2000 entries/);
   });
@@ -165,7 +166,7 @@ describe('git: only the read-only forms the page makes, in the allowed folders',
     const root = repo();
     git(root, ['config', '--local', 'include.path', '/nowhere/x.cfg']);
     const nar = uiSystem(nodeSystem, [root]);
-    expect(nar.gitRefusal(root)).toMatch(/includes another file or sets its worktree/);
+    expect(nar.gitRefusal(root)).toMatch(/includes another file, so the page does not read it/);
     expect(nar.gitRefusal(join(root, 'elsewhere'))).toMatch(/not one the page may read/);
   });
 });

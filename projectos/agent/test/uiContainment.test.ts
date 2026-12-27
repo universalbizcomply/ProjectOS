@@ -161,11 +161,87 @@ describe('an oversized state file is never read', () => {
   });
 });
 
+/** The git runs the gather makes before its first run that names the inbox: the identity steps, counted through the System. */
+async function gitRunsBeforeInbox(root: string, inst: Installation): Promise<number> {
+  let runs = 0;
+  let before = -1;
+  const sys: System = {
+    ...fixedClock(),
+    exec: (cmd, args, options) => {
+      if (cmd === 'git') {
+        if (before < 0 && args.includes('.projectops/inbox')) before = runs;
+        runs += 1;
+      }
+      return nodeSystem.exec(cmd, args, options);
+    },
+  };
+  await pageHtml(root, inst, sys);
+  return before;
+}
+
 describe('large stores and spent allowances: bounded, and named as such', () => {
-  it('a git allowance that runs out refuses the inbox as incomplete, and no card is shown as if whole', async () => {
+  it('a git allowance spent DURING THE INBOX READ refuses the inbox, and the reason is the inbox, not the identity', async () => {
     const { root, inst } = governed();
-    const html = await pageHtml(root, inst, fixedClock(), { limits: { ...DEFAULT_LIMITS, gitProcesses: 1 } });
-    expect(html).toMatch(/allowance of 1 git reads/);
+    const before = await gitRunsBeforeInbox(root, inst);
+    expect(before, 'the inbox read makes git runs of its own').toBeGreaterThan(0);
+    // The allowance is exactly the identity's runs: identity completes, and the first inbox run is the one refused.
+    const html = await pageHtml(root, inst, fixedClock(), { limits: { ...DEFAULT_LIMITS, gitProcesses: before } });
+    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toMatch(/the inbox could not be read in full: the page ran out of its allowance of \d+ git reads/);
+    expect(html).not.toContain('registry could not be read');
+    expect(html).not.toContain('Pay the supplier invoice');
+  });
+});
+
+describe('R4: the whole gather is bounded: a cumulative read allowance, and the elapsed-time check on reads', () => {
+  it('many near-ceiling uncommitted records: the total read stops at the allowance, and the inbox is refused as incomplete', async () => {
+    const { root, inst } = governed();
+    const audit = join(root, '.projectops', 'inbox', TENANT, 'audit');
+    // 20 files of 1,024,000 bytes: each under the per-file bound, together over the 16 MiB allowance. Valid JSON with the
+    // sequence number the store checks. Uncommitted, so the committed-history check does not see them.
+    const size = 1_024_000;
+    for (let seq = 100; seq < 120; seq += 1) {
+      const empty = JSON.stringify({ seq, pad: '' });
+      writeFileSync(join(audit, `${String(seq).padStart(6, '0')}.json`), JSON.stringify({ seq, pad: 'x'.repeat(size - empty.length) }));
+    }
+    let bytes = 0;
+    const counting: System = {
+      ...fixedClock(),
+      readText: (p) => {
+        const text = nodeSystem.readText(p);
+        bytes += text === null ? 0 : Buffer.byteLength(text);
+        return text;
+      },
+    };
+    const html = await pageHtml(root, inst, counting);
+    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toMatch(/the page ran out of its allowance of 16 MiB of reads/);
+    expect(html).not.toContain('Pay the supplier invoice');
+    expect(bytes, 'the bytes actually read stay within the allowance').toBeLessThanOrEqual(16 * 1024 * 1024);
+  });
+
+  it('a gather whose reads run past the time allowance refuses what it has not read, and says so', async () => {
+    const { root, inst } = governed();
+    mkdirSync(join(root, '.projectops', 'approvals'), { recursive: true });
+    let now = 0;
+    // The clock jumps 30 seconds (the allowance is 20) at the FIRST read of an audit record. Only file reads move it, so the
+    // refusal of the next audit read is the read path's own check, not a git run's. The approvals folder is listed later,
+    // and its listing is refused by the same spent allowance.
+    let jumped = false;
+    const slow: System = {
+      ...fixedClock(),
+      readText: (p) => {
+        // The store's paths use either separator, so both spellings of the audit folder are matched.
+        if (!jumped && /inbox[\\/]owner-personal[\\/]audit[\\/]/.test(p)) {
+          jumped = true;
+          now += 30_000;
+        }
+        return nodeSystem.readText(p);
+      },
+    };
+    const html = await pageHtml(root, inst, slow, { clock: () => now });
+    expect(html).toContain('ran out of its time allowance');
+    expect(html).toContain('the approvals folder could not be read');
     expect(html).not.toContain('Pay the supplier invoice');
   });
 });
@@ -231,5 +307,32 @@ describe('projectStatusOf: the configured state file only, with the vocabulary t
     expect(s.problems.join(' ')).toMatch(/current-state file could not be read/);
     expect(s.rawStatus).toBeNull();
     expect(existsSync(statePath)).toBe(true);
+  });
+
+  it('R5: a MISSING state file still shows the readable pending approvals as waiting for the owner; the status stays not recorded', () => {
+    const root = makeProjectCheckout(PROJECT, { currentStatePath: STATE });
+    const dir = join(root, '.projectops', 'approvals');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'gated.json'), JSON.stringify({ id: 'g1', state: 'pending', gated: true, prohibited: false, action: 'send the invoice' }));
+    writeFileSync(join(dir, 'ungated.json'), JSON.stringify({ id: 'u1', state: 'pending', gated: false, prohibited: false, action: 'tidy notes' }));
+    const s = projectStatusOf(uiSystem(nodeSystem, [root]), root, PROJECT);
+    expect(s.status).toBe('unknown');
+    expect(s.note).toMatch(/does not exist/);
+    expect(s.waitingTotal).toBe(1);
+    expect(s.waiting[0]?.id).toBe('g1');
+    expect(s.pendingOtherTotal).toBe(1);
+  });
+
+  it('R5: an UNREADABLE state file (a corrupt record) shows the approvals too, and says why the status is not recorded', () => {
+    const root = makeProjectCheckout(PROJECT, { currentStatePath: STATE });
+    writeFileSync(join(root, STATE), '{ not json');
+    const dir = join(root, '.projectops', 'approvals');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'gated.json'), JSON.stringify({ id: 'g1', state: 'pending', gated: true, prohibited: false, action: 'send the invoice' }));
+    const s = projectStatusOf(uiSystem(nodeSystem, [root]), root, PROJECT);
+    expect(s.status).toBe('unknown');
+    expect(s.note).toMatch(/could not be read/);
+    expect(s.problems.join(' ')).toMatch(/current-state file is not a readable record/);
+    expect(s.waiting[0]?.id).toBe('g1');
   });
 });
