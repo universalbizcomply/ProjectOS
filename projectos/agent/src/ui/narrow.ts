@@ -17,8 +17,10 @@
  *     `--no-show-signature`), no external diff and no textconv, and every repository filter driver overridden to a no-op.
  *     Before any git read in a folder, that folder's OWN configuration is checked with `--local --no-includes`: a
  *     configuration that includes another file, or that sets `core.worktree`, is refused for the whole folder.
- *   * BOUNDED. Every git run has a timeout and an output bound; a `Budget` caps the git runs and the elapsed time of
- *     one gather. A read past the budget is refused, and the caller shows that section as unavailable.
+ *   * BOUNDED. Every git run has a timeout and an output bound, and a run that does not complete is a refusal. A `Budget`
+ *     caps, for one gather: the git runs, the cumulative bytes read (about 16 MiB), and the elapsed time of every git run,
+ *     file read and folder listing. A folder is listed to a bound and never enumerated whole. A read past the budget is
+ *     refused, and the inbox is shown as unavailable, never as a partial list.
  *
  * The store (`inboxStore`) is NOT modified: it reads through this wrapper exactly as it reads the real System.
  */
@@ -32,14 +34,18 @@ export const GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_READ_BYTES = 1024 * 1024;
 /** The most entries one folder may hold before the listing is refused. */
 export const MAX_LISTING = 2000;
+/** The most bytes one gather may read in all, across every file of every section (about 16 MiB). */
+export const MAX_GATHER_READ_BYTES = 16 * 1024 * 1024;
 const MAX_FILTER_DRIVERS = 32;
 
 /** Limits for one gather. Each one is enforced, and a read past it is refused by name, never answered with less. */
 export interface GatherLimits {
   /** git processes one gather may start, configuration checks included. */
   readonly gitProcesses: number;
-  /** Wall-clock milliseconds one gather may take before its remaining reads are refused. */
+  /** Wall-clock milliseconds one gather may take before its remaining reads and listings are refused. */
   readonly elapsedMs: number;
+  /** Bytes one gather may read in all, every file of every section counted together. */
+  readonly readBytes: number;
   /** Bytes of one state or approval file the page reads at all. */
   readonly stateBytes: number;
   /** Approval files the page reads from one folder; more than this and the folder is refused. */
@@ -55,6 +61,7 @@ export interface GatherLimits {
 export const DEFAULT_LIMITS: GatherLimits = {
   gitProcesses: 80,
   elapsedMs: 20_000,
+  readBytes: MAX_GATHER_READ_BYTES,
   stateBytes: 512 * 1024,
   approvalFiles: 500,
   pendingShown: 20,
@@ -77,17 +84,50 @@ export class Budget {
     private readonly startedAt: number = clock(),
   ) {}
 
+  private bytesRead = 0;
+
+  /** The reason the time allowance is spent, or null. Shared by git runs, file reads and folder listings. */
+  private overTime(): string | null {
+    if (this.clock() - this.startedAt > this.limits.elapsedMs) {
+      return `the page ran out of its time allowance for this refresh (${Math.round(this.limits.elapsedMs / 1000)} seconds)`;
+    }
+    return null;
+  }
+
+  private refuse(why: string): string {
+    this.refusedFor = why;
+    return why;
+  }
+
   /** Null when one more git run may start; otherwise the reason it may not. A refusal is remembered for the gather. */
   admit(): string | null {
-    let why: string | null = null;
-    if (this.clock() - this.startedAt > this.limits.elapsedMs) {
-      why = `the page ran out of its time allowance for this refresh (${Math.round(this.limits.elapsedMs / 1000)} seconds)`;
-    } else if (this.runs >= this.limits.gitProcesses) {
-      why = `the page ran out of its allowance of ${this.limits.gitProcesses} git reads for this refresh`;
+    const time = this.overTime();
+    if (time !== null) return this.refuse(time);
+    if (this.runs >= this.limits.gitProcesses) {
+      return this.refuse(`the page ran out of its allowance of ${this.limits.gitProcesses} git reads for this refresh`);
     }
-    if (why !== null) this.refusedFor = why;
-    else this.runs += 1;
-    return why;
+    this.runs += 1;
+    return null;
+  }
+
+  /**
+   * Null when a file of `bytes` may be read; otherwise the reason it may not. The byte count is the file's size from its
+   * entry, taken before any byte is read, and it is cumulative across the whole gather (UI-1 invariant 9).
+   */
+  admitRead(bytes: number): string | null {
+    const time = this.overTime();
+    if (time !== null) return this.refuse(time);
+    if (this.bytesRead + bytes > this.limits.readBytes) {
+      return this.refuse(`the page ran out of its allowance of ${Math.round(this.limits.readBytes / (1024 * 1024))} MiB of reads for this refresh`);
+    }
+    this.bytesRead += bytes;
+    return null;
+  }
+
+  /** Null when a folder may be listed in the time left; otherwise the reason it may not. */
+  admitList(): string | null {
+    const time = this.overTime();
+    return time === null ? null : this.refuse(time);
   }
 
   /** The reason some read was refused for lack of allowance during this gather, or null. */
@@ -112,8 +152,13 @@ const SIGNATURE_SUBS = new Set(['log', 'show']);
 const WRITE_FLAGS = new Set(['-w', '--stdin', '--stdin-paths', '--literally']);
 /** Options that would redirect a read elsewhere, write a file, or run a program. Refused wherever they appear. */
 const REFUSED_OPTION = /^--(output|ext-diff|textconv|git-dir|work-tree|namespace|exec-path|config-env|super-prefix)/;
-/** The only configuration reads the page makes. Each names the keys it may see, and nothing else. */
-const REPO_CONFIG_KEYS = '^(include|includeif)\\.|^core\\.worktree$';
+/**
+ * The only configuration reads the page makes. Each names the keys it may see, and nothing else. A repository that sets any
+ * of these is refused for the whole folder: includes (followed by git), a worktree redirection, worktree-specific
+ * configuration (`.git/config.worktree` is then read by every git command, and the page's `--local` read cannot see it),
+ * and an attributes file (it can name filters). The page does not parse or neutralise them; it refuses.
+ */
+const REPO_CONFIG_KEYS = '^(include|includeif)\\.|^core\\.worktree$|^core\\.attributesfile$|^extensions\\.worktreeconfig$';
 const CONFIG_READS: readonly (readonly string[])[] = [
   ['--local', '--no-includes', '--name-only', '--get-regexp', REPO_CONFIG_KEYS],
   ['--local', '--no-includes', '--name-only', '--get-regexp', '^filter\\.'],
@@ -188,18 +233,66 @@ export function folderState(sys: System, path: string): WithinStat {
   }
 }
 
+/**
+ * Why this folder's git directory is not the plain layout the page reads, or null. Checked BEFORE any git run in the folder
+ * (UI-1 item R2): `.git` must be a real folder, `.git/config` (when present) one regular file with one name, and no
+ * `.git/config.worktree` may exist. A pointer file, a link, a junction or a shared name is refused by name. The page does
+ * not follow a pointer, so a sibling whose `.git` names another repository is never read as that repository.
+ */
+export function gitShapeRefusal(sys: System, folder: string): string | null {
+  const stat = sys.statWithin;
+  if (stat === undefined) return 'the page cannot check the repository layout on this system, so the repository is not read';
+  const within = (path: string): WithinStat => {
+    try {
+      return stat.call(sys, folder, path);
+    } catch {
+      return NO_STAT;
+    }
+  };
+  const dotGit = within(join(folder, '.git'));
+  if (dotGit.kind === 'nothing') return 'the folder has no .git folder, so it is not a repository the page reads';
+  if (dotGit.kind !== 'dir') return 'its .git is a file, a link or a junction rather than a real folder, so the page does not follow it';
+  const config = within(join(folder, '.git', 'config'));
+  if (config.kind !== 'nothing' && (config.kind !== 'file' || config.links !== 1)) {
+    return 'its .git/config is a link, a junction or has another name (a hard link), so the page does not read it';
+  }
+  if (within(join(folder, '.git', 'config.worktree')).kind !== 'nothing') {
+    return 'it has a worktree configuration file (.git/config.worktree), so the page does not read it';
+  }
+  return null;
+}
+
+/** The refusal for the repository's own keys the page must not follow, named in plain words. */
+function repoKeysVerdict(stdout: string): string {
+  const reasons = new Set<string>();
+  for (const raw of stdout.split('\n')) {
+    const key = raw.trim().toLowerCase();
+    if (key.startsWith('include')) reasons.add('includes another file');
+    else if (key === 'core.worktree') reasons.add('sets its worktree');
+    else if (key === 'core.attributesfile') reasons.add('sets an attributes file');
+    else if (key === 'extensions.worktreeconfig') reasons.add('enables worktree-specific configuration');
+  }
+  const named = reasons.size === 0 ? 'could not be read' : [...reasons].join(', ');
+  return `this repository's own configuration ${named}, so the page does not read it`;
+}
+
 /** Why git may not run in this folder at all, or null. Reads the folder's own configuration, once per gather. */
 function verdictOf(sys: System, folder: string, budget: Budget): string | null {
   const cached = budget.verdicts.get(folder);
   if (cached !== undefined) return cached;
-  const r = runGit(sys, budget, folder, 'config', CONFIG_READS[0] ?? [], []);
   let verdict: string | null;
-  if (r.stderr.startsWith('REFUSED by the page:')) verdict = r.stderr.slice('REFUSED by the page: '.length);
-  else if (r.code === 1 && r.stderr.trim() === '') verdict = null;
-  else if (r.code === 0 && r.stdout.trim() === '') verdict = null;
-  else if (r.code === 0) {
-    verdict = 'this repository\'s own configuration includes another file or sets its worktree, so the page does not read it';
-  } else verdict = 'the repository configuration could not be read, so the page does not read it';
+  const shape = gitShapeRefusal(sys, folder);
+  if (shape !== null) {
+    verdict = shape;
+  } else {
+    const r = runGit(sys, budget, folder, 'config', CONFIG_READS[0] ?? [], []);
+    if (r.stderr.startsWith('REFUSED by the page:')) verdict = r.stderr.slice('REFUSED by the page: '.length);
+    // Exit 1 is "no matches" only for a run that completed with nothing on either stream (a failed run is refused above).
+    else if (r.code === 1 && r.stdout === '' && r.stderr.trim() === '') verdict = null;
+    else if (r.code === 0 && r.stdout.trim() === '') verdict = null;
+    else if (r.code === 0) verdict = repoKeysVerdict(r.stdout);
+    else verdict = 'the repository configuration could not be read, so the page does not read it';
+  }
   budget.verdicts.set(folder, verdict);
   return verdict;
 }
@@ -208,10 +301,22 @@ function verdictOf(sys: System, folder: string, budget: Budget): string | null {
 function driversOf(sys: System, folder: string, budget: Budget): readonly string[] | null {
   const cached = budget.drivers.get(folder);
   if (cached !== undefined) return cached;
-  const r = runGit(sys, budget, folder, 'config', CONFIG_READS[1] ?? [], []);
+  let drivers: string[] | null;
+  if (gitShapeRefusal(sys, folder) !== null) {
+    drivers = null;
+  } else {
+    const r = runGit(sys, budget, folder, 'config', CONFIG_READS[1] ?? [], []);
+    drivers = parseDrivers(r);
+  }
+  budget.drivers.set(folder, drivers);
+  return drivers;
+}
+
+/** The filter drivers named by a completed configuration read, or null when the read did not complete or cannot be judged. */
+function parseDrivers(r: ExecResult): string[] | null {
   let drivers: string[] | null;
   if (r.stderr.startsWith('REFUSED by the page:')) drivers = null;
-  else if (r.code === 1 && r.stderr.trim() === '') drivers = [];
+  else if (r.code === 1 && r.stdout === '' && r.stderr.trim() === '') drivers = [];
   else if (r.code !== 0) drivers = null;
   else {
     const names = new Set<string>();
@@ -221,7 +326,6 @@ function driversOf(sys: System, folder: string, budget: Budget): readonly string
     }
     drivers = names.size > MAX_FILTER_DRIVERS ? null : [...names];
   }
-  budget.drivers.set(folder, drivers);
   return drivers;
 }
 
@@ -259,8 +363,20 @@ function runGit(sys: System, budget: Budget, folder: string, sub: string, rest: 
     ...(SIGNATURE_SUBS.has(sub) ? ['--no-show-signature'] : []),
     ...rest,
   ];
-  return sys.exec('git', argv, { isolatedGit: {}, timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_OUTPUT_BYTES });
+  const r = sys.exec('git', argv, { isolatedGit: {}, timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_OUTPUT_BYTES });
+  // A run that did not COMPLETE (a bound reached, output past its limit, or no process) is a refusal, never a result: its
+  // exit code is not an answer, and the code 1 it carries must not read as "no matches" (UI-1 item R3, ChatGPT D03).
+  if (r.failure !== undefined) {
+    return refusedGit(`the git run did not finish (${FAILURE_WORDS[r.failure]}), so the page does not read it`);
+  }
+  return r;
 }
+
+const FAILURE_WORDS: Readonly<Record<NonNullable<ExecResult['failure']>, string>> = {
+  timeout: 'it ran past its time limit',
+  'output-overflow': 'its output was larger than the page reads',
+  'not-started': 'it could not be started',
+};
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -333,6 +449,9 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
       if (f === null) return null;
       const st = statIn(f, path);
       if (st.kind !== 'file' || st.links !== 1 || st.size > MAX_READ_BYTES) return null;
+      // The size is charged from the entry BEFORE the read, against the whole gather's allowance (UI-1 item R4). A read past
+      // the allowance returns null, and the gather then refuses the section it belonged to: nothing is shown as whole.
+      if (budget.admitRead(st.size) !== null) return null;
       return sys.readText(path);
     },
     exists(path) {
@@ -358,11 +477,15 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
       if (f === null) throw new Error('UNREADABLE: a folder outside the folders the page may read is not listed');
       const st = statIn(f, path);
       if (st.kind === 'nothing') return [];
-      if (st.kind !== 'dir' || sys.listDirStrict === undefined) throw new Error('UNREADABLE: a folder on the way is a link, a junction or not a folder');
-      const names = sys.listDirStrict(path);
-      if (names === null) throw new Error('UNREADABLE: the folder could not be listed');
-      if (names.length > MAX_LISTING) throw new Error(`UNREADABLE: the folder holds more than ${MAX_LISTING} entries`);
-      return names;
+      if (st.kind !== 'dir') throw new Error('UNREADABLE: a folder on the way is a link, a junction or not a folder');
+      const spent = budget.admitList();
+      if (spent !== null) throw new Error(`UNREADABLE: ${spent}`);
+      // Bounded: at most MAX_LISTING + 1 entries are read, so a huge folder is never enumerated whole (UI-1 item R4).
+      if (sys.listDirBounded === undefined) throw new Error('UNREADABLE: this system cannot list a folder without reading all of it');
+      const got = sys.listDirBounded(path, MAX_LISTING);
+      if (got.kind === 'over') throw new Error(`UNREADABLE: the folder holds more than ${MAX_LISTING} entries`);
+      if (got.kind === 'failed') throw new Error('UNREADABLE: the folder could not be listed');
+      return got.names;
     },
     exec(cmd, args): ExecResult {
       if (cmd !== 'git') return refuse('only git is run from the page');

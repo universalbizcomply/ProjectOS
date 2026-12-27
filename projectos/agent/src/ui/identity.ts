@@ -20,7 +20,7 @@ import { isProjectId, isTenantId, registeredRootOf } from '@projectos/core';
 import { bindCheckout, declaredProjectId, readInstallationRegistries, type InstallationRegistries } from '../governedContext.js';
 import { canonicalCheckoutRoot, receiptRefusal, type TenantSource } from '../installation/tenantRegistry.js';
 import type { System } from '../system.js';
-import { Budget, folderState, uiSystem, type NarrowedSystem } from './narrow.js';
+import { Budget, folderState, gitShapeRefusal, uiSystem, type NarrowedSystem } from './narrow.js';
 import { inertPlain } from './text.js';
 
 export interface IdentityInput {
@@ -45,12 +45,15 @@ export type Identity =
 
 const shortText = (value: string | undefined, fallback: string): string => inertPlain(value ?? fallback).slice(0, 240);
 
-/** A registered project folder is used only when it is its own real root with a git folder of its own, and no link. */
+/**
+ * A registered project folder is used only when it is its own real root and its git layout is the plain one: `.git` a real
+ * folder, `.git/config` one regular file with one name, no worktree configuration (UI-1 item R2). A pointer file, a link or a
+ * junction is not followed, so a sibling never reads as another repository.
+ */
 export function realRegisteredFolder(sys: System, path: string): boolean {
   if (folderState(sys, path).kind !== 'dir') return false;
   if (!canonicalCheckoutRoot(path).ok) return false;
-  const git = folderState(sys, join(path, '.git')).kind;
-  return git === 'dir' || git === 'file';
+  return gitShapeRefusal(sys, path) === null;
 }
 
 export function deriveIdentity(input: IdentityInput, budget: Budget): Identity {

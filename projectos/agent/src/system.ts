@@ -6,7 +6,7 @@
  * command logic depends on this interface (never on node builtins directly), the commands
  * stay pure and deterministic.
  */
-import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, type Dir } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -160,6 +160,12 @@ function isolatedGitEnv(isolation: { readonly indexFile?: string }): NodeJS.Proc
   };
 }
 
+/** What `listDirBounded` found: the names (at most the bound), a folder over the bound, or a folder that could not be listed. */
+export type BoundedListing =
+  | { readonly kind: 'ok'; readonly names: readonly string[] }
+  | { readonly kind: 'over' }
+  | { readonly kind: 'failed' };
+
 /** What `statWithin` found at a path. See the member's own note. */
 export interface WithinStat {
   readonly kind: 'file' | 'dir' | 'nothing' | 'no';
@@ -204,6 +210,12 @@ export interface System {
   statWithin?(root: string, path: string): WithinStat;
   /** The entry names in a real folder, or `null` when it cannot be listed. Unlike `listDir`, never `[]` for a failure. Optional. */
   listDirStrict?(path: string): readonly string[] | null;
+  /**
+   * Up to `max` entry names of a real folder, reading NO MORE than `max + 1` entries: `over` when the folder holds more
+   * than `max`, `failed` when it cannot be listed. Unlike `listDirStrict`, a huge folder is never enumerated whole (UI-1
+   * page only; additive, and no other caller uses it). Optional, and absent means the caller refuses.
+   */
+  listDirBounded?(path: string, max: number): BoundedListing;
   /**
    * May a file be WRITTEN at `path` without the write landing anywhere but there: every folder from `root` down a real
    * folder, and at the path either nothing, or a regular file that has no other name? (Card 69, structured review round 10:
@@ -690,6 +702,33 @@ export const nodeSystem: System = {
       return readdirSync(path);
     } catch {
       return null;
+    }
+  },
+  listDirBounded(path, max) {
+    // opendirSync, not readdirSync: a folder is read one entry at a time and reading stops one past the bound, so a huge
+    // folder is never enumerated whole (UI-1 page only).
+    let dir: Dir;
+    try {
+      dir = opendirSync(path);
+    } catch {
+      return { kind: 'failed' };
+    }
+    try {
+      const names: string[] = [];
+      for (;;) {
+        const entry = dir.readSync();
+        if (entry === null) return { kind: 'ok', names };
+        if (names.length >= max) return { kind: 'over' };
+        names.push(entry.name);
+      }
+    } catch {
+      return { kind: 'failed' };
+    } finally {
+      try {
+        dir.closeSync();
+      } catch {
+        // already closed
+      }
     }
   },
   renameFile(from, to) {
