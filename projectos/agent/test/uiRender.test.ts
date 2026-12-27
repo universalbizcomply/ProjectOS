@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead, PlatformStopRecord } from '../src/loop/platformStop.js';
-import { renderPage, cardStatusOf, waitingText } from '../src/ui/render.js';
-import type { UiSnapshot } from '../src/ui/snapshot.js';
+import { renderPage, cardStatusOf, waitingText, type PageView } from '../src/ui/render.js';
+import type { ProjectStatus } from '../src/ui/snapshot.js';
 import { NOW, PROJECT, TENANT } from './support/uiWorld.js';
 
 const card = (over: Partial<core.DecisionCard> & { id: string; what: string }, input: Partial<core.CreateCardInput> = {}): core.DecisionCard => {
@@ -35,7 +35,7 @@ const card = (over: Partial<core.DecisionCard> & { id: string; what: string }, i
 
 const absentStop: PlatformStopRead = { kind: 'absent', path: '/state/platform-stop.json' };
 
-function snap(over: Partial<UiSnapshot> = {}): UiSnapshot {
+function snap(over: Partial<PageView> = {}): PageView {
   return {
     asOf: NOW,
     stop: absentStop,
@@ -43,7 +43,7 @@ function snap(over: Partial<UiSnapshot> = {}): UiSnapshot {
     integrity: { ok: true },
     cards: [],
     projects: [],
-    ownProjects: { ok: true, projects: [] },
+    ownProjects: { ok: true, projects: [], total: 0 },
     ...over,
   };
 }
@@ -124,12 +124,15 @@ describe('injection: untrusted card text is inert', () => {
     expect(html).not.toMatch(/<img/i);
     expect(html).not.toContain('\u202e');
     expect(html).not.toContain('\u001b');
-    expect(html).toContain('\uFFFD');
+    expect(html).toContain('[U+202E]');
+    expect(html).toContain('[U+001B]');
   });
 
   it('interpolates only CARD_ID-valid ids into the decide command, and quotes nothing from data', () => {
     const html = renderPage(snap({ cards: [evil] }));
-    expect(html).toContain('projectos inbox decide --id card_evil0001 --action approve|not-approve|feedback');
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action approve</pre>');
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action not-approve</pre>');
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action feedback --feedback &quot;&lt;write your feedback here&gt;&quot;</pre>');
     const bad = { ...evil, id: 'card_x; whoami' } as core.DecisionCard;
     const refused = renderPage(snap({ cards: [bad] }));
     expect(refused).not.toContain('--id card_x; whoami');
@@ -140,7 +143,7 @@ describe('injection: untrusted card text is inert', () => {
   it('escapes project names and paths in the projects sections', () => {
     const html = renderPage(
       snap({
-        ownProjects: { ok: true, projects: [{ projectId: 'p<i>x', domain: 'develop', governedRoot: '/work/"><b>', rootPresent: false, head: null, headNote: 'not read' }] },
+        ownProjects: { ok: true, projects: [{ projectId: 'p<i>x', domain: 'develop', governedRoot: '/work/"><b>', rootPresent: false, head: null, headNote: 'not read' }], total: 1 },
       }),
     );
     expect(html).toContain('p&lt;i&gt;x');
@@ -148,6 +151,10 @@ describe('injection: untrusted card text is inert', () => {
     expect(html).not.toContain('<b>');
   });
 });
+
+function proj(over: Partial<ProjectStatus>): ProjectStatus {
+  return { projectId: 'x', status: 'unknown', rawStatus: null, since: null, blockers: [], waiting: [], waitingTotal: 0, pendingOther: [], pendingOtherTotal: 0, problems: [], note: '', ...over };
+}
 
 describe('fixed-clock timing, ordering and status vocabulary', () => {
   it('waiting time is exact from createdAt and the fixed clock', () => {
@@ -211,9 +218,9 @@ describe('fixed-clock timing, ordering and status vocabulary', () => {
     const html = renderPage(
       snap({
         projects: [
-          { projectId: 'projectos', status: 'done', rawStatus: 'COMPLETE', since: '2026-12-20T00:00:00Z', blockers: [], pending: [], note: '' },
-          { projectId: 'alpha', status: 'blocked', rawStatus: 'ACTIVE', since: null, blockers: ['waiting on a key'], pending: [], note: '' },
-          { projectId: 'beta', status: 'unknown', rawStatus: null, since: null, blockers: [], pending: [], note: 'not recorded: no state file' },
+          proj({ projectId: 'projectos', status: 'done', rawStatus: 'COMPLETE', since: '2026-12-20T00:00:00Z' }),
+          proj({ projectId: 'alpha', status: 'blocked', rawStatus: 'ACTIVE', blockers: ['waiting on a key'] }),
+          proj({ projectId: 'beta', status: 'unknown', note: 'not recorded: no state file' }),
         ],
       }),
     );
@@ -257,5 +264,55 @@ describe('history', () => {
     const html = renderPage(snap({ cards: [decided] }));
     expect(html).toContain('Old decision');
     expect(html).toContain('Not approved');
+  });
+});
+
+describe('approvals, line endings, caps and truncation, as the owner reads them', () => {
+  it('an approved card past its expiry says the approval expired and that no outcome is recorded (never "carried out")', () => {
+    const w = card({ id: 'card_expap001', what: 'Send the invoice' });
+    const approvedPast = {
+      ...w,
+      state: 'approved' as const,
+      expiresAt: '2026-12-02T00:00:00Z',
+      decision: { action: 'approve' as const, by: 'owner-terminal', at: '2026-12-01T09:00:00Z', feedbackText: null, feedbackAudioRef: null, payloadHashApproved: w.payloadHash },
+    };
+    expect(cardStatusOf(approvedPast, NOW).key).toBe('approved-expired');
+    const html = renderPage(snap({ cards: [approvedPast] }));
+    expect(html).toContain('Approval expired; execution outcome not recorded.');
+    expect(html).not.toMatch(/carried out<\/|Done</);
+  });
+
+  it('a payload with CRLF line breaks is shown with LF, in full, and its command is offered', () => {
+    const c = card({ id: 'card_crlf0001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'line one\r\nline two' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('line one\nline two');
+    expect(html).not.toContain('\r');
+    expect(html).toContain('projectos inbox decide --id card_crlf0001 --action approve</pre>');
+  });
+
+  it('a payload with a bare carriage return cannot be shown in full, so no decision command is offered for it', () => {
+    const c = card({ id: 'card_crlf0002', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'a\rb' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain('projectos inbox decide --id card_crlf0002');
+    expect(html).toContain('The exact thing cannot be shown in full');
+  });
+
+  it('more decisions than the page lists say how many are shown, of how many', () => {
+    const many = Array.from({ length: 51 }, (_, i) => card({ id: `card_cap${String(i).padStart(5, '0')}`, what: `Item ${String(i)}` }));
+    const html = renderPage(snap({ cards: many }));
+    expect(html).toContain('Showing 50 of 51 decisions.');
+  });
+
+  it('a project with more waiting approvals than it lists says how many are shown, of how many', () => {
+    const waiting = Array.from({ length: 20 }, (_, i) => ({ id: `ap${String(i)}`, requestedAt: '2026-12-27T08:00:00Z', what: `Step ${String(i)}` }));
+    const html = renderPage(snap({ projects: [proj({ projectId: 'busy', status: 'waiting', waiting, waitingTotal: 25 })] }));
+    expect(html).toContain('Showing 20 of 25.');
+  });
+
+  it('a list of own projects that is truncated says so, and each project says its status is not recorded here', () => {
+    const projects = Array.from({ length: 12 }, (_, i) => ({ projectId: `p${String(i)}`, domain: 'develop', governedRoot: `/work/p${String(i)}`, rootPresent: false, head: null, headNote: 'not read' }));
+    const html = renderPage(snap({ ownProjects: { ok: true, projects, total: 13 } }));
+    expect(html).toContain('Showing 12 of 13 projects. The list is truncated.');
+    expect(html).toContain('Status: not recorded. The status page shows the project this checkout is.');
   });
 });

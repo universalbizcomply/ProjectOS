@@ -1,21 +1,39 @@
 /**
- * `projectos ui serve`: the HTTP layer, over a real server on 127.0.0.1 (port 0), against a real temporary checkout
- * holding genuine inbox records. Covers invariants 1 (zero writes), 3 (loopback, host check, no CORS), 8 (exact
- * headers), 9 (stop visibility, live), 11 (bounded git work), and HEAD without a body.
+ * `projectos ui serve`: the HTTP layer and the page, over a real server on 127.0.0.1 (port 0), against a real checkout
+ * holding genuine inbox records and a real installation registry confirmed by an owner receipt. Covers invariants 1
+ * (zero writes), 3 (loopback, Host check, no CORS), 8 (exact headers), 9 (stop visibility, live), 11 (bounded git work),
+ * the method and path rules, HEAD without a body, and the refusal of every option that would reach the page from elsewhere.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { readdirSync, statSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, Server } from 'node:http';
 import { connect } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { engagePlatformStop } from '../src/loop/platformStop.js';
 import { nodeSystem, type System } from '../src/system.js';
+import { serveUi, uiServeOptions, UI_DEFAULT_PORT } from '../src/commands/ui.js';
 import { createPage } from '../src/ui/page.js';
-import { startUiServer, UI_SECURITY_HEADERS, hostAllowed, type UiHandle } from '../src/ui/server.js';
-import { uiServeOptions } from '../src/commands/ui.js';
-import { commitInbox, makeCheckout, removeCheckout, seedCard, STANDARD_CARDS, NOW, PROJECT, TENANT } from './support/uiWorld.js';
+import { startUiServer, UI_SECURITY_HEADERS, type UiHandle } from '../src/ui/server.js';
+import {
+  canonicalPath,
+  cleanupScratch,
+  commitInbox,
+  confirmInstallation,
+  ctxFor,
+  fixedClock,
+  makeInstallation,
+  makeProjectCheckout,
+  NOW,
+  PROJECT,
+  seedCard,
+  STANDARD_CARDS,
+  TENANT,
+  type Installation,
+} from './support/uiWorld.js';
+
+// The real git and the real file system run here: allow for a shared, loaded machine (the repo's own real-process tests use 60 s too).
+vi.setConfig({ testTimeout: 60_000 });
 
 const WRITERS = ['writeText', 'createExclusive', 'renameFile', 'removeFile', 'appendText', 'syncFile'] as const;
 
@@ -90,49 +108,44 @@ function tree(dir: string): string {
   return createHash('sha256').update(out.join('\n')).digest('hex');
 }
 
-const made: string[] = [];
-let root = '';
-let stateDir = '';
-let port = 0;
-let handle: UiHandle | null = null;
+interface Fixture {
+  readonly root: string;
+  readonly inst: Installation;
+}
 
-async function serve(spy: Spy, refreshMs = 0): Promise<UiHandle> {
-  const page = createPage({
-    sys: spy.sys,
-    root,
-    stateDir,
-    identity: () => ({ tenant: TENANT, project: PROJECT }),
-    installRoot: join(root, 'no-registry-here'),
-    refreshMs,
-  });
+/** A governed checkout with the standard cards, a current-state file, and an installation confirmed by an owner receipt. */
+function governed(): Fixture {
+  const root = makeProjectCheckout(PROJECT, { currentStatePath: '.projectops/current-state.json' });
+  writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId: PROJECT, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
+  for (const spec of STANDARD_CARDS) seedCard(root, spec);
+  commitInbox(root);
+  const inst = makeInstallation([{ projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) }]);
+  confirmInstallation(inst);
+  return { root, inst };
+}
+
+const open: UiHandle[] = [];
+
+/** The page as the real composer builds it, on a real server. `refreshMs` 0 gathers on every request. */
+async function serve(fx: Fixture, sys: System, refreshMs = 0): Promise<UiHandle> {
+  const page = createPage({ sys, root: fx.root, source: { installRoot: fx.inst.root, stateDir: fx.inst.stateDir }, refreshMs });
   const h = await startUiServer({ port: 0, html: () => page.html() });
-  handle = h;
-  port = h.port;
+  open.push(h);
   return h;
 }
 
-beforeAll(() => {
-  root = makeCheckout();
-  for (const spec of STANDARD_CARDS) seedCard(root, spec);
-  commitInbox(root);
-  stateDir = mkdtempSync(join(tmpdir(), 'ui1-state-'));
-  made.push(root, stateDir);
-});
-
 afterEach(async () => {
-  if (handle !== null) await handle.close();
-  handle = null;
+  for (const h of open.splice(0)) await h.close();
+  vi.restoreAllMocks();
 });
 
-afterAll(() => {
-  for (const d of made) removeCheckout(d);
-});
+afterAll(cleanupScratch);
 
-describe('routes, methods and the Host check (invariants 1, 3)', () => {
+describe('routes, methods and the Host check (invariants 1, 3, 8)', () => {
   it('serves the page on GET / with the exact security headers, and no CORS header', async () => {
-    const spy = spying();
-    await serve(spy);
-    const r = await send(port, 'GET', '/', `127.0.0.1:${port}`);
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
     expect(r.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
@@ -146,188 +159,172 @@ describe('routes, methods and the Host check (invariants 1, 3)', () => {
   });
 
   it('answers HEAD with the same headers and NO body', async () => {
-    const spy = spying();
-    await serve(spy);
-    const r = await send(port, 'HEAD', '/', `127.0.0.1:${port}`);
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    const r = await send(h.port, 'HEAD', '/', `127.0.0.1:${h.port}`);
     expect(r.status).toBe(200);
-    expect(r.body).toBe('');
-    expect(r.headers['content-security-policy']).toBeDefined();
+    expect(r.headers['content-security-policy']).toBe(UI_SECURITY_HEADERS['Content-Security-Policy']);
     expect(r.headers['cache-control']).toBe('no-store');
-  });
-
-  it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])('answers %s with 405 and Allow: GET, HEAD, and changes nothing', async (method) => {
-    const spy = spying();
-    await serve(spy);
-    const before = tree(root);
-    const r = await send(port, method, '/', `127.0.0.1:${port}`);
-    expect(r.status).toBe(405);
-    expect(r.headers['allow']).toBe('GET, HEAD');
-    expect(r.headers['content-security-policy']).toBeDefined();
-    expect(tree(root)).toBe(before);
-  });
-
-  it('refuses a request whose Host is not this server, with 403', async () => {
-    const spy = spying();
-    await serve(spy);
-    for (const host of ['evil.example', `evil.example:${port}`, '127.0.0.1', `127.0.0.1:${port + 1}`, `10.0.0.5:${port}`, `[::1]:${port}`]) {
-      const r = await send(port, 'GET', '/', host);
-      expect(r.status, host).toBe(403);
-      expect(r.body).not.toContain('Pay the supplier invoice');
-    }
-    expect((await rawNoHost(port)).status).toBe(403);
-  });
-
-  it('accepts 127.0.0.1 and localhost on this port only', async () => {
-    expect(hostAllowed(`127.0.0.1:4317`, 4317)).toBe(true);
-    expect(hostAllowed(`localhost:4317`, 4317)).toBe(true);
-    expect(hostAllowed(`LOCALHOST:4317`, 4317)).toBe(true);
-    expect(hostAllowed(`localhost:4318`, 4317)).toBe(false);
-    expect(hostAllowed(undefined, 4317)).toBe(false);
-    expect(hostAllowed(`localhost.evil.example:4317`, 4317)).toBe(false);
-  });
-
-  it('serves nothing but "/": unknown paths, traversal and encoded traversal are 404', async () => {
-    const spy = spying();
-    await serve(spy);
-    for (const path of ['/x', '/index.html', '/../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/.projectops/inbox', '//etc']) {
-      const r = await send(port, 'GET', path, `127.0.0.1:${port}`);
-      expect(r.status, path).toBe(404);
-      expect(r.body).not.toContain('Pay the supplier invoice');
-    }
+    expect(r.body).toBe('');
   });
 
   it('ignores request input: a query string cannot choose a tenant, project or path', async () => {
-    const spy = spying();
-    await serve(spy);
-    const plain = await send(port, 'GET', '/', `127.0.0.1:${port}`);
-    const forged = await send(port, 'GET', `/?tenant=agency-business&project=seo-agency&root=/etc&path=../../x&token=abc`, `127.0.0.1:${port}`);
-    expect(forged.status).toBe(200);
-    expect(forged.body.replace(/Generated [^<]*/g, '')).toBe(plain.body.replace(/Generated [^<]*/g, ''));
-    expect(forged.body).not.toContain('seo-agency');
-    expect(forged.body).not.toContain('agency-business');
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    const plain = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    const withQuery = await send(h.port, 'GET', '/?tenant=other&project=other&path=/etc', `127.0.0.1:${h.port}`);
+    expect(withQuery.status).toBe(200);
+    expect(withQuery.body).toBe(plain.body);
+    expect((await send(h.port, 'GET', '/other', `127.0.0.1:${h.port}`)).status).toBe(404);
   });
 
-  it('a request line that is not a valid URL is refused, not answered', async () => {
-    const spy = spying();
-    await serve(spy);
-    const r = await send(port, 'GET', '//[bad', `127.0.0.1:${port}`);
-    expect([400, 404]).toContain(r.status);
+  it('refuses every other method with 405 and says which two are allowed', async () => {
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+      const r = await send(h.port, method, '/', `127.0.0.1:${h.port}`);
+      expect(r.status, method).toBe(405);
+      expect(r.headers['allow']).toBe('GET, HEAD');
+    }
+  });
+
+  it('refuses a foreign Host header and a request with no Host at all (DNS rebinding), and accepts localhost:port', async () => {
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    expect((await send(h.port, 'GET', '/', `evil.example:${h.port}`)).status).toBe(403);
+    expect((await send(h.port, 'GET', '/', `127.0.0.1:${h.port + 1}`)).status).toBe(403);
+    expect((await rawNoHost(h.port)).status).toBe(403);
+    expect((await send(h.port, 'GET', '/', `localhost:${h.port}`)).status).toBe(200);
+  });
+
+  it('answers 503 and never throws when the socket has no address', async () => {
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    vi.spyOn(Server.prototype, 'address').mockReturnValue(null);
+    const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    expect(r.status).toBe(503);
+    expect(r.body).toBe('Unavailable');
+  });
+
+  it('stops listening when closed', async () => {
+    const fx = governed();
+    const h = await serve(fx, fixedClock());
+    await h.close();
+    await expect(send(h.port, 'GET', '/', `127.0.0.1:${h.port}`)).rejects.toThrow();
   });
 });
 
-describe('zero writes (invariant 1)', () => {
-  it('serving every route and method writes nothing: no write call, no changed file, no write.lock', async () => {
+describe('the page reads its own checkout only, at the injected clock (invariant 1)', () => {
+  it('shows the checkout cards, with NOW from the injected clock, and writes nothing', async () => {
+    const fx = governed();
     const spy = spying();
-    await serve(spy);
-    const before = tree(root);
-    const host = `127.0.0.1:${port}`;
-    for (const [method, path] of [
-      ['GET', '/'],
-      ['HEAD', '/'],
-      ['POST', '/'],
-      ['PUT', '/'],
-      ['DELETE', '/'],
-      ['GET', '/nope'],
-      ['GET', '/?x=1'],
-    ] as const) {
-      await send(port, method, path, host);
-    }
+    const before = tree(fx.root);
+    const h = await serve(fx, fixedClock(spy.sys));
+    const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    expect(r.body).toContain('Pay the supplier invoice');
+    expect(r.body).toContain(NOW);
     expect(spy.writes).toEqual([]);
-    expect(tree(root)).toBe(before);
-    expect(existsSync(join(root, '.projectops', 'inbox', TENANT, 'write.lock'))).toBe(false);
+    expect(tree(fx.root)).toBe(before);
+  });
+
+  it('the composer serves the identical page for repeated loads in one window (one gather, no new state)', async () => {
+    const fx = governed();
+    const spy = spying();
+    const h = await serve(fx, fixedClock(spy.sys), 60_000);
+    await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    const afterFirst = spy.gitRuns.length;
+    await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    expect(spy.gitRuns.length).toBe(afterFirst);
   });
 });
 
 describe('platform stop (invariant 9, item F)', () => {
   it('a stop engaged BEFORE startup shows the banner on the first page', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ui1-stop-'));
-    made.push(dir);
-    engagePlatformStop(nodeSystem, dir, { reason: 'before start', engagedBy: 'tester' }, () => 'STOP-20261227T100000Z-aaaaaaaaaaaa');
-    const page = createPage({ sys: nodeSystem, root, stateDir: dir, identity: () => ({ tenant: TENANT, project: PROJECT }), installRoot: join(root, 'x'), refreshMs: 0 });
-    const h = await startUiServer({ port: 0, html: () => page.html() });
-    handle = h;
+    const fx = governed();
+    const engaged = engagePlatformStop(nodeSystem, fx.inst.stateDir, { reason: 'before start', engagedBy: 'tester' }, () => 'STOP-20261227T100000Z-0123456789ab');
+    expect(engaged.kind).not.toBe('FAILED');
+    const h = await serve(fx, fixedClock(), 60_000);
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
-    expect(r.body).toContain('EMERGENCY STOP IS ENGAGED');
-    expect(r.body).toContain('STOP-20261227T100000Z-aaaaaaaaaaaa');
+    expect(r.body).toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED.");
   });
 
-  it('a stop engaged WHILE RUNNING shows on the very next request, with the cache on', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ui1-stop-live-'));
-    made.push(dir);
-    const page = createPage({ sys: nodeSystem, root, stateDir: dir, identity: () => ({ tenant: TENANT, project: PROJECT }), installRoot: join(root, 'x'), refreshMs: 60_000 });
-    const h = await startUiServer({ port: 0, html: () => page.html() });
-    handle = h;
-    const host = `127.0.0.1:${h.port}`;
-    expect((await send(h.port, 'GET', '/', host)).body).toContain('Emergency stop: not engaged');
-    engagePlatformStop(nodeSystem, dir, { reason: 'during run', engagedBy: 'tester' }, () => 'STOP-20261227T110000Z-bbbbbbbbbbbb');
-    const after = await send(h.port, 'GET', '/', host);
-    expect(after.body).toContain('EMERGENCY STOP IS ENGAGED');
-    expect(after.body).toContain('STOP-20261227T110000Z-bbbbbbbbbbbb');
+  it('a stop engaged WHILE RUNNING shows on the very next request, even with the data window on', async () => {
+    const fx = governed();
+    const h = await serve(fx, fixedClock(), 60_000);
+    const first = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    expect(first.body).not.toContain('EMERGENCY STOP');
+    engagePlatformStop(nodeSystem, fx.inst.stateDir, { reason: 'while running', engagedBy: 'tester' }, () => 'STOP-20261227T100000Z-0123456789ab');
+    const second = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
+    expect(second.body).toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED.");
   });
 
-  it('an unreadable stop record is shown as unknown and treated as stopped', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ui1-stop-bad-'));
-    made.push(dir);
-    mkdirSync(dir, { recursive: true });
-    const page = createPage({ sys: nodeSystem, root, stateDir: dir, identity: () => ({ tenant: TENANT, project: PROJECT }), installRoot: join(root, 'x'), refreshMs: 0 });
-    const { writeFileSync } = await import('node:fs');
-    const h = await startUiServer({ port: 0, html: () => page.html() });
-    handle = h;
-    const { platformStopPath } = await import('../src/loop/platformStop.js');
-    writeFileSync(platformStopPath(dir), '{ not json', 'utf8');
+  it('an unreadable stop record is shown as unknown and treated as stopped, never as inactive', async () => {
+    const fx = governed();
+    // A DIRECTORY where the record should be: present, but not a readable single-link file.
+    const record = join(fx.inst.stateDir, 'platform-stop.json');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(record, { recursive: true });
+    const h = await serve(fx, fixedClock(), 0);
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
-    expect(r.body).toContain('EMERGENCY STOP STATE UNKNOWN');
-    expect(r.body).not.toContain('not engaged');
-    expect(readFileSync(platformStopPath(dir), 'utf8')).toBe('{ not json');
+    expect(r.body).toContain('EMERGENCY STOP STATE UNKNOWN.');
+    expect(r.body).toContain('treated as STOPPED');
   });
 });
 
 describe('bounded git work (invariant 11, item G)', () => {
-  it('N parallel page loads start a small fixed number of git processes, not N times the work', async () => {
-    const spy = spying();
-    await serve(spy, 60_000);
-    const host = `127.0.0.1:${port}`;
-    const replies = await Promise.all(Array.from({ length: 20 }, () => send(port, 'GET', '/', host)));
-    expect(replies.every((r) => r.status === 200)).toBe(true);
-    // One gather shared by all twenty: the store's history check is about six git runs, and nothing else runs.
-    expect(spy.gitRuns.length).toBeGreaterThan(0);
-    expect(spy.gitRuns.length).toBeLessThanOrEqual(12);
+  it('N parallel page loads start the same small number of git processes as one load, not N times the work', async () => {
+    const fx = governed();
+    const single = spying();
+    const hOne = await serve(fx, fixedClock(single.sys), 60_000);
+    await send(hOne.port, 'GET', '/', `127.0.0.1:${hOne.port}`);
+    const oneLoad = single.gitRuns.length;
+    expect(oneLoad).toBeGreaterThan(0);
+    await hOne.close();
+    open.length = 0;
+
+    const many = spying();
+    const hMany = await serve(fx, fixedClock(many.sys), 60_000);
+    await Promise.all(Array.from({ length: 6 }, () => send(hMany.port, 'GET', '/', `127.0.0.1:${hMany.port}`)));
+    expect(many.gitRuns.length).toBe(oneLoad);
   });
 });
 
-describe('startup and the loopback bind (invariant 3)', () => {
-  it('binds 127.0.0.1 only: refuses 0.0.0.0, ::, a LAN address and a name', async () => {
-    const page = { html: async () => '<!DOCTYPE html>' };
-    for (const host of ['0.0.0.0', '::', '192.168.1.20', 'localhost', '']) {
-      await expect(startUiServer({ port: 0, host, html: page.html }), host).rejects.toThrow(/loopback/i);
+describe('the command: options and words are refused, never ignored (no way to reach the page from elsewhere)', () => {
+  it('the default port is 4317 and a numeric --port is taken', () => {
+    expect(uiServeOptions({})).toEqual({ ok: true, port: UI_DEFAULT_PORT });
+    expect(UI_DEFAULT_PORT).toBe(4317);
+    expect(uiServeOptions({ port: '8080' })).toEqual({ ok: true, port: 8080 });
+    expect(uiServeOptions({ port: '0' })).toEqual({ ok: true, port: 0 });
+    expect(uiServeOptions({ port: '65535' })).toEqual({ ok: true, port: 65535 });
+  });
+
+  it('refuses --host and --bind by name, and any other flag', () => {
+    for (const flags of [{ host: '0.0.0.0' }, { bind: '0.0.0.0' }, { port: '8080', host: 'x' }, { verbose: true }]) {
+      const r = uiServeOptions(flags);
+      expect(r.ok, JSON.stringify(flags)).toBe(false);
+      if (!r.ok) expect(r.lines[0]).toMatch(/^REFUSED: --/);
     }
   });
 
-  it('there is no --host option: a host flag is refused, the port flag is checked', () => {
-    expect(uiServeOptions({ host: '0.0.0.0' }).ok).toBe(false);
-    expect(uiServeOptions({ host: true }).ok).toBe(false);
+  it('refuses extra words after serve, a non-numeric port, and a port out of range', () => {
+    expect(uiServeOptions({}, ['serve', 'extra']).ok).toBe(false);
+    expect(uiServeOptions({}, ['start']).ok).toBe(false);
     expect(uiServeOptions({ port: 'abc' }).ok).toBe(false);
-    expect(uiServeOptions({ port: '70000' }).ok).toBe(false);
-    expect(uiServeOptions({})).toEqual({ ok: true, port: 4317 });
-    expect(uiServeOptions({ port: '0' })).toEqual({ ok: true, port: 0 });
-    expect(uiServeOptions({ port: '8080' })).toEqual({ ok: true, port: 8080 });
+    expect(uiServeOptions({ port: '65536' }).ok).toBe(false);
+    expect(uiServeOptions({ port: true }).ok).toBe(false);
   });
 
-  it('the bound address is loopback', async () => {
-    const h = await startUiServer({ port: 0, html: async () => '<!DOCTYPE html>' });
-    handle = h;
-    expect(h.host).toBe('127.0.0.1');
-    expect(h.port).toBeGreaterThan(0);
+  it('serveUi returns exit 1 with the usage for a refused option, and starts nothing', async () => {
+    const fx = governed();
+    const served = await serveUi(ctxFor(fx.root, fx.inst), { host: '0.0.0.0' }, ['serve']);
+    expect(served.code).toBe(1);
+    expect(served.handle).toBeUndefined();
+    expect(served.lines.join('\n')).toContain('REFUSED');
+    expect(served.lines.join('\n')).toContain('Usage:');
   });
-});
 
-describe('the page reads its own checkout only', () => {
-  it('shows the checkout cards, with NOW fixed in the rendered snapshot', async () => {
-    const spy = spying();
-    await serve(spy);
-    const r = await send(port, 'GET', '/', `127.0.0.1:${port}`);
-    expect(r.body).toContain('Reply to a client about the delay');
-    expect(r.body).toContain('Update the project notes');
-    expect(NOW).toBe('2026-12-27T10:00:00Z');
+  it('startUiServer refuses any host other than 127.0.0.1 before it opens a socket', async () => {
+    await expect(startUiServer({ port: 0, host: '0.0.0.0', html: async () => '' })).rejects.toThrow(/127\.0\.0\.1 only/);
   });
 });

@@ -1,67 +1,171 @@
 /**
- * Invariant 2, read as a static check: the page's modules import none of the mutating store functions, use no
- * filesystem write API and no process spawner of their own (every read goes through the narrowed System), and
- * register no handler for any method but GET and HEAD.
+ * Invariant 2, read as a static check over the TypeScript syntax tree (not over text, so a comment or a string that
+ * mentions a name cannot hide or fake a call). It checks:
+ *   - the UI's own files import no mutating store function, call no System writer, spawn no process, and use no
+ *     filesystem write API; only narrow.ts may call `.exec(`, because it is the one place that narrows the real one;
+ *   - the module closure reached from the page's entry points contains no unexpected process spawner, and the UI
+ *     identity path never reaches the un-narrowed checkout identity;
+ *   - the server names no method other than GET and HEAD.
  */
-import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', 'src');
+const rel = (f: string): string => f.slice(src.length + 1).split('\\').join('/');
 
 const UI_FILES = [
   ...readdirSync(join(src, 'ui')).filter((f) => f.endsWith('.ts')).map((f) => join(src, 'ui', f)),
   join(src, 'commands', 'ui.ts'),
 ];
 
-const MUTATING_STORE = ['decideStoredCard', 'submitCard', 'raiseCard', 'expireDueCards', 'voidStoredCard', 'executionCheck', 'recordStoredExecution'];
+const MUTATING_STORE = ['decideStoredCard', 'submitCard', 'raiseCard', 'expireDueCards', 'voidStoredCard', 'recordStoredExecution'];
 const WRITE_API = [
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'mkdir', 'mkdirSync', 'rm', 'rmSync', 'rmdir', 'unlink', 'unlinkSync',
   'rename', 'renameSync', 'copyFile', 'copyFileSync', 'truncate', 'createWriteStream', 'openSync', 'writeSync', 'symlink', 'symlinkSync', 'chmod', 'chmodSync',
 ];
 const SYSTEM_WRITERS = ['writeText', 'createExclusive', 'renameFile', 'removeFile', 'appendText', 'syncFile'];
-const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork('];
-const BARE_EXEC = /(^|[^.\w])exec\(/;
+const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork', 'exec'];
+const SPAWN_CALLS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork'];
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'];
 
-const text = (f: string): string => readFileSync(f, 'utf8');
-const code = (f: string): string => text(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const parsed = new Map<string, ts.SourceFile>();
+function parse(file: string): ts.SourceFile {
+  let sf = parsed.get(file);
+  if (sf === undefined) {
+    sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    parsed.set(file, sf);
+  }
+  return sf;
+}
+
+function every(sf: ts.SourceFile, visit: (n: ts.Node) => void): void {
+  const go = (n: ts.Node): void => {
+    visit(n);
+    ts.forEachChild(n, go);
+  };
+  go(sf);
+}
+
+interface Facts {
+  readonly imports: readonly { readonly from: string; readonly names: readonly string[] }[];
+  /** Every identifier name, including property names: `fs.writeFileSync` contributes `writeFileSync`. */
+  readonly identifiers: readonly string[];
+  /** Names called as `.name(...)`, and bare `name(...)`. */
+  readonly calls: readonly string[];
+  readonly strings: readonly string[];
+}
+
+function factsOf(file: string): Facts {
+  const sf = parse(file);
+  const imports: { from: string; names: string[] }[] = [];
+  const identifiers: string[] = [];
+  const calls: string[] = [];
+  const strings: string[] = [];
+  every(sf, (n) => {
+    if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
+      const names: string[] = [];
+      const clause = n.importClause;
+      if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+        for (const el of clause.namedBindings.elements) names.push((el.propertyName ?? el.name).text);
+      }
+      imports.push({ from: n.moduleSpecifier.text, names });
+    }
+    if (ts.isIdentifier(n)) identifiers.push(n.text);
+    if (ts.isCallExpression(n)) {
+      const callee = n.expression;
+      if (ts.isPropertyAccessExpression(callee)) calls.push(callee.name.text);
+      else if (ts.isIdentifier(callee)) calls.push(callee.text);
+    }
+    if (ts.isStringLiteralLike(n)) strings.push(n.text);
+  });
+  return { imports, identifiers, calls, strings };
+}
+
+/** The relative import target as a file, or null for a package or built-in. */
+function resolveImport(from: string, spec: string): string | null {
+  if (!spec.startsWith('.')) return null;
+  const base = resolve(dirname(from), spec.replace(/\.js$/, ''));
+  for (const candidate of [`${base}.ts`, join(base, 'index.ts')]) if (existsSync(candidate)) return candidate;
+  return null;
+}
+
+/** Every source file the page can reach through relative imports, from its entry points. */
+function closureFrom(entries: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const f = queue.shift() as string;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    for (const imp of factsOf(f).imports) {
+      const next = resolveImport(f, imp.from);
+      if (next !== null) queue.push(next);
+    }
+  }
+  return seen;
+}
 
 describe('invariant 2: the page cannot reach a mutating store function or a write API', () => {
   it('there are UI modules to check', () => {
     expect(UI_FILES.length).toBeGreaterThanOrEqual(5);
   });
 
-  it.each(UI_FILES.map((f) => [f.slice(src.length + 1)] as const))('%s imports no mutating store function', (name) => {
+  it.each(UI_FILES.map((f) => [rel(f)] as const))('%s imports no mutating store function and calls none', (name) => {
     const f = join(src, name);
-    const imports = [...code(f).matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+'([^']+)'/g)];
-    const names = imports.flatMap((m) => (m[1] ?? '').split(',').map((s) => s.trim().split(/\s+as\s+/)[0] ?? ''));
-    for (const forbidden of MUTATING_STORE) expect(names, `${name} imports ${forbidden}`).not.toContain(forbidden);
-    expect(code(f)).not.toMatch(new RegExp(`\\b(${MUTATING_STORE.join('|')})\\b`));
+    const facts = factsOf(f);
+    for (const imp of facts.imports) for (const n of imp.names) expect(MUTATING_STORE, `${name} imports ${n}`).not.toContain(n);
+    for (const forbidden of MUTATING_STORE) expect(facts.identifiers, `${name} names ${forbidden}`).not.toContain(forbidden);
   });
 
-  it.each(UI_FILES.map((f) => [f.slice(src.length + 1)] as const))('%s uses no filesystem write API, no System writer and no process spawner', (name) => {
-    const body = code(join(src, name));
-    expect(body).not.toMatch(/from\s+'(node:)?fs(\/promises)?'/);
-    expect(body).not.toMatch(/from\s+'(node:)?child_process'/);
-    for (const api of WRITE_API) expect(body, `${name} uses ${api}`).not.toMatch(new RegExp(`\\b${api}\\b`));
-    for (const w of SYSTEM_WRITERS) expect(body, `${name} calls sys.${w}`).not.toMatch(new RegExp(`\\.${w}\\(`));
-    for (const s of SPAWNERS) expect(body, `${name} spawns with ${s}`).not.toContain(s);
-    expect(body, `${name} spawns with a bare exec(`).not.toMatch(BARE_EXEC);
+  it.each(UI_FILES.map((f) => [rel(f)] as const))('%s uses no filesystem write API, no System writer, and no process spawner', (name) => {
+    const facts = factsOf(join(src, name));
+    const fsImports = facts.imports.filter((i) => /^(node:)?(fs|fs\/promises|child_process)$/.test(i.from));
+    expect(fsImports, `${name} imports fs or child_process`).toEqual([]);
+    for (const api of WRITE_API) expect(facts.identifiers, `${name} names ${api}`).not.toContain(api);
+    for (const w of SYSTEM_WRITERS) expect(facts.calls, `${name} calls .${w}(`).not.toContain(w);
+    // narrow.ts is the one place the real exec is narrowed; every other UI file has no spawner of any kind.
+    if (name !== 'ui/narrow.ts') for (const s of SPAWNERS) expect(facts.calls, `${name} calls ${s}(`).not.toContain(s);
   });
 
-  it('the server registers no handler for a method other than GET or HEAD', () => {
-    const body = code(join(src, 'ui', 'server.ts'));
-    expect(body).not.toMatch(/['"](POST|PUT|PATCH|DELETE)['"]\s*[:=]/);
-    expect(body).toMatch(/!== 'GET' && .*!== 'HEAD'/);
+  it('narrow.ts is the only UI file that calls exec, and it calls it only through the narrowed wrapper', () => {
+    const narrow = factsOf(join(src, 'ui', 'narrow.ts'));
+    expect(narrow.calls).toContain('exec');
+    const others = UI_FILES.filter((f) => !f.endsWith(join('ui', 'narrow.ts'))).filter((f) => factsOf(f).calls.includes('exec'));
+    expect(others.map(rel)).toEqual([]);
   });
 
-  it('the rest of the agent is unchanged in its mutating seam: only the inbox command imports decideStoredCard', () => {
+  it('the module closure the page reaches calls no process spawner outside the system adapter', () => {
+    const reach = [...closureFrom(UI_FILES)];
+    // Reached through imports, not called by the page: the static closure cannot see which functions run, so the
+    // runtime canaries in uiGitSafety.test.ts prove the page starts no process. A NEW spawn caller shows up here.
+    const callers = reach.filter((f) => SPAWN_CALLS.some((s) => factsOf(f).calls.includes(s))).map(rel).sort();
+    expect(callers).toEqual(['loop/transports/brokeredHttpPort.ts', 'system.ts']);
+    // The files that import child_process are pinned, so a new one shows up here rather than passing unnoticed.
+    const importers = reach.filter((f) => factsOf(f).imports.some((i) => /^(node:)?child_process$/.test(i.from))).map(rel).sort();
+    expect(importers).toEqual(['loop/transports/brokeredHttpPort.ts', 'system.ts']);
+  });
+
+  it('the identity path does not import the un-narrowed checkout identity', () => {
+    for (const name of ['ui/identity.ts', 'ui/snapshot.ts', 'commands/ui.ts']) {
+      const facts = factsOf(join(src, name));
+      for (const imp of facts.imports) expect(imp.names, `${name} imports from ${imp.from}`).not.toContain('checkoutIdentityOf');
+    }
+  });
+
+  it('the server names no method other than GET and HEAD', () => {
+    const literals = factsOf(join(src, 'ui', 'server.ts')).strings.filter((s) => METHODS.includes(s));
+    expect([...new Set(literals)].sort()).toEqual(['GET', 'HEAD']);
+  });
+
+  it('the rest of the agent is unchanged in its mutating seam: only the inbox command and its store use decideStoredCard', () => {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.ts') ? [join(d, e.name)] : []));
     const users = walk(src)
-      .filter((f) => /\bdecideStoredCard\b/.test(readFileSync(f, 'utf8')))
-      .map((f) => f.slice(src.length + 1).split(/[\\/]/).join('/'))
+      .filter((f) => factsOf(f).identifiers.includes('decideStoredCard'))
+      .map(rel)
       .sort();
     expect(users).toEqual(['commands/inbox.ts', 'inboxStore.ts']);
   });

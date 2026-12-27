@@ -1,41 +1,67 @@
 /**
- * Shared fixtures for the decision-inbox page (`projectos ui serve`).
+ * Shared fixtures for the decision-inbox page (`projectos ui serve`). Everything is GENUINE, never a look-alike:
  *
- * Cards are GENUINE inbox records: they go through the store's own creation path (`submitCard`, the same one
- * `inbox create` uses), into a real temporary git checkout, never a hand-made look-alike store (UI-1 item H).
+ *   * cards go through the store's own creation path (`submitCard`) into a real temporary git checkout;
+ *   * the installation is a real temporary git repository holding the committed tenant and action registries, with the
+ *     real owner-receipt writer (`writeTenantReceipt`) and the real admission line, so the page's receipt check is the
+ *     one production runs;
+ *   * the project's own files are the real project-config shape, and origin is a real git remote.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inbox as core } from '@projectos/core';
 import { nodeSystem } from '../../src/system.js';
 import { submitCard } from '../../src/inboxStore.js';
+import { TENANT_CHANGE_RECORDS_FILENAME, writeTenantReceipt, TENANT_REGISTRY_REL, ACTION_REGISTRY_REL, tenantReceiptPath } from '../../src/installation/tenantRegistry.js';
+import type { CommandContext } from '../../src/context.js';
 
 export const TENANT = 'owner-personal';
 export const PROJECT = 'projectos';
 /** The fixed "now" the tests read the page at. */
 export const NOW = '2026-12-27T10:00:00Z';
+export const REPOSITORY = 'github.com/universalbizcomply/ProjectOS';
+export const ORIGIN_URL = 'https://github.com/universalbizcomply/ProjectOS.git';
+
+/** The agent package's own folder, and the worktree it sits in (the committed registries are read from there). */
+const AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const REPO = resolve(AGENT, '..', '..');
+
+const made: string[] = [];
+export function scratch(label: string): string {
+  const d = mkdtempSync(join(tmpdir(), `ui1-${label}-`));
+  made.push(d);
+  return d;
+}
+export function cleanupScratch(): void {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+}
+
+const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid'];
 
 export function git(root: string, args: readonly string[]): string {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-/** A temporary checkout: a real git repository with one commit and nothing else. Caller removes it. */
-export function makeCheckout(): string {
-  const root = mkdtempSync(join(tmpdir(), 'ui1-checkout-'));
-  git(root, ['init', '-q']);
-  git(root, ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return root;
+/** The real path of a folder, with forward slashes: the form the registry names a folder in. */
+export function canonicalPath(p: string): string {
+  return realpathSync.native(p).split('\\').join('/');
 }
 
-export function removeCheckout(root: string): void {
-  rmSync(root, { recursive: true, force: true });
+/** A temporary checkout: a real git repository with one commit and nothing else. */
+export function makeCheckout(): string {
+  const root = scratch('checkout');
+  git(root, ['init', '-q']);
+  git(root, [...IDENTITY, 'commit', '-q', '--allow-empty', '-m', 'init']);
+  return root;
 }
 
 export function commitInbox(root: string): void {
   git(root, ['add', '-A', '.projectops/inbox']);
-  git(root, ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid', 'commit', '-q', '--no-verify', '-m', 'inbox records']);
+  git(root, [...IDENTITY, 'commit', '-q', '--no-verify', '-m', 'inbox records']);
 }
 
 export interface CardSpec {
@@ -86,3 +112,139 @@ export const STANDARD_CARDS: readonly CardSpec[] = [
   { id: 'card_bbbbbb2', what: 'Reply to a client about the delay', category: 'client', reversible: false, createdAt: '2026-12-27T09:00:00Z', expiresAt: '2027-01-10T00:00:00Z' },
   { id: 'card_cccccc3', what: 'Update the project notes', category: 'internal', createdAt: '2026-12-01T00:00:00Z', expiresAt: '2026-12-02T00:00:00Z' },
 ];
+
+/** A checkout with the standard genuine records, committed. */
+export function checkoutWithCards(): string {
+  const root = makeCheckout();
+  for (const spec of STANDARD_CARDS) seedCard(root, spec);
+  commitInbox(root);
+  return root;
+}
+
+/**
+ * A project config: the real committed ProjectOS project-config (every required field, validated by the real parser), with
+ * the identity, the path and the plan memory set for the fixture.
+ */
+export function writeProjectConfig(root: string, projectId: string, planMemory: { readonly currentStatePath?: string | null } | 'none' = { currentStatePath: '.projectops/current-state.json' }): void {
+  const cfg = JSON.parse(readFileSync(join(REPO, '.projectops', 'project-config.json'), 'utf8')) as Record<string, unknown>;
+  cfg['projectId'] = projectId;
+  cfg['repo'] = REPOSITORY;
+  cfg['localPath'] = root;
+  if (planMemory === 'none') delete cfg['planMemory'];
+  else {
+    cfg['planMemory'] = {
+      planPath: '.projectops/plan.json',
+      ...(planMemory.currentStatePath === null || planMemory.currentStatePath === undefined ? {} : { currentStatePath: planMemory.currentStatePath }),
+    };
+  }
+  mkdirSync(join(root, '.projectops'), { recursive: true });
+  writeFileSync(join(root, '.projectops', 'project-config.json'), `${JSON.stringify(cfg, null, 2)}\n`);
+}
+
+/** A checkout for the project, with its origin set to the registered repository. */
+export function makeProjectCheckout(projectId: string = PROJECT, planMemory?: { readonly currentStatePath?: string | null } | 'none'): string {
+  const root = makeCheckout();
+  writeProjectConfig(root, projectId, planMemory);
+  git(root, ['remote', 'add', 'origin', ORIGIN_URL]);
+  return root;
+}
+
+export interface RegisteredProject {
+  readonly projectId: string;
+  readonly tenant: string;
+  readonly governedRoot: string;
+  readonly repository?: string;
+}
+
+export interface Installation {
+  /** The installation repository: holds the committed registries. */
+  readonly root: string;
+  /** The installation state folder: holds the owner receipt and the admission lines. */
+  readonly stateDir: string;
+  /** The committed tenant registry's blob, at HEAD. */
+  readonly blob: string;
+}
+
+/** A real installation repository: the production registries, with the projects replaced by the given ones. */
+export function makeInstallation(projects: readonly RegisteredProject[]): Installation {
+  const root = scratch('install');
+  const stateDir = scratch('state');
+  git(root, ['init', '-q']);
+  mkdirSync(join(root, 'projectos', 'security'), { recursive: true });
+  const real = JSON.parse(readFileSync(join(REPO, TENANT_REGISTRY_REL), 'utf8')) as Record<string, unknown>;
+  const registry = {
+    ...real,
+    projects: projects.map((p) => ({
+      projectId: p.projectId,
+      repository: p.repository ?? REPOSITORY,
+      governedRoot: p.governedRoot,
+      tenant: p.tenant,
+      domain: 'develop',
+      note: 'fixture',
+    })),
+  };
+  writeFileSync(join(root, TENANT_REGISTRY_REL), `${JSON.stringify(registry, null, 2)}\n`);
+  copyFileSync(join(REPO, ACTION_REGISTRY_REL), join(root, ACTION_REGISTRY_REL));
+  git(root, ['add', '-A']);
+  git(root, [...IDENTITY, 'commit', '-q', '-m', 'registries']);
+  const blob = git(root, ['rev-parse', `HEAD:./${TENANT_REGISTRY_REL}`]).trim();
+  return { root, stateDir, blob };
+}
+
+/**
+ * Confirm the installation's registry the way the owner does: the real receipt writer, then the admission line the door
+ * records. Without both, the page must refuse the registry.
+ */
+export function confirmInstallation(inst: Installation, envelopeId = 'env_fixturereceipt'): void {
+  const at = NOW;
+  if (!writeTenantReceipt(nodeSystem, inst.stateDir, inst.blob, at, envelopeId)) throw new Error('fixture receipt was not written');
+  const line = {
+    stage: 'admission',
+    outcome: 'allowed',
+    envelope: { action: 'tenant-registry-change', envelopeId, subjectHash: inst.blob },
+  };
+  appendFileSync(join(inst.stateDir, TENANT_CHANGE_RECORDS_FILENAME), `${JSON.stringify(line)}\n`);
+}
+
+/** The command context the real entrypoint builds, with the installation and the state folder injected for the test. */
+export function ctxFor(root: string, inst: Installation, sys: CommandContext['sys'] = nodeSystem): CommandContext {
+  return { sys, root, tenantInstallRoot: inst.root, platformStopStateDir: inst.stateDir } as unknown as CommandContext;
+}
+
+/** A System whose clock is the fixed NOW, and which is otherwise the real one. */
+export const fixedClock = (base: CommandContext['sys'] = nodeSystem): CommandContext['sys'] => ({ ...base, now: () => NOW });
+
+/** A digest of every file under a folder, names and bytes, recursively. Used to prove that nothing changed. */
+export function treeDigest(dir: string): string {
+  const h = createHash('sha256');
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name);
+      const st = statSync(p);
+      h.update(`${p.slice(dir.length)}|${st.isDirectory() ? 'd' : 'f'}|`);
+      if (st.isDirectory()) walk(p);
+      else h.update(readFileSync(p));
+    }
+  };
+  walk(dir);
+  return h.digest('hex');
+}
+
+/** A digest of one file's bytes, or null when it does not exist. */
+export function fileDigest(path: string): string | null {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+export function receiptPathOf(inst: Installation): string {
+  return tenantReceiptPath(inst.stateDir);
+}
+
+export function removeAll(): void {
+  cleanupScratch();
+}
+
+export const AGENT_ROOT = AGENT;
