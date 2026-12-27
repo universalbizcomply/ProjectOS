@@ -52,6 +52,7 @@ describe('review attest-earlier: arguments and exit codes', () => {
     ['no command word', ['--session', SESSION, '--record-sha256', DIGEST]],
     ['another command word', ['attest-later', '--session', SESSION, '--record-sha256', DIGEST]],
     ['an unknown flag', attest('--force')],
+    ['an unknown flag with a value', attest('--force', 'yes')],
     ['an extra positional', attest('extra')],
     ['a repeated --session', ['attest-earlier', '--session', SESSION, '--session', 'PROJECTOS-OTHER-PHASE1A-3e057cd17b03-ae26b4a8', '--record-sha256', DIGEST]],
     ['a repeated --record-sha256', attest('--record-sha256', 'f'.repeat(64))],

@@ -3886,6 +3886,26 @@ describe('D11: role-separated independent review inside the loop', () => {
     expect(r.stop?.code).not.toBe('REVIEW_OUTSTANDING');
   });
 
+  it('[attestation, Card 99; critic clause 8] a run that is not review-only takes no owner attestation: its correction is a delta review with no owner anchor', () => {
+    const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
+    const attested = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, recordSha256: 'e'.repeat(64), statement: ATTESTATION_STATEMENT, attestedAt: '2026-12-24T01:00:00.000Z' });
+    sys.writeText(`C:/state/attest-clause8/review-attestations/${SESSION}.json`, `${attested}\n`);
+    const line = (i: string, said: object): WorkerOutcome => ({
+      kind: 'completed', exitCode: 0, stderr: '', providerRef: null,
+      stdout: JSON.stringify({ num_turns: 5, permission_denials: [], result: `Reviewed.\nPROJECTOS-REVIEW ${nonceOf(i)} ${JSON.stringify({ reviews: requestedReviews(i), findings: [], ...said })}` }),
+    });
+    const { adapters, asked } = reviewerSequence([
+      (i) => line(i, { verdict: 'REJECT', findings: [{ id: 'R1', severity: 'MEDIUM', category: 'x', summary: 'src/scoped.ts accepts non-ISO dates' }] }),
+      (i) => line(i, { verdict: 'APPROVE', dispositions: [{ id: 'E1', status: 'RESOLVED', reason: 'checked the corrected file' }] }),
+    ]);
+    const r = runLoop(sys, ROOT, { adapters, contextStateDir: 'C:/state/attest-clause8' });
+    expect(r.ok).toBe(true);
+    expect(asked[1]).toContain(DELTA_BAR);
+    const record = JSON.parse(sys.readText(`${ROOT}/.projectops/execution/${SESSION}.reviewer.json`) ?? '{}') as Record<string, unknown>;
+    expect(record['deltaReview']).toBe(true);
+    expect(record['deltaAnchor']).toBeUndefined();
+  });
+
   it('[contract 11 C, GC11-02] a REJECT that performed no review is not an anchor: the review after it is not a delta review', () => {
     const sys = world({ files: cleanFindings(SESSION), writePaths: ['src/scoped.ts'] });
     const line = (i: string, said: object): WorkerOutcome => ({

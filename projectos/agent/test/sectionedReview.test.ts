@@ -2379,6 +2379,7 @@ describe('contract 11 C: the corrective batch (GC11-01 to GC11-06, and the owner
     expect(completeEarlierReview({ ...base, sections: [{}, {}, {}], sectionsPlanned: 3 } as never)).toBe(true);
     expect(completeEarlierReview({ ...base, sections: [{}], sectionsPlanned: undefined } as never)).toBe(false);
     expect(completeEarlierReview({ ...base, sections: 'x' } as never)).toBe(false);
+    expect(completeEarlierReview({ ...base, sections: 'x', sectionsPlanned: 1 } as never)).toBe(false);
   });
 
   it('GC11-02, sectioned: a REJECT whose sections performed no requested review writes no baseline, so it anchors no delta', () => {
