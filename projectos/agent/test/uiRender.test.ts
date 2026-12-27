@@ -140,11 +140,11 @@ describe('injection: untrusted card text is inert', () => {
   it('escapes project names and paths in the projects sections', () => {
     const html = renderPage(
       snap({
-        ownProjects: { ok: true, projects: [{ projectId: 'p<i>x', domain: 'develop', governedRoot: 'C:/dev/"><b>', rootPresent: false, head: null, headNote: 'not read' }] },
+        ownProjects: { ok: true, projects: [{ projectId: 'p<i>x', domain: 'develop', governedRoot: '/work/"><b>', rootPresent: false, head: null, headNote: 'not read' }] },
       }),
     );
     expect(html).toContain('p&lt;i&gt;x');
-    expect(html).toContain('C:/dev/&quot;&gt;&lt;b&gt;');
+    expect(html).toContain('/work/&quot;&gt;&lt;b&gt;');
     expect(html).not.toContain('<b>');
   });
 });
