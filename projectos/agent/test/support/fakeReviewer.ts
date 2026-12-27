@@ -30,8 +30,8 @@ export function nonceOf(instruction: string): string {
 }
 
 /** A reviewer reply in the CLI's structured shape. */
-export function reviewerReply(instruction: string, verdict = 'APPROVE', findings: readonly object[] = []): WorkerOutcome {
-  const body = JSON.stringify({ verdict, reviews: requestedReviews(instruction), findings });
+export function reviewerReply(instruction: string, verdict = 'APPROVE', findings: readonly object[] = [], extra: Readonly<Record<string, unknown>> = {}): WorkerOutcome {
+  const body = JSON.stringify({ verdict, reviews: requestedReviews(instruction), findings, ...extra });
   return {
     kind: 'completed',
     exitCode: 0,

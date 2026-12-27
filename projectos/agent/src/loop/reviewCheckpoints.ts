@@ -151,6 +151,59 @@ export function readKeptSection(sys: System, dir: string, binding: SectionBindin
   return { kind: 'kept', section: { record: record as unknown as SectionRecord, findings: findings as unknown as readonly ReviewFinding[] } };
 }
 
+/** Where the candidate digest and the section key sit in the binding text (`bindingText`, in that order). */
+const BINDING_CANDIDATE_AT = 4;
+const BINDING_SECTION_KEY_AT = 13;
+
+/** The answer of `staleKeptAnswer`: none; an answer of this candidate and section under another binding; or a file that cannot be classified. */
+export type StaleKept = { readonly kind: 'none' } | { readonly kind: 'stale' } | { readonly kind: 'unclassified'; readonly path: string };
+
+/**
+ * GC11-06: is there a kept answer of THIS candidate and THIS section under a different binding (an earlier build's instruction, or
+ * another set of earlier findings)? Each kept file holds its binding text, so the candidate and the section are read from the file
+ * itself, and no hash is needed.
+ *
+ * CARD 101 (C11D-06): FAIL CLOSED. A file of this section that is there and cannot be read, or cannot be classified (it does not parse,
+ * its digest does not hold, or its binding cannot be read), may be a kept rejection, so it is reported as `unclassified` with its path
+ * and the caller stops. A file that reads back whole and names ANOTHER candidate is not this candidate's answer and is passed over.
+ */
+export function staleKeptAnswer(sys: System, dir: string, binding: SectionBinding): StaleKept {
+  const none: StaleKept = { kind: 'none' };
+  if (!SAFE_NAME.test(binding.sessionId) || !SAFE_NAME.test(binding.sectionKey)) return none;
+  const folder = `${dir}/${binding.sessionId}`;
+  const current = keptSectionPath(dir, binding);
+  for (const name of sys.listDir(folder)) {
+    if (!name.startsWith(`${binding.sectionKey}.`) || !name.endsWith('.json')) continue;
+    const path = `${folder}/${name}`;
+    if (path === current) continue;
+    const unclassified: StaleKept = { kind: 'unclassified', path };
+    const text = sys.readText(path);
+    if (text === null) {
+      if (sys.exists(path)) return unclassified;
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return unclassified;
+    }
+    if (!isObject(parsed)) return unclassified;
+    const { sha256: recorded, ...rest } = parsed;
+    if (typeof recorded !== 'string' || recorded !== sha(JSON.stringify(rest))) return unclassified;
+    if (typeof rest['binding'] !== 'string') return unclassified;
+    let fields: unknown;
+    try {
+      fields = JSON.parse(rest['binding']);
+    } catch {
+      return unclassified;
+    }
+    if (!Array.isArray(fields)) return unclassified;
+    if (fields[BINDING_CANDIDATE_AT] === binding.candidateDigest && fields[BINDING_SECTION_KEY_AT] === binding.sectionKey) return { kind: 'stale' };
+  }
+  return none;
+}
+
 export type KeepResult =
   | { readonly kind: 'kept' }
   /** A whole kept section of this binding was already there. It stands; the caller uses IT and not its own result (K4). */

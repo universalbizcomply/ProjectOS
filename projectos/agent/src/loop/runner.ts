@@ -30,7 +30,7 @@ import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
 import { resolveTechnicalDelegation } from './gatekeeperConfig.js';
-import { committedGatekeeperDecider, resolveReviewerSeats } from './reviewerSeats.js';
+import { committedGatekeeperDecider, resolveReviewerSeats, reviewStateDirOf } from './reviewerSeats.js';
 import { selectNextPhase, selectionStopLines, type SelectionStop } from './selection.js';
 import { phaseScopeText } from '../workforce/facts.js';
 import { workforceForRun } from '../workforce/orchestrator.js';
@@ -117,7 +117,7 @@ import {
   reviewerSummary,
   type ReviewerRecord,
 } from './reviewRoles.js';
-import { candidateStillReviewed, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { candidateStillReviewed, reviewAnchorKind, reviewedDigest, runIndependentReview } from './independentReview.js';
 import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
@@ -848,7 +848,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   ]);
   const workOf = (entries: CandidateIdentity['entries']): CandidateIdentity['entries'] => entries.filter((e) => !lifecyclePaths.has(e.path));
   // Where a review-only pass keeps the completed sections of its review: ProjectOS's own installation state, never the checkout.
-  const keptSectionsState = options.contextStateDir === undefined ? nodeInstallationStateDir() : options.contextStateDir;
+  const keptSectionsState = reviewStateDirOf(options.contextStateDir);
   const keptSectionsDir = keptSectionsState === null ? null : `${keptSectionsState}/review-checkpoints`;
   // WHAT A REVIEW-ONLY PASS STANDS ON, established before anything is written or asked (`reviewOnly.ts`).
   let reviewOnlyOn: ReviewOnlyGround | null = null;
@@ -1046,6 +1046,31 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const earlierReviewFindings: ReviewFinding[] = [...(reviewOnlyOn?.earlierFindings ?? [])];
   // Whether those findings are a sectioned review's (Card 69): a later single session must then be shown all of them whole.
   let earlierFromSections = reviewOnlyOn?.earlierFromSections ?? false;
+  // The digest of the earlier reviewer record (contract 11, A): a value the loop computed, vouched to the next reviewer.
+  let earlierRecordSha256: string | null = reviewOnlyOn?.earlierRecordSha256 ?? null;
+  // Whether that record is complete (contract 11, C: GC11-02). It is set with the record, and it is one of the conditions of a delta review.
+  let earlierComplete = reviewOnlyOn?.earlierComplete ?? false;
+  // Whether that record is a complete HISTORICAL sectioned record (CARD 101, C11D-01): it may anchor only by the owner's attestation.
+  let earlierHistorical = reviewOnlyOn?.earlierHistorical ?? false;
+  /**
+   * The delta flag of the next review (contract 11, B and C). A delta needs an earlier record with findings to answer, and that record
+   * complete. A review-only pass also needs the trusted state to vouch for that very record: by a baseline, or by the owner's attestation
+   * (the only case that says so in the record). Nothing read from the checkout turns delta mode on by itself.
+   */
+  const deltaOptions = (): { readonly deltaReview?: true; readonly deltaAnchor?: 'owner-attestation' } => {
+    if (earlierReviewFindings.length === 0) return {};
+    if (earlierHistorical) {
+      // CARD 101 (C11D-01): a historical record is vouched for by the owner's attestation alone. A baseline never vouches for it, and a
+      // run that is not review-only never takes the attestation, so both return nothing here.
+      if (reviewOnlyOn === null) return {};
+      return reviewAnchorKind(sys, root, keptSectionsState, sessionId, earlierRecordSha256) === 'attestation' ? { deltaReview: true, deltaAnchor: 'owner-attestation' } : {};
+    }
+    if (!earlierComplete) return {};
+    if (reviewOnlyOn === null) return { deltaReview: true };
+    const kind = reviewAnchorKind(sys, root, keptSectionsState, sessionId, earlierRecordSha256);
+    if (kind === null) return {};
+    return kind === 'attestation' ? { deltaReview: true, deltaAnchor: 'owner-attestation' } : { deltaReview: true };
+  };
   /**
    * The decision's `correctionPaths` and id from the last gatekeeper turn that asked for a correction. `undefined`
    * paths means the decision carried no list, which `authoriseCorrection` refuses as missing.
@@ -2831,6 +2856,9 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           reviewerSeats: resolveReviewerSeats(context, options.adapters ?? BUILT_IN_ADAPTERS),
           seatStateDir: keptSectionsState,
           gatekeeperDecidedBy: gatekeeper.decidedBy,
+          ...(earlierRecordSha256 !== null ? { vouchedDigests: [earlierRecordSha256], earlierRecordSha256 } : {}),
+          // DELTA MODE (contract 11, B and C): see `deltaOptions`.
+          ...deltaOptions(),
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is
@@ -2902,6 +2930,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
             if (reviewed.record.sections !== undefined) earlierReviewFindings.length = 0;
             earlierFromSections = reviewed.record.sections !== undefined;
             earlierReviewFindings.push(...reviewed.record.findings);
+            earlierRecordSha256 = reviewed.recordSha256;
+            earlierComplete = reviewed.anchor;
+            // A record this run wrote states its plan, so it is never a historical one (CARD 101, C11D-01).
+            earlierHistorical = false;
             lines.push(
               `  rejected review ${reviewed.recordSha256}: ${reviewed.record.verdict}${rejected === '' ? '' : ` (${rejected})`}`,
               `  correcting after the independent review rejected the work (correction ${attempts} of ${MAX_CORRECTION_ATTEMPTS}); ` +

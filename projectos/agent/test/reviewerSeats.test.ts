@@ -756,13 +756,13 @@ describe('contract 10A — canonical timestamps (C1b)', () => {
   it('an impossible date in a mark is malformed: the seat is AVAILABLE, with the loud warning (not limited to March)', () => {
     const r = seatAt(markFiles('2026-02-30T10:00:00.000Z', '2026-02-30T11:00:00.000Z'), '2026-03-02T10:30:00.000Z');
     expect(r.limited).toBe(false);
-    expect(r.warning).toMatch(/does not hold what a mark holds/);
+    expect(r.limited === false ? r.warning : undefined).toMatch(/does not hold what a mark holds/);
   });
 
   it('a mark time with no milliseconds is not canonical, so the mark is malformed and the seat is available', () => {
     const r = seatAt(markFiles('2026-12-24T01:00:00Z', '2026-12-24T01:30:00Z'), '2026-12-24T01:10:00.000Z');
     expect(r.limited).toBe(false);
-    expect(r.warning).toMatch(/does not hold what a mark holds/);
+    expect(r.limited === false ? r.warning : undefined).toMatch(/does not hold what a mark holds/);
   });
 
   it('an impossible date in a pin selectedAt is malformed: the review stops for the owner, and no seat is asked', () => {
