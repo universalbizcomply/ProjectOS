@@ -1,19 +1,27 @@
 /**
- * The page, as a PURE function of a snapshot: data in, one HTML string out. No I/O, no clock read (the time is the
- * snapshot's `asOf`), no script, no external asset, no link built from data (UI-1 invariant 8, item D).
+ * The page, as a PURE function of a view: data in, one HTML string out. No I/O, no clock read (the time is the view's
+ * `asOf`), no script, no external asset, no link built from data (UI-1 invariant 8).
  *
- * Every value that came from a card, a project file or the registry goes through `shown()` (sanitised, then escaped).
- * The one command the page offers is built from a CARD_ID-validated id and fixed words, so a shell metacharacter in
- * data cannot reach it.
+ * Every value that came from a card, a project file or the registry goes through `shown()` (made visible, then escaped).
+ * An EXACT value that cannot be shown as it is written is refused (`exactShowProblem`): the page then prints no decision
+ * command for that card, only the instruction to inspect it in a terminal. The three decision commands are built from a
+ * CARD_ID-validated id and fixed words.
  */
 import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
-import type { ProjectStatus, ProjectStatusKey, UiSnapshot } from './snapshot.js';
-import { shown } from './text.js';
+import { DEFAULT_LIMITS } from './narrow.js';
+import type { ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
+import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST } from './text.js';
+
+/** A snapshot with the page's clock and the stop state read for this request. */
+export interface PageView extends UiSnapshot {
+  readonly asOf: string;
+  readonly stop: PlatformStopRead;
+}
 
 export interface CardStatus {
-  readonly key: 'waiting' | 'approved' | 'done' | 'failed' | 'rejected' | 'returned' | 'expired' | 'void' | 'unknown';
+  readonly key: 'waiting' | 'approved' | 'approved-expired' | 'done' | 'failed' | 'rejected' | 'returned' | 'expired' | 'void' | 'unknown';
   readonly label: string;
 }
 
@@ -24,8 +32,9 @@ export function cardStatusOf(card: core.DecisionCard, asOf: string): CardStatus 
     case 'waiting':
       return expired ? { key: 'expired', label: 'Expired. Nothing was done.' } : { key: 'waiting', label: 'Waiting for you' };
     case 'approved':
+      // No outcome is recorded for an approval past its time, and the page says so and says nothing more (UI-1 item B8).
       return expired
-        ? { key: 'expired', label: 'Approval lapsed; not carried out' }
+        ? { key: 'approved-expired', label: 'Approval expired; execution outcome not recorded.' }
         : { key: 'approved', label: 'Approved; not yet recorded as carried out' };
     case 'done':
       return { key: 'done', label: 'Done' };
@@ -43,6 +52,9 @@ export function cardStatusOf(card: core.DecisionCard, asOf: string): CardStatus 
       return { key: 'unknown', label: 'Unknown state' };
   }
 }
+
+/** The expiry line for a decision card (only waiting cards are decisions, so the approved wording never applies here). */
+const expiryText = (card: core.DecisionCard, asOf: string): string => core.expiryLine(card, asOf);
 
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -81,16 +93,19 @@ article.irrev{border-left:6px solid #b00020}
 .banner{border-radius:10px;padding:12px;margin:10px 0;font-weight:600}
 .banner.stop{background:#b00020;color:#fff}
 .banner.warn{background:#fff3cd;color:#3d2b00}
+.warn{background:#fff3cd;color:#3d2b00;padding:8px;border-radius:6px;margin:8px 0}
 .ok{color:#1d6b2f;font-weight:600}
 .muted{color:#555}
 .label{font-weight:600}
 .irrev-note{color:#b00020;font-weight:700}
 .refused{background:#fff3cd;color:#3d2b00;padding:8px;border-radius:6px}
+.exact{white-space:pre-wrap;overflow-wrap:anywhere}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f0ee;color:#1b1b1b;padding:8px;border-radius:6px;margin:.3rem 0;font:14px/1.4 ui-monospace,Consolas,monospace}
+pre.cmd{white-space:pre-wrap;word-break:break-all}
 code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;word-break:break-word}
 .fp{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;color:#555}
 ul{padding-left:1.2rem;margin:.3rem 0}
-@media (prefers-color-scheme:dark){body{background:#151515;color:#eee}article{background:#1f1f1f;border-color:#333}pre{background:#2a2a2a;color:#eee}.muted{color:#aaa}.ok{color:#7fd38f}.fp{color:#aaa}}
+@media (prefers-color-scheme:dark){body{background:#151515;color:#eee}article{background:#1f1f1f;border-color:#333}pre{background:#2a2a2a;color:#eee}.muted{color:#aaa}.ok{color:#7fd38f}.fp{color:#aaa}.warn,.refused,.banner.warn{background:#3a3000;color:#ffe9a6}}
 `;
 
 function stopBanner(stop: PlatformStopRead): string {
@@ -101,42 +116,80 @@ function stopBanner(stop: PlatformStopRead): string {
   }
   if (stop.kind === 'absent') return '<p class="ok">Emergency stop: not engaged.</p>';
   if (stop.kind === 'unreadable') {
-    return `<div class="banner stop" role="alert"><p>EMERGENCY STOP STATE UNKNOWN.</p><p>The stop record at ${shown(stop.path)} cannot be read (${shown(stop.why)}). It is treated as STOPPED until it is repaired by hand.</p></div>`;
+    return `<div class="banner stop" role="alert"><p>EMERGENCY STOP STATE UNKNOWN.</p><p>The stop record at ${shown(stop.path)} cannot be read (${shown(stop.why)}). It is treated as STOPPED until it is checked and repaired by hand.</p></div>`;
   }
   return '<div class="banner stop" role="alert"><p>EMERGENCY STOP STATE UNKNOWN.</p><p>The state folder for the stop could not be found. It is treated as STOPPED.</p></div>';
 }
 
-function payloadBlock(card: core.DecisionCard): string {
-  const p = card.exactPayload;
-  const refusal = payloadShowProblem(p);
-  if (refusal !== null) {
-    return `<p class="refused">The exact thing cannot be shown in full (${shown(refusal)}), so it cannot be decided from here.</p>`;
+/**
+ * Why an exact value cannot be shown exactly, or null. A value too large for the screen is refused by the store's own
+ * rule. A value with a control, a direction mark or an invisible character is refused rather than shown with a stand-in,
+ * because a stand-in is not the value. A Windows line break is one line break.
+ */
+export function exactShowProblem(p: core.ExactPayload): string | null {
+  const storeProblem = payloadShowProblem(p);
+  if (storeProblem !== null) return storeProblem;
+  const texts: string[] = [p.type];
+  for (const v of [p.channel, p.recipientDisplay, p.payeeDisplay, p.body, p.summary]) if (typeof v === 'string') texts.push(v);
+  for (const [k, v] of Object.entries(p.details ?? {})) texts.push(k, String(v));
+  for (const t of texts) {
+    if (UNSAFE_MULTI_TEST.test(normalisedLineBreaks(t))) {
+      return 'it holds a character that cannot be shown exactly (a control, a direction mark or an invisible character)';
+    }
   }
-  const rows: string[] = ['<h4>The exact thing you are deciding</h4>'];
-  rows.push(`<p>kind: ${shown(p.type)}</p>`);
-  if (p.channel !== undefined) rows.push(`<p>channel: ${shown(p.channel)}</p>`);
-  if (p.recipientDisplay !== undefined) rows.push(`<p>to: ${shown(p.recipientDisplay)}</p>`);
-  if (p.payeeDisplay !== undefined) rows.push(`<p>paid to: ${shown(p.payeeDisplay)}</p>`);
-  if (p.amountPence !== undefined) rows.push(`<p>amount: ${shown(core.formatPounds(p.amountPence))}</p>`);
-  if (p.body !== undefined) rows.push(`<pre>${shown(p.body, true)}</pre>`);
-  if (p.summary !== undefined) rows.push(`<pre>${shown(p.summary, true)}</pre>`);
-  for (const [k, v] of Object.entries(p.details ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const kind = typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : 'yes/no';
-    rows.push(`<p>${shown(k)} (${kind}): ${shown(String(v))}</p>`);
-  }
-  rows.push(`<p class="fp">fingerprint: ${shown(card.payloadHash)}</p>`);
-  return rows.join('');
+  return null;
 }
 
-function commandLine(id: string): string {
-  if (!CARD_ID.test(id)) return '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
-  return `<p>Decide it in a terminal: <code>projectos inbox decide --id ${id} --action approve|not-approve|feedback</code></p>`;
+/** The card's exact payload, written out in full, or the refusal to decide it here. */
+function payloadBlock(card: core.DecisionCard): { readonly html: string; readonly exact: boolean } {
+  const p = card.exactPayload;
+  const refusal = exactShowProblem(p);
+  if (refusal !== null) {
+    const id = CARD_ID.test(card.id) ? card.id : 'card_<id>';
+    return {
+      exact: false,
+      html: `<p class="refused">The exact thing cannot be shown in full (${shown(refusal)}), so it cannot be decided from here. Inspect it in a terminal, with <code>projectos inbox show --id ${shown(id)}</code>.</p>`,
+    };
+  }
+  const rows: string[] = ['<h4>The exact thing you are deciding</h4>'];
+  rows.push(`<p>kind: <span class="exact">${shown(p.type)}</span></p>`);
+  if (p.channel !== undefined) rows.push(`<p>channel: <span class="exact">${shown(p.channel)}</span></p>`);
+  if (p.recipientDisplay !== undefined) rows.push(`<p>to: <span class="exact">${shown(p.recipientDisplay)}</span></p>`);
+  if (p.payeeDisplay !== undefined) rows.push(`<p>paid to: <span class="exact">${shown(p.payeeDisplay)}</span></p>`);
+  if (p.amountPence !== undefined) rows.push(`<p>amount: <span class="exact">${shown(core.formatPounds(p.amountPence))}</span></p>`);
+  if (p.body !== undefined) rows.push(`<pre class="exact">${shown(p.body, true)}</pre>`);
+  if (p.summary !== undefined) rows.push(`<pre class="exact">${shown(p.summary, true)}</pre>`);
+  for (const [k, v] of Object.entries(p.details ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const kind = typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : 'yes/no';
+    rows.push(`<p>${shown(k)} (${kind}): <span class="exact">${shown(String(v))}</span></p>`);
+  }
+  rows.push(`<p class="fp">fingerprint: ${shown(card.payloadHash)}</p>`);
+  return { exact: true, html: rows.join('') };
+}
+
+/** The three decision commands, each on its own, each copyable as it stands. The feedback text is the owner's to write. */
+function decideCommands(id: string): string {
+  const base = `projectos inbox decide --id ${id}`;
+  return [
+    '<h4>Decide it in a terminal</h4>',
+    '<p class="muted">Copy one of these lines into PowerShell or Windows Terminal.</p>',
+    `<pre class="cmd">${shown(`${base} --action approve`)}</pre>`,
+    `<pre class="cmd">${shown(`${base} --action not-approve`)}</pre>`,
+    `<pre class="cmd">${shown(`${base} --action feedback --feedback "<write your feedback here>"`)}</pre>`,
+  ].join('');
 }
 
 function cardBlock(card: core.DecisionCard, n: number, asOf: string): string {
   const waited = waitingText(card.createdAt, asOf);
   const waiting = waited === 'not recorded' ? 'Waiting time: not recorded' : `Waiting ${waited} (since ${card.createdAt})`;
   const status = cardStatusOf(card, asOf);
+  const payload = payloadBlock(card);
+  // No decision command for a card whose exact thing cannot be shown in full (UI-1 item B9).
+  const commands = !payload.exact
+    ? ''
+    : CARD_ID.test(card.id)
+      ? decideCommands(card.id)
+      : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
   return [
     `<article class="${card.reversible ? '' : 'irrev'}">`,
     `<h3>${n}. ${shown(core.categoryLabel(card.category))}: ${shown(card.what)}</h3>`,
@@ -144,69 +197,85 @@ function cardBlock(card: core.DecisionCard, n: number, asOf: string): string {
     `<p>Cost: ${shown(core.formatPounds(card.cost.amountPence))}. Risk: ${shown(card.risk)}. Can be undone: ${card.reversible ? 'yes' : 'no'}.</p>`,
     card.reversible ? '' : `<p class="irrev-note">${shown(core.IRREVERSIBLE_BANNER)}</p>`,
     `<p>${shown(waiting)}</p>`,
-    `<p>${shown(core.expiryLine(card, asOf))}</p>`,
+    `<p>${shown(expiryText(card, asOf))}</p>`,
     `<p class="muted">Status: ${shown(status.label)}</p>`,
-    payloadBlock(card),
-    commandLine(card.id),
+    payload.html,
+    commands,
     '</article>',
   ].join('');
 }
 
+function approvalItems(list: readonly PendingApproval[], asOf: string): string {
+  return list
+    .map((a) => {
+      const waited = a.requestedAt === null ? 'waiting time not recorded' : `waiting ${waitingText(a.requestedAt, asOf)}`;
+      return `<li>${shown(a.what)} (${shown(a.id)}), ${shown(waited)}</li>`;
+    })
+    .join('');
+}
+
 function projectBlock(p: ProjectStatus, asOf: string): string {
-  const pending = p.pending.map((a) => {
-    const waited = a.requestedAt === null ? 'waiting time not recorded' : `waiting ${waitingText(a.requestedAt, asOf)}`;
-    return `<li>${shown(a.what)} (${shown(a.id)}), ${shown(waited)}</li>`;
-  });
+  const more = (shownCount: number, total: number): string => (total > shownCount ? `<p class="muted">Showing ${shownCount} of ${total}.</p>` : '');
   return [
     '<article>',
     `<h3>${shown(p.projectId)}</h3>`,
     `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (recorded as: ${shown(p.rawStatus)})`}</p>`,
     `<p>${p.since === null ? 'Since: not recorded' : `Since ${shown(p.since)}`}</p>`,
     p.blockers.length === 0 ? '' : `<p>Blocked by:</p><ul>${p.blockers.map((b) => `<li>${shown(b)}</li>`).join('')}</ul>`,
-    pending.length === 0 ? '' : `<p>Waiting for your approval:</p><ul>${pending.join('')}</ul>`,
+    p.waitingTotal === 0 ? '' : `<p>Waiting for your approval:</p><ul>${approvalItems(p.waiting, asOf)}</ul>${more(p.waiting.length, p.waitingTotal)}`,
+    p.pendingOtherTotal === 0 ? '' : `<p>Pending, not required from you:</p><ul>${approvalItems(p.pendingOther, asOf)}</ul>${more(p.pendingOther.length, p.pendingOtherTotal)}`,
+    p.problems.length === 0 ? '' : `<p class="warn">Could not be read: ${p.problems.map((x) => shown(x)).join('; ')}.</p>`,
     p.note === '' ? '' : `<p class="muted">${shown(p.note)}</p>`,
     '</article>',
   ].join('');
 }
 
-/** The whole page. `snapshot.asOf` is the only clock. */
-export function renderPage(snap: UiSnapshot): string {
-  const asOf = snap.asOf;
-  const banners: string[] = [stopBanner(snap.stop)];
-  if (!snap.integrity.ok) {
-    banners.push(`<div class="banner stop" role="alert"><p>THE INBOX IS UNAVAILABLE.</p><p>${shown(snap.integrity.reason)}.</p><p>No decisions are shown, because the inbox cannot be trusted right now.</p></div>`);
+/** The whole page. `view.asOf` is the only clock. */
+export function renderPage(view: PageView): string {
+  const asOf = view.asOf;
+  const banners: string[] = [stopBanner(view.stop)];
+  if (!view.integrity.ok) {
+    banners.push(`<div class="banner stop" role="alert"><p>THE INBOX IS UNAVAILABLE.</p><p>${shown(view.integrity.reason)}.</p><p>No decisions are shown, because the inbox cannot be trusted right now.</p></div>`);
   }
-  if (!snap.checkout.ok) {
-    banners.push(`<div class="banner warn"><p>This checkout is not set up for the inbox: ${shown(snap.checkout.reason)}.</p></div>`);
+  if (!view.checkout.ok) {
+    banners.push(`<div class="banner warn"><p>This checkout is not set up for the inbox: ${shown(view.checkout.reason)}.</p></div>`);
   }
 
   let decisions: string;
-  if (!snap.checkout.ok || !snap.integrity.ok) {
+  if (!view.checkout.ok || !view.integrity.ok) {
     decisions = '<p class="muted">Decisions cannot be shown while the inbox is unavailable.</p>';
   } else {
-    const waiting = snap.cards.filter((c) => c.state === 'waiting' && core.isDecidable(c, asOf));
-    const batch = core.assembleBatch(waiting, snap.checkout.tenant, asOf);
-    decisions = `<p class="muted">${shown(batch.header)}</p>${batch.cards.map((c, i) => cardBlock(c, i + 1, asOf)).join('')}`;
+    const tenant = view.checkout.tenant;
+    const waiting = view.cards.filter((c) => c.state === 'waiting' && core.isDecidable(c, asOf));
+    const batch = core.assembleBatch(waiting, tenant, asOf);
+    const cap = DEFAULT_LIMITS.cardsShown;
+    const listed = batch.cards.slice(0, cap);
+    const more = batch.cards.length > listed.length ? `<p class="muted">Showing ${listed.length} of ${batch.cards.length} decisions.</p>` : '';
+    decisions = `<p class="muted">${shown(batch.header)}</p>${listed.map((c, i) => cardBlock(c, i + 1, asOf)).join('')}${more}`;
   }
 
   let projects: string;
-  if (snap.projects.length === 0) projects = '<p class="muted">No project state is read for this checkout.</p>';
-  else projects = snap.projects.map((p) => projectBlock(p, asOf)).join('');
+  if (!view.checkout.ok) projects = '<p class="muted">No project state is read for this checkout.</p>';
+  else if (view.projects.length === 0) projects = '<p class="muted">No project state is read for this checkout.</p>';
+  else projects = view.projects.map((p) => projectBlock(p, asOf)).join('');
 
   let own: string;
-  if (!snap.ownProjects.ok) own = `<p class="warn">${shown(snap.ownProjects.reason)}.</p>`;
-  else if (snap.ownProjects.projects.length === 0) own = '<p class="muted">No projects are registered for this checkout\'s tenant.</p>';
+  if (!view.ownProjects.ok) own = `<p class="warn">${shown(view.ownProjects.reason)}.</p>`;
+  else if (view.ownProjects.projects.length === 0) own = '<p class="muted">No projects are registered for this checkout\'s tenant.</p>';
   else {
-    own = snap.ownProjects.projects
+    const list = view.ownProjects.projects
       .map(
         (p) =>
-          `<article><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${p.rootPresent ? 'Present on this computer.' : 'Not found on this computer.'}</p><p>Git: ${p.head === null ? shown(p.headNote) : `${shown(p.head)} (${shown(p.headNote)})`}</p></article>`,
+          `<article><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${p.rootPresent ? 'Present on this computer.' : 'Not found on this computer.'}</p><p>Git: ${p.head === null ? shown(p.headNote) : `${shown(p.head)} (${shown(p.headNote)})`}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`,
       )
       .join('');
+    const total = view.ownProjects.total;
+    const trunc = total > view.ownProjects.projects.length ? `<p class="warn">Showing ${view.ownProjects.projects.length} of ${total} projects. The list is truncated.</p>` : '';
+    own = `${list}${trunc}`;
   }
 
-  const history = snap.integrity.ok
-    ? [...snap.cards]
+  const history = view.integrity.ok
+    ? [...view.cards]
         .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? -1 : 1))
         .slice(0, 20)
         .map((c) => {
@@ -216,7 +285,7 @@ export function renderPage(snap: UiSnapshot): string {
         })
         .join('')
     : '';
-  const historyBlock = !snap.integrity.ok
+  const historyBlock = !view.integrity.ok
     ? '<p class="muted">History cannot be shown while the inbox is unavailable.</p>'
     : history === ''
       ? '<p class="muted">No decisions or cards are recorded yet.</p>'

@@ -4,7 +4,6 @@
  * data), refuses every other method with 405, and sends the same security headers on every response.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 
 export const UI_HOST = '127.0.0.1';
 
@@ -47,8 +46,11 @@ function reply(res: ServerResponse, status: number, type: string, body: string, 
 const TEXT = 'text/plain; charset=utf-8';
 
 async function answer(server: Server, req: IncomingMessage, res: ServerResponse, html: () => Promise<string>): Promise<void> {
-  const port = (server.address() as AddressInfo).port;
   const head = req.method === 'HEAD';
+  // The port is the one the socket is bound to, read from the server. A socket with no address answers 503, never throws.
+  const address = server.address();
+  if (address === null || typeof address === 'string') return reply(res, 503, TEXT, 'Unavailable', head);
+  const port = address.port;
   if (!hostAllowed(req.headers.host, port)) return reply(res, 403, TEXT, 'Forbidden', head);
   if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
   // The path is compared as the raw request target, before the query: "/" is the only page. Nothing in it chooses data.
@@ -73,7 +75,13 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
     server.once('error', reject);
     server.listen({ host: UI_HOST, port: opts.port, exclusive: true }, () => {
       server.removeListener('error', reject);
-      const port = (server.address() as AddressInfo).port;
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        void server.close();
+        reject(new Error('the page could not read the address it was bound to'));
+        return;
+      }
+      const port = address.port;
       resolve({
         host: UI_HOST,
         port,

@@ -1,23 +1,27 @@
 /**
- * The page's DATA, gathered once from the checkout and the installation, and nothing else. Every source that cannot
- * be read becomes an explicit "unavailable" (or "not recorded") answer; none becomes an empty list (UI-1 item E,
- * invariant 5, item D). Reads go only through `uiSystem` (containment and narrowed git, see narrow.ts).
+ * The page's DATA, gathered once from the checkout and the installation, and nothing else. Every source that cannot be
+ * read becomes an explicit "unavailable" or "not recorded" answer; none becomes an empty list (UI-1 item E, invariants 7,
+ * 9, 11). Every read goes through a narrowed System (narrow.ts) and every identity fact through identity.ts.
  *
- * The page renders a snapshot; it never reads anything itself. Card decisions and expiry are the store's and the
- * core's; this module only passes them on.
+ * The page renders a snapshot; it reads nothing itself. Card decisions and expiry are the store's and the core's; this
+ * module only passes them on.
  */
-import { inbox as core, isProjectId } from '@projectos/core';
-import { readPlatformStop, type PlatformStopRead } from '../loop/platformStop.js';
-import { readInstallationRegistries } from '../governedContext.js';
+import { inbox as core, parseProjectConfig } from '@projectos/core';
+import { configPath, join } from '../context.js';
+import type { TenantSource } from '../installation/tenantRegistry.js';
+import type { InstallationRegistries } from '../governedContext.js';
 import { loadAllCards } from '../inboxStore.js';
 import type { System } from '../system.js';
-import { join } from '../context.js';
-import { uiSystem } from './narrow.js';
+import { Budget, DEFAULT_LIMITS, folderState, gitIn, uiSystem, type GatherLimits, type NarrowedSystem } from './narrow.js';
+import { deriveIdentity, realRegisteredFolder } from './identity.js';
 import { inertPlain } from './text.js';
 
-export const MAX_OWN_PROJECTS = 12;
+/** Own-tenant projects written out on the page. Kept as a name for the tests and the page; the limit lives in narrow.ts. */
+export const MAX_OWN_PROJECTS = DEFAULT_LIMITS.ownProjects;
 const MAX_BLOCKERS = 20;
-const MAX_STATE_BYTES = 512 * 1024;
+/** An approval record is a few lines. A file this large is not one the page reads. */
+const APPROVAL_BYTES = 64 * 1024;
+const APPROVAL_STATES: ReadonlySet<string> = new Set(['pending', 'approved', 'rejected']);
 
 export type ProjectStatusKey = 'done' | 'in-flight' | 'blocked' | 'waiting' | 'unknown';
 
@@ -32,11 +36,18 @@ export interface ProjectStatus {
   readonly status: ProjectStatusKey;
   /** The status as the state file records it, shown beside the plain label. Null when the file does not say. */
   readonly rawStatus: string | null;
-  /** The recorded `lastUpdated`, or null: shown as "not recorded" and never replaced by an invented time. */
+  /** The recorded `lastUpdated`, validated as an instant, or null: shown as "not recorded" and never replaced by an invented time. */
   readonly since: string | null;
   readonly blockers: readonly string[];
-  readonly pending: readonly PendingApproval[];
-  /** Why the status is what it is, in plain words, when it is not a plain reading of the file. */
+  /** Pending approvals the owner MUST decide (gated or prohibited), up to the page's limit. */
+  readonly waiting: readonly PendingApproval[];
+  readonly waitingTotal: number;
+  /** Pending approvals that are neither gated nor prohibited: pending, but not waiting for the owner. Up to the limit. */
+  readonly pendingOther: readonly PendingApproval[];
+  readonly pendingOtherTotal: number;
+  /** What could not be read, in plain words. Never silently dropped. */
+  readonly problems: readonly string[];
+  /** Why the status is what it is, in plain words, when it is not a plain reading of the state file. */
   readonly note: string;
 }
 
@@ -50,31 +61,30 @@ export interface OwnProject {
   readonly headNote: string;
 }
 
+export type OwnProjectsResult = { readonly ok: true; readonly projects: readonly OwnProject[]; readonly total: number } | { readonly ok: false; readonly reason: string };
+
 export interface UiSnapshot {
-  readonly asOf: string;
-  readonly stop: PlatformStopRead;
   readonly checkout: { readonly ok: true; readonly tenant: string; readonly project: string } | { readonly ok: false; readonly reason: string };
   readonly integrity: { readonly ok: true } | { readonly ok: false; readonly reason: string };
   /** Every card of the tenant, as the store returned them; empty whenever the store is not readable. */
   readonly cards: readonly core.DecisionCard[];
   readonly projects: readonly ProjectStatus[];
-  readonly ownProjects: { readonly ok: true; readonly projects: readonly OwnProject[] } | { readonly ok: false; readonly reason: string };
+  readonly ownProjects: OwnProjectsResult;
 }
 
 export interface GatherInput {
+  /** The raw System. Used only through the narrowed Systems and read-only folder checks. */
   readonly sys: System;
   /** The checkout this page is served for. Never taken from a request. */
   readonly root: string;
-  /** The platform-stop state directory, or null when it cannot be established. */
-  readonly stateDir: string | null;
-  /** The checkout's tenant and project, from the installation registry. */
-  readonly identity: () => { readonly tenant: string; readonly project: string } | { readonly problem: string };
-  /** The installation folder that holds the committed tenant registry. */
-  readonly installRoot: string;
+  /** The installation folder (committed registries) and the state folder (owner receipt, platform stop). */
+  readonly source: TenantSource;
+  /** Limits for this gather. Tests lower them; the page uses the defaults. */
+  readonly limits?: Partial<GatherLimits>;
 }
 
-function parseObject(text: string | null): Record<string, unknown> | null {
-  if (text === null || text.length > MAX_STATE_BYTES) return null;
+function objectOf(text: string | null): Record<string, unknown> | null {
+  if (text === null) return null;
   try {
     const v: unknown = JSON.parse(text);
     return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -83,151 +93,206 @@ function parseObject(text: string | null): Record<string, unknown> | null {
   }
 }
 
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, MAX_BLOCKERS) : []);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
-function listedOrNull(sys: System, dir: string, root: string): string[] | null {
-  try {
-    return [...uiSystem(sys, root).sys.listDir(dir)].sort();
-  } catch {
-    return null;
-  }
+interface ReadApproval {
+  readonly id: string;
+  readonly state: string;
+  readonly gated: boolean;
+  readonly prohibited: boolean;
+  readonly requestedAt: string | null;
+  readonly what: string;
 }
 
-/** The status of the checkout's project, from its machine-readable state files only. */
-function projectStatuses(sys: System, root: string, project: string): ProjectStatus[] {
-  const narrowed = uiSystem(sys, root).sys;
-  const dir = join(root, '.projectops');
-  const names = listedOrNull(sys, dir, root);
-  if (names === null) {
-    return [{ projectId: project, status: 'unknown', rawStatus: null, since: null, blockers: [], pending: [], note: 'not recorded: the project folder could not be read' }];
+/** An approval record, judged: the fields the page relies on must have their types. Anything else is unreadable. */
+function approvalOf(name: string, obj: Record<string, unknown> | null): ReadApproval | null {
+  if (obj === null) return null;
+  const state = obj['state'];
+  if (typeof state !== 'string' || !APPROVAL_STATES.has(state)) return null;
+  const gated = obj['gated'];
+  const prohibited = obj['prohibited'];
+  if (typeof gated !== 'boolean' || typeof prohibited !== 'boolean') return null;
+  const requestedAt = typeof obj['requestedAt'] === 'string' && core.utcInstantMs(obj['requestedAt']) !== null ? obj['requestedAt'] : null;
+  const what = typeof obj['action'] === 'string' ? obj['action'] : typeof obj['summary'] === 'string' ? obj['summary'] : 'an approval request';
+  const id = typeof obj['id'] === 'string' ? obj['id'] : name;
+  return { id, state, gated, prohibited, requestedAt, what };
+}
+
+/** The checkout's project status, from the CONFIGURED current-state file only (never by comparing timestamps across files). */
+export function projectStatusOf(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits = DEFAULT_LIMITS): ProjectStatus {
+  const none = (note: string, problems: string[] = []): ProjectStatus => ({
+    projectId: project,
+    status: 'unknown',
+    rawStatus: null,
+    since: null,
+    blockers: [],
+    waiting: [],
+    waitingTotal: 0,
+    pendingOther: [],
+    pendingOtherTotal: 0,
+    problems,
+    note,
+  });
+
+  const cfgJson = objectOf(nar.sys.readText(configPath(root)));
+  const cfg = cfgJson === null ? null : parseProjectConfig(cfgJson);
+  if (cfg === null || !cfg.ok) return none('not recorded: the project configuration could not be read');
+  const declared = cfg.value.planMemory?.currentStatePath;
+  if (declared === undefined) return none('not recorded: this project declares no current-state file');
+  const parts = declared.split(/[\\/]/);
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || p.includes(':'))) {
+    return none('not recorded: the declared current-state path is not a path inside the project');
   }
-  const states = names.filter((n) => /^current-state-.*\.json$/.test(n));
-  let chosen: Record<string, unknown> | null = null;
-  let unreadable = false;
-  for (const name of states) {
-    const obj = parseObject(narrowed.readText(join(dir, name)));
-    if (obj === null) {
-      unreadable = true;
-      continue;
+  const statePath = join(root, ...parts);
+  const st = nar.fileState(statePath);
+  if (st.kind === 'nothing') return none('not recorded: the declared current-state file does not exist');
+  if (st.kind !== 'file' || st.links !== 1) {
+    return none('not recorded: the declared current-state file is a link, a junction or shared with another name', ['the current-state file could not be read']);
+  }
+  if (st.size > limits.stateBytes) return none('not recorded: the declared current-state file is larger than this page reads', ['the current-state file is too large to read']);
+  const state = objectOf(nar.sys.readText(statePath));
+  if (state === null) return none('not recorded: the declared current-state file could not be read', ['the current-state file is not a readable record']);
+  if (state['projectId'] !== project) return none('not recorded: the declared current-state file names another project');
+
+  const problems: string[] = [];
+  const dir = join(root, '.projectops', 'approvals');
+  let complete = true;
+  let names: string[] = [];
+  try {
+    names = [...nar.sys.listDir(dir)].sort();
+  } catch {
+    complete = false;
+    problems.push('the approvals folder could not be read');
+  }
+  const files = names.filter((n) => n.endsWith('.json'));
+  if (complete && files.length > limits.approvalFiles) {
+    complete = false;
+    problems.push(`the approvals folder holds ${files.length} files, more than this page reads (${limits.approvalFiles})`);
+  }
+  const read: ReadApproval[] = [];
+  let unreadable = 0;
+  if (complete) {
+    for (const name of files) {
+      const path = join(dir, name);
+      const s = nar.fileState(path);
+      const a = s.kind === 'file' && s.links === 1 && s.size <= APPROVAL_BYTES ? approvalOf(name, objectOf(nar.sys.readText(path))) : null;
+      if (a === null) unreadable += 1;
+      else read.push(a);
     }
-    if (obj['projectId'] !== project) continue;
-    const when = typeof obj['lastUpdated'] === 'string' ? obj['lastUpdated'] : '';
-    const best = chosen === null ? '' : typeof chosen['lastUpdated'] === 'string' ? chosen['lastUpdated'] : '';
-    if (chosen === null || when > best) chosen = obj;
   }
-  const approvalNames = listedOrNull(sys, join(dir, 'approvals'), root) ?? [];
-  const pending: PendingApproval[] = [];
-  for (const name of approvalNames.filter((n) => n.endsWith('.json'))) {
-    const a = parseObject(narrowed.readText(join(dir, 'approvals', name)));
-    if (a === null || a['state'] !== 'pending') continue;
-    const requestedAt = typeof a['requestedAt'] === 'string' && core.utcInstantMs(a['requestedAt']) !== null ? a['requestedAt'] : null;
-    const what = typeof a['summary'] === 'string' ? a['summary'] : typeof a['action'] === 'string' ? a['action'] : 'an approval request';
-    pending.push({ id: typeof a['id'] === 'string' ? a['id'] : name, requestedAt, what });
-  }
-  if (chosen === null) {
-    return [
-      {
-        projectId: project,
-        status: 'unknown',
-        rawStatus: null,
-        since: null,
-        blockers: [],
-        pending,
-        note: unreadable ? 'not recorded: a state file could not be read' : 'not recorded: no state file names this project',
-      },
-    ];
-  }
-  const rawStatus = typeof chosen['currentStatus'] === 'string' ? chosen['currentStatus'] : null;
-  const blockers = [...strings(chosen['blockedPhases']), ...strings(chosen['currentBlockers'])].slice(0, MAX_BLOCKERS);
-  const since = typeof chosen['lastUpdated'] === 'string' && core.utcInstantMs(chosen['lastUpdated']) !== null ? chosen['lastUpdated'] : null;
-  const active = typeof chosen['activePhase'] === 'string' ? chosen['activePhase'] : null;
+  if (unreadable > 0) problems.push(`${unreadable} approval file(s) could not be read`);
+
+  const pending = read.filter((a) => a.state === 'pending');
+  const waiting = pending.filter((a) => a.gated || a.prohibited);
+  const other = pending.filter((a) => !(a.gated || a.prohibited));
+  const entry = (a: ReadApproval): PendingApproval => ({ id: a.id, requestedAt: a.requestedAt, what: a.what });
+
+  const rawStatus = typeof state['currentStatus'] === 'string' ? state['currentStatus'] : null;
+  const since = typeof state['lastUpdated'] === 'string' && core.utcInstantMs(state['lastUpdated']) !== null ? state['lastUpdated'] : null;
+  const blockers = [...strings(state['blockedPhases']), ...strings(state['currentBlockers'])].slice(0, MAX_BLOCKERS);
+  const active = typeof state['activePhase'] === 'string' ? state['activePhase'] : null;
   let status: ProjectStatusKey;
   let note = '';
   if (rawStatus !== null && /^(complete|completed|done)$/i.test(rawStatus)) status = 'done';
   else if (blockers.length > 0) status = 'blocked';
-  else if (pending.length > 0) status = 'waiting';
-  else if (active !== null) status = 'in-flight';
+  else if (waiting.length > 0) status = 'waiting';
+  else if (active !== null || rawStatus === 'IN EXECUTION') status = 'in-flight';
   else {
     status = 'unknown';
     note = rawStatus === null ? 'not recorded: the state file gives no status' : 'the state file gives a status but no active phase';
   }
-  return [{ projectId: project, status, rawStatus, since, blockers, pending, note }];
+  // Without every approval read, nothing can say that nothing waits for the owner: so a status that would say so is not shown.
+  if (!complete || unreadable > 0) {
+    if (status === 'done' || status === 'in-flight' || status === 'unknown') {
+      status = 'unknown';
+      note = 'not recorded: approvals could not all be read, so whether anything waits for the owner is not known';
+    }
+  }
+  return {
+    projectId: project,
+    status,
+    rawStatus,
+    since,
+    blockers,
+    waiting: waiting.slice(0, limits.pendingShown).map(entry),
+    waitingTotal: waiting.length,
+    pendingOther: other.slice(0, limits.pendingShown).map(entry),
+    pendingOtherTotal: other.length,
+    problems,
+    note,
+  };
 }
 
-function ownProjectsOf(sys: System, installRoot: string, tenant: string): { ok: true; projects: OwnProject[] } | { ok: false; reason: string } {
-  // The committed registry is read through git (`committedBytes`), so the installation is read through the same narrowed
-  // System as the checkout: the same read-only subcommands, no repository filters, no external programs.
-  const reg = readInstallationRegistries(uiSystem(sys, installRoot).sys, installRoot);
-  if (!reg.ok) return { ok: false, reason: 'the installation tenant registry could not be read' };
-  const projects: OwnProject[] = [];
-  // ONLY THE CHECKOUT'S OWN TENANT (D4). Every other tenant's entries are dropped here, before anything is read.
-  for (const p of reg.registry.projects.filter((e) => e.tenant === tenant).slice(0, MAX_OWN_PROJECTS)) {
-    const present = sys.exists(p.governedRoot);
-    let head: string | null = null;
-    let headNote = 'not read';
-    if (present && sys.exists(join(p.governedRoot, '.git'))) {
-      const r = uiSystem(sys, p.governedRoot).sys.exec('git', ['-C', p.governedRoot, 'rev-parse', '--abbrev-ref', 'HEAD']);
-      if (r.code === 0 && r.stdout.trim() !== '') {
-        head = r.stdout.trim().slice(0, 120);
-        headNote = 'read from git';
-      } else {
-        headNote = 'git did not answer';
-      }
-    } else if (!present) {
-      headNote = 'the folder is not on this computer';
-    } else {
-      headNote = 'the folder is not a git checkout';
-    }
-    projects.push({ projectId: p.projectId, domain: p.domain, governedRoot: p.governedRoot, rootPresent: present, head, headNote });
+/** One of this tenant's projects, read as far as the page can read it. Never a project of another tenant. */
+function ownProjectOf(sys: System, p: { readonly projectId: string; readonly domain: string; readonly governedRoot: string }, budget: Budget): OwnProject {
+  const base = { projectId: p.projectId, domain: p.domain, governedRoot: p.governedRoot };
+  const folder = folderState(sys, p.governedRoot);
+  if (folder.kind === 'nothing') return { ...base, rootPresent: false, head: null, headNote: 'the folder is not on this computer' };
+  if (folder.kind !== 'dir') return { ...base, rootPresent: false, head: null, headNote: 'the folder is a link, a junction or not a folder, so it is not read' };
+  if (!realRegisteredFolder(sys, p.governedRoot)) {
+    return { ...base, rootPresent: true, head: null, headNote: 'the folder is not its own real checkout (a second spelling, a link, or no git folder), so it is not read' };
   }
-  return { ok: true, projects };
+  const r = gitIn(uiSystem(sys, [p.governedRoot], budget), p.governedRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (r.code === 0 && r.stdout.trim() !== '') return { ...base, rootPresent: true, head: r.stdout.trim().slice(0, 120), headNote: 'read from git' };
+  return { ...base, rootPresent: true, head: null, headNote: budget.spentReason() ?? 'git did not answer' };
+}
+
+function ownProjectsOf(sys: System, registries: InstallationRegistries, tenant: string, budget: Budget, limits: GatherLimits): OwnProjectsResult {
+  // ONLY THE CHECKOUT'S OWN TENANT. Every other tenant's entries are dropped here, before anything is read. The registries
+  // are the ones the identity check read and judged for this gather: they are not read a second time.
+  const mine = registries.registry.projects.filter((e) => e.tenant === tenant);
+  const projects = mine.slice(0, limits.ownProjects).map((p) => ownProjectOf(sys, p, budget));
+  return { ok: true, projects, total: mine.length };
 }
 
 /** Gather the whole snapshot. Never throws: every failure is an explicit state in the result. */
 export function gatherSnapshot(input: GatherInput): UiSnapshot {
-  const asOf = input.sys.now();
-  const stop = readPlatformStop(input.sys, input.stateDir);
-  let who: { tenant: string; project: string } | null = null;
-  let checkout: UiSnapshot['checkout'];
-  try {
-    const found = input.identity();
-    if ('problem' in found) checkout = { ok: false, reason: inertPlain(found.problem).slice(0, 300) };
-    else if (typeof found.tenant === 'string' && typeof found.project === 'string' && isProjectId(found.project)) {
-      who = { tenant: found.tenant, project: found.project };
-      checkout = { ok: true, tenant: found.tenant, project: found.project };
-    } else checkout = { ok: false, reason: 'this checkout is not identified by the installation' };
-  } catch {
-    checkout = { ok: false, reason: 'the checkout could not be identified' };
+  const limits: GatherLimits = { ...DEFAULT_LIMITS, ...(input.limits ?? {}) };
+  const budget = new Budget(limits);
+  const id = deriveIdentity({ sys: input.sys, root: input.root, source: input.source }, budget);
+  if (!id.ok) {
+    return {
+      checkout: { ok: false, reason: inertPlain(id.reason).slice(0, 300) },
+      integrity: { ok: false, reason: 'the inbox is not read because this checkout is not identified' },
+      cards: [],
+      projects: [],
+      ownProjects: { ok: false, reason: id.registries === null ? inertPlain(id.reason).slice(0, 300) : 'not read: this checkout is not identified' },
+    };
   }
 
   let integrity: UiSnapshot['integrity'] = { ok: true };
   let cards: readonly core.DecisionCard[] = [];
-  let projects: readonly ProjectStatus[] = [];
-  let ownProjects: UiSnapshot['ownProjects'] = { ok: false, reason: 'not read: this checkout is not identified' };
+  try {
+    const all = loadAllCards(id.checkout.sys, input.root, id.tenant);
+    if (all.ok) cards = all.value;
+    else integrity = { ok: false, reason: inertPlain(all.error).slice(0, 400) };
+  } catch (error) {
+    integrity = { ok: false, reason: `the inbox could not be read (${inertPlain((error as Error)?.message ?? 'unknown').slice(0, 160)})` };
+  }
+  // A read the budget refused, anywhere in the inbox, makes the inbox unavailable: a partial inbox is never shown as whole.
+  const spent = budget.spentReason();
+  if (spent !== null && integrity.ok) integrity = { ok: false, reason: `the inbox could not be read in full: ${spent}` };
+  if (!integrity.ok) cards = [];
 
-  if (who === null) {
-    integrity = { ok: false, reason: 'the inbox is not read because this checkout is not identified' };
-  } else {
-    try {
-      const all = loadAllCards(uiSystem(input.sys, input.root).sys, input.root, who.tenant);
-      if (all.ok) cards = all.value;
-      else integrity = { ok: false, reason: inertPlain(all.error).slice(0, 400) };
-    } catch (error) {
-      integrity = { ok: false, reason: `the inbox could not be read (${inertPlain((error as Error)?.message ?? 'unknown').slice(0, 160)})` };
-    }
-    try {
-      projects = projectStatuses(input.sys, input.root, who.project);
-    } catch {
-      projects = [{ projectId: who.project, status: 'unknown', rawStatus: null, since: null, blockers: [], pending: [], note: 'not recorded: the project state could not be read' }];
-    }
-    try {
-      ownProjects = ownProjectsOf(input.sys, input.installRoot, who.tenant);
-    } catch {
-      ownProjects = { ok: false, reason: 'the installation tenant registry could not be read' };
-    }
+  let projects: ProjectStatus[];
+  try {
+    projects = [projectStatusOf(id.checkout, input.root, id.project, limits)];
+  } catch {
+    projects = [{ projectId: id.project, status: 'unknown', rawStatus: null, since: null, blockers: [], waiting: [], waitingTotal: 0, pendingOther: [], pendingOtherTotal: 0, problems: [], note: 'not recorded: the project state could not be read' }];
   }
 
-  // A store that is not readable shows NO cards. The cards already gathered are dropped, not shown beside the refusal.
-  if (!integrity.ok) cards = [];
-  return { asOf, stop, checkout, integrity, cards, projects, ownProjects };
+  let ownProjects: OwnProjectsResult;
+  try {
+    ownProjects = ownProjectsOf(input.sys, id.registries, id.tenant, budget, limits);
+  } catch {
+    ownProjects = { ok: false, reason: 'the installation tenant registry could not be read' };
+  }
+
+  return {
+    checkout: { ok: true, tenant: id.tenant, project: id.project },
+    integrity,
+    cards,
+    projects,
+    ownProjects,
+  };
 }

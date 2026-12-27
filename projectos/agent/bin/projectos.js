@@ -28,7 +28,7 @@ const ctx = { sys: nodeSystem, root: nodeSystem.cwd() };
 const parsed = argv[0] === 'ui' ? parseArgs(argv) : null;
 if (parsed !== null && parsed.positionals[0] === 'serve') {
   const { serveUi } = await import('../dist/commands/ui.js');
-  const served = await serveUi(ctx, parsed.flags);
+  const served = await serveUi(ctx, parsed.flags, parsed.positionals);
   for (const line of served.lines) {
     console.log(line);
   }
