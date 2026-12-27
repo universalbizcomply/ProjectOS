@@ -1,6 +1,8 @@
 "use strict";
 const MODULES = [
   "validate-no-secrets",
+  // PROJECTOS-TS-AST-HELPER1A (contract F20, slice 1 part one) — the self-test of lib/ts-ast.cjs, the shared TypeScript syntax-tree reader.
+  "val-projectos-ts-ast-helper1a",
   // PROJECTOS-VALIDATOR-TIERING-B1A — the validate:change selection rules (see change-validation.cjs).
   "val-projectos-validate-change1a",
   "validate-project-config", "validate-phase-manifest",

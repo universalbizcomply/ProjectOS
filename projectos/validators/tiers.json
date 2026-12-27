@@ -2311,5 +2311,20 @@
     "pathsSource": null,
     "measuredMs": 4,
     "timingSource": "measured: run() alone in one process on this branch (PROJECTOS-VALIDATOR-TIERING-B1A)"
+  },
+  {
+    "name": "val-projectos-ts-ast-helper1a",
+    "tier": "affected",
+    "guards": "The shared TypeScript syntax-tree helper (lib/ts-ast.cjs): confined loader, fail-closed parse, write detection with shadowing, structure queries, bounded memo",
+    "paths": [
+      "projectos/validators/lib/ts-ast.cjs",
+      "projectos/validators/lib/scratch.cjs",
+      "projectos/validators/val-projectos-ts-ast-helper1a.cjs",
+      "projectos/agent/src",
+      "projectos/agent/package-lock.json"
+    ],
+    "pathsSource": "evidence-tiers-json (speed declarations or one-time trace)",
+    "measuredMs": 551,
+    "timingSource": "measured: run() cold, one process, this branch (F20 slice 1 part one)"
   }
 ]
