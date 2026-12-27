@@ -220,28 +220,39 @@ describe('R4: the whole gather is bounded: a cumulative read allowance, and the 
     expect(bytes, 'the bytes actually read stay within the allowance').toBeLessThanOrEqual(16 * 1024 * 1024);
   });
 
-  it('a gather whose reads run past the time allowance refuses what it has not read, and says so', async () => {
+  it('a gather that runs out of time reads and lists nothing more: the reads and listings after the spent allowance never reach the disk', async () => {
     const { root, inst } = governed();
     mkdirSync(join(root, '.projectops', 'approvals'), { recursive: true });
     let now = 0;
-    // The clock jumps 30 seconds (the allowance is 20) at the FIRST read of an audit record. Only file reads move it, so the
-    // refusal of the next audit read is the read path's own check, not a git run's. The approvals folder is listed later,
-    // and its listing is refused by the same spent allowance.
+    // The clock jumps 30 seconds (the allowance is 20) during the first listing of the audit folder, which is admitted.
+    // From then on, a read or a listing that is refused by the page's own check never reaches the System. So the count of
+    // calls that DO reach the System after the jump must be zero. Without the read check, the audit reads that follow reach
+    // it; without the listing check, the card and approval folders are listed.
     let jumped = false;
+    let readsAfter = 0;
+    let listingsAfter = 0;
     const slow: System = {
       ...fixedClock(),
       readText: (p) => {
+        if (jumped) readsAfter += 1;
+        return nodeSystem.readText(p);
+      },
+      listDirBounded: (p, max) => {
+        if (jumped) listingsAfter += 1;
+        const got = nodeSystem.listDirBounded?.(p, max) ?? { kind: 'failed' as const };
         // The store's paths use either separator, so both spellings of the audit folder are matched.
-        if (!jumped && /inbox[\\/]owner-personal[\\/]audit[\\/]/.test(p)) {
+        if (!jumped && /inbox[\\/]owner-personal[\\/]audit$/.test(p)) {
           jumped = true;
           now += 30_000;
         }
-        return nodeSystem.readText(p);
+        return got;
       },
     };
     const html = await pageHtml(root, inst, slow, { clock: () => now });
+    expect(jumped, 'the audit folder was listed, so the clock moved').toBe(true);
+    expect(readsAfter, 'no file is read once the allowance is spent').toBe(0);
+    expect(listingsAfter, 'no folder is listed once the allowance is spent').toBe(0);
     expect(html).toContain('ran out of its time allowance');
-    expect(html).toContain('the approvals folder could not be read');
     expect(html).not.toContain('Pay the supplier invoice');
   });
 });
