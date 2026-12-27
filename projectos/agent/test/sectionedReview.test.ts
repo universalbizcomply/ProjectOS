@@ -7,16 +7,25 @@
  * anything short of a verdict from every section on the same candidate credits nothing.
  */
 import { createHash } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { candidateStillReviewed, countLines, reviewedDigest, runIndependentReview, type IndependentReviewResult } from '../src/loop/independentReview.js';
+import { BASELINE_NOT_WRITTEN, DELTA_EARLIER_NOT_WHOLE, STALE_KEPT_ANSWER, STORED_STRING_WITHHELD, candidateStillReviewed, countLines, reviewAnchorKind, reviewBaselineAnchors, reviewedDigest, runIndependentReview, storedString, type IndependentReviewResult } from '../src/loop/independentReview.js';
+import { ATTESTATION_STATEMENT, readReviewAttestation, reviewAttestationPath, reviewBaselinePath, writeReviewAttestation } from '../src/loop/reviewerSeats.js';
 import { computeCandidateIdentity } from '../src/loop/candidateIdentity.js';
 import {
+  DELTA_BAR,
+  DELTA_NO_BASELINE,
+  FOLLOW_UP_REFUSED,
+  completeEarlierReview,
   REVIEW_SECTIONS_MAX,
   REVIEW_SECTION_BYTES,
+  parseReviewerVerdict,
+  reviewPassed,
+  reviewerRecordProblems,
+  reviewerSummary,
   SECTION_INSTRUCTION_MAX,
   aggregateVerdict,
   creditedReviews,
@@ -26,7 +35,6 @@ import {
   parseSectionDispositions,
   planReviewSections,
   reviewInstruction,
-  reviewPassed,
   sectionFindings,
   sectionReviewInstruction,
   undisposedFindings,
@@ -36,11 +44,12 @@ import {
   type SectionPath,
 } from '../src/loop/reviewRoles.js';
 import { parseReviewerRecord } from '../src/loop/session.js';
+import type { ReviewerRecord } from '../src/loop/reviewRoles.js';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import type { ReviewFinding } from '../src/loop/outcome.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import { nodeSystem, type ExecResult, type System } from '../src/system.js';
-import { CODEX_ANSWERED_THEN_TIMED_OUT, CODEX_ANSWER_SUPERSEDED, CODEX_ANSWER_WITHHELD, CODEX_CLI, codexCliAdapter, readCodexEvents } from '../src/loop/adapters/codexCli.js';
+import { CODEX_ANSWERED_THEN_TIMED_OUT, CODEX_ANSWER_SUPERSEDED, CODEX_ANSWER_WITHHELD, CODEX_CLI, VOUCHED_DIGEST_TOKEN, codexCliAdapter, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 
 const ROOT = 'C:/dev/candidate';
 const HEAD = 'a'.repeat(40);
@@ -58,7 +67,7 @@ const body = (bytes: number): string => {
 const present = (path: string, bytes: number, lines = 0): SectionPath => ({ path, state: 'present', bytes, lines });
 
 /** What the reviewer is made to say: a verdict line for the nonce its instruction carries. */
-type Said = { verdict?: string; reviews?: unknown; findings?: unknown; dispositions?: unknown };
+type Said = { verdict?: string; reviews?: unknown; findings?: unknown; dispositions?: unknown; followUps?: unknown };
 const nonceOf = (instruction: string): string => (/PROJECTOS-REVIEW ([0-9a-f]{32})/.exec(instruction) as RegExpExecArray)[1] as string;
 const sectionOf = (instruction: string): string =>
   instruction.includes('YOUR SECTION IS INTEGRATION') ? 'integration' : ((/YOUR SECTION IS "([a-z]+-\d+)"/.exec(instruction) ?? [])[1] ?? 'single');
@@ -88,7 +97,20 @@ interface WorldOptions {
   codex?: (instruction: string, call: number, section: string) => ExecResult;
   /** The folder kept sections live in, outside the checkout (a review-only pass). Files under it persist in this world, and a pass lock is held. */
   kept?: string;
+  /** ProjectOS's state folder, outside the checkout: seat pins and review baselines live here, and persist in this world. */
+  stateDir?: string;
+  /** Read at every call: the loop's own delta flag (contract 11, B). */
+  delta?: boolean;
+  /** Read at every call: digests the loop vouches for beyond the ones it computes (contract 11, A). */
+  extraVouched?: readonly string[];
+  /** Read at every call: the digest of the earlier reviewer record the loop holds (contract 11, C: GC11-05). */
+  earlierSha256?: string;
+  /** Read at every call: how the owner attestation anchors a delta review (contract 11, C). */
+  deltaAnchor?: 'owner-attestation';
 }
+
+/** CARD 101: a review baseline or attestation is a file that exists or does not; `exists` is answered for it from the files, as on disk. */
+const REVIEW_STATE_FILE = /\/review-(baselines|attestations)\//;
 
 /** A review world: `sizes` is path to bytes. The adapter records every instruction it was given. */
 function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {}) {
@@ -103,7 +125,10 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   const dirty: string[] = [...Object.keys(sizes), ...Object.keys(opts.contents ?? {})];
   const instructions: string[] = [];
   let halts = 0;
-  const inKept = (path: string): boolean => opts.kept !== undefined && path.startsWith(`${opts.kept}/`);
+  const inKept = (path: string): boolean => (opts.kept !== undefined && path.startsWith(`${opts.kept}/`)) || (opts.stateDir !== undefined && path.startsWith(`${opts.stateDir}/`));
+  /** CARD 101: paths that exist but cannot be read (a test may add to this after the world is made). */
+  const unreadable = new Set<string>();
+  const dispatches: unknown[] = [];
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${opts.head?.() ?? HEAD}\n`, stderr: '' };
@@ -116,14 +141,22 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     if (key.includes('ls-files')) return { code: 0, stdout: args.slice(args.indexOf('--') + 1).map((p) => `100644 ${'c'.repeat(40)} 0\t${p}\0`).join(''), stderr: '' };
     return { code: 1, stdout: '', stderr: `unexpected: ${key}` };
   };
+  // A state folder's pins are read back whole, and a whole time has its milliseconds (`isoTime`): the clock says so there.
+  const clock = opts.stateDir !== undefined ? '2026-12-24T01:00:00.000Z' : '2026-12-24T01:00:00Z';
   const sys: System = {
     cwd: () => ROOT,
-    now: () => '2026-12-24T01:00:00Z',
-    readText: (path) => files[path] ?? null,
+    now: () => clock,
+    // CARD 101 (C11D-02): a file that exists and cannot be read is `unreadable` here, as on disk; an absent review record is absent.
+    readText: (path) => (unreadable.has(path) ? null : files[path] ?? null),
     writeText: (path, text) => { files[path] = text; },
-    exists: (path) => (inKept(path) ? files[path] !== undefined : !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`))),
-    listDir: () => [],
-    renameFile: () => true,
+    exists: (path) => (unreadable.has(path) ? true : REVIEW_STATE_FILE.test(path) ? files[path] !== undefined : inKept(path) ? files[path] !== undefined : !(opts.deleted ?? []).some((d) => path.replace(/\\/g, '/').endsWith(`/${d}`))),
+    listDir: (path) => (inKept(path) ? Object.keys(files).filter((f) => f.startsWith(`${path}/`) && !f.slice(path.length + 1).includes('/')).map((f) => f.slice(path.length + 1)) : []),
+    renameFile: (from, to) => {
+      if (files[from] === undefined) return false;
+      files[to] = files[from];
+      delete files[from];
+      return true;
+    },
     createExclusive: (path, text) => {
       if (!inKept(path)) return true;
       if (files[path] !== undefined) return false;
@@ -143,8 +176,9 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
   };
   const adapter = {
     kind: 'k',
-    review: (_s: System, _w: AuthorisedWorker, _b: WorkerBrief, instruction: string) => {
+    review: (_s: System, _w: AuthorisedWorker, _b: WorkerBrief, instruction: string, dispatch?: unknown) => {
       instructions.push(instruction);
+      dispatches.push(dispatch);
       const out = (opts.reply ?? ((i: string) => say(i)))(instruction, instructions.length, sectionOf(instruction));
       return opts.diagnostics === undefined ? out : ({ ...out, reviewDiagnostics: opts.diagnostics } as WorkerOutcome);
     },
@@ -163,8 +197,13 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     : { worker: { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 } as AuthorisedWorker, adapter: realCodex };
   const rerun = (held: { expectedCandidateDigest?: string; expectedAssignedDigest?: string } = {}, nonce: string = NONCE): IndependentReviewResult => runIndependentReview(sys, ROOT, {
     ...held,
-    sessionId: SESSION, brief, implementer: w('impl'), reviewer: reviewerSeat, outstanding: [REVIEW], now: '2026-12-24T01:00:00Z', nonce,
+    sessionId: SESSION, brief, implementer: w('impl'), reviewer: reviewerSeat, outstanding: [REVIEW], now: clock, nonce,
     ...(opts.earlier !== undefined ? { earlierFindings: opts.earlier } : {}),
+    ...(opts.delta === true ? { deltaReview: true } : {}),
+    ...(opts.stateDir !== undefined ? { seatStateDir: opts.stateDir } : {}),
+    ...(opts.extraVouched !== undefined ? { vouchedDigests: opts.extraVouched } : {}),
+    ...(opts.earlierSha256 !== undefined ? { earlierRecordSha256: opts.earlierSha256 } : {}),
+    ...(opts.deltaAnchor !== undefined ? { deltaAnchor: opts.deltaAnchor } : {}),
     ...(opts.earlierFromSections === true ? { earlierFromSections: true } : {}),
     ...(opts.kept !== undefined ? { keptSections: { dir: opts.kept } } : {}),
     haltCheck: () => { halts += 1; return opts.halt?.(halts) ?? null; },
@@ -176,7 +215,7 @@ function world(sizes: Readonly<Record<string, number>>, opts: WorldOptions = {})
     if (!now.ok) throw new Error('the fixture candidate could not be named');
     return reviewedDigest(now.identity.entries, SESSION);
   };
-  return { rerun, candidateDigest, run, instructions, sys, dirty, files, brief, recordText, halts: () => halts };
+  return { rerun, candidateDigest, run, instructions, dispatches, sys, dirty, files, brief, recordText, halts: () => halts, unreadable };
 }
 
 /** Run 13 in small: three source files and two records, 300 KB in all. Sections: records-1, files-1, files-2, files-3, integration. */
@@ -532,7 +571,7 @@ describe('Card 69 test 5 — anything short of a verdict from every section cred
 
   it.each([
     ['REVIEW_INCOMPLETE', (i: string) => say(i, { verdict: 'REVIEW_INCOMPLETE' }), "section 'files-2' (3 of 5): the reviewer reported that it could not finish the review (REVIEW_INCOMPLETE)"],
-    ['a verdict that is not one', (i: string) => say(i, { verdict: 'LGTM' }), "section 'files-2' (3 of 5): the reviewer verdict 'LGTM' is not APPROVE, CONCERNS or REJECT"],
+    ['a verdict that is not one', (i: string) => say(i, { verdict: 'LGTM' }), "section 'files-2' (3 of 5): the reviewer verdict is not APPROVE, CONCERNS or REJECT"],
     ['findings that are not a list', (i: string) => say(i, { findings: { severity: 'HIGH' } }), "section 'files-2' (3 of 5): the reviewer verdict has findings that are not a list"],
     ['two verdict lines', (i: string) => completed(`${verdictMarker(nonceOf(i))}{"verdict":"REJECT"}\n${verdictMarker(nonceOf(i))}{"verdict":"APPROVE"}`), 'which is ambiguous; none is used'],
     ['no reading shown', (i: string) => completed(`${verdictMarker(nonceOf(i))}{"verdict":"APPROVE","reviews":[]}`, { num_turns: 1 }), 'did not show that it read anything'],
@@ -1663,13 +1702,13 @@ describe('Card 69 test 8 — every earlier finding is answered by some section',
   ])('a section verdict line with %s is refused, not read as the second', (_name, json, earlierCount, text) => {
     const parsed = parseSectionDispositions(`x\n${verdictMarker(NONCE)}${json}`, NONCE, earlierCount, 1);
     expect(parsed.ok).toBe(false);
-    if (!parsed.ok) expect(parsed.problem).toContain(`the section verdict line names ${text} in one object; a line that says two things is not read as either`);
+    if (!parsed.ok) expect(parsed.problem).toContain('the section verdict line names one key twice in one object; a line that says two things is not read as either');
   });
 
   it('a section that says REJECT and then APPROVE in one line ends the review with nothing credited', () => {
     const w = world(BIG, { reply: (i, _n, s) => (s === 'files-1' ? completed(`Read it.\n${verdictMarker(nonceOf(i))}{"verdict":"REJECT","verdict":"APPROVE","reviews":[${JSON.stringify(REVIEW)}],"findings":[]}`) : say(i)) });
     const r = w.run();
-    expect(!r.ok && r.problems[0]).toContain("section 'files-1' (2 of 5): the reviewer verdict line names \"verdict\" twice in one object");
+    expect(!r.ok && r.problems[0]).toContain("section 'files-1' (2 of 5): the reviewer verdict line names one key twice in one object");
     expect(w.instructions.map(sectionOf)).toEqual(['records-1', 'files-1']);
     expect(w.recordText()).toBeUndefined();
   });
@@ -1922,7 +1961,7 @@ describe('REVIEWER-ANSWER-INTEGRITY — an answer is never withheld into a secon
     ])('%s is refused, credited as nothing and not asked again', (_name, line, name) => {
       const w = world(SMALL, { reply: (i) => completed(`Read it.\n${line(verdictMarker(nonceOf(i)))}`) });
       const r = w.run();
-      expect(!r.ok && r.problems[0]).toBe(`the reviewer verdict line names "${name}" twice in one object; a line that says two things is not read as either`);
+      expect(!r.ok && r.problems[0]).toBe('the reviewer verdict line names one key twice in one object; a line that says two things is not read as either');
       expect(w.instructions).toHaveLength(1);
       expect('retryable' in r).toBe(false);
       expect(w.recordText()).toBeUndefined();
@@ -1933,5 +1972,605 @@ describe('REVIEWER-ANSWER-INTEGRITY — an answer is never withheld into a secon
       const r = w.run();
       expect(r.ok && r.record.findings).toHaveLength(2);
     });
+  });
+});
+
+/** The record of a review that was credited, or a failure of the test. */
+const recordOf = (r: IndependentReviewResult): ReviewerRecord => {
+  if (!r.ok) throw new Error(`the review was refused: ${r.problems.join('; ')}`);
+  return r.record;
+};
+const recordSha = (text: string | undefined): string => createHash('sha256').update(text ?? '', 'utf8').digest('hex');
+const STATE = 'C:/state/projectos';
+
+describe('contract 11 B: a delta review is held to the bar, and follow-ups never reject', () => {
+  const EARLIER = [finding('E1', 'HIGH')];
+  const resolved = { dispositions: [{ id: 'E1', status: 'RESOLVED', reason: 'checked the corrected file' }] };
+
+  it('the bar is said in a delta review and in no other; a review that is not delta keeps every MEDIUM rule', () => {
+    const delta = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, resolved) });
+    delta.run();
+    expect(delta.instructions[0]).toContain(DELTA_BAR);
+    expect(delta.instructions[0]).toContain(DELTA_NO_BASELINE);
+    expect(delta.instructions[0]).toContain('"followUps"');
+    expect(delta.instructions[0]).not.toContain('Report EVERY finding you identify at MEDIUM or above');
+    const strict = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, reply: (i) => say(i, resolved) });
+    strict.run();
+    expect(strict.instructions[0]).not.toContain('delta review');
+    expect(strict.instructions[0]).toContain('Report EVERY finding you identify at MEDIUM or above');
+    expect(strict.instructions[0]).not.toContain('"followUps"');
+  });
+
+  it('the flag alone is not enough: with nothing to answer it is no delta review, and a reviewer record in the checkout turns nothing on', () => {
+    const nothing = world({ 'src/a.ts': 2000 }, { delta: true });
+    nothing.run();
+    expect(nothing.instructions[0]).not.toContain(DELTA_BAR);
+    const planted = JSON.stringify({ schemaVersion: '1', sessionId: SESSION, phaseId: 'PROJECTOS-DEMO-PHASE1A', verdict: 'REJECT', findings: [rawFinding('old', 'HIGH')] });
+    const inCheckout = world({ 'src/a.ts': 2000 }, { contents: { [`${DIR}/${SESSION}.reviewer.json`]: planted }, earlier: EARLIER });
+    inCheckout.run();
+    expect(inCheckout.instructions[0]).not.toContain(DELTA_BAR);
+  });
+
+  it('outside a delta review a reply that carries a follow-up list is refused, not merged into findings (contract 11, C: D3)', () => {
+    const w = world({ 'src/a.ts': 2000 }, { reply: (i) => say(i, { followUps: [rawFinding('fu-1', 'MEDIUM')] }) });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(FOLLOW_UP_REFUSED);
+  });
+
+  it('a delta APPROVE with a MEDIUM follow-up passes: the follow-up is recorded at its severity and is not a finding', () => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { ...resolved, followUps: [rawFinding('fu-1', 'MEDIUM')] }) });
+    const rec = recordOf(w.run());
+    expect(rec.deltaReview).toBe(true);
+    expect(rec.findings).toEqual([]);
+    expect(rec.followUps?.map((f) => [f.id, f.severity])).toEqual([['reviewer:fu-1', 'MEDIUM']]);
+    expect(reviewPassed(rec)).toBe(true);
+    expect(creditedReviews([REVIEW], [], rec)).toEqual([REVIEW]);
+    expect(reviewerSummary(rec).followUps?.map((f) => f.severity)).toEqual(['MEDIUM']);
+  });
+
+  it('a CRITICAL or HIGH follow-up is blocking: it is recorded as a finding and no pass is credited', () => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { ...resolved, followUps: [rawFinding('fu-h', 'HIGH')] }) });
+    const rec = recordOf(w.run());
+    expect(rec.findings.map((f) => f.severity)).toEqual(['HIGH']);
+    expect(rec.followUps).toBeUndefined();
+    expect(reviewPassed(rec)).toBe(false);
+    expect(creditedReviews([REVIEW], [], rec)).toEqual([]);
+  });
+
+  it('a delta REJECT that names only follow-ups is refused; one that names a finding stands', () => {
+    const onlyFollowUps = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { verdict: 'REJECT', findings: [], followUps: [rawFinding('fu-1', 'MEDIUM')] }) });
+    const refused = onlyFollowUps.run();
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.problems.join(' ')).toContain('follow-ups alone do not reject');
+    const named = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { ...resolved, verdict: 'REJECT', findings: [rawFinding('f-1', 'MEDIUM')], followUps: [rawFinding('fu-1', 'LOW')] }) });
+    const rec = recordOf(named.run());
+    expect(rec.verdict).toBe('REJECT');
+    expect(rec.findings.map((f) => f.id)).toEqual(['reviewer:f-1']);
+    expect(rec.followUps?.map((f) => f.severity)).toEqual(['LOW']);
+  });
+
+  it('follow-ups survive aggregation: each section keeps its own, under ids the loop makes unique, and the record holds them all', () => {
+    const reply = (i: string, _c: number, section: string) => say(i, section === 'files-1' ? { ...resolved, followUps: [rawFinding('fu-1', 'LOW')] } : resolved);
+    const w = world(BIG, { earlier: EARLIER, delta: true, reply });
+    const rec = recordOf(w.run());
+    expect(rec.verdict).toBe('APPROVE');
+    expect(rec.sections?.find((x) => x.key === 'files-1')?.followUps?.map((f) => f.id)).toEqual(['reviewer:files-1/follow-up-1.fu-1']);
+    expect(rec.followUps?.map((f) => [f.id, f.severity])).toEqual([['reviewer:files-1/follow-up-1.fu-1', 'LOW']]);
+    expect(rec.findings).toEqual([]);
+    expect(reviewPassed(rec)).toBe(true);
+    expect(w.instructions.length).toBe(BIG_KEYS.length);
+    for (const i of w.instructions) expect(i).toContain(DELTA_BAR);
+  });
+
+  it('a section follow-up with no summary refuses that section, as a finding with none does', () => {
+    const reply = (i: string, _c: number, section: string) => say(i, section === 'files-2' ? { ...resolved, followUps: [{ id: 'fu-x', severity: 'LOW', category: 'c', summary: '' }] } : resolved);
+    const r = world(BIG, { earlier: EARLIER, delta: true, reply }).run();
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.problems.join(' ')).toContain('follow-up 1 of the section has no summary');
+  });
+
+  it('names the paths changed since the earlier review when its baseline was recorded, and says so in fixed words when it was not', () => {
+    const blobs: Record<string, string> = { 'src/a.ts': 'a'.repeat(40) };
+    const o: WorldOptions = { stateDir: STATE, hashOf: (p) => blobs[p], reply: (i) => say(i) };
+    const w = world({ 'src/a.ts': 2000, 'src/b.ts': 900 }, o);
+    expect(recordOf(w.run()).deltaReview).toBeUndefined();
+    const baseline = reviewBaselinePath(STATE, SESSION) as string;
+    expect(w.files[baseline]).toBeDefined();
+    // The correction: one file changes. Delta now, against the recorded baseline, which is the record the loop holds (GC11-05).
+    blobs['src/a.ts'] = 'b'.repeat(40);
+    o.earlier = EARLIER;
+    o.delta = true;
+    o.earlierSha256 = recordSha(w.recordText());
+    o.reply = (i) => say(i, resolved);
+    w.run();
+    expect(w.instructions[1]).toContain(DELTA_BAR);
+    expect(w.instructions[1]).toContain('The paths changed, added or removed since the candidate the earlier review recorded are ["src/a.ts"]');
+    expect(w.instructions[1]).toContain('the review still covers the whole candidate');
+    // A baseline that does not parse: fixed words, and no path named.
+    w.files[baseline] = '{"schemaVersion":"1"';
+    w.run();
+    expect(w.instructions[2]).toContain(DELTA_BAR);
+    expect(w.instructions[2]).toContain(DELTA_NO_BASELINE);
+    expect(w.instructions[2]).not.toContain('The paths changed');
+    // A baseline whose entries were altered after it was written: its digest no longer holds, so it is not used.
+    w.run();
+    const altered = JSON.parse(w.files[baseline] as string) as { entries: { blob: string | null }[] };
+    (altered.entries[0] as { blob: string | null }).blob = 'f'.repeat(40);
+    w.files[baseline] = JSON.stringify(altered);
+    w.run();
+    expect(w.instructions[4]).toContain(DELTA_NO_BASELINE);
+    expect(w.instructions[4]).not.toContain('The paths changed');
+  });
+
+  it('trusts an earlier record only when the state folder names that very record, and never without a usable folder', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, reply: (i) => say(i) });
+    w.run();
+    const sha = recordSha(w.recordText());
+    expect(reviewBaselineAnchors(w.sys, ROOT, STATE, SESSION, sha)).toBe(true);
+    expect(reviewBaselineAnchors(w.sys, ROOT, STATE, SESSION, 'f'.repeat(64))).toBe(false);
+    expect(reviewBaselineAnchors(w.sys, ROOT, STATE, SESSION, null)).toBe(false);
+    expect(reviewBaselineAnchors(w.sys, ROOT, null, SESSION, sha)).toBe(false);
+    expect(reviewBaselineAnchors(w.sys, ROOT, `${ROOT}/state`, SESSION, sha)).toBe(false);
+  });
+
+  it('hands the adapter the digests the loop computed: each file text, the candidate, the brief, and what the caller vouches', () => {
+    const w = world({ 'src/a.ts': 2000 }, { extraVouched: ['c'.repeat(64)] });
+    w.run();
+    const dispatch = w.dispatches[0] as { vouchedDigests: readonly string[] };
+    expect(dispatch.vouchedDigests).toContain(recordSha(body(2000)));
+    expect(dispatch.vouchedDigests).toContain(w.candidateDigest().replace(/^sha256:/, ''));
+    expect(dispatch.vouchedDigests).toContain(recordSha(w.files[w.brief.records.briefPath]));
+    expect(dispatch.vouchedDigests).toContain('c'.repeat(64));
+    expect(dispatch.vouchedDigests.every((v) => /^[0-9a-f]{64}$/.test(v))).toBe(true);
+  });
+});
+
+describe('contract 11 B: the verdict line carries follow-ups, read by one rule', () => {
+  const line = (said: Record<string, unknown>) => `Read it.\n${verdictMarker(NONCE)}${JSON.stringify(said)}`;
+  const MEDIUM_FINDING = { id: 'reviewer:a', severity: 'MEDIUM', category: 'c', summary: 'summary of a', resolved: false };
+  const FU = (id: string, severity: ReviewFinding['severity']): ReviewFinding => ({ id: `reviewer:${id}`, severity, category: 'c', summary: `summary of ${id}`, resolved: false });
+
+  it('a reply without a follow-up list parses exactly as it did, inside a delta review and out of one', () => {
+    const plain = { verdict: 'CONCERNS', reviews: [REVIEW], findings: [rawFinding('a', 'MEDIUM')] };
+    const expected = { ok: true, verdict: 'CONCERNS', reviews: [REVIEW], findings: [MEDIUM_FINDING] };
+    expect(parseReviewerVerdict(line(plain), NONCE)).toEqual(expected);
+    expect(parseReviewerVerdict(line(plain), NONCE, { delta: true })).toEqual(expected);
+  });
+
+  it('outside a delta review a follow-up list is refused (contract 11, C: D3); an empty one says nothing and is read as none', () => {
+    expect(parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: [rawFinding('fu', 'MEDIUM')] }), NONCE)).toEqual({ ok: false, problem: FOLLOW_UP_REFUSED });
+    expect(parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: [] }), NONCE)).toMatchObject({ ok: true, findings: [] });
+  });
+
+  it('in a delta review a MEDIUM or LOW follow-up stays one, and a CRITICAL or HIGH one becomes a finding', () => {
+    const r = parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: [rawFinding('m', 'MEDIUM'), rawFinding('l', 'LOW'), rawFinding('h', 'HIGH')] }), NONCE, { delta: true });
+    expect(r).toEqual({ ok: true, verdict: 'APPROVE', reviews: [REVIEW], findings: [FU('h', 'HIGH')], followUps: [FU('m', 'MEDIUM'), FU('l', 'LOW')] });
+  });
+
+  it('in a delta review a REJECT with no finding is refused: follow-ups alone never reject', () => {
+    const r = parseReviewerVerdict(line({ verdict: 'REJECT', reviews: [REVIEW], findings: [], followUps: [rawFinding('m', 'MEDIUM')] }), NONCE, { delta: true });
+    expect(r).toEqual({ ok: false, problem: 'a delta review that rejects must name at least one finding; follow-ups alone do not reject' });
+    const hi = parseReviewerVerdict(line({ verdict: 'REJECT', reviews: [REVIEW], findings: [], followUps: [rawFinding('h', 'HIGH')] }), NONCE, { delta: true });
+    expect(hi.ok).toBe(true);
+  });
+
+  it('a follow-up list that is not a list is refused, and a follow-up is held to the same form as a finding', () => {
+    expect(parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: { severity: 'LOW' } }), NONCE, { delta: true })).toEqual({ ok: false, problem: 'the reviewer verdict has follow-ups that are not a list' });
+    expect(parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: [{ severity: 'SEVERE' }] }), NONCE, { delta: true }).ok).toBe(false);
+    expect(parseReviewerVerdict(line({ verdict: 'APPROVE', reviews: [REVIEW], findings: [], followUps: ['LOW'] }), NONCE).ok).toBe(false);
+  });
+
+  it('a record that holds a CRITICAL or HIGH follow-up is not written: it would be a blocking item recorded unseen', () => {
+    const subject = { sessionId: SESSION, phaseId: 'P', baseHead: HEAD, candidateDigest: 'sha256:x', implementerWorkerId: 'impl' };
+    const base = { schemaVersion: '1', sessionId: SESSION, phaseId: 'P', implementerWorkerId: 'impl', implementerKind: 'k', reviewerWorkerId: 'rev', reviewerKind: 'k', providerDistinct: true, baseHead: HEAD, candidateDigest: 'sha256:x', nonce: NONCE, reviewsRequested: [REVIEW], reviewsPerformed: [REVIEW], verdict: 'APPROVE', findings: [], recordedAt: 't' } as unknown as ReviewerRecord;
+    expect(reviewerRecordProblems(base, subject, NONCE)).toEqual([]);
+    expect(reviewerRecordProblems({ ...base, followUps: [FU('h', 'HIGH')] }, subject, NONCE).join(' ')).toContain('blocking');
+    expect(reviewerRecordProblems({ ...base, followUps: [FU('m', 'MEDIUM')] }, subject, NONCE)).toEqual([]);
+    expect(reviewerSummary(base)).not.toHaveProperty('followUps');
+  });
+});
+
+describe('contract 11 C: the corrective batch (GC11-01 to GC11-06, and the owner attestation)', () => {
+  const DIGEST = 'a1'.repeat(32);
+  const OTHER = 'b2'.repeat(32);
+  const EARLIER = [finding('E1', 'HIGH')];
+  const EARLIER13 = Array.from({ length: 13 }, (_v, i) => finding(`E${i + 1}`, 'MEDIUM'));
+  const resolved = { dispositions: [{ id: 'E1', status: 'RESOLVED', reason: 'checked the corrected file' }] };
+  const KEPT = 'C:/state/kept-c11';
+  const escaped = (s: string): string => [...s].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+  const reject = (summary: string, nonce: string = NONCE): string =>
+    `${verdictMarker(nonce)}{"verdict":"REJECT","reviews":["${REVIEW}"],"findings":[{"id":"F1","severity":"HIGH","category":"c","summary":"${summary}"}]}`;
+
+  it('GC11-01a: a finding summary that writes a vouched digest with unicode escapes is stored as the token, never as the value', () => {
+    const parsed = parseReviewerVerdict(reject(`value ${escaped(DIGEST)}`), NONCE);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const summary = parsed.findings[0]?.summary ?? '';
+    expect(summary).toContain(DIGEST);
+    const stored = storedString(summary, new Set([DIGEST]), '');
+    expect(stored).toContain(VOUCHED_DIGEST_TOKEN);
+    expect(stored).not.toContain(DIGEST);
+  });
+
+  it('GC11-01a: a decoded 64-hex run that is not vouched, or a decoded credential pattern, is refused, not stored', () => {
+    const parsed = parseReviewerVerdict(reject(`value ${escaped(OTHER)}`), NONCE);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(storedString(parsed.findings[0]?.summary ?? '', new Set([DIGEST]), '')).toBeNull();
+    const named = parseReviewerVerdict(reject(escaped('sk-proj-abcdefghijklmnop0123')), NONCE);
+    if (!named.ok) throw new Error('the fixture verdict should parse');
+    expect(storedString(named.findings[0]?.summary ?? '', new Set([DIGEST]), '')).toBeNull();
+  });
+
+  it('GC11-01a, through the review: a vouched digest written with escapes reaches the record as the token, never as the value', () => {
+    const w = world({ 'src/a.ts': 2000 }, {
+      extraVouched: [DIGEST],
+      reply: (i) => completed(`Read it.\n${reject(`value ${escaped(DIGEST)}`, nonceOf(i))}`),
+    });
+    const r = w.run();
+    expect(r.ok).toBe(true);
+    const stored = w.recordText() ?? '';
+    expect(stored).toContain(VOUCHED_DIGEST_TOKEN);
+    expect(stored).not.toContain(DIGEST);
+  });
+
+  it('GC11-01a, through the review: an unvouched digest written with escapes refuses the review, and is not stored', () => {
+    const w = world({ 'src/a.ts': 2000 }, {
+      reply: (i) => completed(`Read it.\n${reject(`value ${escaped(OTHER)}`, nonceOf(i))}`),
+    });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(STORED_STRING_WITHHELD);
+    expect(w.recordText()).toBeUndefined();
+  });
+
+  it('GC11-02: the completeness predicate: every requested review performed, and a sectioned record only with sections', () => {
+    const base = { reviewsRequested: [REVIEW], reviewsPerformed: [] as string[] };
+    expect(completeEarlierReview(base)).toBe(false);
+    expect(completeEarlierReview({ ...base, reviewsPerformed: [REVIEW] })).toBe(true);
+    expect(completeEarlierReview({ ...base, sections: [] })).toBe(false);
+    expect(completeEarlierReview({ ...base, reviewsPerformed: [REVIEW], sections: [] })).toBe(false);
+  });
+
+  it('GC11-02: a REJECT that did not perform every requested review writes no baseline, so it anchors no delta', () => {
+    const incomplete = world({ 'src/a.ts': 2000 }, { stateDir: STATE, reply: (i) => say(i, { verdict: 'REJECT', reviews: [], findings: [rawFinding('R1', 'MEDIUM')] }) });
+    expect(incomplete.run().ok).toBe(true);
+    expect(incomplete.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeUndefined();
+    const complete = world({ 'src/a.ts': 2000 }, { stateDir: STATE, reply: (i) => say(i, { verdict: 'REJECT', findings: [rawFinding('R1', 'MEDIUM')] }) });
+    expect(complete.run().ok).toBe(true);
+    expect(complete.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeDefined();
+  });
+
+  it('GC11-03: a single-session delta APPROVE with no dispositions for the earlier findings is not credited', () => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { followUps: [rawFinding('fu', 'MEDIUM')] }) });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(w.instructions[0]).toContain('"dispositions"');
+  });
+
+  it.each([
+    ['thirteen findings', EARLIER13],
+    ['a summary of 301 characters', [{ ...finding('E1', 'HIGH'), summary: 'x'.repeat(301) }]],
+  ])('GC11-03: a single-session delta with %s is refused whole, with the fixed sentence, and nothing is asked', (_name, earlier) => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier, delta: true, reply: (i) => say(i, resolved) });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(DELTA_EARLIER_NOT_WHOLE);
+    expect(w.instructions).toHaveLength(0);
+  });
+
+  it('GC11-04: a single-session delta APPROVE that answers STILL_OPEN is a REJECT, and its finding is kept', () => {
+    const w = world({ 'src/a.ts': 2000 }, {
+      earlier: EARLIER, delta: true,
+      reply: (i) => say(i, { verdict: 'APPROVE', findings: [rawFinding('x', 'MEDIUM')], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still there', finding: 1 }] }),
+    });
+    const rec = recordOf(w.run());
+    expect(rec.verdict).toBe('REJECT');
+    expect(rec.findings).toHaveLength(1);
+  });
+
+  it('GC11-04: a single-session delta APPROVE with a finding of any severity left in findings is a REJECT', () => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier: EARLIER, delta: true, reply: (i) => say(i, { ...resolved, findings: [rawFinding('low', 'LOW')] }) });
+    expect(recordOf(w.run()).verdict).toBe('REJECT');
+  });
+
+  it('GC11-04: in a sectioned delta review, one section that answers STILL_OPEN makes the whole review a REJECT', () => {
+    const w = world(BIG, {
+      earlier: EARLIER, delta: true,
+      reply: (i, _call, section) => (section === 'files-1'
+        ? say(i, { verdict: 'APPROVE', findings: [rawFinding('x', 'MEDIUM')], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still there', finding: 1 }] })
+        : say(i, { dispositions: [{ id: 'E1', status: 'OUT_OF_SCOPE' }] })),
+    });
+    const r = w.run();
+    expect(recordOf(r).verdict).toBe('REJECT');
+  });
+
+  it('GC11-04: outside a delta review a CONCERNS with a MEDIUM finding stays CONCERNS', () => {
+    const w = world({ 'src/a.ts': 2000 }, { reply: (i) => say(i, { verdict: 'CONCERNS', findings: [rawFinding('m', 'MEDIUM')] }) });
+    expect(recordOf(w.run()).verdict).toBe('CONCERNS');
+  });
+
+  it('GC11-05: a delta review names no paths from a baseline that is not the record it follows', () => {
+    const a = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(a.run().ok).toBe(true);
+    const aSha = recordSha(a.recordText());
+    const later = (earlierSha256: string): string => {
+      const c = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, earlierSha256, reply: (i) => say(i, resolved) });
+      Object.assign(c.files, a.files);
+      c.run();
+      return c.instructions[0] ?? '';
+    };
+    expect(later(aSha)).not.toContain(DELTA_NO_BASELINE);
+    expect(later('f'.repeat(64))).toContain(DELTA_NO_BASELINE);
+  });
+
+  it('GC11-05: when a complete REJECT cannot write its baseline, the review after it says no baseline and does not diff against the one before', () => {
+    const a = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(a.run().ok).toBe(true);
+    const b = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, reply: (i) => say(i, { verdict: 'REJECT', findings: [rawFinding('R1', 'MEDIUM')] }) });
+    Object.assign(b.files, a.files);
+    const plainWrite = b.sys.writeText;
+    b.sys.writeText = (path, text) => { if (!path.includes('review-baselines')) plainWrite(path, text); };
+    const rb = b.run();
+    expect(rb.ok).toBe(true);
+    expect(JSON.stringify(rb)).toContain(BASELINE_NOT_WRITTEN);
+    const c = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, earlierSha256: recordSha(b.recordText()), reply: (i) => say(i, resolved) });
+    Object.assign(c.files, a.files);
+    c.run();
+    expect(c.instructions[0]).toContain(DELTA_NO_BASELINE);
+  });
+
+  it('GC11-06: a kept answer of this candidate under another review instruction stops the pass, and nothing is asked again', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const second = world(BIG, { kept: KEPT, earlier: EARLIER });
+    Object.assign(second.files, first.files);
+    const r = second.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(STALE_KEPT_ANSWER);
+    expect(second.instructions).toHaveLength(0);
+  });
+
+  it('GC11-06: a kept answer for a different candidate stops nothing', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const other = world(BIG, { kept: KEPT, earlier: EARLIER, hashOf: () => 'd'.repeat(40) });
+    Object.assign(other.files, first.files);
+    const r = other.run();
+    expect(JSON.stringify(r)).not.toContain(STALE_KEPT_ANSWER);
+    expect(other.instructions.length).toBeGreaterThan(0);
+  });
+
+  it('A1: a single-session delta whose every earlier finding is answered OUT_OF_SCOPE is refused, as the sectioned route refuses it', () => {
+    const w = world({ 'src/a.ts': 2000 }, { earlier: [finding('E1', 'HIGH')], delta: true, reply: (i) => say(i, { dispositions: [{ id: 'E1', status: 'OUT_OF_SCOPE' }] }) });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain('no answer said what became of');
+  });
+
+  it('A2: a decoded credential in a refused verdict is not quoted in the stop detail', () => {
+    const w = world({ 'src/a.ts': 2000 }, { reply: (i) => completed(`Read it.\n${verdictMarker(nonceOf(i))}{"verdict":"\\u0073k-proj-abcdefghijklmnop0123","reviews":[${JSON.stringify(REVIEW)}],"findings":[]}`) });
+    const r = w.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain('sk-proj-');
+  });
+
+  it('A2: a decoded credential in a severity or a repeated key is not quoted in the stop detail either', () => {
+    const severity = world({ 'src/a.ts': 2000 }, { reply: (i) => completed(`Read it.\n${verdictMarker(nonceOf(i))}{"verdict":"REJECT","reviews":[${JSON.stringify(REVIEW)}],"findings":[{"id":"R1","severity":"\\u0073k-proj-abcdefghijklmnop0123","category":"c","summary":"s"}]}`) });
+    expect(JSON.stringify(severity.run())).not.toContain('sk-proj-');
+    const repeated = world({ 'src/a.ts': 2000 }, { reply: (i) => completed(`Read it.\n${verdictMarker(nonceOf(i))}{"verdict":"APPROVE","\\u0073k-proj-abcdefghijklmnop0123":1,"\\u0073k-proj-abcdefghijklmnop0123":2}`) });
+    expect(JSON.stringify(repeated.run())).not.toContain('sk-proj-');
+  });
+
+  it('A3: a vouched digest inside a longer run is withheld, not stored, as the comment on the redaction says', () => {
+    const digest = 'a'.repeat(64);
+    expect(storedString(digest, new Set([digest]), '')).toBe(VOUCHED_DIGEST_TOKEN);
+    expect(storedString(`v${digest}`, new Set([digest]), '')).toBeNull();
+    expect(storedString(`${digest}_`, new Set([digest]), '')).toBeNull();
+    expect(storedString(`${digest}=`, new Set([digest]), '')).toBeNull();
+  });
+
+  it('A5: a disposition reason is judged with the same instruction as a finding: a run the instruction carries is not withheld', () => {
+    const run = 'Ab12Cd34Ef56Gh78Ij90KlMn34Op56Qr';
+    const earlier = [{ ...finding('E1', 'HIGH'), summary: `the path is named ${run} here` }];
+    const w = world({ 'src/a.ts': 2000 }, { earlier, delta: true, reply: (i) => say(i, { dispositions: [{ id: 'E1', status: 'RESOLVED', reason: run }] }) });
+    expect(w.run().ok).toBe(true);
+  });
+
+  it('F4/A4: the completeness predicate needs a request, every section of a sectioned record, and an array of them', () => {
+    const base = { reviewsRequested: [REVIEW], reviewsPerformed: [REVIEW] };
+    expect(completeEarlierReview({ ...base, reviewsRequested: [] })).toBe(false);
+    expect(completeEarlierReview({ ...base, sections: [{}], sectionsPlanned: 3 } as never)).toBe(false);
+    expect(completeEarlierReview({ ...base, sections: [{}, {}, {}], sectionsPlanned: 3 } as never)).toBe(true);
+    expect(completeEarlierReview({ ...base, sections: [{}], sectionsPlanned: undefined } as never)).toBe(false);
+    expect(completeEarlierReview({ ...base, sections: 'x' } as never)).toBe(false);
+    expect(completeEarlierReview({ ...base, sections: 'x', sectionsPlanned: 1 } as never)).toBe(false);
+  });
+
+  it('GC11-02, sectioned: a REJECT whose sections performed no requested review writes no baseline, so it anchors no delta', () => {
+    const w = world(BIG, { stateDir: STATE, reply: (i) => say(i, { verdict: 'REJECT', reviews: [], findings: [rawFinding('R1', 'MEDIUM')] }) });
+    expect(w.run().ok).toBe(true);
+    expect(w.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeUndefined();
+  });
+
+  it('attestation: a malformed digest, a second attestation and an attestation beside a real baseline are each refused; one is written whole', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'ABC', '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'A'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    const written = writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z');
+    expect(written.ok).toBe(true);
+    expect(readReviewAttestation(w.sys, STATE, SESSION)).toMatchObject({ sessionId: SESSION, recordSha256: 'e'.repeat(64), statement: ATTESTATION_STATEMENT });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'f'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+    const withBaseline = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(withBaseline.run().ok).toBe(true);
+    expect(writeReviewAttestation(withBaseline.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(false);
+  });
+
+  it('attestation: a digest that matches the checkout record anchors as an attestation; a mismatch or a malformed attestation anchors nothing', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+    writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBe('attestation');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'f'.repeat(64))).toBeNull();
+    w.files[reviewAttestationPath(STATE, SESSION) ?? ''] = '{"not":"an attestation"}';
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+  });
+
+  it('attestation: an attested delta review lists no paths, and its record says it was anchored by the owner', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, deltaAnchor: 'owner-attestation', reply: (i) => say(i, resolved) });
+    const rec = recordOf(w.run());
+    expect(rec.deltaAnchor).toBe('owner-attestation');
+    expect(w.instructions[0]).toContain(DELTA_NO_BASELINE);
+    const plain = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, reply: (i) => say(i, resolved) });
+    expect(recordOf(plain.run()).deltaAnchor).toBeUndefined();
+  });
+
+  it('F2: a baseline of another record is the only anchor once it exists: a matching attestation anchors nothing beside it', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64), '2026-12-24T01:00:00.000Z').ok).toBe(true);
+    expect(w.run().ok).toBe(true);
+    expect(w.files[reviewBaselinePath(STATE, SESSION) ?? '']).toBeDefined();
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, 'e'.repeat(64))).toBeNull();
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, recordSha(w.recordText()))).toBe('baseline');
+  });
+
+  it('F1: the gatekeeper evidence summary carries the delta flag and the owner anchor of an attested delta review', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, deltaAnchor: 'owner-attestation', reply: (i) => say(i, resolved) });
+    const summary = reviewerSummary(recordOf(w.run()));
+    expect(summary).toMatchObject({ deltaReview: true, deltaAnchor: 'owner-attestation' });
+    const plain = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, delta: true, reply: (i) => say(i, resolved) });
+    const plainSummary = reviewerSummary(recordOf(plain.run()));
+    expect(plainSummary).toMatchObject({ deltaReview: true });
+    expect(plainSummary).not.toHaveProperty('deltaAnchor');
+  });
+
+  describe('F5: the attestation is read back as strictly as a baseline', () => {
+    const valid = { schemaVersion: '1', sessionId: SESSION, recordSha256: 'e'.repeat(64), statement: ATTESTATION_STATEMENT, attestedAt: '2026-12-24T01:00:00.000Z' };
+    const readText = (text: string) => {
+      const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE });
+      w.files[reviewAttestationPath(STATE, SESSION) ?? ''] = text;
+      return readReviewAttestation(w.sys, STATE, SESSION);
+    };
+    const json = (o: Record<string, unknown>) => `${JSON.stringify(o, null, 2)}\n`;
+
+    it('the whole record is read; each field is a check of its own', () => {
+      expect(readText(json(valid))).toMatchObject({ recordSha256: 'e'.repeat(64), attestedAt: valid.attestedAt });
+      for (const key of Object.keys(valid)) {
+        const rest: Record<string, unknown> = { ...valid };
+        delete rest[key];
+        expect(readText(json(rest)), `without ${key}`).toBeNull();
+      }
+    });
+
+    it.each([
+      ['schemaVersion 2', { schemaVersion: '2' }],
+      ['another session', { sessionId: 'PROJECTOS-OTHER-PHASE1A-3e057cd17b03-ae26b4a8' }],
+      ['an upper-case digest', { recordSha256: 'E'.repeat(64) }],
+      ['a short digest', { recordSha256: 'e'.repeat(63) }],
+      ['another statement', { statement: 'the owner says so' }],
+      ['an attestedAt that is not a time', { attestedAt: 'yesterday' }],
+      ['an attestedAt that is an impossible date', { attestedAt: '2026-13-40T00:00:00.000Z' }],
+      ['a key nobody wrote', { extra: 1 }],
+    ])('refused: %s', (_name, change) => {
+      expect(readText(json({ ...valid, ...change }))).toBeNull();
+    });
+
+    it('refused: a duplicate key, whose last value would otherwise win', () => {
+      const text = json(valid).replace('"recordSha256"', `"recordSha256": "${'f'.repeat(64)}",\n  "recordSha256"`);
+      expect(readText(text)).toBeNull();
+    });
+  });
+
+  it('attestation: only the owner command and the reviewer seat file name the attestation writer or its folder', () => {
+    const src = join(process.cwd(), 'src');
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => {
+      const p = join(dir, n);
+      return statSync(p).isDirectory() ? walk(p) : n.endsWith('.ts') ? [p] : [];
+    });
+    const files = walk(src).map((p) => ({ path: relative(process.cwd(), p).replace(/\\/g, '/'), text: readFileSync(p, 'utf8') }));
+    const writers = files.filter((f) => f.text.includes('writeReviewAttestation')).map((f) => f.path).sort();
+    expect(writers).toEqual(['src/commands/review.ts', 'src/loop/reviewerSeats.ts']);
+    const folder = files.filter((f) => f.text.includes('review-attestations')).map((f) => f.path).sort();
+    expect(folder).toEqual(['src/loop/reviewerSeats.ts']);
+  });
+});
+
+describe('contract 11 repair (Card 101): C11D-02, C11D-06 and C11D-05', () => {
+  const DIGEST = 'a1'.repeat(32);
+  const CLOCK = '2026-12-24T01:00:00.000Z';
+  const KEPT = 'C:/state/kept-c101';
+  const EARLIER = [finding('E1', 'HIGH')];
+  const resolved = { dispositions: [{ id: 'E1', status: 'RESOLVED', reason: 'checked the corrected file' }] };
+
+  // C11D-02: a baseline that exists and cannot be read is not an absent one. Creation and consumption both refuse it.
+  it('C11D-02: a matching attestation is not an anchor while the baseline beside it exists and cannot be read', () => {
+    const w = world({}, { stateDir: STATE });
+    expect(writeReviewAttestation(w.sys, ROOT, STATE, SESSION, DIGEST, CLOCK).ok).toBe(true);
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, DIGEST)).toBe('attestation');
+    w.unreadable.add(reviewBaselinePath(STATE, SESSION) ?? '');
+    expect(reviewAnchorKind(w.sys, ROOT, STATE, SESSION, DIGEST)).toBeNull();
+  });
+
+  it('C11D-02: no attestation is written beside a baseline that exists and cannot be read', () => {
+    const w = world({}, { stateDir: STATE });
+    w.unreadable.add(reviewBaselinePath(STATE, SESSION) ?? '');
+    const r = writeReviewAttestation(w.sys, ROOT, STATE, SESSION, DIGEST, CLOCK);
+    expect(r.ok).toBe(false);
+    expect(w.files[reviewAttestationPath(STATE, SESSION) ?? '']).toBeUndefined();
+  });
+
+  // C11D-06: an older kept answer of this candidate and section that cannot be read stops the pass; the file is named.
+  it('C11D-06: an older kept file of this section that cannot be read stops the pass, names its path, and asks nothing', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const older = Object.keys(first.files).filter((p) => p.startsWith(`${KEPT}/`) && p.includes('/records-1.'));
+    expect(older).toHaveLength(1);
+    const second = world(BIG, { kept: KEPT, earlier: EARLIER });
+    Object.assign(second.files, first.files);
+    second.unreadable.add(older[0] ?? '');
+    const r = second.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(older[0] ?? '');
+    expect(second.instructions).toHaveLength(0);
+  });
+
+  // C11D-06: the stale check also runs when the CURRENT file is there but unusable.
+  it('C11D-06: an unusable kept file at the current binding beside a valid older kept rejection stops the pass and asks nothing', () => {
+    const first = world(BIG, { kept: KEPT });
+    expect(first.run().ok).toBe(true);
+    const probe = world(BIG, { kept: KEPT, earlier: EARLIER, reply: (i) => say(i, resolved) });
+    expect(probe.run().ok).toBe(true);
+    const current = Object.keys(probe.files).find((p) => p.startsWith(`${KEPT}/`) && p.includes('/records-1.') && first.files[p] === undefined);
+    expect(current).toBeDefined();
+    const third = world(BIG, { kept: KEPT, earlier: EARLIER });
+    Object.assign(third.files, first.files);
+    third.files[current ?? ''] = '{ not json';
+    const r = third.run();
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain(STALE_KEPT_ANSWER);
+    expect(third.instructions).toHaveLength(0);
+  });
+
+  // C11D-05: a line the seat log holds is not overwritten by the baseline note. A sectioned review's seat log always holds its section line.
+  it('C11D-05: a sectioned review whose baseline cannot be written says so in its log', () => {
+    const b = world(BIG, { stateDir: STATE });
+    const plainWrite = b.sys.writeText;
+    b.sys.writeText = (path, text) => { if (!path.includes('review-baselines')) plainWrite(path, text); };
+    const r = b.run() as { readonly ok: boolean; readonly log?: readonly string[] };
+    expect(r.ok).toBe(true);
+    expect(r.log ?? []).toContain(BASELINE_NOT_WRITTEN);
+  });
+
+  // C11D-05, single session: the seat log holds the earlier-review seat note, and the note still survives.
+  it('C11D-05: a single-session review with seat-log lines says the baseline was not written, beside those lines', () => {
+    const w = world({ 'src/a.ts': 2000 }, { stateDir: STATE, earlier: EARLIER, reply: (i) => say(i, { verdict: 'REJECT', findings: [rawFinding('R1', 'MEDIUM')] }) });
+    const plainWrite = w.sys.writeText;
+    w.sys.writeText = (path, text) => { if (!path.includes('review-baselines')) plainWrite(path, text); };
+    const r = w.run() as { readonly ok: boolean; readonly log?: readonly string[] };
+    expect(r.ok).toBe(true);
+    const log = r.log ?? [];
+    expect(log.some((line) => line.includes('an earlier review of this session is in the checkout'))).toBe(true);
+    expect(log).toContain(BASELINE_NOT_WRITTEN);
   });
 });

@@ -15,6 +15,7 @@ import { close } from './commands/close.js';
 import { closure } from './commands/closure.js';
 import { phase } from './commands/phase.js';
 import { approve } from './commands/approve.js';
+import { review } from './commands/review.js';
 import { plan } from './commands/plan.js';
 import { plugins } from './commands/plugins.js';
 import { install } from './commands/install.js';
@@ -89,6 +90,7 @@ export const HELP: readonly string[] = [
   '  report [--phase <ID>]        List reports, or write an evidence skeleton',
   '  phase <new|advance|show|list>  Run/persist a phase through its lifecycle',
   '  approve <request|decide|show|list>  Request/decide approvals (owner-gated)',
+  '  review attest-earlier --session <id> --record-sha256 <hex>  The owner’s one-time attestation of an earlier review (a person, in a terminal)',
   '  plan [draft|drafts|show]     Execution plan; or submit an objective and generate a DRAFT',
   '  run [--worker <id>] [--dry-run]  Advance the approved plan by one phase with the governed worker',
   '  continue --execute|--dry-run  Carry the programme from where it stands: run, closure request or closure resume',
@@ -195,6 +197,8 @@ export function run(ctx: CommandContext, argv: readonly string[]): CommandResult
       return phase(ctx, flags, positionals);
     case 'approve':
       return approve(ctx, flags, positionals);
+    case 'review':
+      return review(ctx, argv.slice(1));
     case 'plan':
       return plan(ctx, flags, positionals);
     case 'run':

@@ -269,6 +269,7 @@ const REFUSED_UNDER_STOP: readonly (readonly string[])[] = [
   ['phase', 'sync-state'],
   ['phase', 'reconcile-objective', '--id', 'P'],
   ['phase', 'closure-eligibility', '--id', 'P'],
+  ['review', 'attest-earlier', '--session', 'S', '--record-sha256', 'a'.repeat(64)],
   ['approve', 'request', '--id', 'A'],
   ['approve', 'decide', '--id', 'A', '--decision', 'approve', '--as', 'owner'],
   ['plan', 'draft', '--objective', 'x', '--authored', 'true'],
