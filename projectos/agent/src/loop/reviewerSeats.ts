@@ -479,3 +479,24 @@ export function committedGatekeeperDecider(sys: System, root: string): { readonl
 export function seatStateFolders(base: string): { readonly pins: string; readonly limits: string } {
   return { pins: `${base}/reviewer-seats`, limits: `${base}/reviewer-limits` };
 }
+
+/**
+ * The review baseline of one session (contract 11, B): the candidate its last complete review recorded, and the digest of that
+ * review's record. It lives in ProjectOS's state folder outside the checkout, like the seat pins, and is written only by the loop.
+ */
+export function reviewBaselinePath(dir: string, sessionId: string): string | null {
+  return SAFE_NAME.test(sessionId) ? `${dir}/review-baselines/${sessionId}.json` : null;
+}
+
+/** Write a session's baseline, replacing any earlier one. False when the placement rules refuse or the write fails. */
+export function writeReviewBaseline(sys: System, root: string, dir: string, sessionId: string, text: string): boolean {
+  const path = reviewBaselinePath(dir, sessionId);
+  if (path === null || !outsideCheckout(root, dir)) return false;
+  return writeAtomic(sys, `${dir}/review-baselines`, path, text);
+}
+
+/** The baseline text of one session as it stands, or null when there is none or it cannot be read. */
+export function readReviewBaseline(sys: System, dir: string, sessionId: string): string | null {
+  const path = reviewBaselinePath(dir, sessionId);
+  return path === null ? null : sys.readText(path);
+}

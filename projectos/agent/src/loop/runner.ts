@@ -117,7 +117,7 @@ import {
   reviewerSummary,
   type ReviewerRecord,
 } from './reviewRoles.js';
-import { candidateStillReviewed, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { candidateStillReviewed, reviewBaselineAnchors, reviewedDigest, runIndependentReview } from './independentReview.js';
 import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
@@ -2811,6 +2811,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     const haltedReviewer = platformStopRefusal(sys, stopDir, STOP_AFTER_WORK);
     if (haltedReviewer !== null) return haltMidRun(haltedReviewer, attempts);
     if (decision.kind === 'stop' && decision.reason.code === 'REVIEW_OUTSTANDING' && outstandingIndependent.length > 0) {
+          // DELTA MODE (contract 11, B): the earlier record handed on has findings to answer, and for a review-only pass the trusted state vouches
+      // for that very record. Nothing read from the checkout turns delta mode on by itself.
+      const deltaReview = earlierReviewFindings.length > 0 && (reviewOnlyOn === null || reviewBaselineAnchors(sys, root, keptSectionsState, sessionId, earlierRecordSha256));
+      if (deltaReview) lines.push('  this review is a delta review of the earlier findings: each is answered, and follow-ups do not reject');
       const dispatchReview = (expectedCandidateDigest?: string, expectedAssignedDigest?: string) =>
         runIndependentReview(sys, root, {
           sessionId,
@@ -2834,6 +2838,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
           seatStateDir: keptSectionsState,
           gatekeeperDecidedBy: gatekeeper.decidedBy,
           ...(earlierRecordSha256 !== null ? { vouchedDigests: [earlierRecordSha256] } : {}),
+          ...(deltaReview ? { deltaReview: true } : {}),
         });
       let reviewed = dispatchReview();
       // AFTER EVERY DISPATCH, the repeat as well as the first (structured review, round 3): what a sectioned review logged is

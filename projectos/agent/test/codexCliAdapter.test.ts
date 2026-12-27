@@ -35,7 +35,7 @@ import {
   vouchedDigestSet,
 } from '../src/loop/adapters/codexCli.js';
 import { BUILT_IN_ADAPTERS } from '../src/loop/adapters/claudeCodeCli.js';
-import { markerCount, parseReviewerVerdict, reviewDiagnosticsLine, reviewerText, verdictMarker } from '../src/loop/reviewRoles.js';
+import { markerCount, parseReviewerVerdict, reviewDiagnosticsLine, reviewInstruction, reviewerText, verdictMarker } from '../src/loop/reviewRoles.js';
 import type { AuthorisedWorker, WorkerSession } from '../src/loop/workers.js';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import type { ExecOptions, ExecResult, System } from '../src/system.js';
@@ -1318,6 +1318,11 @@ describe('contract 11 A: a vouched digest is exempt, and nothing else is', () =>
     expect(credentialRule(DIGEST, INSTRUCTION)).toEqual({ rule: 'long-run', detail: 64 });
     expect(credentialRule(DIGEST, INSTRUCTION, new Set([DIGEST]))).toBeNull();
     expect(credentialShaped(DIGEST, INSTRUCTION)).toBe(true);
+  });
+
+  it('the reviewer is told to cite record files by path and field, and not to reproduce a full digest', () => {
+    const instruction = reviewInstruction('brief.json', { sessionId: 's', phaseId: 'p', baseHead: 'a'.repeat(40), candidateDigest: `sha256:${DIGEST}`, implementerWorkerId: 'impl' }, ['src/a.ts'], ['code-review'], NONCE);
+    expect(instruction).toContain('cite its repository-relative path and the name of the field you relied on; do not reproduce a full digest or any other long identifier from it.');
   });
 
   it('only exact 64-lowercase-hex values enter the set; anything else is dropped', () => {

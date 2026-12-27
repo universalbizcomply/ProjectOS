@@ -27,6 +27,7 @@ import {
   parseSectionDispositions,
   planReviewSections,
   sectionFindings,
+  sectionFollowUps,
   sectionReviewInstruction,
   undisposedFindings,
   reviewDiagnosticsLine,
@@ -39,6 +40,7 @@ import {
   reviewerText,
   roleBindingProblems,
   workerReviewable,
+  type DeltaReview,
   type FindingDisposition,
   type ReviewSubject,
   type ReviewVerdict,
@@ -58,12 +60,14 @@ import {
   gatekeeperOverlap,
   gatekeeperProviderOf,
   providerKey,
+  readReviewBaseline,
   readSeatPin,
   seatIneligibility,
   seatLimit,
   seatStateFolders,
   usableSeatStateDir,
   writeLimitMark,
+  writeReviewBaseline,
   writeSeatPin,
   type ReviewerSeat,
   type ReviewerSeats,
@@ -148,6 +152,12 @@ export interface IndependentReviewInput {
    * to the adapter, which may then pass a reply that carries one of them whole. Never read from the checkout.
    */
   readonly vouchedDigests?: readonly string[];
+  /**
+   * DELTA MODE (contract 11, B). Set ONLY by the loop, and only when it holds a COMPLETE earlier reviewer record: a record the loop wrote in
+   * this run, or one a review-only pass found and the trusted state vouches for. A withheld, timed-out or incomplete review never sets it,
+   * and nothing read from the checkout does. Takes effect only with earlier findings to answer.
+   */
+  readonly deltaReview?: boolean;
 }
 
 export type IndependentReviewResult =
@@ -246,8 +256,70 @@ function deniedNames(names: readonly string[]): string {
  * recomputed at the seal, after both exist (ECC CODE M1).
  */
 export function reviewedDigest(entries: readonly CandidateEntry[], sessionId: string): string {
-  const own = new Set([`.projectops/execution/${sessionId}.evidence.json`, `.projectops/execution/${sessionId}.reviewer.json`]);
-  return candidateDigest(entries.filter((e) => !own.has(e.path)));
+  return candidateDigest(entries.filter((e) => !ownRecordPaths(sessionId).has(e.path)));
+}
+
+/** The two records of this session the loop writes after a review: they are not part of the reviewed candidate. */
+function ownRecordPaths(sessionId: string): ReadonlySet<string> {
+  return new Set([`.projectops/execution/${sessionId}.evidence.json`, `.projectops/execution/${sessionId}.reviewer.json`]);
+}
+
+/**
+ * THE REVIEW BASELINE (contract 11, B), as read back from the trusted state folder: the candidate a complete review recorded, and the
+ * digest of that review's record. Believed only whole: the digest is the candidate's own, and every entry is well formed.
+ */
+export interface ReviewBaseline {
+  readonly baseHead: string;
+  readonly candidateDigest: string;
+  readonly recordSha256: string;
+  readonly entries: readonly CandidateEntry[];
+}
+
+/** A baseline's text, read back whole or not at all. `baseHead` null means the base is not checked (the anchor check). */
+export function parseReviewBaseline(text: string | null, sessionId: string, baseHead: string | null): ReviewBaseline | null {
+  if (text === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const b = parsed as Record<string, unknown>;
+  if (b['schemaVersion'] !== '1' || b['sessionId'] !== sessionId) return null;
+  if (typeof b['baseHead'] !== 'string' || typeof b['candidateDigest'] !== 'string' || typeof b['recordSha256'] !== 'string' || !Array.isArray(b['entries'])) return null;
+  if (baseHead !== null && b['baseHead'] !== baseHead) return null;
+  const entries: CandidateEntry[] = [];
+  for (const e of b['entries'] as unknown[]) {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) return null;
+    const r = e as Record<string, unknown>;
+    if (typeof r['path'] !== 'string' || (r['state'] !== 'present' && r['state'] !== 'deleted') || (r['blob'] !== null && typeof r['blob'] !== 'string') || typeof r['mode'] !== 'string') return null;
+    entries.push({ path: r['path'], state: r['state'], blob: r['blob'] as string | null, mode: r['mode'] });
+  }
+  if (reviewedDigest(entries, sessionId) !== b['candidateDigest']) return null;
+  return { baseHead: b['baseHead'], candidateDigest: b['candidateDigest'], recordSha256: b['recordSha256'], entries };
+}
+
+/** The paths whose entry differs between the baseline and the candidate now (added, removed or changed), sorted. */
+export function changedSince(baseline: readonly CandidateEntry[], now: readonly CandidateEntry[], sessionId: string): readonly string[] {
+  const own = ownRecordPaths(sessionId);
+  const keyed = (entries: readonly CandidateEntry[]): Map<string, string> =>
+    new Map(entries.filter((e) => !own.has(e.path)).map((e) => [e.path, JSON.stringify([e.state, e.blob, e.mode])]));
+  const before = keyed(baseline);
+  const after = keyed(now);
+  return [...new Set([...before.keys(), ...after.keys()])].filter((p) => before.get(p) !== after.get(p)).sort();
+}
+
+/**
+ * Does the trusted state folder vouch for the earlier reviewer record with this digest (contract 11, B)? A review-only pass reads that
+ * record from the checkout, so it may start a delta review only when the trusted baseline names the same record. False whenever there is
+ * no usable state folder, no baseline, no digest, or the baseline cannot be read whole.
+ */
+export function reviewBaselineAnchors(sys: System, root: string, dir: string | null | undefined, sessionId: string, recordSha256: string | null): boolean {
+  const base = usableSeatStateDir(root, dir);
+  if (base === null || recordSha256 === null) return false;
+  const baseline = parseReviewBaseline(readReviewBaseline(sys, base, sessionId), sessionId, null);
+  return baseline !== null && baseline.recordSha256 === recordSha256;
 }
 
 /** Are the bytes about to be sealed for the gatekeeper still the bytes the reviewer reviewed? */
@@ -794,6 +866,15 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   // the candidate by reviewing it. Such a folder is not written to and not read from; the review runs as it always did.
   const keptDir = input.keptSections !== undefined && outsideCheckout(root, input.keptSections.dir) ? input.keptSections.dir : null;
   const earlier = input.earlierFindings ?? [];
+  // DELTA MODE (contract 11, B): the loop's own word, and an earlier record with findings to answer. Nothing read from the checkout sets it.
+  const delta = input.deltaReview === true && earlier.length > 0;
+  // What a delta review is told about the paths: those changed since the candidate its earlier review recorded, from trusted state, or none.
+  const deltaChanged = (): readonly string[] | null => {
+    const base = usableSeatStateDir(root, input.seatStateDir);
+    const baseline = base === null ? null : parseReviewBaseline(readReviewBaseline(sys, base, input.sessionId), input.sessionId, subject.baseHead);
+    return baseline === null ? null : changedSince(baseline.entries, before.identity.entries, input.sessionId);
+  };
+  const deltaInstruction: DeltaReview | undefined = delta ? { changed: deltaChanged() } : undefined;
 
   /**
    * ONE REVIEW SESSION, AND EVERYTHING THAT IS CHECKED ABOUT ONE: the candidate unchanged after it, the outcome, the read
@@ -801,7 +882,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
    * each with its own nonce. `retryable` is offered per session, exactly as Card 55 set it.
    */
   type SessionResult =
-    | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly text: string; readonly counted: string | null }
+    | { readonly ok: true; readonly verdict: ReviewVerdict; readonly reviews: readonly string[]; readonly findings: readonly ReviewFinding[]; readonly followUps: readonly ReviewFinding[]; readonly text: string; readonly counted: string | null }
     | {
         readonly ok: false;
         readonly problems: readonly string[];
@@ -896,9 +977,9 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       );
     }
     const text = reviewerText(outcome.stdout);
-    const parsed = parseReviewerVerdict(text, nonce);
+    const parsed = parseReviewerVerdict(text, nonce, { delta });
     if (!parsed.ok) return refuse(parsed.problem, lost());
-    return { ok: true, verdict: parsed.verdict, reviews: parsed.reviews, findings: parsed.findings, text, counted };
+    return { ok: true, verdict: parsed.verdict, reviews: parsed.reviews, findings: parsed.findings, followUps: parsed.followUps ?? [], text, counted };
   };
 
   /** The ONE record of a review, single-session or sectioned, bound to the candidate named before the first dispatch. */
@@ -907,6 +988,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     verdict: ReviewVerdict,
     reviewsPerformed: readonly string[],
     findings: readonly ReviewFinding[],
+    followUps: readonly ReviewFinding[],
     sections?: readonly SectionRecord[],
     log?: readonly string[],
   ): IndependentReviewResult => {
@@ -944,6 +1026,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       verdict,
       findings,
       recordedAt: input.now,
+      ...(followUps.length > 0 ? { followUps } : {}),
+      ...(delta ? { deltaReview: true as const } : {}),
       ...(sections !== undefined ? { sections } : {}),
     };
     const problems = reviewerRecordProblems(record, subject, nonce);
@@ -956,7 +1040,22 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       return { ok: false, problems: ["the reviewer record's place is not a plain file inside the repository (a link, a file with a second name, or a folder on the way that is one); no record is written and nothing is credited"], ...(log !== undefined ? { log } : {}) };
     }
     const written = writeReviewerRecord(sys, root, record);
-    return { ok: true, record, recordSha256: createHash('sha256').update(written, 'utf8').digest('hex'), ...(log !== undefined ? { log } : {}) };
+    const recordSha256 = createHash('sha256').update(written, 'utf8').digest('hex');
+    // THE BASELINE (contract 11, B): the candidate this complete review recorded, in trusted state, for a later delta review to name what changed.
+    // Best effort. A missing baseline only means a later delta review names no paths; it relaxes nothing.
+    const stateBase = usableSeatStateDir(root, input.seatStateDir);
+    if (stateBase !== null) {
+      const baseline = {
+        schemaVersion: '1',
+        sessionId: subject.sessionId,
+        baseHead: subject.baseHead,
+        candidateDigest: subject.candidateDigest,
+        recordSha256,
+        entries: before.identity.entries.map((e) => ({ path: e.path, state: e.state, blob: e.blob, mode: e.mode })),
+      };
+      writeReviewBaseline(sys, root, stateBase, subject.sessionId, `${JSON.stringify(baseline, null, 2)}\n`);
+    }
+    return { ok: true, record, recordSha256, ...(log !== undefined ? { log } : {}) };
   };
 
   /**
@@ -1087,13 +1186,13 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       const nonce = input.nonce ?? randomBytes(16).toString('hex');
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun] };
-      const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier), nonce);
+      const one = session(reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction), nonce);
       if (one.ok) {
         // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
         // is of the base, the session's own two records and the text on disk as well, for a first attempt and a repeat alike.
         const after = moved();
         if (after !== null) return { ok: false, problems: [`${after} while it was being reviewed; the review is discarded and nothing is credited`, ...(one.counted === null ? [] : [one.counted])] };
-        return write(nonce, one.verdict, one.reviews, one.findings);
+        return write(nonce, one.verdict, one.reviews, one.findings, one.followUps);
       }
       if (one.usageLimit !== undefined) return limitedResult(one.usageLimit, one.problems);
       const { counted: _counted, ...refused } = one;
@@ -1155,7 +1254,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     sectionIndex: place.index,
     sectionTotal: place.total,
     instructionSha256: createHash('sha256')
-      .update(sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, '0'.repeat(32), earlier), 'utf8')
+      .update(sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, '0'.repeat(32), earlier, deltaInstruction), 'utf8')
       .digest('hex'),
   });
   for (const [i, section] of plan.sections.entries()) {
@@ -1194,7 +1293,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         return { ok: false, problems: [`${before} before ${named} was asked for; the sections of one review are all of the same candidate on the same base, so nothing is credited`], log };
       }
       nonce = sectionNonce(section.key, attempt);
-      const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier);
+      const instruction = sectionReviewInstruction(input.brief.records.briefPath, subject, section, place, sized, requested, nonce, earlier, deltaInstruction);
       if (instruction.length > SECTION_INSTRUCTION_MAX) {
         return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
       }
@@ -1221,6 +1320,11 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     // REPLACE the earlier ones in the runner, and a STILL_OPEN disposition hands an earlier objection on to one of them; so a
     // finding with no summary would carry an objection forward as nothing, for the implementer and for the next reviewer.
     // The verdict parser accepts a missing summary as empty (unchanged for a single session); a section is refused for it.
+    // A FOLLOW-UP SAYS WHAT IT FOUND, as a finding does (contract 11, B): one with no summary cannot be read by the next reviewer or the owner.
+    const blankUp = got.followUps.findIndex((f) => f.summary.trim() === '');
+    if (blankUp !== -1) {
+      return { ok: false, problems: [`${named}: follow-up ${blankUp + 1} of the section has no summary; it is not accepted`, ...(got.counted === null ? [] : [`${named}: ${got.counted}`])], log };
+    }
     const blank = got.findings.findIndex((f) => f.summary.trim() === '');
     if (blank !== -1) {
       return { ok: false, problems: [`${named}: finding ${blank + 1} of the section has no summary; a finding that says nothing cannot be corrected or answered for, so the section is not accepted`, ...(got.counted === null ? [] : [`${named}: ${got.counted}`])], log };
@@ -1228,6 +1332,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     const disposed = parseSectionDispositions(got.text, nonce, earlier.length, got.findings.length);
     if (!disposed.ok) return { ok: false, problems: [`${named}: ${disposed.problem}`, ...(got.counted === null ? [] : [`${named}: ${got.counted}`])], log };
     const renamed = sectionFindings(section.key, got.findings);
+    const followUps = sectionFollowUps(section.key, got.followUps);
     // The loop writes both names: the earlier finding's own id beside its handle, and the id it gave the carrying finding.
     const dispositions: FindingDisposition[] = disposed.dispositions.map((d) => ({
       handle: earlierHandle(d.earlier),
@@ -1237,7 +1342,10 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       ...(d.finding !== undefined ? { finding: (renamed[d.finding] as ReviewFinding).id } : {}),
     }));
     done.push({
-      record: { key: section.key, kind: section.kind, paths: section.paths, nonce, verdict: got.verdict, reviewsPerformed: got.reviews, findingIds: renamed.map((f) => f.id), dispositions },
+      record: {
+        key: section.key, kind: section.kind, paths: section.paths, nonce, verdict: got.verdict, reviewsPerformed: got.reviews, findingIds: renamed.map((f) => f.id), dispositions,
+        ...(followUps.length > 0 ? { followUps } : {}),
+      },
       findings: renamed,
     });
     // KEPT ONLY NOW (K1): the session answered with no denial, its verdict line was read, its findings and dispositions hold.
@@ -1279,6 +1387,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     aggregateVerdict(done.map((d) => d.record.verdict)),
     performed,
     done.flatMap((d) => d.findings),
+    done.flatMap((d) => d.record.followUps ?? []),
     done.map((d) => d.record),
     log,
   );
