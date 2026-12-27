@@ -1,36 +1,21 @@
 'use strict';
 /*
  * ts-ast: the one TypeScript syntax-tree reader the validators share (contract F20, slice 1).
- *
- * WHY. The validators pinned loop sources with text and token scans (lib/source-scan.cjs). Those cannot place a statement
- * inside its block, cannot tell a type position from a write (C7-R1, C7-D7), and miss forms. This file parses the source
- * with the TypeScript parser the agent already uses (projectos/agent/node_modules/typescript) and answers structure
- * questions on the tree.
- *
- * CONTRACT. CommonJS, no dependency of its own, and `require` runs nothing. Every query returns a result whose `status` is:
- *   ok           the answer is definitive (for guardedBetween: `guarded` true or false)
- *   not-found    the named thing does not exist in the text
- *   unsupported  the question is outside what this file decides (ambiguous shadowing, two functions of one name, a shape
- *                beyond the simple sense defined below). Never a pass.
- *   unreadable   the text did not parse, the parser is unavailable, or an internal error occurred. `cause` says which:
- *                'input' (not a string, or an unknown file kind), 'syntax' (parse diagnostics), 'loader', 'internal'.
- * A caller takes only `status: 'ok'` with the expected answer as a pass. Nothing throws past this boundary.
- *
- * PARSE. ts.createSourceFile with an explicit ScriptKind for .ts .tsx .js .cjs .mjs (a shebang line is trivia). Any parse
- * diagnostic is unreadable (cause 'syntax'), never a partial tree. Parses are memoised by (kind, sha256 of the text), so a
- * mutated text is a different key and a pristine parse is never returned for it. The memo is bounded by entry count and by
- * total characters, evicting the least recently used.
- *
- * WHAT IS PROMISED. Syntactic, not semantic: no type checking (no program), no aliases, helper functions or dynamic writes.
- * Writes are classified from the tree, so comments, strings, property writes, object keys, type positions and type-parameter
- * defaults are never writes by construction. Shadowing is resolved per scope; `binds` names the declaration a write reaches.
- */
-const fs = require("fs");
+ * Results: ok (definitive), not-found (functionBody only), unsupported (outside the rule, or not a node of a parsed text),
+ * unreadable (cause: input | syntax | loader | internal). Only status 'ok' with the expected answer is a pass.
+ * BINDING RULE: every declaration of a name is collected (var, let, const, parameters, functions, classes, function and class
+ * expression names, enums, namespaces, imports, import-equals, catch, type parameters, type aliases, interfaces). Regions:
+ * var -> function body / module block / source file; let, const, class, function, enum, namespace, import -> the block
+ * container; parameter -> its function; named expression -> the expression. A binding is ok only when the file has no `with`,
+ * no direct eval, no block-level function of the name, no two regions of the name that nest or coincide, and the identifier is
+ * a value reference. Otherwise unsupported. Syntactic only: no type checking, no program, no alias or cross-function analysis.
+ */const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
 const ROOT = path.resolve(__dirname, "..", "..", "..");
 const SUPPORTED_MAJOR = 5;
+const VERSION = /^(\d+)\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const CACHE_MAX_ENTRIES = 32;
 const CACHE_MAX_CHARS = 8000000;
 const KINDS = { ".ts": "TS", ".tsx": "TSX", ".js": "JS", ".cjs": "JS", ".mjs": "JS" };
@@ -39,6 +24,9 @@ const COMPOUND = ["PlusEqualsToken", "MinusEqualsToken", "AsteriskEqualsToken", 
   "AmpersandEqualsToken", "BarEqualsToken", "CaretEqualsToken"];
 const LOGICAL = ["AmpersandAmpersandEqualsToken", "BarBarEqualsToken", "QuestionQuestionEqualsToken"];
 const DECLARATION_FORMS = new Set(["declaration", "destructuring-declaration", "for-binding", "parameter-default"]);
+const ENCLOSING_KINDS = new Set(["function", "loop", "try", "finally", "labelled", "block"]);
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u;
+const KEY_UNKNOWN = {};
 
 const ok = (o) => Object.assign({ status: "ok" }, o);
 const notFound = (why) => ({ status: "not-found", why });
@@ -56,63 +44,68 @@ function guard(fn) {
 // ---- the confined loader ----
 const loaded = new Map();
 function loadTypeScript(root = ROOT) {
-  if (!loaded.has(root)) loaded.set(root, guard(() => loadNow(root)));
-  return loaded.get(root);
+  const key = path.resolve(root);
+  if (!loaded.has(key)) loaded.set(key, guard(() => loadNow(key)));
+  return loaded.get(key);
 }
+const within = (outer, inner) => inner.startsWith(outer + path.sep);
+const majorOf = (v) => {
+  const m = typeof v === "string" ? VERSION.exec(v) : null;
+  return m ? Number(m[1]) : null;
+};
 
+const real = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch (e) {
+    return null;
+  }
+};
 function loadNow(root) {
   const hint = 'run "npm ci" in projectos/agent (the validators read the TypeScript parser from there)';
   const fail = (why) => unreadable("loader", why, 0);
-  const base = path.join(root, "projectos", "agent", "node_modules");
-  let realBase;
-  let realPkg;
-  try {
-    realBase = fs.realpathSync(base);
-    realPkg = fs.realpathSync(path.join(base, "typescript"));
-  } catch (e) {
-    return fail(`typescript is not installed at projectos/agent/node_modules/typescript; ${hint}`);
-  }
-  if (!realPkg.startsWith(realBase + path.sep)) return fail("projectos/agent/node_modules/typescript resolves outside its folder; refused");
-  let meta;
+  const realRoot = real(root);
+  if (!realRoot) return fail("the repository root cannot be read");
+  const realBase = real(path.join(realRoot, "projectos", "agent", "node_modules"));
+  const realPkg = realBase && real(path.join(realBase, "typescript"));
+  if (!realPkg) return fail(`typescript is not installed at projectos/agent/node_modules/typescript; ${hint}`);
+  if (!within(realRoot, realBase)) return fail("projectos/agent/node_modules resolves outside the repository; refused");
+  if (!within(realBase, realPkg)) return fail("projectos/agent/node_modules/typescript resolves outside its folder; refused");
+  let meta = null;
   try {
     meta = JSON.parse(fs.readFileSync(path.join(realPkg, "package.json"), "utf8"));
   } catch (e) {
-    return fail(`the typescript package.json cannot be read; ${hint}`);
+    meta = null;
   }
-  if (Number(String(meta.version).split(".")[0]) !== SUPPORTED_MAJOR) {
-    return fail(`typescript ${meta.version} is not supported (need major ${SUPPORTED_MAJOR}); ${hint}`);
+  if (!meta || majorOf(meta.version) !== SUPPORTED_MAJOR) {
+    return fail(`the typescript package is not readable or not major ${SUPPORTED_MAJOR} (${meta ? JSON.stringify(meta.version) : "no metadata"}); ${hint}`);
   }
-  let entry;
-  try {
-    entry = fs.realpathSync(path.join(realPkg, meta.main || "lib/typescript.js"));
-  } catch (e) {
-    return fail(`the typescript entry file is missing; ${hint}`);
-  }
-  if (!entry.startsWith(realPkg + path.sep)) return fail("the typescript entry file resolves outside its folder; refused");
-  let ts;
+  const entry = real(path.join(realPkg, typeof meta.main === "string" ? meta.main : "lib/typescript.js"));
+  if (!entry) return fail(`the typescript entry file is missing; ${hint}`);
+  if (!within(realPkg, entry)) return fail("the typescript entry file resolves outside its folder; refused");
+  let ts = null;
   try {
     ts = require(entry);
   } catch (e) {
     return fail(`typescript failed to load: ${e && e.message ? e.message : e}`);
   }
-  if (!ts || typeof ts.createSourceFile !== "function" || !ts.ScriptKind || !ts.SyntaxKind) return fail("the loaded module is not a TypeScript compiler");
-  // The parser must report a broken source as diagnostics in a list, or every "unreadable" answer would be a lie.
+  if (!ts || typeof ts.createSourceFile !== "function" || !ts.ScriptKind || !ts.SyntaxKind || majorOf(ts.version) !== SUPPORTED_MAJOR) {
+    return fail("the loaded module is not a TypeScript 5 compiler");
+  }
+  // A broken source must come back as diagnostics in a list, or every 'unreadable' answer would be a lie.
   const probe = ts.createSourceFile("probe.ts", "let = ;\n", ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   if (!Array.isArray(probe.parseDiagnostics) || probe.parseDiagnostics.length === 0) return fail("the parser does not report syntax errors as diagnostics; refused");
   return { ok: true, status: "ok", ts, version: ts.version };
 }
 
-const tsOrNull = () => {
-  const L = loadTypeScript();
-  return L.ok ? L.ts : null;
-};
+
 
 // ---- the memoised parse ----
 const memo = new Map();
 let memoChars = 0;
-function remember(key, result, chars) {
-  memo.set(key, { result, chars });
-  memoChars += chars;
+function remember(key, entry) {
+  memo.set(key, entry);
+  memoChars += entry.chars;
   while (memo.size > 0 && (memo.size > CACHE_MAX_ENTRIES || memoChars > CACHE_MAX_CHARS)) {
     const oldest = memo.keys().next().value;
     memoChars -= memo.get(oldest).chars;
@@ -124,7 +117,7 @@ function parse(text, fileName) {
   return parseFromRoot(ROOT, text, fileName);
 }
 
-/** The parse, with the parser loaded from `root`. Exported for the self-test only: validators call parse(), which uses the repository root. */
+/** The parse with the parser loaded from `root`. Exported for the self-test only: validators call parse(). */
 function parseFromRoot(root, text, fileName) {
   return guard(() => {
     if (typeof text !== "string") return unreadable("input", "the text is not a string, so it cannot be read", 0);
@@ -133,22 +126,26 @@ function parseFromRoot(root, text, fileName) {
     const L = loadTypeScript(root);
     if (!L.ok) return L;
     const kind = KINDS[ext];
-    const key = kind + ":" + crypto.createHash("sha256").update(text, "utf8").digest("hex");
-    if (memo.has(key)) {
-      const hit = memo.get(key);
+    const key = kind + ":" + crypto.createHash("sha256").update(text, "utf16le").digest("hex");
+    const hit = memo.get(key);
+    if (hit && hit.text === text) {
       memo.delete(key);
       memo.set(key, hit);
       return hit.result;
     }
+    if (hit) {
+      memoChars -= hit.chars;
+      memo.delete(key);
+    }
     const ts = L.ts;
     const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind[kind]);
     const result = resultOfSourceFile(ts, sf, kind);
-    remember(key, result, text.length);
+    remember(key, { text, result, chars: text.length });
     return result;
   });
 }
 
-/** A parsed source file as a result: any parse diagnostic is unreadable (syntax), a non-list is unreadable (internal). */
+/** A parsed source file as a result: any parse diagnostic is unreadable (syntax); a non-list diagnostic field is internal. */
 function resultOfSourceFile(ts, sf, kind) {
   const diags = sf.parseDiagnostics;
   if (!Array.isArray(diags)) return unreadable("internal", "the parser did not report its diagnostics as a list", 0);
@@ -156,24 +153,43 @@ function resultOfSourceFile(ts, sf, kind) {
   return { ok: true, status: "ok", sf, ts, kind };
 }
 
+/** A parse result that can be queried: an ok parse result, or the unreadable/unsupported result to return. */
 const need = (p) => {
   if (!p || typeof p !== "object") return unreadable("input", "no parsed text was given", 0);
   if (p.status !== "ok") return unreadable(p.cause || "input", p.why || "the text was not parsed", p.at || 0);
+  if (!p.sf || !p.ts || typeof p.ts.SyntaxKind !== "object") return unreadable("input", "the argument is not a parse result", 0);
   return p;
 };
+
+/** The node a query was given, checked: a parse result or any non-node is refused before the walk. */
+function nodeIn(node) {
+  const L = loadTypeScript();
+  if (!L.ok) return L;
+  const ts = L.ts;
+  if (node && typeof node === "object" && node.status !== undefined) {
+    return node.status === "ok" ? unsupported("a parse result is not a node; pass its sf") : need(node);
+  }
+  if (!node || typeof node !== "object" || typeof node.kind !== "number" || typeof node.pos !== "number") return unsupported("not a node");
+  const sf = sourceOf(node);
+  if (!ts.isSourceFile(sf)) return unsupported("not a node of a parsed text");
+  return { ok: true, ts, sf };
+}
 
 const sourceOf = (node) => {
   let n = node;
   while (n.parent) n = n.parent;
   return n;
 };
+const contains = (outer, node) => {
+  for (let n = node; n; n = n.parent) if (n === outer) return true;
+  return false;
+};
 
 // ---- node classes ----
 const isFunctionLike = (ts, n) => ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n) ||
   ts.isMethodDeclaration(n) || ts.isConstructorDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) ||
   ts.isClassStaticBlockDeclaration(n);
-const isScopeNode = (ts, n) => isFunctionLike(ts, n) || ts.isSourceFile(n) || ts.isBlock(n) || ts.isCaseBlock(n) ||
-  ts.isModuleBlock(n) || ts.isForStatement(n) || ts.isForInStatement(n) || ts.isForOfStatement(n) || ts.isCatchClause(n);
+const isLoop = (ts, n) => ts.isForStatement(n) || ts.isForInStatement(n) || ts.isForOfStatement(n) || ts.isWhileStatement(n) || ts.isDoStatement(n);
 const unparen = (ts, n) => {
   let e = n;
   while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e) || ts.isSatisfiesExpression(e)) {
@@ -181,6 +197,7 @@ const unparen = (ts, n) => {
   }
   return e;
 };
+const ambientNode = (ts, n) => (n.flags & ts.NodeFlags.Ambient) !== 0 || sourceOf(n).isDeclarationFile === true;
 
 // Identifiers bound by a binding name: { id, viaDefault } (viaDefault: a default value on the path to it).
 function boundNames(ts, name, out = [], viaDefault = false) {
@@ -191,63 +208,128 @@ function boundNames(ts, name, out = [], viaDefault = false) {
   return out;
 }
 
-// The declarations a scope introduces, as a Map name -> { node, kind, scope }. Var declarations hoist to the function.
-function declaredIn(ts, scope, cache) {
-  if (cache.has(scope)) return cache.get(scope);
-  const m = new Map();
-  const add = (list, kind) => {
-    for (const b of list) if (!m.has(b.id.text)) m.set(b.id.text, { node: b.id, kind, scope });
-  };
-  const lexical = (statements) => {
-    for (const s of statements) {
-      if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.BlockScoped) {
-        const kind = s.declarationList.flags & ts.NodeFlags.Const ? "const" : "let";
-        for (const d of s.declarationList.declarations) add(boundNames(ts, d.name), kind);
-      } else if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isEnumDeclaration(s)) && s.name) {
-        add([{ id: s.name }], ts.isFunctionDeclaration(s) ? "function" : "class");
-      } else if (ts.isImportDeclaration(s) && s.importClause) {
-        const ic = s.importClause;
-        if (ic.name) add([{ id: ic.name }], "import");
-        const nb = ic.namedBindings;
-        if (nb && ts.isNamespaceImport(nb)) add([{ id: nb.name }], "import");
-        if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) add([{ id: el.name }], "import");
-      }
-    }
-  };
-  if (isFunctionLike(ts, scope) || ts.isSourceFile(scope)) {
-    for (const p of scope.parameters || []) add(boundNames(ts, p.name), "param");
-    const visitVars = (n) => {
-      if (n !== scope && isFunctionLike(ts, n)) return;
-      if (ts.isVariableDeclarationList(n) && !(n.flags & ts.NodeFlags.BlockScoped)) {
-        for (const d of n.declarations) add(boundNames(ts, d.name), "var");
-      }
-      ts.forEachChild(n, visitVars);
-    };
-    ts.forEachChild(scope, visitVars);
-    if (scope.body && ts.isBlock(scope.body)) lexical(scope.body.statements);
-    if (ts.isSourceFile(scope)) lexical(scope.statements);
-  } else if (ts.isBlock(scope) || ts.isModuleBlock(scope)) lexical(scope.statements);
-  else if (ts.isCaseBlock(scope)) for (const c of scope.clauses) lexical(c.statements);
-  else if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
-    const init = scope.initializer;
-    if (init && ts.isVariableDeclarationList(init) && init.flags & ts.NodeFlags.BlockScoped) {
-      const kind = init.flags & ts.NodeFlags.Const ? "const" : "let";
-      for (const d of init.declarations) add(boundNames(ts, d.name), kind);
-    }
-  } else if (ts.isCatchClause(scope) && scope.variableDeclaration) add(boundNames(ts, scope.variableDeclaration.name), "catch");
-  cache.set(scope, m);
-  return m;
+// The block-like container a statement or declaration sits in (a case clause's container is its case block).
+function containerOf(ts, n) {
+  let p = n.parent;
+  if (p && (ts.isCaseClause(p) || ts.isDefaultClause(p))) p = p.parent;
+  return p;
 }
-
-// The declaration an identifier node reaches, or null when no scope in the file declares it.
-function bindingOfNode(ts, id, cache) {
-  const name = id.text;
-  for (let a = id.parent; a; a = a.parent) {
-    if (!isScopeNode(ts, a)) continue;
-    const hit = declaredIn(ts, a, cache).get(name);
-    if (hit) return hit;
+// The var boundary: the function body (or the function itself with no block body), a module block, or the source file.
+function varRegion(ts, n) {
+  for (let a = n.parent; a; a = a.parent) {
+    if (isFunctionLike(ts, a)) return a.body && ts.isBlock(a.body) ? a.body : a;
+    if (ts.isSourceFile(a) || ts.isModuleBlock(a)) return a;
   }
   return null;
+}
+// A function declared directly in a function body, a module block or a source file is not sloppy block hoisting.
+const plainFunctionSite = (ts, f) => {
+  const p = f.parent;
+  return ts.isSourceFile(p) || ts.isModuleBlock(p) || (ts.isBlock(p) && !!p.parent && isFunctionLike(ts, p.parent) && p.parent.body === p);
+};
+
+/** Every declaration the node itself introduces, as add(name, identifierNode, kind, region). */
+function declareOf(ts, n, add) {
+  const names = (name, kind, region) => boundNames(ts, name).forEach((b) => add(b.id.text, b.id, kind, region));
+  const id = (x, kind, region) => add(x.text, x, kind, region);
+  if (ts.isVariableDeclaration(n) && ts.isCatchClause(n.parent)) return names(n.name, "catch", n.parent);
+  if (ts.isVariableDeclaration(n)) {
+    const list = n.parent;
+    const scoped = list.flags & ts.NodeFlags.BlockScoped;
+    const kind = scoped ? (list.flags & ts.NodeFlags.Const ? "const" : "let") : "var";
+    const region = !scoped ? varRegion(ts, n) : ts.isVariableStatement(list.parent) ? containerOf(ts, list.parent) : list.parent;
+    return names(n.name, kind, region);
+  }
+  if (ts.isParameter(n)) return names(n.name, "param", n.parent);
+  if (ts.isFunctionDeclaration(n) && n.name) return id(n.name, "function", containerOf(ts, n));
+  if (ts.isClassDeclaration(n) && n.name) return id(n.name, "class", containerOf(ts, n));
+  if (ts.isFunctionExpression(n) && n.name) return id(n.name, "named-function-expression", n);
+  if (ts.isClassExpression(n) && n.name) return id(n.name, "named-class-expression", n);
+  if (ts.isEnumDeclaration(n)) {
+    id(n.name, "enum", containerOf(ts, n));
+    for (const m of n.members) if (ts.isIdentifier(m.name)) id(m.name, "enum-member", n);
+    return undefined;
+  }
+  if (ts.isModuleDeclaration(n) && ts.isIdentifier(n.name)) return id(n.name, "namespace", containerOf(ts, n));
+  if (ts.isImportDeclaration(n) && n.importClause) {
+    const ic = n.importClause;
+    const nb = ic.namedBindings;
+    const where = containerOf(ts, n);
+    if (ic.name) id(ic.name, "import", where);
+    if (nb && ts.isNamespaceImport(nb)) id(nb.name, "import", where);
+    if (nb && ts.isNamedImports(nb)) for (const el of nb.elements) id(el.name, "import", where);
+    return undefined;
+  }
+  if (ts.isImportEqualsDeclaration(n)) return id(n.name, "import-equals", containerOf(ts, n));
+  if (ts.isTypeAliasDeclaration(n)) return id(n.name, "type", containerOf(ts, n));
+  if (ts.isInterfaceDeclaration(n)) return id(n.name, "interface", containerOf(ts, n));
+  if (ts.isTypeParameterDeclaration(n)) return id(n.name, "typeparam", n.parent);
+  return undefined;
+}
+
+
+/**
+ * The declaration table of one parsed file, built once: byName (every declaration of each name), blockerAll (a reason no
+ * name can be answered), blockers (name -> reason), conflict (name -> reason when two of its regions nest or coincide).
+ */
+const tables = new WeakMap();
+function tableOf(ts, sf) {
+  if (tables.has(sf)) return tables.get(sf);
+  const t = { byName: new Map(), blockerAll: null, blockers: new Map(), conflict: new Map() };
+  const add = (name, id, kind, region) => {
+    if (!t.byName.has(name)) t.byName.set(name, []);
+    t.byName.get(name).push({ id, kind, region, start: id.getStart(sf) });
+  };
+  const visit = (n) => {
+    if (ts.isWithStatement(n)) t.blockerAll = t.blockerAll || "a with statement makes the binding of every name unknowable";
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "eval") t.blockerAll = t.blockerAll || "a direct eval can declare names at run time";
+    if (ts.isFunctionDeclaration(n) && n.name && !plainFunctionSite(ts, n)) {
+      t.blockers.set(n.name.text, `function ${n.name.text} is declared in a block, so sloppy-mode hoisting is not decided`);
+    }
+    declareOf(ts, n, add);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  for (const [name, list] of t.byName) {
+    const pair = list.find((a, i) => list.slice(i + 1).some((b) => contains(a.region, b.region) || contains(b.region, a.region)));
+    if (pair) {
+      const other = list.find((b) => b !== pair && (contains(pair.region, b.region) || contains(b.region, pair.region)));
+      t.conflict.set(name, `${name} is declared at offset ${pair.start} and at offset ${other.start} in nested or overlapping scopes`);
+    }
+  }
+  tables.set(sf, t);
+  return t;
+}
+
+
+// A position where an identifier is a value reference (or a declaration of its own name, checked by the caller).
+function valueReference(ts, id) {
+  const p = id.parent;
+  if (!p) return false;
+  const memberName = (ts.isPropertyAccessExpression(p) || ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) ||
+    ts.isPropertyDeclaration(p) || ts.isGetAccessorDeclaration(p) || ts.isSetAccessorDeclaration(p) ||
+    ts.isPropertySignature(p) || ts.isMethodSignature(p) || ts.isEnumMember(p)) && p.name === id;
+  if (memberName || ts.isQualifiedName(p) || ts.isMetaProperty(p) || ts.isLabeledStatement(p) || ts.isBreakStatement(p) ||
+    ts.isContinueStatement(p) || ts.isExportSpecifier(p) || ts.isJsxAttribute(p) || (ts.isBindingElement(p) && p.propertyName === id)) {
+    return false;
+  }
+  for (let a = p; a; a = a.parent) if (ts.isTypeNode(a)) return false;
+  return true;
+}
+
+/** The declaration a value reference reaches: { ok, decl } (decl null when none reaches it), or unsupported. */
+function resolve(ts, sf, id) {
+  const t = tableOf(ts, sf);
+  const name = id.text;
+  if (t.blockerAll) return unsupported(t.blockerAll);
+  if (t.blockers.has(name)) return unsupported(t.blockers.get(name));
+  const list = t.byName.get(name) || [];
+  const own = list.find((d) => d.id === id);
+  if (!own && !valueReference(ts, id)) return unsupported(`${name} at offset ${id.getStart(sf)} is not a value reference`);
+  if (t.conflict.has(name)) return unsupported(t.conflict.get(name));
+  if (own) return { ok: true, decl: own };
+  const hit = list.find((d) => contains(d.region, id));
+  return { ok: true, decl: hit || null };
 }
 
 // Assignment operator kind -> form. `=` is an assignment, the logical forms and the compound forms as named.
@@ -282,25 +364,23 @@ function targetsOf(ts, n, form, name, record) {
 
 // ---- queries ----
 
-/** Every executable write to the plain identifier `name` inside `scope` (default: the whole file). */
+/** Every executable write to the plain identifier `name` inside `scope` (default: the whole file), each with its `binds`. */
 function writesTo(parsed, name, scope) {
   return guard(() => {
     const p = need(parsed);
     if (p.status !== "ok") return p;
     const { ts, sf } = p;
-    if (typeof name !== "string" || !/^[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u.test(name)) return unsupported("the name is not a plain identifier");
-    if (scope && sourceOf(scope) !== sf) return unsupported("the scope is not a node of this text");
+    if (typeof name !== "string" || !IDENTIFIER.test(name)) return unsupported("the name is not a plain identifier");
+    if (scope && (typeof scope !== "object" || sourceOf(scope) !== sf)) return unsupported("the scope is not a node of this text");
+    const t = tableOf(ts, sf);
+    if (t.blockerAll) return unsupported(t.blockerAll);
+    if (t.blockers.has(name)) return unsupported(t.blockers.get(name));
     const forms = assignForms(ts);
     const found = new Map();
     const record = (id, form) => {
       if (!found.has(id)) found.set(id, form);
     };
-    let blocker = null;
     const visit = (n) => {
-      if (ts.isWithStatement(n)) blocker = "a with statement makes the binding of every name unknowable";
-      if (ts.isFunctionDeclaration(n) && n.name && n.name.text === name && !(ts.isSourceFile(n.parent) || (ts.isBlock(n.parent) && isFunctionLike(ts, n.parent.parent)))) {
-        blocker = "a function declaration of this name in a block (sloppy hoisting) is not decided";
-      }
       if (ts.isBinaryExpression(n) && forms.has(n.operatorToken.kind)) {
         targetsOf(ts, n.left, forms.get(n.operatorToken.kind), name, record);
       } else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) &&
@@ -308,14 +388,14 @@ function writesTo(parsed, name, scope) {
         targetsOf(ts, n.operand, "update", name, record);
       } else if ((ts.isForInStatement(n) || ts.isForOfStatement(n)) && !ts.isVariableDeclarationList(n.initializer)) {
         targetsOf(ts, n.initializer, "for-in-of", name, record);
-      } else if (ts.isVariableDeclaration(n)) {
+      } else if (ts.isVariableDeclaration(n) && !ambientNode(ts, n)) {
         const inFor = ts.isVariableDeclarationList(n.parent) && n.parent.parent && (ts.isForInStatement(n.parent.parent) || ts.isForOfStatement(n.parent.parent));
         for (const b of boundNames(ts, n.name)) {
           if (b.id.text !== name) continue;
           if (inFor) record(b.id, "for-binding");
           else if (n.initializer || b.viaDefault) record(b.id, ts.isIdentifier(n.name) ? "declaration" : "destructuring-declaration");
         }
-      } else if (ts.isParameter(n)) {
+      } else if (ts.isParameter(n) && !ambientNode(ts, n)) {
         for (const b of boundNames(ts, n.name)) {
           if (b.id.text === name && (n.initializer || b.viaDefault)) record(b.id, "parameter-default");
         }
@@ -323,21 +403,21 @@ function writesTo(parsed, name, scope) {
       ts.forEachChild(n, visit);
     };
     visit(sf);
-    if (blocker) return unsupported(blocker);
     const bounds = scope ? { pos: scope.getStart(sf), end: scope.end } : null;
-    const cache = new Map();
     const writes = [];
     for (const [id, form] of found) {
       const start = id.getStart(sf);
       if (bounds && (start < bounds.pos || id.end > bounds.end)) continue;
-      const b = bindingOfNode(ts, id, cache);
+      const r = resolve(ts, sf, id);
+      if (r.status) return r;
+      const d = r.decl;
       writes.push({
         node: id,
         start,
         end: id.end,
         form,
         declaration: DECLARATION_FORMS.has(form),
-        binds: b ? { node: b.node, kind: b.kind, start: b.node.getStart(sf) } : null,
+        binds: d ? { node: d.id, kind: d.kind, start: d.start } : null,
       });
     }
     writes.sort((a, b) => a.start - b.start);
@@ -345,36 +425,65 @@ function writesTo(parsed, name, scope) {
   });
 }
 
-/** The declaration an identifier node reaches: { status:'ok', decl:{node,kind,start} } or not-found. */
+/** The declaration an identifier node reaches: { status:'ok', decl:{node,kind,start} | null }. */
 function bindingOf(parsed, idNode) {
   return guard(() => {
     const p = need(parsed);
     if (p.status !== "ok") return p;
-    if (!idNode || !p.ts.isIdentifier(idNode) || sourceOf(idNode) !== p.sf) return unsupported("not an identifier of this text");
-    const b = bindingOfNode(p.ts, idNode, new Map());
-    if (!b) return notFound("no declaration in the file");
-    return ok({ decl: { node: b.node, kind: b.kind, start: b.node.getStart(p.sf) } });
+    if (!idNode || typeof idNode !== "object" || !p.ts.isIdentifier(idNode) || sourceOf(idNode) !== p.sf) {
+      return unsupported("not an identifier of this text");
+    }
+    const r = resolve(p.ts, p.sf, idNode);
+    if (r.status) return r;
+    return ok({ decl: r.decl ? { node: r.decl.id, kind: r.decl.kind, start: r.decl.start } : null });
   });
 }
 
-/** The one function (declaration, method, accessor or `const f = () =>`) named `name` that has a body. */
+/** The one function named `name` that has a body. Refused when a second candidate could be it (see the notes in the body). */
 function functionBody(parsed, name) {
   return guard(() => {
     const p = need(parsed);
     if (p.status !== "ok") return p;
     const { ts } = p;
+    if (typeof name !== "string") return unsupported("the name is not a string");
     const hits = [];
+    const other = [];
+    let unknownKey = false;
+    // A member key: its text when written directly (identifier, string, number, or a computed literal), null for Symbol.x, KEY_UNKNOWN otherwise.
+    const keyText = (k) => {
+      if (ts.isIdentifier(k) || ts.isStringLiteral(k) || ts.isNumericLiteral(k)) return k.text;
+      if (ts.isPrivateIdentifier(k)) return null;
+      if (ts.isComputedPropertyName(k)) {
+        const e = unparen(ts, k.expression);
+        if (ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
+        if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "Symbol") return null;
+      }
+      return KEY_UNKNOWN;
+    };
+    const fnInit = (init) => {
+      if (!init) return null;
+      const e = unparen(ts, init);
+      return ts.isArrowFunction(e) || ts.isFunctionExpression(e) ? e : null;
+    };
     const visit = (n) => {
       if (ts.isFunctionDeclaration(n) && n.name && n.name.text === name && n.body) hits.push(n);
-      else if ((ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.body &&
-        n.name && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && n.name.text === name) hits.push(n);
-      else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name && n.initializer) {
-        const init = unparen(ts, n.initializer);
-        if ((ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && init.body) hits.push(init);
+      else if (ts.isFunctionExpression(n) && n.name && n.name.text === name) other.push(n);
+      else if ((ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) && n.body) {
+        const kt = keyText(n.name);
+        if (kt === KEY_UNKNOWN) unknownKey = true;
+        else if (kt === name) hits.push(n);
+      } else if ((ts.isPropertyDeclaration(n) || ts.isPropertyAssignment(n)) && fnInit(n.initializer)) {
+        const kt = keyText(n.name);
+        if (kt === KEY_UNKNOWN) unknownKey = true;
+        else if (kt === name) other.push(n);
+      } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name && fnInit(n.initializer)) {
+        hits.push(fnInit(n.initializer));
       }
       ts.forEachChild(n, visit);
     };
     visit(p.sf);
+    if (unknownKey) return unsupported(`a computed member name that cannot be read could be ${name}`);
+    if (other.length > 0) return unsupported(`${name} is also a class field, object property or named function expression`);
     if (hits.length === 0) return notFound(`no function named ${name} with a body`);
     if (hits.length > 1) return unsupported(`${hits.length} functions are named ${name}`);
     return ok({ fn: hits[0], body: hits[0].body });
@@ -383,37 +492,48 @@ function functionBody(parsed, name) {
 
 /**
  * The nearest ancestor of `node` of a kind, not crossing a function boundary. Kinds: 'function', 'loop', 'try' (a try block),
- * 'finally' (a finally block; the node is the TryStatement, read its finallyBlock), 'labelled', 'block'.
+ * 'finally' (a finally block; the node is the TryStatement), 'labelled', 'block'. Any other kind is unsupported before the walk.
  */
 function enclosing(node, kind) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !node || typeof node.kind !== "number") return unsupported("not a node");
-    let prev = node;
-    for (let a = node.parent; a; prev = a, a = a.parent) {
-      if (kind === "function" && isFunctionLike(ts, a)) return ok({ node: a });
+    if (!ENCLOSING_KINDS.has(kind)) return unsupported(`unknown kind ${String(kind)}`);
+    const q = nodeIn(node);
+    if (!q.ok) return q;
+    const { ts } = q;
+    for (let a = node.parent, prev = node; a; prev = a, a = a.parent) {
+      if (kind === "function") {
+        if (isFunctionLike(ts, a)) return ok({ node: a });
+        continue;
+      }
       if (isFunctionLike(ts, a)) break;
-      const hit = kind === "function" ? false : kind === "loop" ? (ts.isForStatement(a) || ts.isForInStatement(a) || ts.isForOfStatement(a) || ts.isWhileStatement(a) || ts.isDoStatement(a))
-        : kind === "try" ? ts.isTryStatement(a) && a.tryBlock === prev
-          : kind === "finally" ? ts.isTryStatement(a) && a.finallyBlock === prev
-            : kind === "labelled" ? ts.isLabeledStatement(a)
-              : kind === "block" ? ts.isBlock(a) : null;
-      if (hit === null) return unsupported(`unknown kind ${kind}`);
+      let hit;
+      if (kind === "loop") hit = isLoop(ts, a);
+      else if (kind === "try") hit = ts.isTryStatement(a) && a.tryBlock === prev;
+      else if (kind === "finally") hit = ts.isTryStatement(a) && a.finallyBlock === prev;
+      else if (kind === "labelled") hit = ts.isLabeledStatement(a);
+      else hit = ts.isBlock(a);
       if (hit) return ok({ node: a });
     }
     return notFound(`no enclosing ${kind}`);
   });
 }
 
-/** The return, throw, break and continue statements inside `node`, not inside a nested function. label is null when unlabelled. */
+/**
+ * The return, throw, break and continue statements inside `node`, not inside a nested function. label is null when unlabelled.
+ * A class static block inside `node` (outside any nested function) runs synchronously and is not traversed: unsupported.
+ */
 function exits(node) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !node || typeof node.kind !== "number") return unsupported("not a node");
-    const sf = sourceOf(node);
+    const q = nodeIn(node);
+    if (!q.ok) return q;
+    const { ts, sf } = q;
     const out = [];
+    let staticBlock = false;
     const visit = (n) => {
-      if (n !== node && isFunctionLike(ts, n)) return;
+      if (n !== node && isFunctionLike(ts, n)) {
+        if (ts.isClassStaticBlockDeclaration(n)) staticBlock = true;
+        return;
+      }
       const at = (keyword, label) => out.push({ keyword, label, node: n, start: n.getStart(sf) });
       if (ts.isReturnStatement(n)) at("return", null);
       else if (ts.isThrowStatement(n)) at("throw", null);
@@ -422,6 +542,7 @@ function exits(node) {
       ts.forEachChild(n, visit);
     };
     visit(node);
+    if (staticBlock) return unsupported("a class static block runs synchronously here and is not traversed");
     return ok({ exits: out });
   });
 }
@@ -429,8 +550,9 @@ function exits(node) {
 /** The direct statements of a block, source file, module block or case/default clause, in order. */
 function statements(node) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !node) return unsupported("not a node");
+    const q = nodeIn(node);
+    if (!q.ok) return q;
+    const { ts } = q;
     if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isModuleBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) {
       return ok({ statements: node.statements.slice() });
     }
@@ -438,37 +560,51 @@ function statements(node) {
   });
 }
 
-/** Calls whose callee text is exactly `calleeText` (identifiers and dotted property names, optional calls included). */
+/**
+ * Calls whose callee text is exactly `calleeText`: identifiers, this., super., dotted names, and string-literal element
+ * access (sys["writeText"]). `computedCallees` counts calls (and tagged templates) whose callee has no such text, so a zero
+ * count is never a proof on its own.
+ */
 function callsTo(node, calleeText) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !node || typeof calleeText !== "string") return unsupported("not a node or a callee text");
-    const sf = sourceOf(node);
+    if (typeof calleeText !== "string" || calleeText === "") return unsupported("the callee text is not a string");
+    const q = nodeIn(node);
+    if (!q.ok) return q;
+    const { ts, sf } = q;
     const textOf = (e0) => {
       const e = unparen(ts, e0);
       if (ts.isIdentifier(e)) return e.text;
-      if (ts.isPropertyAccessExpression(e)) {
-        const left = textOf(e.expression);
-        return left === null ? null : `${left}.${e.name.text}`;
-      }
-      return null;
+      if (e.kind === ts.SyntaxKind.ThisKeyword) return "this";
+      if (e.kind === ts.SyntaxKind.SuperKeyword) return "super";
+      const dotted = ts.isPropertyAccessExpression(e);
+      const bracketed = ts.isElementAccessExpression(e) && (ts.isStringLiteral(e.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(e.argumentExpression));
+      if (!dotted && !bracketed) return null;
+      const left = textOf(e.expression);
+      if (left === null) return null;
+      return `${left}.${dotted ? e.name.text : e.argumentExpression.text}`;
     };
     const calls = [];
+    let computedCallees = 0;
     const visit = (n) => {
-      if (ts.isCallExpression(n) && textOf(n.expression) === calleeText) calls.push({ node: n, start: n.getStart(sf) });
+      if (ts.isCallExpression(n)) {
+        const t = textOf(n.expression);
+        if (t === null) computedCallees++;
+        else if (t === calleeText) calls.push({ node: n, start: n.getStart(sf) });
+      } else if (ts.isTaggedTemplateExpression(n) && textOf(n.tag) === null) computedCallees++;
       ts.forEachChild(n, visit);
     };
     visit(node);
-    return ok({ count: calls.length, calls });
+    return ok({ count: calls.length, calls, computedCallees });
   });
 }
 
-/** Every identifier node named `name` inside `node` (a call, a property, a declaration or a label alike; never a string or comment). */
+/** Every identifier node named `name` inside `node`: a call, a property, a declaration or a label alike; never a string or comment. */
 function identifierNodes(node, name) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !node) return unsupported("not a node");
-    const sf = sourceOf(node);
+    if (typeof name !== "string") return unsupported("the name is not a string");
+    const q = nodeIn(node);
+    if (!q.ok) return q;
+    const { ts, sf } = q;
     const nodes = [];
     const visit = (n) => {
       if (ts.isIdentifier(n) && n.text === name) nodes.push({ node: n, start: n.getStart(sf) });
@@ -493,15 +629,20 @@ function exitSkipsGuard(ts, e, stmt) {
 }
 
 /**
- * The simple structural sense only: `from`, `to` and `guard` are statements of ONE statement list, and the guard comes
- * after `from` and before `to`. Answers guarded:true when no return, throw, or break/continue that leaves the range sits
- * in a statement from `from` up to (not including) the guard. Any other shape (different lists, a guard in a condition) is
- * unsupported. The guard's own contents do not matter here.
+ * The simple structural sense only. `from`, `to` and `guardStmt` must be three different statements of ONE statement list,
+ * in the order from < guard < to. Answers guarded:true when no return, throw, or break/continue that leaves the range sits in
+ * a statement from `from` up to (not including) the guard. A guard that comes before `from` or after `to` is guarded:false.
+ * Any other shape (different lists, the guard being the start or the operation, a static block in the range) is unsupported.
  */
 function guardedBetween(from, to, guardStmt) {
   return guard(() => {
-    const ts = tsOrNull();
-    if (!ts || !from || !to || !guardStmt) return unsupported("not statements");
+    const q = nodeIn(from);
+    if (!q.ok) return q;
+    const qt = nodeIn(to);
+    if (!qt.ok) return qt;
+    const qg = nodeIn(guardStmt);
+    if (!qg.ok) return qg;
+    const ts = q.ts;
     const listOf = (s) => {
       const p = s.parent;
       if (p && (ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p))) return p.statements;
@@ -513,7 +654,9 @@ function guardedBetween(from, to, guardStmt) {
     const iG = L.indexOf(guardStmt);
     const iT = L.indexOf(to);
     if (!(iF >= 0 && iG >= 0 && iT >= 0)) return unsupported("a statement is not in its list");
-    if (!(iF <= iG && iG < iT)) return ok({ guarded: false, why: "the guard does not come between the start and the operation" });
+    if (iT <= iF) return unsupported("the operation does not come after its start");
+    if (iG === iF || iG === iT) return unsupported("the guard is the start or the operation itself");
+    if (iG < iF || iG > iT) return ok({ guarded: false, why: "the guard does not come between the start and the operation" });
     for (let k = iF; k < iG; k++) {
       const found = exits(L[k]);
       if (found.status !== "ok") return found;
@@ -533,10 +676,10 @@ const clearCache = () => {
 };
 
 module.exports = {
+  ROOT,
   loadTypeScript,
   parse,
   parseFromRoot,
-  resultOfSourceFile,
   writesTo,
   bindingOf,
   functionBody,
