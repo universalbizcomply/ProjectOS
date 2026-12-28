@@ -78,7 +78,7 @@ describe('the banner: platform stop and store integrity', () => {
   it('shows an unmistakable banner when the emergency stop is engaged, with the reason inert', () => {
     const record = { state: 'engaged', stopId: 'stop_1', engagedAt: '2026-12-27T09:30:00Z', reason: '<b>halt</b>\u202e' } as unknown as PlatformStopRecord;
     const html = renderPage(snap({ stop: { kind: 'ok', path: '/state/platform-stop.json', record } }));
-    expect(html).toContain('EMERGENCY STOP IS ENGAGED');
+    expect(html).toContain('emergency stop is engaged');
     expect(html).toContain('stop_1');
     expect(html).toContain('&lt;b&gt;halt&lt;/b&gt;');
     expect(html).not.toContain('\u202e');
@@ -92,18 +92,18 @@ describe('the banner: platform stop and store integrity', () => {
 
   it('shows an UNREADABLE stop as unknown and treated as stopped, never as inactive', () => {
     const html = renderPage(snap({ stop: { kind: 'unreadable', path: '/state/platform-stop.json', why: 'it could not be parsed' } }));
-    expect(html).toContain('EMERGENCY STOP STATE UNKNOWN');
-    expect(html).toContain('treated as STOPPED');
+    expect(html).toContain('Emergency stop state unknown');
+    expect(html).toContain('treated as stopped');
     expect(html).not.toContain('not engaged');
     const unresolved = renderPage(snap({ stop: { kind: 'unresolvable' } }));
-    expect(unresolved).toContain('EMERGENCY STOP STATE UNKNOWN');
+    expect(unresolved).toContain('Emergency stop state unknown');
     expect(unresolved).not.toContain('not engaged');
   });
 
   it('a store integrity refusal shows the refusal banner and ZERO cards, never an empty inbox', () => {
     const c = card({ id: 'card_zzzzzz9', what: 'Pay the supplier invoice' }, { category: 'money', cost: { amountPence: 100, display: '£1.00' }, exactPayload: { type: 'payment', amountPence: 100, payeeDisplay: 'Acme' } });
     const html = renderPage(snap({ integrity: { ok: false, reason: 'a committed inbox record was changed' }, cards: [c] }));
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('a committed inbox record was changed');
     expect(html).not.toContain('Pay the supplier invoice');
     expect(html).not.toContain('Nothing needs you');
@@ -194,7 +194,7 @@ describe('fixed-clock timing, ordering and status vocabulary', () => {
     const irreversible = card({ id: 'card_irrev0001', what: 'Send the letter' }, { reversible: false, category: 'client', exactPayload: { type: 'message', body: 'Hi', channel: 'email', recipientDisplay: 'Sam' } });
     const html = renderPage(snap({ cards: [irreversible] }));
     expect(html).toContain('This cannot be undone.');
-    expect(html).toContain('Can be undone: no');
+    expect(html).toContain('Can be undone</dt><dd>no');
     const expired = card({ id: 'card_expd0001', what: 'Old note', expiresAt: '2026-12-02T00:00:00Z', createdAt: '2026-12-01T00:00:00Z' });
     expect(renderPage(snap({ cards: [expired] }))).toContain('Expired. Nothing was done.');
   });

@@ -73,7 +73,7 @@ describe('the inbox folder: a junction is unavailable, with or without committed
     const { root, inst } = governed();
     junctionOver(join(root, '.projectops', 'inbox'));
     const html = await pageHtml(root, inst);
-    expect(html).toContain('THE INBOX IS UNAVAILABLE.');
+    expect(html).toContain('The inbox is unavailable.');
     expect(html).not.toContain('Pay the supplier invoice');
   });
 
@@ -81,7 +81,7 @@ describe('the inbox folder: a junction is unavailable, with or without committed
     const { root, inst } = governed({ commit: false });
     junctionOver(join(root, '.projectops', 'inbox'));
     const html = await pageHtml(root, inst);
-    expect(html).toContain('THE INBOX IS UNAVAILABLE.');
+    expect(html).toContain('The inbox is unavailable.');
     expect(html).not.toContain('Pay the supplier invoice');
   });
 });
@@ -121,7 +121,7 @@ describe('the stop folder and the stop record: anything that is not a plain file
     const { root, inst } = governed();
     junctionOver(inst.stateDir);
     const html = await pageHtml(root, inst);
-    expect(html).toContain('EMERGENCY STOP STATE UNKNOWN.');
+    expect(html).toContain('Emergency stop state unknown.');
     expect(html).toContain('the installation state folder is a link or a junction, so the owner receipt is not read');
   });
 
@@ -133,8 +133,8 @@ describe('the stop folder and the stop record: anything that is not a plain file
     renameSync(record, elsewhere);
     symlinkSync(elsewhere, record, 'file');
     const html = await pageHtml(root, inst);
-    expect(html).toContain('EMERGENCY STOP STATE UNKNOWN.');
-    expect(html).not.toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED.");
+    expect(html).toContain('Emergency stop state unknown.');
+    expect(html).not.toContain("The owner's emergency stop is engaged.");
     expect(html).toContain('it is a link, a junction or not a regular file');
   });
 
@@ -145,7 +145,7 @@ describe('the stop folder and the stop record: anything that is not a plain file
     const record = join(inst.stateDir, PLATFORM_STOP_FILENAME);
     linkSync(record, join(scratch('second-name'), 'second.json'));
     const html = await pageHtml(root, inst);
-    expect(html).toContain('EMERGENCY STOP STATE UNKNOWN.');
+    expect(html).toContain('Emergency stop state unknown.');
   });
 });
 
@@ -186,7 +186,7 @@ describe('large stores and spent allowances: bounded, and named as such', () => 
     expect(before, 'the inbox read makes git runs of its own').toBeGreaterThan(0);
     // The allowance is exactly the identity's runs: identity completes, and the first inbox run is the one refused.
     const html = await pageHtml(root, inst, fixedClock(), { limits: { ...DEFAULT_LIMITS, gitProcesses: before } });
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toMatch(/the inbox could not be read in full: the page ran out of its allowance of \d+ git reads/);
     expect(html).not.toContain('registry could not be read');
     expect(html).not.toContain('Pay the supplier invoice');
@@ -214,7 +214,7 @@ describe('R4: the whole gather is bounded: a cumulative read allowance, and the 
       },
     };
     const html = await pageHtml(root, inst, counting);
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toMatch(/the page ran out of its allowance of 16 MiB of reads/);
     expect(html).not.toContain('Pay the supplier invoice');
     expect(bytes, 'the bytes actually read stay within the allowance').toBeLessThanOrEqual(16 * 1024 * 1024);

@@ -105,7 +105,7 @@ describe('C1 and F1: the work record is read through the page, and each way it i
     expect(run).toContain('In flight (last recorded)');
     expect(run).toContain(`Phase: ${PHASE}`);
     expect(run).toContain('Attempt: 2');
-    expect(run).toContain('Last checkpoint: 2026-12-27T00:50:15.180Z');
+    expect(run).toContain('Last checkpoint: <time datetime="2026-12-27T00:50:15.180Z">2026-12-27T00:50:15.180Z</time>');
   });
 
   it('C1: a missing record is "not recorded", and no status is invented from anything else', async () => {
@@ -269,7 +269,7 @@ describe('C4: the time is a checkpoint; an invalid time is not shown', () => {
     const g = governed();
     writeWork(g.root, { state: 'AWAITING_GATE' });
     const run = runBlock(await pageOf(g));
-    expect(run).toContain('Last checkpoint: 2026-12-27T00:50:15.180Z');
+    expect(run).toContain('Last checkpoint: <time datetime="2026-12-27T00:50:15.180Z">2026-12-27T00:50:15.180Z</time>');
     expect(run).not.toMatch(/waiting since/i);
   });
 });

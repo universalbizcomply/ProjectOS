@@ -214,7 +214,7 @@ describe('A: no repository-controlled program runs, and nothing is written (cana
 
     const page = await servedPage(root, inst);
 
-    expect(page.html).toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED");
+    expect(page.html).toContain("The owner's emergency stop is engaged");
     expect(markers(c)).toEqual([]);
     expect(treeDigest(inst.stateDir)).toBe(stateBefore);
     expect(treeDigest(root)).toBe(checkoutBefore);
@@ -239,7 +239,7 @@ describe('A: no repository-controlled program runs, and nothing is written (cana
     git(root, ['config', 'include.path', posix(join(outside, 'extra.gitconfig'))]);
     changeTracked(root);
     const page = await servedPage(root, inst);
-    expect(page.html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(page.html).toContain('The inbox is unavailable');
     expect(page.html).toContain('includes another file');
     expect(page.html).not.toContain('Pay the supplier invoice');
     expect(existsSync(mark)).toBe(false);
@@ -450,7 +450,7 @@ describe('R3: a git run that does not complete is a refusal, never "no matches" 
     it(`a filter-driver scan that ends with ${failure} is not read as "no filters": the inbox is unavailable`, async () => {
       const { root, inst } = governed();
       const page = await servedPage(root, inst, failing(failure, (args) => args.some((a) => a.startsWith('^filter'))));
-      expect(page.html).toContain('THE INBOX IS UNAVAILABLE');
+      expect(page.html).toContain('The inbox is unavailable');
       expect(page.html).not.toContain('Pay the supplier invoice');
     });
   }

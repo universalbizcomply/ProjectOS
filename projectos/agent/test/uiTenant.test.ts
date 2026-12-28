@@ -72,7 +72,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const { root, inst } = fixture();
     confirmInstallation(inst);
     const html = await pageOf(root, inst).html();
-    expect(html).not.toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).not.toContain('The inbox is unavailable');
     expect(html).toContain('Pay the supplier invoice');
     const mine = section(html, 'projects');
     expect(mine).toContain('polygo');
@@ -82,7 +82,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
   it('a registry without an owner receipt shows no project list and no inbox', async () => {
     const { root, inst } = fixture();
     const html = await pageOf(root, inst).html();
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('not confirmed by an owner receipt');
     expect(html).not.toContain('Pay the supplier invoice');
     expect(section(html, 'projects')).not.toContain('polygo');
@@ -97,7 +97,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     git(inst.root, ['add', '-A']);
     git(inst.root, ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid', 'commit', '-q', '-m', 'change registry']);
     const html = await pageOf(root, inst).html();
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('not confirmed by an owner receipt');
     expect(section(html, 'projects')).not.toContain('polygo');
     expect(html).not.toContain('Pay the supplier invoice');
@@ -146,7 +146,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const inst = makeInstallation([{ projectId: PROJECT, tenant: 'agency-business', governedRoot: canonicalPath(root) }]);
     confirmInstallation(inst);
     const html = await pageOf(root, inst).html();
-    expect(html).not.toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).not.toContain('The inbox is unavailable');
     expect(html).not.toContain('Pay the supplier invoice');
     expect(html).toContain('No decisions or cards are recorded yet');
   });
