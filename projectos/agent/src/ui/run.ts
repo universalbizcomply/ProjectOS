@@ -21,7 +21,12 @@ import type { Budget, GatherLimits, NarrowedSystem } from './narrow.js';
 import { inertPlain } from './text.js';
 
 /** The constant line on every run row: what the page can and cannot say about the record (C7, F3). */
-export const RUN_PROVENANCE = 'Last recorded checkpoint, from the project work file. Whether it is still running is not verified. It is not confirmed against git.';
+export const RUN_PROVENANCE = 'Last recorded checkpoint, from the project work file. What is happening right now is not verified. It is not confirmed against git.';
+/**
+ * The caveat for a run row with no record, or a record that could not be read. It does not say "last recorded checkpoint", because
+ * no checkpoint exists to show; it keeps the two caveat sentences, so every run row still carries the not-verified facts.
+ */
+export const RUN_PROVENANCE_NO_RECORD = 'What is happening right now is not verified. It is not confirmed against git.';
 /** The owner line, shown only when the record says the owner is needed (C5, F3). */
 export const OWNER_NEEDED = 'The record says the owner is needed.';
 /** The stop phrase for an unknown code, or a code the table does not hold. The code itself is never shown (C3, F2, F5). */

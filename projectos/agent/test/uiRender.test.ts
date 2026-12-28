@@ -229,9 +229,9 @@ describe('fixed-clock timing, ordering and status vocabulary', () => {
       }),
     );
     expect(html).toContain('Done');
-    expect(html).toContain('(the project file says: COMPLETE)');
-    expect(html).toContain('Last recorded on <time datetime="2026-12-20T00:00:00Z">2026-12-20T00:00:00Z</time>');
-    expect(html).toContain('Last recorded: not known');
+    expect(html).toContain("(the project's status file says: COMPLETE)");
+    expect(html).toContain('Status file last updated: <time datetime="2026-12-20T00:00:00Z">2026-12-20T00:00:00Z</time>');
+    expect(html).toContain('Status file last updated: not recorded');
     expect(html).not.toContain('Since');
     expect(html).toContain('Blocked');
     expect(html).toContain('waiting on a key');
@@ -368,10 +368,26 @@ describe('approvals, line endings, caps and truncation, as the owner reads them'
     const projects = Array.from({ length: 12 }, (_, i) => ({ projectId: `p${String(i)}`, domain: 'develop', governedRoot: `/work/p${String(i)}`, rootPresent: false, head: null, headNote: 'not read' }));
     const html = renderPage(snap({ ownProjects: { ok: true, projects, total: 13 } }));
     expect(html).toContain('Showing 12 of 13 projects. The list is truncated.');
-    expect(html).toContain('Status: not recorded here. Only the project this checkout is has its status shown, under Status above.');
+    // The Status section holds no card's project here, so each card says the status is not recorded here, and says which projects are shown.
+    expect(html).toContain('Status: not recorded here. Status is shown above for the project this page was started in, and for any project named when it was started.');
     expect(html).toContain('Area: develop');
-    expect(html).toContain('Code branch: not read');
+    expect(html).toContain('Git: not read');
     expect(html).not.toContain('Domain:');
-    expect(html).not.toContain('The status page');
+    expect(html).not.toContain('Only the project');
+    expect(html).not.toContain('this checkout is has');
+  });
+
+  it('a detached HEAD is shown as the value git gave, under the neutral Git label, never as a branch name', () => {
+    const projects = [{ projectId: 'desk', domain: 'develop', governedRoot: '/work/desk', rootPresent: true, head: 'HEAD', headNote: 'read from git' }];
+    const html = renderPage(snap({ ownProjects: { ok: true, projects, total: 1 } }));
+    expect(html).toContain('<p>Git: HEAD (read from git)</p>');
+    expect(html).not.toContain('Code branch');
+  });
+
+  it('a card whose project status is shown above says so, and does not say it is not recorded', () => {
+    const projects = [{ projectId: 'shown', domain: 'develop', governedRoot: '/work/shown', rootPresent: true, head: 'main', headNote: 'read from git' }];
+    const html = renderPage(snap({ projects: [proj({ projectId: 'shown', status: 'in-flight', rawStatus: 'IN EXECUTION' })], ownProjects: { ok: true, projects, total: 1 } }));
+    expect(html).toContain('Status: shown above, in the Status section.');
+    expect(html).not.toContain('Status: not recorded here');
   });
 });

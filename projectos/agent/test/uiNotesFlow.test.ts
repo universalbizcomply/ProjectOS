@@ -119,10 +119,10 @@ describe('N3: a forged or unexpected POST is refused with 403, writes nothing, a
 
   it('a counted refusal shows on the page as refused requests since start, with no detail', async () => {
     const w = await world();
-    expect(await getPage(w).then((r) => r.body)).toContain('requests this page turned away since it started: 0');
+    expect(await getPage(w).then((r) => r.body)).toContain('requests refused or not completed since this page was started on this computer: 0');
     await post(w, '/note/review', { words: 'x' }, { origin: null });
     const page = (await getPage(w)).body;
-    expect(page).toContain('requests this page turned away since it started: 1');
+    expect(page).toContain('requests refused or not completed since this page was started on this computer: 1');
     expect(page).not.toContain('Origin');
   });
 });
@@ -132,7 +132,7 @@ describe('N1 and the key: a wrong key is refused, and the refusal is counted as 
     const w = await world();
     const r = await request(w.port, 'GET', '/', null, { key: 'not-the-key' });
     expect(r.status).toBe(401);
-    expect(await getPage(w).then((x) => x.body)).toContain('requests this page turned away since it started: 1');
+    expect(await getPage(w).then((x) => x.body)).toContain('requests refused or not completed since this page was started on this computer: 1');
   });
 });
 
@@ -327,7 +327,7 @@ describe('N8 and N12: Your notes on the page, the newest twenty, and no partial 
   it('the refused count is on every page, and the page never names the key', async () => {
     const w = await world();
     const page = (await getPage(w)).body;
-    expect(page).toContain('requests this page turned away since it started: 0');
+    expect(page).toContain('requests refused or not completed since this page was started on this computer: 0');
     expect(page).not.toContain(w.key);
   });
 });
