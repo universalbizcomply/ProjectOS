@@ -30,8 +30,12 @@ const { stripped } = require('./source-scan.cjs');
 //   'other'  everything else (notices, listings, Markdown, JSON, pseudo-keys such as `@listing`): the old regex, as before.
 const LEXED_FILE = /\.(?:[cm]?[jt]s)$/;
 const JSX_FILE = /\.[tj]sx$/;
+// The memo is keyed by the text itself (content, not identity), so an unchanged file is lexed once per process however often a
+// mutation loop re-reads it. It is bounded by the characters it holds, not by a count: a product walk has hundreds of files,
+// and a count bound evicts them on every pass (measured on port-context1a: 156,521 lexer calls for 801 distinct texts).
 const MEMO = new Map();
-const MEMO_MAX = 256;
+const MEMO_BUDGET_CHARS = 64 * 1024 * 1024;
+let memoChars = 0;
 
 /** 'lexed' | 'jsx' | 'other' for a validator key. */
 function scanKind(rel) {
@@ -56,8 +60,13 @@ function strippedOf(text) {
   let result = MEMO.get(text);
   if (result === undefined) {
     result = stripped(text);
-    if (MEMO.size >= MEMO_MAX) MEMO.delete(MEMO.keys().next().value);
     MEMO.set(text, result);
+    memoChars += text.length;
+    while (memoChars > MEMO_BUDGET_CHARS && MEMO.size > 1) {
+      const oldest = MEMO.keys().next().value;
+      memoChars -= oldest.length;
+      MEMO.delete(oldest);
+    }
   }
   return result;
 }
