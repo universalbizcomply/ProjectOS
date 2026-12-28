@@ -46,6 +46,9 @@ const JSON_FIELD = /("[A-Za-z0-9_.-]*(?:api_?key|token|secret|password|passwd|cr
 // rescanned the run from each letter (quadratic). The anchor must not be the simpler
 // (?<![a-z0-9+.-]): that refuses runs starting with a digit or + . -, e.g. "1http://u:p@h",
 // and stops redacting them.
+// The (?=[a-z]) in front keeps the lookbehind from running at non-letters, so the linear bound
+// does not rest on the engine skipping those positions by itself. Measured in Node today the
+// pattern is as fast without it; it is kept so that stays true by construction.
 const URL_PASSWORD = /(?=[a-z])(?<![a-z][0-9+.-]*)([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi;
 const AUTH_HEADER = /((?:Proxy-)?Authorization:\s*)([A-Za-z][\w.+-]*\s+)?[^\s"']+/gi;
 const PRIVATE_KEY = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g;

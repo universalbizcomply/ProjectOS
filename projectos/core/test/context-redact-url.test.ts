@@ -28,6 +28,9 @@ describe('URL password redaction: equivalence table', () => {
     ['several URLs in one string', 'ftp://u:p@h and http://v:q@k', 'ftp://u:[REDACTED]@h and http://v:[REDACTED]@k'],
     ['a URL at the very start', 'http://u:pw@h tail', 'http://u:[REDACTED]@h tail'],
     ['a URL at the very end', 'tail http://u:pw@h', 'tail http://u:[REDACTED]@h'],
+    ['two credential URLs with nothing between them', 'ftp://u:p@1http://v:q@k', 'ftp://u:[REDACTED]@1http://v:[REDACTED]@k'],
+    ['a Kelvin sign before a scheme is not a scheme letter', '\u212Ahttp://u:p@h', '\u212Ahttp://u:[REDACTED]@h'],
+    ['a long s before a scheme is not a scheme letter', '\u017Fhttp://u:p@h', '\u017Fhttp://u:[REDACTED]@h'],
   ])('%s', (_, input, expected) => {
     expect(redactSecrets(input)).toBe(expected);
   });
@@ -41,7 +44,7 @@ describe('URL password redaction: differential against the original pattern', ()
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const ALPHABET = 'a1+.-:/@ u';
+  const ALPHABET = 'a1+.-:/@ uZ';
 
   it('gives the same output as the original pattern on deterministic random strings', () => {
     // The alphabet has no uppercase letters, no '_', '=', quotes or "eyJ", so no other rule in
@@ -85,6 +88,12 @@ describe('URL password redaction: work bound', () => {
     ['a run of letters', 'a'.repeat(200_000)],
     ['a run of hex', 'abcdef0123456789'.repeat(12_500)],
     ['a run of upper-case letters', 'A'.repeat(200_000)],
+    // Runs of digits and + . -, alone and mixed with letters. These pin the cost on those shapes; in Node today they do not fail if the
+    // lookahead in front of the lookbehind is removed (the engine skips non-letters itself), so they are not a proof that it is needed.
+    ['a run of digits', '1'.repeat(200_000)],
+    ['a run of + . - and digits', '+.-1'.repeat(50_000)],
+    ['long digit runs each ended by a letter', ('1'.repeat(1_000) + 'a').repeat(200)],
+    ['letters and digits alternating', 'a1'.repeat(100_000)],
   ])('redacts %s of 200,000 characters within the bound', (_, input) => {
     const started = performance.now();
     const output = redactSecrets(input);
