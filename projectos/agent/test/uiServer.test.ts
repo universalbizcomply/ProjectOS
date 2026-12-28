@@ -148,7 +148,7 @@ describe('routes, methods and the Host check (invariants 1, 3, 8)', () => {
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
-    expect(r.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     expect(r.headers['x-content-type-options']).toBe('nosniff');
     expect(r.headers['x-frame-options']).toBe('DENY');
     expect(r.headers['referrer-policy']).toBe('no-referrer');
@@ -246,7 +246,7 @@ describe('platform stop (invariant 9, item F)', () => {
     expect(engaged.kind).not.toBe('FAILED');
     const h = await serve(fx, fixedClock(), 60_000);
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
-    expect(r.body).toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED.");
+    expect(r.body).toContain("The owner's emergency stop is engaged.");
   });
 
   it('a stop engaged WHILE RUNNING shows on the very next request, even with the data window on', async () => {
@@ -256,7 +256,7 @@ describe('platform stop (invariant 9, item F)', () => {
     expect(first.body).not.toContain('EMERGENCY STOP');
     engagePlatformStop(nodeSystem, fx.inst.stateDir, { reason: 'while running', engagedBy: 'tester' }, () => 'STOP-20261227T100000Z-0123456789ab');
     const second = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
-    expect(second.body).toContain("THE OWNER'S EMERGENCY STOP IS ENGAGED.");
+    expect(second.body).toContain("The owner's emergency stop is engaged.");
   });
 
   it('an unreadable stop record is shown as unknown and treated as stopped, never as inactive', async () => {
@@ -267,8 +267,8 @@ describe('platform stop (invariant 9, item F)', () => {
     mkdirSync(record, { recursive: true });
     const h = await serve(fx, fixedClock(), 0);
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
-    expect(r.body).toContain('EMERGENCY STOP STATE UNKNOWN.');
-    expect(r.body).toContain('treated as STOPPED');
+    expect(r.body).toContain('Emergency stop state unknown.');
+    expect(r.body).toContain('treated as stopped');
   });
 });
 
