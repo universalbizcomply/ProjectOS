@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { review } from '../src/commands/review.js';
+import { HELP } from '../src/cli.js';
 import type { CommandContext } from '../src/context.js';
-import { ATTESTATION_STATEMENT, reviewAttestationPath, reviewBaselinePath, reviewStateDirOf } from '../src/loop/reviewerSeats.js';
+import { reviewAnchorKind } from '../src/loop/independentReview.js';
+import { osInstallationStateDir } from '../src/loop/platformStop.js';
+import { ATTESTATION_STATEMENT, reviewAttestationPath, reviewBaselinePath, reviewStateDirOf, reviewStateUnverifiable, writeReviewAttestation } from '../src/loop/reviewerSeats.js';
 import { nodeInstallationStateDir } from '../src/nodeRuntimeRoot.js';
 import { nodeSystem } from '../src/system.js';
 
@@ -107,5 +110,102 @@ describe('review attest-earlier: a baseline that is there and cannot be read (Ca
     expect(r.code).toBe(2);
     expect(r.lines.join('\n')).toContain('Nothing was written.');
     expect(existsSync(reviewAttestationPath(state, SESSION) ?? '')).toBe(false);
+  });
+});
+
+/** Runs `body` with LOCALAPPDATA set to `local`, and puts it back exactly as it was (unset stays unset). */
+function withLocalAppData<T>(local: string, body: () => T): T {
+  const prior = process.env['LOCALAPPDATA'];
+  process.env['LOCALAPPDATA'] = local;
+  try {
+    return body();
+  } finally {
+    if (prior === undefined) delete process.env['LOCALAPPDATA'];
+    else process.env['LOCALAPPDATA'] = prior;
+  }
+}
+
+describe('review attest-earlier: the state folder is cross-checked against the account profile (OS-1a)', () => {
+  it('refuses, and writes nothing in either folder, when the LOCALAPPDATA folder disagrees with the profile folder', () => {
+    const { root } = setup();
+    // The suite points the profile folder at its own directory; a LOCALAPPDATA that does not end in AppData/Local disagrees with it.
+    const local = scratch('foreign-local');
+    const envFolder = join(local, 'ProjectOS', 'installation-state').replace(/\\/g, '/');
+    const osFolder = osInstallationStateDir() as string;
+    expect(osFolder).not.toBe(envFolder);
+    // No state folder is named, so the command uses the production resolver, with its own stop folder so the stop check passes.
+    const ctx = { sys: nodeSystem, root, platformStopStateDir: scratch('stop-ok') } as CommandContext;
+    const r = withLocalAppData(local, () => {
+      expect(reviewStateDirOf(undefined)).toBeNull();
+      return review(ctx, attest());
+    });
+    expect(r.code).toBe(2);
+    expect(r.lines.join('\n')).toContain('cannot be verified');
+    expect(r.lines.join('\n')).toContain('Nothing was written.');
+    expect(existsSync(join(envFolder, 'review-attestations'))).toBe(false);
+    expect(existsSync(reviewAttestationPath(envFolder, SESSION) ?? '')).toBe(false);
+    expect(existsSync(reviewAttestationPath(osFolder, SESSION) ?? '')).toBe(false);
+  });
+
+  it('still refuses without any stop-folder override, through the platform stop, which is unverifiable on the same mismatch', () => {
+    const { root } = setup();
+    const local = scratch('foreign-local-stop');
+    const ctx = { sys: nodeSystem, root } as CommandContext;
+    const r = withLocalAppData(local, () => review(ctx, attest()));
+    expect(r.code).toBe(2);
+    expect(r.lines.join('\n')).toContain('PLATFORM_STOP_UNVERIFIABLE');
+    expect(existsSync(join(local, 'ProjectOS', 'installation-state', 'review-attestations'))).toBe(false);
+  });
+
+  it('when the two folders agree, the attestation the command writes is read back as the anchor, with no stop-folder override', () => {
+    const { root } = setup();
+    // The suite's own rule: a LOCALAPPDATA of the form <base>/AppData/Local puts the simulated profile at <base>, so they agree.
+    const base = scratch('agreeing-home');
+    const local = join(base, 'AppData', 'Local');
+    mkdirSync(local, { recursive: true });
+    // No platformStopStateDir here: the stop check is the production one, and it must pass on its own when the folders agree.
+    const ctx = { sys: nodeSystem, root } as CommandContext;
+    const { code, dir, lines, anchor } = withLocalAppData(local, () => {
+      const folder = reviewStateDirOf(undefined);
+      expect(folder).not.toBeNull();
+      expect(folder).toBe(nodeInstallationStateDir());
+      expect(reviewStateUnverifiable(undefined)).toBe(false);
+      const result = review(ctx, attest());
+      return {
+        code: result.code,
+        dir: folder as string,
+        lines: result.lines,
+        anchor: reviewAnchorKind(nodeSystem, root, folder, SESSION, DIGEST),
+      };
+    });
+    expect(code).toBe(0);
+    expect(lines.join('\n')).toContain('attested the earlier review');
+    expect(existsSync(reviewAttestationPath(dir, SESSION) ?? '')).toBe(true);
+    expect(anchor).toBe('attestation');
+  });
+
+  it('the help line for attest-earlier says there is no terminal check, and no longer says a person is in a terminal', () => {
+    const line = HELP.find((l) => l.includes('review attest-earlier')) ?? '';
+    expect(line).toContain('no terminal check');
+    expect(line).not.toContain('a person, in a terminal');
+  });
+});
+
+describe('the loop-side reader under the same mismatch (OS-1a)', () => {
+  it('a valid attestation in the LOCALAPPDATA folder anchors nothing when the folders disagree, and the state is reported unverifiable', () => {
+    const { root } = setup();
+    const local = scratch('loop-local');
+    const envFolder = join(local, 'ProjectOS', 'installation-state').replace(/\\/g, '/');
+    const written = writeReviewAttestation(nodeSystem, root, envFolder, SESSION, DIGEST, new Date().toISOString());
+    expect(written.ok).toBe(true);
+    // The helper alone: under the mismatch the folder is null and unverifiable, and nothing anchors. The run itself is refused before it
+    // gets this far, which runLoop tests in loopRunner.test.ts (OS-1a, P1 and P3).
+    withLocalAppData(local, () => {
+      expect(reviewStateDirOf(undefined)).toBeNull();
+      expect(reviewStateUnverifiable(undefined)).toBe(true);
+      expect(reviewAnchorKind(nodeSystem, root, reviewStateDirOf(undefined), SESSION, DIGEST)).toBeNull();
+    });
+    // The control: the same attestation anchors the same record when the folder is the one it was given.
+    expect(reviewAnchorKind(nodeSystem, root, envFolder, SESSION, DIGEST)).toBe('attestation');
   });
 });
