@@ -109,7 +109,7 @@ describe.skipIf(!existsSync(EDGE))('a real browser submits the real note form (U
 
       const clickOn = async (selector: string): Promise<void> => {
         const point = (await evaluate(
-          `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+          `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
         )) as { x: number; y: number };
         await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
         await s('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
