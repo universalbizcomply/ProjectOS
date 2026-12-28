@@ -4,7 +4,7 @@
  * read (F8). The clock is injected; every read and listing is the real one. Where a test needs the byte count of a read, it
  * comes from the file's own size, measured by a first page load that is not limited.
  */
-import { linkSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { nodeSystem, type System } from '../src/system.js';
@@ -85,7 +85,13 @@ interface Recorder {
   readonly execs: string[][];
 }
 
-function recorder(base: System, hooks: { readonly afterRead?: (index: number, path: string) => void; readonly afterExec?: (args: readonly string[]) => void } = {}): Recorder {
+interface Hooks {
+  readonly afterRead?: (index: number, path: string) => void;
+  readonly afterExec?: (args: readonly string[]) => void;
+  readonly afterList?: (path: string) => void;
+}
+
+function recorder(base: System, hooks: Hooks = {}): Recorder {
   const reads: { path: string; bytes: number }[] = [];
   const execs: string[][] = [];
   const sys: System = {
@@ -108,6 +114,11 @@ function recorder(base: System, hooks: { readonly afterRead?: (index: number, pa
       execs.push([...args]);
       const r = base.exec(cmd, args, opts);
       hooks.afterExec?.(args);
+      return r;
+    },
+    listDirBounded(path, max) {
+      const r = base.listDirBounded?.(path, max) ?? { kind: 'failed' as const };
+      hooks.afterList?.(path);
       return r;
     },
   };
@@ -282,6 +293,21 @@ describe('F8 and C9: the allowance crossed DURING the final successful read of a
     const project = projectBlock(html);
     expect(project).toContain('ran out of its time allowance');
     expect(project).not.toMatch(/could not be read/i);
+    expect(project).not.toContain('In flight');
+  });
+
+  it('C9: the clock crosses during the approvals listing, with nothing read after it: the project status is still unavailable, not shown whole', async () => {
+    const g = governed();
+    mkdirSync(join(g.root, '.projectops', 'approvals'), { recursive: true });
+    const now = { at: 0 };
+    const rec = recorder(fixedClock(), {
+      afterList: (path) => {
+        if (endsWithPath(path, '/approvals')) now.at = SECOND;
+      },
+    });
+    const html = await pageOf(g, rec.sys, { clock: () => now.at });
+    const project = projectBlock(html);
+    expect(project).toContain('ran out of its time allowance');
     expect(project).not.toContain('In flight');
   });
 
