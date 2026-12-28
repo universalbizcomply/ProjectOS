@@ -43,7 +43,7 @@ export function admittedRun(project: 'polygo' | 'projectos' = 'polygo', expiry =
   const tenants = parseTenantRegistry(security('tenant-registry.json'));
   if (!tenants.ok) throw new Error('the committed tenant registry does not parse');
   const repository = project === 'polygo' ? 'github.com/polygonia-apres/polygo' : 'github.com/universalbizcomply/ProjectOS';
-  const root = project === 'polygo' ? 'C:/dev/Polygo/polygo' : 'C:/dev/ProjectOS';
+  const root = project === 'polygo' ? 'C:/dev/Polygo/polygo' : 'E:/ProjectOS';
   const resolved = resolveTenant(tenants.registry, { projectId: project, repository, root, worktrees: null });
   if (!resolved.ok) throw new Error(resolved.reasons.join('; '));
   const minted = mintEnvelope(

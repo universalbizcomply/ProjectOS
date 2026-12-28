@@ -40,7 +40,7 @@ function bindingOf(projectId: string, repository: string, root: string): TenantB
 /** tenant `owner-personal`, project `polygo`. */
 export const polygo = (): TenantBinding => bindingOf('polygo', 'github.com/polygonia-apres/polygo', 'C:/dev/Polygo/polygo');
 /** tenant `owner-personal`, project `projectos`: the same tenant as `polygo`, another project. */
-export const projectos = (): TenantBinding => bindingOf('projectos', 'github.com/universalbizcomply/ProjectOS', 'C:/dev/ProjectOS');
+export const projectos = (): TenantBinding => bindingOf('projectos', 'github.com/universalbizcomply/ProjectOS', 'E:/ProjectOS');
 /** tenant `agency-business`. */
 export const agency = (): TenantBinding => bindingOf('seo-agency', '127.0.0.1:47900/SEOAgency-remote/seo-agency', 'C:/dev/SEOAgency');
 

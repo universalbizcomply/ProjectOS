@@ -67,7 +67,7 @@
   ],
   "selfHosted": {
     "projectId": "projectos",
-    "governedRoot": "C:/dev/ProjectOS",
+    "governedRoot": "E:/ProjectOS",
     "note": "ProjectOS governs itself, so one checkout wears both hats — but the hats do not merge. When this repository is the SUBJECT it is a governed project and untrusted like any other; the trusted installation is the runtime executing from its own installed location. The self-hosted case is where those two are easiest to confuse, which is why the identity check requires the authorised path as well as the origin."
   },
   "external": {
