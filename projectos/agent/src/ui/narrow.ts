@@ -566,8 +566,13 @@ export type NoteFileCreate = 'created' | 'taken' | 'failed' | 'kept' | 'unsafe';
  *   * EVERY STEP IS CHECKED FIRST: each folder on the way is a real folder, or is missing with every folder above it real
  *     (`statWithin`: a link or a junction on the way is `no`, even one that points inside the checkout). The file's own
  *     name must be free. Anything else is `unsafe`, and nothing is written.
- *   * A FAILED CREATE REMOVES ONLY THAT FILE, and only when this call found nothing at its name before and the create left
- *     a plain file there. Nothing else in the folder is ever touched.
+ *   * A FAILED CREATE REMOVES ONLY THAT FILE, and only when this call made it (`createExclusiveChecked` says so: a name that
+ *     was taken before is `taken` and is never touched). Nothing else in the folder is ever touched.
+ *   * A CLEAN-UP THAT FAILS IS TRIED ONCE MORE (UI-2a F2). If the file is still there after both tries, the answer is `kept`,
+ *     and the send names that file.
+ *   * RESIDUAL, STATED: a torn file can remain after a killed process, or after a clean-up that failed twice. It is always
+ *     named (every later read names it as not a valid note), never silent, and a torn file never parses, so it is never
+ *     read as a note. A file that was written WHOLE and then failed only to close is a complete note, and is read as one.
  */
 export function createNoteFileWithin(sys: System, root: string, segments: readonly string[], fileName: string, content: string): NoteFileCreate {
   if (!NOTE_FILE_NAME.test(fileName) || segments.some((s) => !SAFE_STEP.test(s))) return 'unsafe';
@@ -590,6 +595,11 @@ export function createNoteFileWithin(sys: System, root: string, segments: readon
   const left = sys.statWithin(root, file);
   if (left.kind === 'nothing') return 'failed';
   if (left.kind !== 'file' || left.links !== 1) return 'kept';
-  if (!sys.removeFile(file)) return 'kept';
-  return sys.statWithin(root, file).kind === 'nothing' ? 'failed' : 'kept';
+  // F2: the removal is tried once more when the first try leaves the file; still there after both, the answer is 'kept'.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    sys.removeFile(file);
+    if (sys.statWithin(root, file).kind === 'nothing') return 'failed';
+  }
+  return 'kept';
 }
+

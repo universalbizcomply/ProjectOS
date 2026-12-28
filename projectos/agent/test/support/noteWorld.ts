@@ -34,7 +34,10 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 /** The project the fixture checkout is registered as. The desk (owner-desk) is the only project whose notes are written (UI-2a M2). */
 export const DESK_FIXTURE = 'owner-desk';
 
-export async function noteWorld(project: string = DESK_FIXTURE): Promise<NoteWorld> {
+/**
+ * `overrides` replace members of the page's System (the real one otherwise). Used only by tests that inject a failing write.
+ */
+export async function noteWorld(project: string = DESK_FIXTURE, overrides: Partial<System> = {}): Promise<NoteWorld> {
   const root = makeProjectCheckout(project, { currentStatePath: '.projectops/current-state.json' });
   writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId: project, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
   for (const spec of STANDARD_CARDS) seedCard(root, spec);
@@ -42,7 +45,7 @@ export async function noteWorld(project: string = DESK_FIXTURE): Promise<NoteWor
   const inst = makeInstallation([{ projectId: project, tenant: TENANT, governedRoot: canonicalPath(root) }]);
   confirmInstallation(inst);
   const clock = { t: START_MS };
-  const sys: System = { ...nodeSystem, now: () => iso(clock.t) };
+  const sys: System = { ...nodeSystem, now: () => iso(clock.t), ...overrides };
   const page = createPage({
     sys,
     root,

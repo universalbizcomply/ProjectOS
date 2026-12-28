@@ -3,11 +3,12 @@
  * that sees its newest note removed, HEAD never taking the one-time notice, a form body that is not UTF-8, the recorded line
  * only beside a listed note, and the refused-request counter counting every refusal.
  */
-import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_RECORDED_LINE } from '../src/notes/noteStore.js';
 import { TENANT_REGISTRY_REL } from '../src/installation/tenantRegistry.js';
+import { nodeSystem, type System } from '../src/system.js';
 import { DESK_FIXTURE, getPage, noteWorld, post, request, tokenOf, treeBytes, type NoteWorld, type Reply } from './support/noteWorld.js';
 import { cleanupScratch, confirmInstallation, git, scratch, writeProjectConfig, type Installation } from './support/uiWorld.js';
 
@@ -193,5 +194,122 @@ describe('M2: a token from the owner desk is refused after the checkout is rebou
     const sent = await post(w, '/note/send', { token: token ?? '' });
     expect(sent.status).toBe(403);
     expect(treeBytes(w.notesDir)).toBe(before);
+  });
+});
+
+/** The refused-request count the page shows (UI-2a M10, F3). */
+async function refusedCount(w: NoteWorld): Promise<number> {
+  return Number(/refused requests since start: (\d+)/.exec((await getPage(w)).body)?.[1] ?? Number.NaN);
+}
+
+describe('F1: a form body that is not strictly decodable is refused, and no token is issued', () => {
+  const cases: readonly (readonly [string, string | Buffer])[] = [
+    ['words=%FF (an escaped byte that is not UTF-8)', 'words=%FF'],
+    ['words=%C3%28 (a sequence cut short)', 'words=%C3%28'],
+    ['words=%F (a truncated escape)', 'words=%F'],
+    ['a raw 0xFF byte in the body', Buffer.concat([Buffer.from('words='), Buffer.from([0xff])])],
+  ];
+  for (const [label, body] of cases) {
+    it(`${label} is refused with 403, no token is issued, and nothing is written`, async () => {
+      const w = await world();
+      const before = treeBytes(w.notesDir);
+      const reply = await request(w.port, 'POST', '/note/review', body, { key: w.key });
+      expect(reply.status).toBe(403);
+      expect(reply.body).not.toContain('name="token"');
+      expect(treeBytes(w.notesDir)).toBe(before);
+    });
+  }
+
+  it('a valid note with multi-byte characters passes, and is stored exactly', async () => {
+    const w = await world();
+    const words = 'na\u00efve \u2014 \u2713';
+    const reviewed = await post(w, '/note/review', { words });
+    expect(reviewed.status).toBe(200);
+    const token = tokenOf(reviewed.body);
+    expect(token).not.toBeNull();
+    expect((await post(w, '/note/send', { token: token ?? '' })).status).toBe(303);
+    const stored = JSON.parse(readFileSync(join(notesFolder(w), '000001.json'), 'utf8')) as { words: string };
+    expect(stored.words).toBe(words);
+  });
+
+  it('the replacement character, typed as valid UTF-8 (%EF%BF%BD), is refused by the words check and no token is issued', async () => {
+    const w = await world();
+    const reply = await request(w.port, 'POST', '/note/review', 'words=%EF%BF%BD', { key: w.key });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('replacement character');
+    expect(reply.body).not.toContain('name="token"');
+  });
+});
+
+describe('F3: a refused note text is counted in "refused requests since start", one test per kind', () => {
+  async function refusedReview(w: NoteWorld, words: string): Promise<void> {
+    const before = await refusedCount(w);
+    const reply = await post(w, '/note/review', { words });
+    expect(tokenOf(reply.body)).toBeNull();
+    expect(await refusedCount(w)).toBe(before + 1);
+  }
+
+  it('an empty note', async () => {
+    await refusedReview(await world(), '');
+  });
+
+  it('a note that is too long', async () => {
+    await refusedReview(await world(), 'x'.repeat(2001));
+  });
+
+  it('a note with too many lines', async () => {
+    await refusedReview(await world(), Array.from({ length: 61 }, () => 'a').join('\n'));
+  });
+
+  it('a note with a character that cannot be shown exactly', async () => {
+    await refusedReview(await world(), 'bad\u0007char');
+  });
+
+  it('a note that is not valid UTF-8 (refused with 403)', async () => {
+    const w = await world();
+    const before = await refusedCount(w);
+    const reply = await request(w.port, 'POST', '/note/review', Buffer.concat([Buffer.from('words='), Buffer.from([0xff])]), { key: w.key });
+    expect(reply.status).toBe(403);
+    expect(await refusedCount(w)).toBe(before + 1);
+  });
+});
+
+/** A create that writes part of the file and then fails: the torn file is left for the clean-up to remove. */
+function tornCreate(removeFile: System['removeFile']): Partial<System> {
+  return {
+    createExclusiveChecked: (p: string, c: string) => {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, c.slice(0, 30));
+      return 'partial';
+    },
+    removeFile,
+  };
+}
+
+describe('F2: a torn file whose removal fails is named, and never silent', () => {
+  it('the clean-up fails twice: the send says it cannot be told and names the file; the page keeps naming it', async () => {
+    const w = await noteWorld(DESK_FIXTURE, tornCreate(() => false));
+    worlds.push(w);
+    const sent = await sendNote(w, 'a note that tears');
+    expect(sent.status).toBe(200);
+    expect(sent.body).toContain('It cannot be told whether this note was saved.');
+    expect(sent.body).toContain('The file 000001.json in the notes folder was left behind and could not be removed.');
+    expect(existsSync(join(notesFolder(w), '000001.json'))).toBe(true);
+    expect((await getPage(w)).body).toContain('the file 000001.json in the notes folder is not a valid note');
+  });
+
+  it('the clean-up fails once and then succeeds: a clean not-saved, with no file left', async () => {
+    let calls = 0;
+    const w = await noteWorld(DESK_FIXTURE, tornCreate((p: string) => {
+      calls += 1;
+      return calls === 1 ? false : nodeSystem.removeFile(p);
+    }));
+    worlds.push(w);
+    const sent = await sendNote(w, 'a note that tears once');
+    expect(sent.status).toBe(200);
+    expect(sent.body).toContain('This note was not saved.');
+    expect(sent.body).not.toContain('cannot be told');
+    expect(calls).toBe(2);
+    expect(existsSync(join(notesFolder(w), '000001.json'))).toBe(false);
   });
 });

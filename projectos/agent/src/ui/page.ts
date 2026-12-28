@@ -43,14 +43,13 @@ function failedSnapshot(reason: string): UiSnapshot {
 }
 
 /** The outcome of a send, as the page words it. A token refusal is never a page: it is a 403 with no detail. */
-const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token' | 'desk' | 'identity' | 'unreadable'>, OutcomeKind>> = {
+const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token' | 'desk' | 'identity' | 'unreadable' | 'uncertain'>, OutcomeKind>> = {
   busy: 'busy',
   stop: 'stop',
   limit: 'limit',
   duplicate: 'duplicate',
   'store-full': 'store-full',
   'not-saved': 'not-saved',
-  uncertain: 'uncertain',
 };
 
 export function createPage(opts: PageOptions): Page {
@@ -104,8 +103,8 @@ export function createPage(opts: PageOptions): Page {
       if (!r.ok && r.kind === 'desk') return { status: 403 };
       if (r.ok) return { status: 200, html: renderReview(r.words, r.token, refusedCount) };
       if (r.kind === 'full') return refusedWith({ kind: 'full', reason: r.reason });
-      // A words refusal is the owner's words, not a refused request: the page says why and is not counted.
-      return { status: 200, html: renderNoteOutcome({ kind: 'words', reason: r.reason }, refusedCount) };
+      // F3: a refused note text is a refused request, counted like every other refusal, and the page says why.
+      return refusedWith({ kind: 'words', reason: r.reason });
     },
 
     async send(token: string): Promise<AppReply> {
@@ -118,6 +117,8 @@ export function createPage(opts: PageOptions): Page {
       if (outcome.kind === 'token' || outcome.kind === 'desk') return { status: 403 };
       if (outcome.kind === 'identity') return refusedWith({ kind: 'identity', reason: outcome.reason });
       if (outcome.kind === 'unreadable') return refusedWith({ kind: 'unreadable', reason: outcome.reason });
+      // Named to the owner: the file that was left (a closed NNNNNN.json name), and no other detail (UI-2a F2).
+      if (outcome.kind === 'uncertain') return refusedWith({ kind: 'uncertain', reason: `The file ${outcome.file} in the notes folder was left behind and could not be removed.` });
       return refusedWith({ kind: OUTCOME_KIND[outcome.kind] });
     },
 

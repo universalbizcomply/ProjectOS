@@ -19,6 +19,9 @@
  *     makes a note file. It checks every folder on the way first, creates only a new numbered file, and on a failed
  *     create removes only the file that same call made. Nothing else holds a writer.
  *
+ * A TORN FILE (UI-2a F2): one left by a killed process or by a clean-up that failed twice is named by every later read, and
+ * a torn file never parses, so it is never read as a note. See narrow.ts for the stated residual.
+ *
  * WORDS (N6): CRLF becomes LF; 1 to 2,000 characters and at most 60 lines, not empty or only spaces; a control,
  * direction-override or invisible character is refused with a plain reason. Otherwise the words are kept exactly.
  */
@@ -52,6 +55,8 @@ export type WordsCheck = { readonly ok: true; readonly words: string } | { reado
 export function checkWords(raw: string): WordsCheck {
   const words = raw.replace(/\r\n/g, '\n');
   if (words.trim() === '') return { ok: false, reason: 'the note is empty' };
+  // F1: the replacement character is what a decoder writes in place of bytes it could not read. A note never holds one.
+  if (words.includes('\uFFFD')) return { ok: false, reason: 'it holds the replacement character (U+FFFD), which cannot be shown exactly' };
   if ([...words].length > NOTE_MAX_CHARS) return { ok: false, reason: `the note is longer than ${NOTE_MAX_CHARS} characters` };
   if (words.split('\n').length > NOTE_MAX_LINES) return { ok: false, reason: `the note has more than ${NOTE_MAX_LINES} lines` };
   if (UNSAFE_MULTI_TEST.test(words)) {
@@ -207,7 +212,8 @@ export type RecordOutcome =
   | { readonly kind: 'duplicate' }
   | { readonly kind: 'store-full' }
   | { readonly kind: 'not-saved' }
-  | { readonly kind: 'uncertain' };
+  /** The file this call made and could not remove. Named to the owner, never hidden. */
+  | { readonly kind: 'uncertain'; readonly file: string };
 
 /**
  * Record one note. Read and check the whole chain first (a broken chain writes nothing). Refuse a store that is full, and the
@@ -242,7 +248,7 @@ export function recordNote(
     case 'failed':
       return { kind: 'not-saved' };
     case 'kept':
-      return { kind: 'uncertain' };
+      return { kind: 'uncertain', file: padded(seq) };
     case 'unsafe':
       return { kind: 'unreadable', reason: NOTES_UNREADABLE };
   }

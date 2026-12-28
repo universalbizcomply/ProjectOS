@@ -55,7 +55,7 @@ export type SendOutcome =
   | { readonly kind: 'desk' }
   | { readonly kind: 'unreadable'; readonly reason: string }
   | { readonly kind: 'not-saved' }
-  | { readonly kind: 'uncertain' };
+  | { readonly kind: 'uncertain'; readonly file: string };
 
 interface Waiting {
   readonly words: string;
@@ -143,7 +143,7 @@ export class NoteFlow {
         // The reason names only a file in the closed NNNNNN.json shape, and the page escapes it (UI-2a M4).
         return { kind: 'unreadable', reason: outcome.reason };
       case 'uncertain':
-        return { kind: 'uncertain' };
+        return { kind: 'uncertain', file: outcome.file };
       default:
         return { kind: 'not-saved' };
     }

@@ -118,17 +118,80 @@ function replyApp(res: ServerResponse, app: AppReply, head: boolean): void {
   res.end(head ? undefined : body);
 }
 
+/** One form field: its name and its value, each decoded from bytes. */
+export type FormFields = readonly (readonly [string, string])[];
+
+/** A form field's bytes as text, or null when they are not valid UTF-8 (fatal: nothing is replaced). */
+function decodeField(bytes: Buffer): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One field's escapes undone to BYTES: '+' is a space, '%XX' is one byte. A '%' that is not followed by two hex digits (a
+ * truncated or malformed escape) makes the whole field null. Nothing is replaced (UI-2a F1).
+ */
+function unescapeField(raw: Buffer): Buffer | null {
+  const out: number[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const b = raw[i] as number;
+    if (b === 0x2b) {
+      out.push(0x20);
+    } else if (b === 0x25) {
+      const hex = raw.subarray(i + 1, i + 3).toString('latin1');
+      if (!/^[0-9A-Fa-f]{2}$/.test(hex)) return null;
+      out.push(Number.parseInt(hex, 16));
+      i += 2;
+    } else {
+      out.push(b);
+    }
+  }
+  return Buffer.from(out);
+}
+
+/**
+ * A urlencoded form body, parsed here and not by URLSearchParams (UI-2a F1): split on the ASCII '&' and '=' bytes (they never
+ * sit inside a UTF-8 sequence), undo the escapes to bytes, and decode each name and value strictly. Any malformed escape or
+ * invalid UTF-8 returns null: the request is refused, and no field is changed. An empty part is skipped, as before.
+ */
+export function parseForm(body: Buffer): FormFields | null {
+  const parts: Buffer[] = [];
+  let start = 0;
+  for (let i = 0; i <= body.length; i += 1) {
+    if (i === body.length || body[i] === 0x26) {
+      parts.push(body.subarray(start, i));
+      start = i + 1;
+    }
+  }
+  const fields: (readonly [string, string])[] = [];
+  for (const part of parts) {
+    if (part.length === 0) continue;
+    const eq = part.indexOf(0x3d);
+    const nameBytes = unescapeField(eq < 0 ? part : part.subarray(0, eq));
+    const valueBytes = unescapeField(eq < 0 ? Buffer.alloc(0) : part.subarray(eq + 1));
+    if (nameBytes === null || valueBytes === null) return null;
+    const name = decodeField(nameBytes);
+    const value = decodeField(valueBytes);
+    if (name === null || value === null) return null;
+    fields.push([name, value]);
+  }
+  return fields;
+}
+
 /**
  * The form body, read as it streams. Past the size cap or the time limit the read stops and the result is null: the body is
- * never read further, and the request is refused.
+ * never read further, and the request is refused. A body that does not parse strictly is null too.
  */
-function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
+function readForm(req: IncomingMessage): Promise<FormFields | null> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
-    const done = (value: URLSearchParams | null): void => {
+    const done = (value: FormFields | null): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
@@ -148,15 +211,8 @@ function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
       chunks.push(chunk);
     }
     function onEnd(): void {
-      // UI-2a M8: a body that is not valid UTF-8 is refused, never silently changed by replacement characters.
-      let text: string;
-      try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-      } catch {
-        done(null);
-        return;
-      }
-      done(new URLSearchParams(text));
+      // UI-2a M8 and F1: a body with an invalid or malformed escape, or invalid UTF-8, is refused and never altered.
+      done(parseForm(Buffer.concat(chunks)));
     }
     function onFail(): void {
       done(null);
@@ -186,13 +242,15 @@ async function postNote(req: IncomingMessage, res: ServerResponse, path: string,
   if (typeof type !== 'string' || !FORM_TYPE.test(type.trim())) return refuse();
   const form = await readForm(req);
   if (form === null) return refuse();
-  const keys = [...form.keys()];
+  // Exactly one field, with the name this route takes. A repeated field is two entries, so it is refused too.
+  const keys = form.map(([name]) => name);
+  const field = (name: string): string => form.find(([k]) => k === name)?.[1] ?? '';
   if (path === NOTE_REVIEW_PATH) {
     if (keys.length !== 1 || keys[0] !== 'words') return refuse();
-    return replyApp(res, await ctx.app.review(form.get('words') ?? ''), false);
+    return replyApp(res, await ctx.app.review(field('words')), false);
   }
   if (keys.length !== 1 || keys[0] !== 'token') return refuse();
-  return replyApp(res, await ctx.app.send(form.get('token') ?? ''), false);
+  return replyApp(res, await ctx.app.send(field('token')), false);
 }
 
 async function answer(server: Server, req: IncomingMessage, res: ServerResponse, ctx: Ctx): Promise<void> {

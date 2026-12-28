@@ -205,6 +205,44 @@ describe('the write hand: one note file, created once, inside the tenant notes f
   });
 });
 
+describe('F2: the clean-up of a torn file is tried once more; a file left behind is named as uncertain', () => {
+  it('removal that fails twice leaves the file, and the outcome names it', () => {
+    const root = freshRoot('notes-f2-twice');
+    let removals = 0;
+    const sys = {
+      ...nodeSystem,
+      createExclusiveChecked: (p: string, c: string) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, c.slice(0, 5)); return 'partial' as const; },
+      removeFile: () => { removals += 1; return false; },
+    } as unknown as System;
+    const out = recordNote(sys, noteWriterOf(sys, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
+    expect(out).toEqual({ kind: 'uncertain', file: '000001.json' });
+    expect(removals).toBe(2);
+    expect(existsSync(join(root, '.projectops', 'notes', TENANT, '000001.json'))).toBe(true);
+  });
+
+  it('removal that fails once and then succeeds is a clean not-saved, with no file left', () => {
+    const root = freshRoot('notes-f2-once');
+    let removals = 0;
+    const sys = {
+      ...nodeSystem,
+      createExclusiveChecked: (p: string, c: string) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, c.slice(0, 5)); return 'partial' as const; },
+      removeFile: (p: string) => { removals += 1; return removals === 1 ? false : nodeSystem.removeFile(p); },
+    } as unknown as System;
+    const out = recordNote(sys, noteWriterOf(sys, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
+    expect(out.kind).toBe('not-saved');
+    expect(removals).toBe(2);
+    expect(existsSync(join(root, '.projectops', 'notes', TENANT, '000001.json'))).toBe(false);
+  });
+});
+
+describe('F1: the replacement character is refused by the words check', () => {
+  it('a note holding U+FFFD is refused with a plain reason', () => {
+    const checked = checkWords('a\uFFFDb');
+    expect(checked.ok).toBe(false);
+    if (!checked.ok) expect(checked.reason).toContain('U+FFFD');
+  });
+});
+
 describe('M4: a failed create leaves nothing behind, and removes only the file that same call made', () => {
   it('a create that writes part of the file and then fails leaves no file, and the outcome is not saved', () => {
     const root = freshRoot('notes-partial');
