@@ -106,6 +106,14 @@
       "tenant": "owner-personal",
       "domain": "develop",
       "note": "Read from its own .projectops/project-config.json and origin."
+    },
+    {
+      "projectId": "owner-desk",
+      "repository": "github.com/universalbizcomply/owner-desk",
+      "governedRoot": "D:/projects/owner-desk",
+      "tenant": "owner-personal",
+      "domain": "personal",
+      "note": "The owner's desk: decision cards and notes written from the page, no product code. Added on the owner's Card 109 (issue 14), 2026-12-28, so the page saves outside the frozen run folder. Read from its own .projectops/project-config.json and origin."
     }
   ]
 }
