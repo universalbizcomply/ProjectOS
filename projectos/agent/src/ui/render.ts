@@ -56,7 +56,7 @@ const OUTCOME_TEXT: Readonly<Record<OutcomeKind, string>> = {
 };
 
 /** The line every page ends with: how many requests were refused since start. No detail. */
-export const refusedLine = (n: number): string => `requests refused or not completed since this page was started on this computer: ${n}`;
+export const refusedLine = (n: number): string => `refused requests since start: ${n}`;
 
 export interface CardStatus {
   readonly key: 'waiting' | 'approved' | 'approved-expired' | 'done' | 'failed' | 'rejected' | 'returned' | 'expired' | 'void' | 'unknown';

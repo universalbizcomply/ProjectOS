@@ -103,7 +103,7 @@ describe('M10: the refused-request counter counts every refusal', () => {
     await note(post(w, '/note/review', { words: 'hello' }, { origin: 'http://localhost:1' }));
     const refused = statuses.filter((s) => s >= 400).length;
     expect(refused).toBe(6);
-    expect((await getPage(w)).body).toContain(`requests refused or not completed since this page was started on this computer: ${refused}`);
+    expect((await getPage(w)).body).toContain(`refused requests since start: ${refused}`);
   });
 
   it('every refusal of the wrong-key lockout counts too, including the 429s', async () => {
@@ -123,7 +123,7 @@ describe('M10: the refused-request counter counts every refusal', () => {
       now += 61_000;
       const shown = await request(handle.port, 'GET', '/', null, { key: handle.key });
       expect(shown.status).toBe(200);
-      expect(shown.body).toContain(`requests refused or not completed since this page was started on this computer: ${refused}`);
+      expect(shown.body).toContain(`refused requests since start: ${refused}`);
     } finally {
       await handle.close();
     }
@@ -199,7 +199,7 @@ describe('M2: a token from the owner desk is refused after the checkout is rebou
 
 /** The refused-request count the page shows (UI-2a M10, F3). */
 async function refusedCount(w: NoteWorld): Promise<number> {
-  return Number(/requests refused or not completed since this page was started on this computer: (\d+)/.exec((await getPage(w)).body)?.[1] ?? Number.NaN);
+  return Number(/refused requests since start: (\d+)/.exec((await getPage(w)).body)?.[1] ?? Number.NaN);
 }
 
 describe('F1: a form body that is not strictly decodable is refused, and no token is issued', () => {
