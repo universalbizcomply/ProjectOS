@@ -550,9 +550,10 @@ export function renderPage(view: PageView): string {
   if (batch === null) {
     hero = '<h2>The inbox could not be read.</h2><p>No decision count is shown, because the count cannot be trusted right now.</p>';
   } else if (batch.cards.length === 0) {
-    // "Nothing needs you." is said only when the status pill is green: nothing waits, nothing was left unread, the run record is
-    // readable and does not say the owner is needed (UI-1d L1). Otherwise the headline states only the count.
-    const calm = pill.tone === 'green' && approvals === 0 && view.run.kind !== 'unavailable' && !runNeedsOwner;
+    // "Nothing needs you." is said only when the status pill is green (UI-1d L1). The pill is green only when no approval waits,
+    // the stop is off, no run is blocked or waiting, the run record is readable and does not say the owner is needed, and
+    // every source was read in full (statusPillOf and the inputs above). Otherwise the headline states only the count.
+    const calm = pill.tone === 'green';
     const headline = calm
       ? '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
       : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
