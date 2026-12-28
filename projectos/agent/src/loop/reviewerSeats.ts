@@ -568,14 +568,23 @@ function attestationText(a: { readonly schemaVersion: '1'; readonly sessionId: s
  * owner's command both resolve it here, so the command can never write where the loop does not read.
  *
  * CROSS-CHECKED WHEN NOT NAMED (OS-1a). The installation folder comes from the environment (LOCALAPPDATA and friends), which any parent
- * process can redirect. The same check the emergency stop uses (`defaultPlatformStopStateDir`) compares it with the account profile folder
- * from the operating system; when they disagree this returns null, which the owner's command refuses and the loop reads as no usable folder
- * (no anchor, so no delta review). It never falls back to the unchecked folder.
- * A name the caller gives (a test's override) is returned as given, unchecked, as before.
+ * process can redirect. The folder returned is the one the emergency stop's check verified against the account profile folder
+ * (`defaultPlatformStopStateDir`). When they disagree, or the profile is unavailable, this returns null (see `reviewStateUnverifiable`),
+ * and it never falls back to the unchecked folder. A name the caller gives (a test's override, or an explicit null) is returned as given.
  */
 export function reviewStateDirOf(named: string | null | undefined): string | null {
   if (named !== undefined) return named;
-  return defaultPlatformStopStateDir() === null ? null : nodeInstallationStateDir();
+  return defaultPlatformStopStateDir();
+}
+
+/**
+ * UNVERIFIABLE, NOT ABSENT (OS-1a, P1). True when this host does name a state folder (the environment gives one) but the account profile
+ * folder disagrees with it or cannot be read, so the folder cannot be verified. That is the case that must stop a run. It is NOT the case
+ * "this host gives no state folder at all" (null from `nodeInstallationStateDir`), which keeps its accepted legacy behaviour (C10A-RA).
+ * A folder the caller names is never unverifiable.
+ */
+export function reviewStateUnverifiable(named: string | null | undefined): boolean {
+  return named === undefined && nodeInstallationStateDir() !== null && defaultPlatformStopStateDir() === null;
 }
 
 /**

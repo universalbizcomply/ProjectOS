@@ -39,7 +39,7 @@ import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../src/loop/
 import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
 import { DELTA_BAR, DELTA_NO_BASELINE } from '../src/loop/reviewRoles.js';
 import { reviewedDigest } from '../src/loop/independentReview.js';
-import { ATTESTATION_STATEMENT, reviewBaselinePath } from '../src/loop/reviewerSeats.js';
+import { ATTESTATION_STATEMENT, reviewBaselinePath, seatStateFolders } from '../src/loop/reviewerSeats.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
 import type { InteractiveHandoff, InteractiveQuestion } from '../src/loop/interactiveGatekeeper.js';
@@ -5321,6 +5321,41 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   });
 
   // ATTESTATION-TESTS-END
+
+  // OS-1a (P1, P3): the production state folder cannot be verified. The environment names a folder that the account profile does not agree
+  // with, so the run must refuse before any reviewer is asked, and nothing in the redirected folder may have an effect.
+  it('[OS-1a, P1/P3] with the state folder unverifiable (LOCALAPPDATA redirected), the run refuses: no reviewer, no pin, no limit mark, no kept section, no write', () => {
+    const p = preserved();
+    const local = 'C:/foreign-local';
+    const envFolder = `${local}/ProjectOS/installation-state`;
+    const { pins, limits } = seatStateFolders(envFolder);
+    // Planted where the loop would read them if it trusted the redirected folder.
+    const planted = { pin: `${pins}/planted-pin.json`, limit: `${limits}/planted-limit.json`, kept: `${envFolder}/review-checkpoints/planted-kept.json` };
+    for (const f of Object.values(planted)) p.sys.writeText(f, '{"planted":true}\n');
+    const before = Object.values(planted).map((f) => p.sys.read(f));
+    const done = withLocalAppData(local, () => pass(p, { options: { platformStopStateDir: '/stop-elsewhere' } }));
+    expect(done.r.ok).toBe(false);
+    expect(done.text).toContain('REVIEW_STATE_UNVERIFIABLE');
+    untouched(done);
+    expect(Object.values(planted).map((f) => p.sys.read(f))).toEqual(before);
+  });
+
+  it('[OS-1a, P3] the same run with the state folder named by the caller is not refused for the folder: the override keeps its present behaviour', () => {
+    const p = preserved();
+    const done = pass(p, { options: { contextStateDir: ATT_DIR, platformStopStateDir: '/stop-elsewhere' } });
+    expect(done.text).not.toContain('REVIEW_STATE_UNVERIFIABLE');
+  });
+
+  function withLocalAppData<T>(local: string, body: () => T): T {
+    const prior = process.env['LOCALAPPDATA'];
+    process.env['LOCALAPPDATA'] = local;
+    try {
+      return body();
+    } finally {
+      if (prior === undefined) delete process.env['LOCALAPPDATA'];
+      else process.env['LOCALAPPDATA'] = prior;
+    }
+  }
 
   it('[contract 4, K7] a pass writes its kept sections and its note outside the checkout only', () => {
     const p = preserved();

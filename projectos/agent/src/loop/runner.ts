@@ -30,7 +30,7 @@ import { commitLocalCandidate } from './localCandidateCommit.js';
 import { consumeAnsweredOwnerGates, ownerGateReceiptRelPath } from './ownerGateReceipts.js';
 import { runTechnicalContinuation, performableTechnicalActions } from './technicalContinuation.js';
 import { resolveTechnicalDelegation } from './gatekeeperConfig.js';
-import { committedGatekeeperDecider, resolveReviewerSeats, reviewStateDirOf } from './reviewerSeats.js';
+import { committedGatekeeperDecider, resolveReviewerSeats, reviewStateDirOf, reviewStateUnverifiable } from './reviewerSeats.js';
 import { selectNextPhase, selectionStopLines, type SelectionStop } from './selection.js';
 import { phaseScopeText } from '../workforce/facts.js';
 import { workforceForRun } from '../workforce/orchestrator.js';
@@ -469,6 +469,13 @@ function describeWorkerOutcome(o: WorkerOutcome): { stop: LoopStop | null; line:
   };
 }
 
+/** The refusal for a review state folder that cannot be verified. Plain, names both sides, and says nothing was written. */
+const REVIEW_STATE_UNVERIFIABLE_LINES: readonly string[] = [
+  'REFUSED (REVIEW_STATE_UNVERIFIABLE): the folder where the review keeps its trusted state cannot be verified: the account profile folder',
+  '  from the operating system and the folder the environment names (LOCALAPPDATA on Windows; XDG_STATE_HOME or HOME elsewhere) disagree,',
+  '  or the profile folder is not available. No reviewer was asked, and nothing was written.',
+];
+
 /**
  * Run one phase of the approved plan as far as it can go without a human decision.
  *
@@ -487,6 +494,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   const stopDir = options.platformStopStateDir;
   const stoppedAtEntry = platformStopRefusal(sys, stopDir);
   if (stoppedAtEntry !== null) return refused(stoppedAtEntry);
+  // THE REVIEW STATE FOLDER, VERIFIED OR REFUSED (OS-1a, P1). Production names no folder, so the one this run would read is the environment's,
+  // and it is cross-checked against the account profile. Unverifiable means STOP: a run must not treat a redirected folder as "no folder" and
+  // go on with single-seat pins, limit marks and kept sections all skipped. An absent folder (no state location on this host) is not this case.
+  if (reviewStateUnverifiable(options.contextStateDir)) return refused(REVIEW_STATE_UNVERIFIABLE_LINES);
   const contextResult = loadGovernedContext(sys, root);
   if (!contextResult.ok) return refused(refusalLines(contextResult));
   const context: GovernedContext = contextResult.context;

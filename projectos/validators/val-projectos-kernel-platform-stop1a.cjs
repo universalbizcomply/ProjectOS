@@ -157,7 +157,7 @@ const PIN_TABLE = {
   cliMutatingAllowed: /case '(run|continue|reconcile|init|install|close)':/,
   cliReexport: "export { controlCenterVerbRefusal, platformStopRefusal, PLATFORM_STOP_STATEMENT } from './loop/platformStop.js';",
   // PS-2
-  runnerEntry: /export function runLoop\(sys: System, root: string, options: RunOptions = \{\}\): RunResult \{\s*const stopDir = options\.platformStopStateDir;\s*const stoppedAtEntry = platformStopRefusal\(sys, stopDir\);\s*if \(stoppedAtEntry !== null\) return refused\(stoppedAtEntry\);\s*const contextResult = loadGovernedContext\(sys, root\);/,
+  runnerEntry: /export function runLoop\(sys: System, root: string, options: RunOptions = \{\}\): RunResult \{\s*const stopDir = options\.platformStopStateDir;\s*const stoppedAtEntry = platformStopRefusal\(sys, stopDir\);\s*if \(stoppedAtEntry !== null\) return refused\(stoppedAtEntry\);\s*(?:\/\/[^\n]*\n\s*)*if \(reviewStateUnverifiable\(options\.contextStateDir\)\) return refused\(REVIEW_STATE_UNVERIFIABLE_LINES\);\s*const contextResult = loadGovernedContext\(sys, root\);/,
   runnerDispatch: new RegExp(String.raw`const haltedDispatch = ${SITE};\s*if \(haltedDispatch !== null\) return haltMidRun\(haltedDispatch, attempts\);\s*options\.onWorkState\?\.\(\{\s*state: 'WAITING_AI',`),
   // PS-2 refusal bodies (contract 8, P2): the whole refusal as written, guard to closing brace, whitespace flexible and nothing
   // else between its statements. A call inserted in the branch, or a brace moved so the return leaves the guard, breaks the match.
