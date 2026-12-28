@@ -192,7 +192,11 @@ const RULE_NAMES = {
 // ---------------------------------------------------------------------------------------------------------
 
 const normalise = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
 
 /**
  * PM-16, NARROWED BY PROJECTOS-CONTEXT-MANAGER1A (plan 3.4): from "the store has one writer, and nothing outside this port reaches
@@ -235,11 +239,12 @@ function productSourcePaths() {
 const PRODUCT_SOURCES = productSourcePaths();
 const MEMORY_CALLS_CACHE = new Map();
 /** The memory entry points a source calls, outside its comments. Remembered by text, so only a changed file is read again. */
-function memoryCallsIn(text) {
-  let found = MEMORY_CALLS_CACHE.get(text);
+function memoryCallsIn(text, rel) {
+  const key = `${stripperFor(rel)}\0${text}`;
+  let found = MEMORY_CALLS_CACHE.get(key);
   if (found === undefined) {
-    found = [...new Set((withoutComments(text).match(MEMORY_CALL) ?? []).map((call) => call.slice(0, -1)))];
-    MEMORY_CALLS_CACHE.set(text, found);
+    found = [...new Set((stripFor(rel, text).match(MEMORY_CALL) ?? []).map((call) => call.slice(0, -1)))];
+    MEMORY_CALLS_CACHE.set(key, found);
   }
   return found;
 }
@@ -840,6 +845,7 @@ function behaviourProblems(m, sources) {
 function textProblems(raw) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`PM-SRC`, `PM-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
 
   // PM-3: a scanner for invisible characters holds none. Each is written as an escape, so a reader sees it.
   for (const rel of MEMORY_SOURCES) {
@@ -872,17 +878,17 @@ function textProblems(raw) {
   // Narrowed to the call sites PROJECTOS-CONTEXT-MANAGER1A adds: no memory entry point is called from outside this port but there.
   for (const rel of PRODUCT_SOURCES) {
     if (typeof raw[rel] !== "string") continue;
-    const called = memoryCallsIn(raw[rel]);
+    const called = memoryCallsIn(raw[rel], rel);
     const allowed = MEMORY_CALL_SITES[rel] ?? OWNER_COMMAND_CALL_SITES[rel];
     const refused = allowed === undefined ? called : called.filter((name) => !allowed.includes(name));
     if (refused.length > 0) E("PM-16", `${rel} calls ${refused.join(", ")}${allowed === undefined ? ", and this phase adds no call site there" : `, and the only entry point this phase lets it call is ${allowed.join(", ")}`}`);
   }
   for (const [rel, names] of Object.entries({ ...MEMORY_CALL_SITES, ...OWNER_COMMAND_CALL_SITES })) {
-    if (typeof raw[rel] !== "string" || !names.every((name) => memoryCallsIn(raw[rel]).includes(name))) E("PM-16", `${rel}, the call site this phase adds, no longer calls ${names.join(", ")}`);
+    if (typeof raw[rel] !== "string" || !names.every((name) => memoryCallsIn(raw[rel], rel).includes(name))) E("PM-16", `${rel}, the call site this phase adds, no longer calls ${names.join(", ")}`);
   }
   for (const rel of PRODUCT_SOURCES) {
     if (typeof raw[rel] !== "string" || DELETION_CALL_SITES.includes(rel)) continue;
-    if (DELETION_NAME.test(withoutComments(raw[rel]))) E("PM-16", `${rel} names a deletion entry point, and only the owner commands may`);
+    if (DELETION_NAME.test(stripFor(rel, raw[rel]))) E("PM-16", `${rel} names a deletion entry point, and only the owner commands may`);
   }
   for (const rel of DELETION_CALL_SITES) {
     if (typeof raw[rel] !== "string" || !/\bdeleteMemoryItem\(/.test(withoutComments(raw[rel])) || !/\bdeleteDerivedIndex\(/.test(withoutComments(raw[rel]))) E("PM-16", `${rel}, the one importer of the deletion entry points, no longer calls them`);
@@ -951,6 +957,7 @@ const RESEALING = ["PM-1"];
 const MUTATIONS = [
   // PM-1
   M("cap-raised", "PM-1", STORE, "MEMORY_CHAR_LIMIT = 2200", "MEMORY_CHAR_LIMIT = 2400"),
+  M("cap-raised-after-a-glob-string", "PM-1", STORE, "export const MEMORY_CHAR_LIMIT = 2200", "const GLOB_HINT = 'packages/*';\nexport const MEMORY_CHAR_LIMIT = 2400"),
   M("user-cap-raised", "PM-1", STORE, "USER_CHAR_LIMIT = 1375", "USER_CHAR_LIMIT = 2200", ["PM-11"]),
   M("cap-not-checked", "PM-1", PROPOSAL, "if (proposal.op !== 'remove' && total > limit) {", "if (false) {"),
   M("cap-counts-utf-16", "PM-1", STORE, "return [...text].length;", "return text.length;"),
@@ -1151,6 +1158,8 @@ const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.ma
 
 function selfTest(raw, dir) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `PM-M: ${problem}`));
   for (const m of MUTATIONS) {
     if (!appliesTo(raw[m.rel], m)) {
       errors.push(`PM-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
@@ -1158,6 +1167,7 @@ function selfTest(raw, dir) {
     }
     const changed = { ...raw, [m.rel]: apply(raw[m.rel], m) };
     const fired = textProblems(changed).map(([rule]) => rule);
+    if (fired.some(isRefusalRule)) { errors.push(`PM-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (m.text !== true) {
       try {
         fired.push(...behaviourProblems(load(dir, changed), changed).map(([rule]) => rule));

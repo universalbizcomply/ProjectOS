@@ -199,7 +199,11 @@ const RULE_NAMES = {
 // ---------------------------------------------------------------------------------------------------------
 
 const normalise = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
 const code = (text) => withoutComments(text ?? "");
 const readFile = (rel) => {
   const abs = path.join(ROOT, ...rel.split("/"));
@@ -629,6 +633,7 @@ const MODEL_OR_NETWORK = /\b(?:fetch|XMLHttpRequest|WebSocket|https?:\/\/|anthro
 function textProblems(raw, base) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`, null]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`SA-SRC`, `SA-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const origin = code(raw[SKILL_ORIGIN]);
   const review = code(raw[SKILL_REVIEW]);
   const committed = code(raw[COMMITTED]);
@@ -865,7 +870,9 @@ function textProblems(raw, base) {
   if (/\bloadPromotedSkill\b/.test(code(raw[AGENT_BARREL]))) E("SA-22", "the agent barrel exports the record loader");
   for (const rel of productSources()) {
     if (rel === PROMPT || rel === QUEUE) continue;
-    if (/\b(?:renderSkillBlock|loadPromotedSkill)\b/.test(code(raw[rel] ?? readFile(rel)))) E("SA-22", `${rel} reaches the renderer or the record loader, which only ${PROMPT} and ${QUEUE} name: a skill reaches a prompt through the committed loader`);
+    const text = raw[rel] ?? readFile(rel) ?? "";
+    if (isSourceFile(rel) && !strippedOf(text).ok) errors.push(["SA-SRC", `SA-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${strippedOf(text).why}`]);
+    if (/\b(?:renderSkillBlock|loadPromotedSkill)\b/.test(stripFor(rel, text))) E("SA-22", `${rel} reaches the renderer or the record loader, which only ${PROMPT} and ${QUEUE} name: a skill reaches a prompt through the committed loader`);
   }
   if (!queue.includes("if (request === null || typeof request !== 'object') return null;") || !queue.includes("'not-a-package'")) E("SA-22", "a request that is no package is not refused by code");
 
@@ -941,6 +948,7 @@ const MUTATIONS = [
   // SA-1
   M("a-string-origin-is-accepted", "SA-1", PROMOTION, "  if (!isSkillOriginMark(offered)) return skillRefused('SKILL_ORIGIN_NOT_KERNEL', 'The origin of a skill is set by the kernel, not by the caller. Nothing was proposed.');\n  const { origin, author, authorRole, session } = offered;", "  const { origin, author, authorRole, session } = offered as never;"),
   M("a-copy-of-a-mark-is-a-mark", "SA-1", SKILL_ORIGIN, "  return typeof value === 'object' && value !== null && MINTED.has(value);", "  return typeof value === 'object' && value !== null;"),
+  M("a-copy-of-a-mark-is-a-mark-after-a-glob-string", "SA-1", SKILL_ORIGIN, "  return typeof value === 'object' && value !== null && MINTED.has(value);", "const GLOB_HINT = 'packages/*';\n  return typeof value === 'object' && value !== null;"),
   M("a-mark-is-not-registered", "SA-1", SKILL_ORIGIN, "  MINTED.add(mark);\n", GONE),
   M("anyone-imports", "SA-1", SKILL_ORIGIN, "  if (actor.role !== 'owner') return skillRefused('SKILL_NOT_OWNER', 'Only the owner brings a skill in from outside.');\n", GONE),
   M("the-proposal-door-mints-an-import", "SA-1", SKILL_ORIGIN, "  return skillOk(mint('proposed', actor));", "  return skillOk(mint('imported', actor));"),
@@ -1207,6 +1215,8 @@ const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.ma
 
 function selfTest(raw, base, dir) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `SA-M: ${problem}`));
   for (const m of MUTATIONS) {
     if (!appliesTo(raw[m.rel], m)) {
       errors.push(`SA-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
@@ -1214,6 +1224,7 @@ function selfTest(raw, base, dir) {
     }
     const changed = { ...raw, [m.rel]: apply(raw[m.rel], m) };
     const fired = textProblems(changed, base).map(([rule]) => rule);
+    if (fired.some(isRefusalRule)) { errors.push(`SA-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (m.text !== true) {
       try {
         fired.push(...probes(load(dir, changed), new Set([m.rule, ...m.also])).filter(([, , threw]) => threw !== THREW).map(([rule]) => rule));

@@ -143,6 +143,14 @@ function lexRaw(text) {
   const parens = [];
   const substitutions = []; // one counter per open `${`: unmatched `{` inside it
   let i = 0;
+  // S0-3: a hashbang line (`#!`) is accepted at offset 0 only. It is read as a comment, so stripped() blanks it and
+  // keeps its length. A `#!` anywhere else is still not TypeScript source.
+  if (text.startsWith('#!')) {
+    let e = 2;
+    while (e < n && !LINE_END.test(text[e])) e++;
+    comments.push({ start: 0, end: e });
+    i = e;
+  }
 
   const emit = (kind, start, end) => {
     tokens.push({ kind, value: text.slice(start, end), start, end });
@@ -1658,6 +1666,12 @@ function runSelfTest() {
   ];
   for (const [label, text, want] of STR) expect(`stripped ${label}`, stripped(text).text, want);
   expect('stripped fails closed on an unterminated string', stripped('const s = "abc').ok, false);
+  // S0-3: a hashbang line at offset 0 is blanked (length kept); a `#!` anywhere else still fails closed.
+  const hb = '#!/usr/bin/env node\nconst a = 1;\r\n';
+  expect('stripped blanks a hashbang line at offset 0', stripped(hb).text, ' '.repeat('#!/usr/bin/env node'.length) + '\nconst a = 1;\r\n');
+  expect('stripped keeps the code after a hashbang', stripped("#!/x\nconst s = 'packages/*'; process.env;").text.includes('process.env'), true);
+  expect('stripped fails closed on a hashbang after offset 0', stripped('\n#!/usr/bin/env node\nx').ok, false);
+  expect('stripped fails closed on a hashbang with a leading space', stripped(' #!/x\nx').ok, false);
 
   // --- real files --------------------------------------------------------------------------------------------
   const root = require('path').resolve(__dirname, '..', '..', '..');

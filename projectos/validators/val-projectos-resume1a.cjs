@@ -133,7 +133,10 @@ const RULE_NAMES = {
 };
 
 const normalise = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
 const code = (text) => withoutComments(text);
 const NOT_ASCII = /[^\x00-\x7f]/;
 const GONE = "";
@@ -164,6 +167,7 @@ const WRITES = /\b(?:writeText|writeFileSync|appendFile|createExclusive|removeFi
 function textProblems(raw, tracked) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`RS-SRC`, `RS-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const paths = code(raw[PATHS]);
   const record = code(raw[RECORD]);
   const render = code(raw[RENDER]);
@@ -477,6 +481,7 @@ const U = (name, rule, untracked) => ({ name, rule, untracked, also: [] });
 const MUTATIONS = [
   // RS-1
   M("a-free-text-field-is-read-for-the-worker", "RS-1", RECORD, "const session = dataField(raw, 'sessionId');", "const session = dataField(raw, 'sessionId');\n  const detail = dataField(raw, 'lastStopDetail');\n  void detail;"),
+  M("a-free-text-field-is-read-for-the-worker-after-a-glob-string", "RS-1", RECORD, "const session = dataField(raw, 'sessionId');", "const GLOB_HINT = 'packages/*';\nconst session = dataField(raw, 'sessionId');\n  const detail = dataField(raw, 'lastStopDetail');\n  void detail;"),
   M("the-next-action-is-read-for-the-worker", "RS-1", RENDER, "    'Nothing the record said in words is repeated here.',", "    'Nothing the record said in words is repeated here.',\n    `- next: ${(fields as unknown as { nextCandidateAction: string }).nextCandidateAction}`,"),
   M("a-stop-code-outside-the-list-is-shown", "RS-1", RECORD, "if (typeof stop === 'string' && vocabulary.stopCodes.includes(stop)) lastStopCode = stop;", "if (typeof stop === 'string') lastStopCode = stop;"),
   M("a-state-outside-the-list-is-accepted", "RS-1", RECORD, "if (typeof state !== 'string' || !vocabulary.states.includes(state)) return { ok: false, code: 'RESUME_RECORD_STATE_UNKNOWN' };", "if (typeof state !== 'string') return { ok: false, code: 'RESUME_RECORD_STATE_UNKNOWN' };"),
@@ -682,6 +687,7 @@ function selfTest(raw, tracked) {
       continue;
     }
     const fired = [...new Set(textProblems({ ...raw, [m.rel]: edit(text, m.from, m.to) }, tracked).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`RS-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     const wanted = [...new Set([m.rule, ...m.also])].sort();
     if (!fired.includes(m.rule)) errors.push(`RS-M: mutation '${m.name}' survived; ${m.rule} did not fire (${fired.join(", ") || "nothing"})`);
     else if (JSON.stringify(fired) !== JSON.stringify(wanted)) errors.push(`RS-M: mutation '${m.name}' wanted ${wanted.join(", ")} and fired ${fired.join(", ")}`);

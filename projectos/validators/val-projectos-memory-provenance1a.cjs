@@ -225,10 +225,13 @@ const PROCESS_OR_FILE = /child_process|\bspawn|\bexecSync|\bexecFile|\b(?:sys|sy
 
 const normalise = (text) => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
 const importsOf = (text) => [...text.matchAll(/\bfrom\s+'([^']+)'/g)].map((m) => m[1]);
 const countOf = (text, needle) => text.split(needle).length - 1;
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const withoutJsComments = (text) => scanCode(text);
 
 function bodyOf(text, fn) {
   const start = new RegExp(String.raw`^(?:export )?function\*? ${fn}\b`, "m").exec(text);
@@ -431,6 +434,7 @@ const TRACKED_LINE = (rel) => `${rel}\n`;
 const TEXT_MUTATIONS = [
   // MP-2: nothing outside a committed read mints a proof, and the barrel offers the question, not the minting.
   T("MP-2", "the-agent-mints-a-proof", A_COMMITTED, "    committed: read.proof,", "    committed: mintCommittedProof({ commit: read.commit, blob: read.blob, path: read.path, kind: read.kind }),"),
+  T("MP-2", "the-agent-mints-a-proof-after-a-glob-string", A_COMMITTED, "    committed: read.proof,", "const GLOB_HINT = 'packages/*';\n    committed: mintCommittedProof({ commit: read.commit, blob: read.blob, path: read.path, kind: read.kind }),"),
   T("MP-2", "the-barrel-exports-the-minting", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", "export * from './memory/committedProof.js';"),
   T("MP-2", "the-barrel-forgets-the-proof-question", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", ""),
   T("MP-2", "the-ranking-mints-a-proof", PROV, "const MAX_CONTRADICTS = 20;", "const MAX_CONTRADICTS = 20;\nconst minted = (p: string) => mintCommittedProof({ commit: p, blob: p, path: p, kind: 'plan-memory' });"),
@@ -579,6 +583,7 @@ function retentionProblems(raw, code, E) {
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`MP-SRC`, `MP-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== TRACKED);
   if (missing.length > 0) {
     missing.forEach((rel) => E("MP-14", `${rel} is missing`));
@@ -586,7 +591,7 @@ function check(raw) {
   }
 
   registryProblems(raw, E);
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
   retentionProblems(raw, code, E);
 
   // MP-14: every file this phase added is in git, with its tests and the validator.
@@ -1124,6 +1129,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: mutate(text, m) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`MP-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`MP-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;

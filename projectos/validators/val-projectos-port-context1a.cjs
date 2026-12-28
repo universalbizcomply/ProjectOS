@@ -237,13 +237,18 @@ const RULE_NAMES = {
 // ---------------------------------------------------------------------------------------------------------
 
 const normalise = (text) => text.replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
 /** The context rules a source names, outside its comments. Remembered by text, so only a changed file is read again. */
-function contextRuleNamesIn(text) {
-  let found = NAMES_CACHE.get(text);
+function contextRuleNamesIn(text, rel) {
+  const key = `${stripperFor(rel)}\0${text}`;
+  let found = NAMES_CACHE.get(key);
   if (found === undefined) {
-    found = [...new Set(withoutComments(text).match(CONTEXT_RULE_NAMES) ?? [])];
-    NAMES_CACHE.set(text, found);
+    found = [...new Set(stripFor(rel, text).match(CONTEXT_RULE_NAMES) ?? [])];
+    NAMES_CACHE.set(key, found);
   }
   return found;
 }
@@ -942,6 +947,7 @@ function behaviourProblems(m) {
 function textProblems(raw) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`PX-SRC`, `PX-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
 
   // PX-15: pure, no provider, no timer, no second way into memory, and nothing with authority either way.
   for (const rel of CONTEXT_SOURCES) {
@@ -984,7 +990,7 @@ function textProblems(raw) {
   // Narrowed to the call sites PROJECTOS-CONTEXT-MANAGER1A adds: the context manager's assembly, and no other product file.
   for (const rel of PRODUCT_SOURCES) {
     if (CONTEXT_CALL_SITES.includes(rel) || typeof raw[rel] !== "string") continue;
-    const named = contextRuleNamesIn(raw[rel]);
+    const named = contextRuleNamesIn(raw[rel], rel);
     if (named.length > 0) E("PX-17", `${rel} calls the context rules (${named.join(", ")}); the only call site this phase adds is ${CONTEXT_CALL_SITES.join(", ")}`);
   }
   for (const rel of CONTEXT_CALL_SITES) {
@@ -1021,6 +1027,7 @@ const FORGED = (field) => M(`${field}-outside-the-hash`, "PX-12", PROVENANCE, HA
 const MUTATIONS = [
   // PX-1
   M("trigger-at-the-limit", "PX-1", ACCOUNTING, "return Math.floor(inputWindowTokens(window) * window.triggerRatio);", "return inputWindowTokens(window);", ["PX-3", "PX-4", "PX-5", "PX-8"]),
+  M("trigger-at-the-limit-after-a-glob-string", "PX-1", ACCOUNTING, "return Math.floor(inputWindowTokens(window) * window.triggerRatio);", "const GLOB_HINT = 'packages/*';\nreturn inputWindowTokens(window);", ["PX-3", "PX-4", "PX-5", "PX-8"]),
   M("output-space-not-reserved", "PX-1", ACCOUNTING, "return window.limitTokens - window.reservedOutputTokens;", "return window.limitTokens;", ["PX-3", "PX-4", "PX-5", "PX-8"]),
   M("fires-one-late", "PX-1", ACCOUNTING, "const due = projectedTokens >= account.triggerTokens;", "const due = projectedTokens > account.triggerTokens;", ["PX-3", "PX-4"]),
   M("incoming-ignored", "PX-1", ACCOUNTING, "const projectedTokens = usedTokens + incomingTokens;", "const projectedTokens = usedTokens;"),
@@ -1361,6 +1368,8 @@ const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.ma
 
 function selfTest(raw, dir) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `PX-M: ${problem}`));
   for (const m of MUTATIONS) {
     if (!appliesTo(raw[m.rel], m)) {
       errors.push(`PX-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
@@ -1368,6 +1377,7 @@ function selfTest(raw, dir) {
     }
     const changed = { ...raw, [m.rel]: apply(raw[m.rel], m) };
     const fired = textProblems(changed).map(([rule]) => rule);
+    if (fired.some(isRefusalRule)) { errors.push(`PX-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (m.text !== true) {
       try {
         fired.push(...behaviourProblems(load(dir, changed)).map(([rule]) => rule));

@@ -833,8 +833,12 @@ const PIN_RULES = [
 
 const normalise = (text) => text.replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const withoutJsComments = (text) => scanCode(text);
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
 
 function bodyOf(text, fn) {
   const start = new RegExp(String.raw`^(?:export )?(?:async )?function\*? ${fn}\b|^(?:export )?const ${fn}\b`, "m").exec(text);
@@ -900,6 +904,7 @@ function inOrder(body, needles) {
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`PR-SRC`, `PR-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null);
   if (missing.length > 0) {
     missing.forEach((rel) => E("PR-1", `${rel} is missing`));
@@ -915,7 +920,7 @@ function check(raw) {
   headerProblems(raw, E);
   for (const refusal of creditProblems(raw)) E("PR-4", refusal.message);
 
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
   const coreFiles = FILES.filter((rel) => rel.startsWith(CORE_DIR));
   const agentFiles = FILES.filter((rel) => rel.startsWith(AGENT_DIR));
 
@@ -2073,6 +2078,7 @@ const MUTATIONS = [
   M("the-pin-is-another-commit", "PR-2", EXTERNAL, `// Source-Commit: ${OPENCLAW}`, `// Source-Commit: ${HERMES}`, ["PR-4"]),
   M("the-pi-credit-goes", "PR-2", BRAVE, "// Also-Credits: pi-mono (Copyright (c) 2025 Mario Zechner, MIT)\n", "", ["PR-4"]),
   M("the-change-statement-goes", "PR-2", POLICY, "modified for ProjectOS. CHANGED: translated", "modified. translated", ["PR-4"]),
+  M("the-change-statement-goes-after-a-glob-string", "PR-2", POLICY, "modified for ProjectOS. CHANGED: translated", "const GLOB_HINT = 'packages/*';\nmodified. translated", ["PR-4"]),
   M("the-origin-mark-goes", "PR-3", EVIDENCE, `${ORIGIN_LINE}\n`, "", ["PR-4"]),
   M("a-notices-entry-goes", "PR-4", NOTICES_REL, "ENTRY: projectos/core/src/research/hostNames.ts\n", "ENTRY: projectos/core/src/research/hostNamesGone.ts\n"),
   M("core-reads-the-clock", "PR-5", FETCH, "const fetchedAtMs = clock.now();", "const fetchedAtMs = Date.now();"),
@@ -2220,7 +2226,7 @@ const MUTATIONS = [
   M("the-work-budget-goes", "PR-35", READABLE, "if (finder.work() + i > budget) return null;", ""),
   M("font-size-zero-is-shown", "PR-35", READABLE, "'font-size\\\\s*:\\\\s*0(?![.\\\\d])(?:px|em|rem|pt|%)?', ", ""),
   M("opacity-zero-is-shown", "PR-35", READABLE, "'opacity\\\\s*:\\\\s*0(?:\\\\.0*)?(?![.\\\\d])', ", ""),
-  M("off-screen-text-is-shown", "PR-35", READABLE, ", '(?:left|top|right|bottom|text-indent)\\\\s*:\\\\s*-\\\\d{3,})'", ")'"),
+  M("off-screen-text-is-shown", "PR-35", READABLE, ", '(?:left|top|right|bottom|text-indent)\\\\s*:\\\\s*-\\\\d{3,})'", ""),
   M("the-estimator-rescans", "PR-35", READABLE, "const gt = finder.next('>', j);", "const gt = html.indexOf('>', j) < 0 ? Number.POSITIVE_INFINITY : html.indexOf('>', j);"),
   M("tag-characters-are-allowed", "PR-36", SCREEN, "${range(0xe0000, 0xe007f)}", ""),
   M("bidi-controls-are-allowed", "PR-36", SCREEN, "${range(0x202a, 0x202e)}${range(0x2066, 0x2069)}", ""),
@@ -2545,6 +2551,8 @@ function behaviour(raw) {
 /** Every named mutation must fire its own rule, and only rules it declares. */
 function selfTest(raw) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `PR-M: ${problem}`));
   for (const m of MUTATIONS) {
     const text = raw[m.rel];
     if (text === null || text === undefined || !text.includes(m.from)) {
@@ -2552,6 +2560,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: text.split(m.from).join(m.to) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`PR-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`PR-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;
@@ -2583,7 +2592,9 @@ function importersOf() {
   const inModule = (rel) => rel.startsWith(`${CORE_DIR}/`) || rel.startsWith(`${AGENT_DIR}/`) || /\/test\/research(?:[-.A-Z])/.test(rel);
   return tracked.stdout.split("\0").filter((rel) => /\.(?:[cm]?[jt]sx?)$/.test(rel) && !/(?:^|\/)(?:node_modules|dist)\//.test(rel) && !inModule(rel) && rel !== THIS_REL && fs.existsSync(path.join(ROOT, ...rel.split("/"))))
     .filter((rel) => {
-      const code = withoutComments(normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8")));
+      const text = normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
+      if (isSourceFile(rel) && !strippedOf(text).ok) return true; // listed, so the IMPORTERS rule reports it
+      const code = stripFor(rel, text);
       return IMPORT_OF_MODULE.test(code) || (EXPORTED_NAMES.test(code) && !/^projectos\/validators\//.test(rel));
     });
 }

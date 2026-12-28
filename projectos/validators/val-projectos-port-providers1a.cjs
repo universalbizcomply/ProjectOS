@@ -66,6 +66,7 @@ const fs = require("fs");
 const path = require("path");
 const scratch = require("./lib/scratch.cjs");
 const credit = require("./val-projectos-port-credit1a.cjs");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const THIS_VALIDATOR = "val-projectos-port-providers1a";
@@ -589,9 +590,12 @@ const PIN_RULES = [
 ];
 
 const normalise = (text) => text.replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
-/** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+/** A pin in a comment is not a pin. JS/TS source is read through stripped() (string-aware, lib/code-text.cjs). */
+const withoutComments = (text) => scanCode(text);
+const withoutJsComments = (text) => scanCode(text);
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
 
 function bodyOf(text, fn) {
   const start = new RegExp(String.raw`^(?:export )?(?:async )?function\*? ${fn}\b|^(?:export )?const ${fn}\b`, "m").exec(text);
@@ -681,7 +685,8 @@ function check(raw) {
   headerProblems(raw, E);
   for (const refusal of creditProblems(raw)) E("PP-4", refusal.message);
 
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, withoutComments(text)]));
+  for (const [rel, why] of sourceRefusals(raw)) errors.push(["PP-SRC", `PP-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, isSourceFile(rel) ? withoutComments(text) : rel === ROLES_CODE ? text : legacyWithoutComments(text)]));
   const coreFiles = FILES.filter((rel) => rel.startsWith(CORE_DIR));
   const agentFiles = FILES.filter((rel) => rel.startsWith(AGENT_DIR));
 
@@ -1333,8 +1338,13 @@ const MUTATIONS = [
   M("core-reads-a-random-source", "PP-5", RETRY, "const runtimeRandom = runtime.random;", "const runtimeRandom = () => Math.random();"),
   M("core-arms-a-timer", "PP-5", RETRY, "const runtimeSleep = runtime.sleep;", "const runtimeSleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));"),
   M("core-imports-another-module", "PP-5", FALLBACK, "from './cooldown.js'", "from '../workers.js'"),
+  // K1 (F20B slice 0): a string that holds a block-comment opener hides the code after it from a regex stripper. The string
+  // 'packages/*' is followed by a forbidden read, and the next star-slash is the one that closes the doc comment below.
+  M("core-reads-the-environment-after-a-glob-string", "PP-5", CALL, "const MAX_CHAIN = 8;", "const GLOB_HINT = 'packages/*';\nconst leakedHome = process.env.HOME;\nconst MAX_CHAIN = 8;", ["PP-21"]),
+  M("core-reads-the-environment-after-a-glob-string-credential", "PP-21", CALL, "const MAX_CHAIN = 8;", "const GLOB_HINT = 'packages/*';\nconst leakedHome = process.env.HOME;\nconst MAX_CHAIN = 8;", ["PP-5"]),
   M("core-parses-an-address-with-url", "PP-5", ENDPOINTS, "const split = /^(https?)", "const alias = new URL(String(address));\n  const split = /^(https?)"),
   M("the-agent-imports-the-file-system", "PP-6", CONFIG, "import { COMMIT_SHA,", "import { readFileSync } from 'node:fs';\nimport { COMMIT_SHA,"),
+  M("the-agent-opens-a-socket-after-a-glob-string", "PP-6", LOCAL, "export const MAX_LOCAL_MODELS = 100;", "const GLOB_HINT = 'packages/*';\nconst probe = fetch('http://example.test');\nexport const MAX_LOCAL_MODELS = 100;"),
   M("the-agent-opens-a-socket", "PP-6", LOCAL, "export const MAX_LOCAL_MODELS = 100;", "export const MAX_LOCAL_MODELS = 100;\nconst probe = fetch('http://example.test');"),
   M("the-agent-reads-the-environment", "PP-6", LOCAL, "export const MAX_LOCAL_MODELS = 100;", "export const MAX_LOCAL_MODELS = process.cwd().length + 100;"),
   M("the-agent-gains-a-dependency", "PP-7", AGENT_PACKAGE_REL, `"@projectos/core": "file:../core"`, `"@projectos/core": "file:../core",\n    "openai": "5.0.0"`),
@@ -1664,7 +1674,7 @@ function kernelClosure() {
     if (!fs.existsSync(abs)) return;
     seen.add(rel);
     const text = fs.readFileSync(abs, "utf8");
-    for (const spec of importsOf(withoutComments(text))) {
+    for (const spec of importsOf(scanCode(text))) {
       if (spec.startsWith(".")) visit(path.posix.join(path.posix.dirname(rel), spec).replace(/\.js$/, ".ts"));
     }
   };
@@ -1676,7 +1686,7 @@ function coreFilesImports() {
   return FILES.filter((rel) => rel.startsWith(CORE_DIR)).flatMap((rel) => {
     const abs = path.join(ROOT, ...rel.split("/"));
     if (!fs.existsSync(abs)) return [];
-    return importsOf(withoutComments(fs.readFileSync(abs, "utf8"))).filter((spec) => spec.startsWith("../")).map((spec) => path.posix.join(CORE_DIR, spec).replace(/\.js$/, ".ts"));
+    return importsOf(scanCode(fs.readFileSync(abs, "utf8"))).filter((spec) => spec.startsWith("../")).map((spec) => path.posix.join(CORE_DIR, spec).replace(/\.js$/, ".ts"));
   });
 }
 
@@ -1757,6 +1767,8 @@ function scanSampleProblems() {
 /** Every named mutation must fire its own rule, and only rules it declares. */
 function selfTest(raw) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `PP-M: ${problem}`));
   for (const m of MUTATIONS) {
     const text = raw[m.rel];
     // A null `from` replaces the whole text: the file is gone.
@@ -1765,6 +1777,11 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: m.from === null ? m.to : text.split(m.from).join(m.to) }).map(([rule]) => rule))].sort();
+    // A mutant the scanner refuses is an error of this self-test, never a kill of its rule (contract F20B S0-4).
+    if (fired.some(isRefusalRule)) {
+      errors.push(`PP-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`);
+      continue;
+    }
     if (!fired.includes(m.rule)) {
       errors.push(`PP-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;
@@ -1795,7 +1812,10 @@ function importersOf() {
   const inModule = (rel) => rel.startsWith(`${CORE_DIR}/`) || rel.startsWith(`${AGENT_DIR}/`) || /\/test\/modelBroker[-.]/.test(rel);
   return tracked.stdout.split("\0").filter((rel) => /\.(?:[cm]?[jt]sx?)$/.test(rel) && !/(?:^|\/)(?:node_modules|dist)\//.test(rel) && !inModule(rel) && rel !== THIS_REL && rel !== ROLES_REL && rel !== ROLES_VALIDATOR_REL && fs.existsSync(path.join(ROOT, ...rel.split("/"))))
     .filter((rel) => {
-      const code = withoutComments(normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8")));
+      const text = normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
+      // A file the scanner cannot read is listed as an importer, so the IMPORTERS rule reports it rather than passing it.
+      if (isSourceFile(rel) && !strippedOf(text).ok) return true;
+      const code = stripFor(rel, text);
       return namesTheModule(code) || (EXPORTED_NAMES.test(code) && !/^projectos\/validators\//.test(rel));
     });
 }
@@ -1812,7 +1832,8 @@ function readAll() {
   const importers = importersOf();
   raw[IMPORTERS] = importers === null ? "@git-unavailable\n" : importers.join("\n").concat("\n");
   const rolesText = read(ROLES_REL);
-  raw[ROLES_CODE] = rolesText === null ? "" : withoutComments(rolesText);
+  raw[ROLES_CODE] = rolesText === null ? "" : scanCode(rolesText);
+  if (rolesText !== null) raw[ROLES_REL] = rolesText; // lexed by check, so a roles file the scanner refuses is a failure
   return raw;
 }
 

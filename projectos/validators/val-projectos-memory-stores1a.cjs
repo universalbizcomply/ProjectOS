@@ -201,7 +201,10 @@ const WRITE_VERBS = /\b(?:createExclusive|writeText|renameFile|removeFile|writeF
 
 const normalise = (text) => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
 const importsOf = (text) => [...text.matchAll(/\bfrom\s+'([^']+)'/g)].map((m) => m[1]);
 const countOf = (text, needle) => text.split(needle).length - 1;
 
@@ -217,7 +220,7 @@ function modulesOf(text) {
   const end = text.indexOf("\n];", start);
   return start < 0 || end < 0 ? null : [...text.slice(start, end).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const withoutJsComments = (text) => scanCode(text);
 
 // ---------------------------------------------------------------------------------------------------------
 // The pins. Each is taken from inside the function that decides, and each has a mutation that removes it.
@@ -395,6 +398,7 @@ const PINS = [
 /** Text mutations that are not the removal of a pin. */
 const TEXT_MUTATIONS = [
   { rule: "MS-4", name: "a-request-can-name-the-time", rel: INDEX, from: "  readonly temporalDecay?: TemporalDecayConfig;\n}", to: "  readonly temporalDecay?: TemporalDecayConfig;\n  readonly nowMs?: number;\n}", also: [] },
+  { rule: "MS-4", name: "a-request-can-name-the-time-after-a-glob-string", rel: INDEX, from: "  readonly temporalDecay?: TemporalDecayConfig;\n}", to: "const GLOB_HINT = 'packages/*';\n  readonly temporalDecay?: TemporalDecayConfig;\n  readonly nowMs?: number;\n}", also: [] },
   { rule: "MS-4", name: "a-rebuild-can-be-handed-the-time", rel: INDEX, from: "      readonly builtAtCommit?: string | null;\n    },", to: "      readonly builtAtCommit?: string | null;\n      readonly nowMs?: number;\n    },", also: [] },
 
   // MS-11: no second route.
@@ -512,6 +516,7 @@ function docProblems(raw, E) {
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`MS-SRC`, `MS-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== TRACKED && rel !== LISTING);
   if (missing.length > 0) {
     missing.forEach((rel) => E("MS-17", `${rel} is missing`));
@@ -521,7 +526,7 @@ function check(raw) {
   registryProblems(raw, E);
   docProblems(raw, E);
 
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
 
   // MS-17: every file this phase added is in git, and the validator itself.
   const tracked = raw[TRACKED].split("\n");
@@ -1393,6 +1398,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: text.split(m.from).join(m.to) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`MS-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`MS-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;

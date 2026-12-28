@@ -235,7 +235,11 @@ const RULE_NAMES = {
 // ---------------------------------------------------------------------------------------------------------
 
 const normalise = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
 
 /**
  * PK-16, NARROWED BY PROJECTOS-CONTEXT-MANAGER1A (plan 3.4): from "nothing outside this port reaches a skill" to "nothing outside this
@@ -265,11 +269,12 @@ function productSourcePaths() {
 const PRODUCT_SOURCES = productSourcePaths();
 const SKILL_CALLS_CACHE = new Map();
 /** The skill entry points a source calls, outside its comments. Remembered by text, so only a changed file is read again. */
-function skillCallsIn(text) {
-  let found = SKILL_CALLS_CACHE.get(text);
+function skillCallsIn(text, rel) {
+  const key = `${stripperFor(rel)}\0${text}`;
+  let found = SKILL_CALLS_CACHE.get(key);
   if (found === undefined) {
-    found = [...new Set((withoutComments(text).match(SKILL_CALL) ?? []).map((call) => call.slice(0, -1)))];
-    SKILL_CALLS_CACHE.set(text, found);
+    found = [...new Set((stripFor(rel, text).match(SKILL_CALL) ?? []).map((call) => call.slice(0, -1)))];
+    SKILL_CALLS_CACHE.set(key, found);
   }
   return found;
 }
@@ -1247,6 +1252,7 @@ const importsOf = (code) => [...code.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((
 function textProblems(raw) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`PK-SRC`, `PK-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
 
   // PK-3: a scanner for invisible characters holds none. Each is written as a code point, so a reader sees it.
   for (const rel of SKILL_SOURCES) {
@@ -1282,13 +1288,13 @@ function textProblems(raw) {
   // Narrowed to the call sites that exist: this phase adds none, and no other product file calls a skill entry point.
   for (const rel of PRODUCT_SOURCES) {
     if (typeof raw[rel] !== "string") continue;
-    const called = skillCallsIn(raw[rel]);
+    const called = skillCallsIn(raw[rel], rel);
     const allowed = SKILL_CALL_SITES[rel];
     const refused = allowed === undefined ? called : called.filter((name) => !allowed.includes(name));
     if (refused.length > 0) E("PK-16", `${rel} calls ${refused.join(", ")}${allowed === undefined ? ", and this phase adds no call site there" : `, and the only entry points it may call are ${allowed.join(", ")}`}`);
   }
   for (const [rel, names] of Object.entries(SKILL_CALL_SITES)) {
-    if (typeof raw[rel] !== "string" || !names.every((name) => skillCallsIn(raw[rel]).includes(name))) E("PK-16", `${rel}, the proposal door, no longer calls ${names.join(", ")}`);
+    if (typeof raw[rel] !== "string" || !names.every((name) => skillCallsIn(raw[rel], rel).includes(name))) E("PK-16", `${rel}, the proposal door, no longer calls ${names.join(", ")}`);
   }
 
   // PK-17: core stays pure.
@@ -1358,6 +1364,7 @@ const INDEPENDENT = "const independent = independenceProblem(reviewer, proposal.
 const MUTATIONS = [
   // PK-1
   M("file-count-raised", "PK-1", PACKAGE, "MAX_SKILL_FILES = 50", "MAX_SKILL_FILES = 51"),
+  M("file-count-raised-after-a-glob-string", "PK-1", PACKAGE, "export const MAX_SKILL_FILES = 50", "const GLOB_HINT = 'packages/*';\nexport const MAX_SKILL_FILES = 51"),
   M("skill-md-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_MD_CHARS = 100_000", "MAX_SKILL_MD_CHARS = 200_000"),
   M("file-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_FILE_CHARS = 262_144", "MAX_SKILL_FILE_CHARS = 524_288"),
   M("total-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_TOTAL_CHARS = 1_048_576", "MAX_SKILL_TOTAL_CHARS = 5_242_880"),
@@ -1701,6 +1708,8 @@ const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.ma
 
 function selfTest(raw, dir) {
   const errors = [];
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `PK-M: ${problem}`));
   for (const m of MUTATIONS) {
     if (!appliesTo(raw[m.rel], m)) {
       errors.push(`PK-M: mutation '${m.name}' no longer applies to ${m.rel}; update it with the rule`);
@@ -1708,6 +1717,7 @@ function selfTest(raw, dir) {
     }
     const changed = { ...raw, [m.rel]: apply(raw[m.rel], m) };
     const fired = textProblems(changed).map(([rule]) => rule);
+    if (fired.some(isRefusalRule)) { errors.push(`PK-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (m.text !== true) {
       try {
         fired.push(...behaviourProblems(load(dir, changed), changed, new Set([m.rule, ...m.also])).filter(([, , threw]) => threw !== THREW).map(([rule]) => rule));
