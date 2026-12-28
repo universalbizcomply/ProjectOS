@@ -4,7 +4,7 @@
  * path is never a choice of data), refuses every other method with 405, and sends the same security headers on every response.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { FONT_ROUTES } from './fontData.js';
+import { fontRouteFor } from './fontData.js';
 
 export const UI_HOST = '127.0.0.1';
 
@@ -55,10 +55,10 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   const port = address.port;
   if (!hostAllowed(req.headers.host, port)) return reply(res, 403, TEXT, 'Forbidden', head);
   if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
-  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a frozen map:
+  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a private table:
   // nothing is decoded, normalised or joined to a folder, and no gather or file read happens (UI-1d D2).
   const path = (req.url ?? '').split('?')[0] ?? '';
-  const font = FONT_ROUTES.get(path);
+  const font = fontRouteFor(path);
   if (font !== undefined) return reply(res, 200, 'font/woff2', font.bytes, head);
   // "/" is the only page. Nothing in the path chooses data.
   if (path !== '/') return reply(res, 404, TEXT, 'Not found', head);

@@ -1,6 +1,6 @@
 /**
  * The page's fonts (UI-1d D2, G1): six WOFF2 files, bundled with their licences, served by the page's own server from a
- * FIXED map keyed by the exact path. These tests prove the bytes the module holds are the bytes the asset files hold and
+ * FIXED table keyed by the exact path, private to its module. These tests prove the bytes the module holds are the bytes the asset files hold and
  * that SHA256SUMS names; that a font answers exactly; that HEAD carries no body; that Host, method and path refusals hold on
  * the font paths; and that a font request gathers nothing.
  */
@@ -10,7 +10,8 @@ import { request as httpRequest } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { FONT_ROUTES } from '../src/ui/fontData.js';
+import * as fontModule from '../src/ui/fontData.js';
+import { fontRouteFor } from '../src/ui/fontData.js';
 import { startUiServer, UI_SECURITY_HEADERS, type UiHandle } from '../src/ui/server.js';
 
 const FONTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'fonts');
@@ -60,12 +61,16 @@ function raw(port: number, method: string, path: string, host?: string): Promise
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 describe('the font module holds the asset files, and SHA256SUMS names them', () => {
-  it('serves exactly the six fixed paths', () => {
-    expect([...FONT_ROUTES.keys()].sort()).toEqual([...PATHS].sort());
+  it('the module holds exactly the six fixed paths, and its only export is the exact-path lookup', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ui', 'fontData.ts'), 'utf8');
+    const keys = [...source.matchAll(/^ {2}'(\/fonts\/[^']+)': Object\.freeze\(/gm)].map((m) => m[1] ?? '');
+    expect(keys.sort()).toEqual([...PATHS].sort());
+    expect(Object.keys(fontModule)).toEqual(['fontRouteFor']);
+    expect(source).not.toMatch(/^export (const|let|var) /m);
   });
 
-  it.each(PATHS.map((p) => [p, FONT_ROUTES.get(p)?.file ?? ''] as const))('%s: the module bytes are the asset file bytes and hash to SHA256SUMS', (path, file) => {
-    const route = FONT_ROUTES.get(path);
+  it.each(PATHS.map((p) => [p, fontRouteFor(p)?.file ?? ''] as const))('%s: the module bytes are the asset file bytes and hash to SHA256SUMS', (path, file) => {
+    const route = fontRouteFor(path);
     expect(route, path).toBeDefined();
     const onDisk = readFileSync(join(FONTS, file));
     expect(route?.bytes.equals(onDisk), `${file} bytes`).toBe(true);
@@ -100,8 +105,8 @@ describe('the font route answers exactly (UI-1d G1)', () => {
       const r = await raw(h.port, 'GET', path);
       expect(r.status, path).toBe(200);
       expect(r.headers['content-type'], path).toBe('font/woff2');
-      expect(r.headers['content-length'], path).toBe(String(FONT_ROUTES.get(path)?.bytes.length));
-      expect(r.body.equals(FONT_ROUTES.get(path)?.bytes ?? Buffer.alloc(0)), `${path} body`).toBe(true);
+      expect(r.headers['content-length'], path).toBe(String(fontRouteFor(path)?.bytes.length));
+      expect(r.body.equals(fontRouteFor(path)?.bytes ?? Buffer.alloc(0)), `${path} body`).toBe(true);
       expect(r.headers['content-security-policy'], path).toBe(CSP);
       for (const [k, v] of Object.entries(UI_SECURITY_HEADERS)) if (k !== 'Content-Security-Policy') expect(r.headers[k.toLowerCase()], `${path} ${k}`).toBe(v);
     }
@@ -113,7 +118,7 @@ describe('the font route answers exactly (UI-1d G1)', () => {
     const r = await raw(h.port, 'HEAD', PATHS[0] ?? '');
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toBe('font/woff2');
-    expect(r.headers['content-length']).toBe(String(FONT_ROUTES.get(PATHS[0] ?? '')?.bytes.length));
+    expect(r.headers['content-length']).toBe(String(fontRouteFor(PATHS[0] ?? '')?.bytes.length));
     expect(r.body.length).toBe(0);
   });
 
@@ -153,7 +158,7 @@ describe('the font route answers exactly (UI-1d G1)', () => {
     expect(r.status, method).toBe(405);
     expect(r.headers['allow'], method).toBe('GET, HEAD');
     expect(r.body.length, method).toBeGreaterThan(0);
-    expect(r.body.equals(FONT_ROUTES.get(PATHS[0] ?? '')?.bytes ?? Buffer.alloc(0)), method).toBe(false);
+    expect(r.body.equals(fontRouteFor(PATHS[0] ?? '')?.bytes ?? Buffer.alloc(0)), method).toBe(false);
   });
 
   it('a font path with a foreign Host is refused with 403, and the font is not sent', async () => {
@@ -168,5 +173,29 @@ describe('the font route answers exactly (UI-1d G1)', () => {
     expect((await raw(h.port, 'GET', '/')).status).toBe(200);
     expect((await raw(h.port, 'GET', '/?font=1')).status).toBe(200);
     for (const path of ['/index.html', '/fonts/x', '/api', '/status']) expect((await raw(h.port, 'GET', path)).status, path).toBe(404);
+  });
+});
+
+describe('the exact-path lookup cannot be changed at run time (UI-1d G1, L4)', () => {
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', '/fonts/__proto__', '/fonts/constructor', '', '/fonts/public-sans-400.woff2/', '/FONTS/public-sans-400.woff2', '/fonts/../fonts/public-sans-400.woff2'])(
+    'the path %j is not a font: the lookup returns nothing (own keys only, exact match only)',
+    (path) => {
+      expect(fontRouteFor(path)).toBeUndefined();
+    },
+  );
+
+  it('a returned font is a copy: changing its bytes does not change what the next request gets', () => {
+    const path = PATHS[0] ?? '';
+    const first = fontRouteFor(path);
+    expect(first).toBeDefined();
+    const before = sha256(fontRouteFor(path)?.bytes ?? Buffer.alloc(0));
+    first?.bytes.fill(0);
+    expect(sha256(fontRouteFor(path)?.bytes ?? Buffer.alloc(0)), 'after a write to a returned copy').toBe(before);
+    expect(first?.bytes).not.toBe(fontRouteFor(path)?.bytes);
+  });
+
+  it('the module exposes no table and no setter: only the lookup function is a value export', () => {
+    expect(typeof fontModule.fontRouteFor).toBe('function');
+    expect(Object.keys(fontModule)).toEqual(['fontRouteFor']);
   });
 });
