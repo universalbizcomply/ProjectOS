@@ -18,6 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import type { System } from '../system.js';
 import { nodeInstallationStateDir } from '../nodeRuntimeRoot.js';
+import { defaultPlatformStopStateDir } from './platformStop.js';
 import type { GovernedContext } from '../governedContext.js';
 import { readCommittedJson } from '../planApproval.js';
 import { outsideCheckout } from './reviewCheckpoints.js';
@@ -565,9 +566,16 @@ function attestationText(a: { readonly schemaVersion: '1'; readonly sessionId: s
 /**
  * The folder the trusted state of the review is kept in: the installation's own folder, unless the caller names one. The loop and the
  * owner's command both resolve it here, so the command can never write where the loop does not read.
+ *
+ * CROSS-CHECKED WHEN NOT NAMED (OS-1a). The installation folder comes from the environment (LOCALAPPDATA and friends), which any parent
+ * process can redirect. The same check the emergency stop uses (`defaultPlatformStopStateDir`) compares it with the account profile folder
+ * from the operating system; when they disagree this returns null, which the owner's command refuses and the loop reads as no usable folder
+ * (no anchor, so no delta review). It never falls back to the unchecked folder.
+ * A name the caller gives (a test's override) is returned as given, unchecked, as before.
  */
 export function reviewStateDirOf(named: string | null | undefined): string | null {
-  return named === undefined ? nodeInstallationStateDir() : named;
+  if (named !== undefined) return named;
+  return defaultPlatformStopStateDir() === null ? null : nodeInstallationStateDir();
 }
 
 /**

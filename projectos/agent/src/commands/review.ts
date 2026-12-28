@@ -10,6 +10,10 @@
  * it, and it refuses a malformed digest, a state folder that is not usable, an existing baseline and an existing attestation. Only this
  * command writes the attestation: the loop and the workers never call it (a test checks that).
  *
+ * WHAT IT CHECKS, AND WHAT IT DOES NOT. It records the owner's statement, entered by whoever runs the command. It does NOT check that a
+ * person is at a terminal: there is no TTY check here, and the help text says so. The state folder is the one the loop reads, cross-checked
+ * against the operating system's profile folder (`reviewStateDirOf`); a disagreement refuses and writes nothing.
+ *
  * ARGUMENTS ARE READ AS TYPED. Unknown flags, a flag given twice, a flag with no value and any extra word are usage errors (exit 1),
  * so a repeated `--session` can never silently name the second session.
  */
@@ -54,7 +58,12 @@ export function review(ctx: CommandContext, raw: readonly string[], options: { r
   const args = readAttestArgs(raw);
   if (!args.ok) return fail(1, [`${args.problem}.`, USAGE]);
   const dir = reviewStateDirOf(options.stateDir);
-  if (dir === null) return fail(2, ['REFUSED: the installation state folder is not available.', 'Nothing was written.']);
+  if (dir === null) {
+    return fail(2, [
+      'REFUSED: the installation state folder cannot be verified (the account profile folder and the LOCALAPPDATA-derived folder disagree, or one is not available).',
+      'Nothing was written.',
+    ]);
+  }
   const written = writeReviewAttestation(ctx.sys, ctx.root, dir, args.sessionId, args.digest, ctx.sys.now());
   if (!written.ok) return fail(2, [`REFUSED: ${written.problem}.`, 'Nothing was written.']);
   return ok([
