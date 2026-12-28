@@ -121,10 +121,13 @@ function replyApp(res: ServerResponse, app: AppReply, head: boolean): void {
 /** One form field: its name and its value, each decoded from bytes. */
 export type FormFields = readonly (readonly [string, string])[];
 
-/** A form field's bytes as text, or null when they are not valid UTF-8 (fatal: nothing is replaced). */
+/**
+ * A form field's bytes as text, or null when they are not valid UTF-8 (fatal: nothing is replaced). `ignoreBOM` keeps a
+ * leading U+FEFF in the text instead of dropping it, so the words check sees every character the browser sent.
+ */
 function decodeField(bytes: Buffer): string | null {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return null;
   }

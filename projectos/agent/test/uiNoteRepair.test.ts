@@ -239,6 +239,16 @@ describe('F1: a form body that is not strictly decodable is refused, and no toke
     expect(reply.body).toContain('replacement character');
     expect(reply.body).not.toContain('name="token"');
   });
+
+  it('a leading byte-order mark (%EF%BB%BF) is not dropped by the decoder: the words check refuses it and no token is issued', async () => {
+    const w = await world();
+    const before = treeBytes(w.notesDir);
+    const reply = await request(w.port, 'POST', '/note/review', 'words=%EF%BB%BFhello', { key: w.key });
+    expect(reply.status).toBe(200);
+    expect(reply.body).toContain('cannot be shown exactly');
+    expect(reply.body).not.toContain('name="token"');
+    expect(treeBytes(w.notesDir)).toBe(before);
+  });
 });
 
 describe('F3: a refused note text is counted in "refused requests since start", one test per kind', () => {
