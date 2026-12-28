@@ -569,8 +569,12 @@ const PIN_RULES = [
 
 const normalise = (text) => text.replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf, stripperFor, routingProblems } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const stripFor = (rel, text) => (stripperFor(rel) === "scanner" ? withoutComments(text) : legacyWithoutComments(text));
+const withoutJsComments = (text) => scanCode(text);
 const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
 function bodyOf(text, fn) {
@@ -615,7 +619,8 @@ function scannedFiles(scan) {
   return scan
     .split(/^\/\/ @@FILE (.+)$/m)
     .slice(1)
-    .reduce((out, part, i, parts) => (i % 2 === 0 ? [...out, [part, parts[i + 1]]] : out), []);
+    // The text after each header starts with the header's line break, which is dropped so each file starts at offset 0 (a hashbang is read there).
+    .reduce((out, part, i, parts) => (i % 2 === 0 ? [...out, [part, parts[i + 1].replace(/^\n/, "")]] : out), []);
 }
 
 /** Order, not presence: presence is the pins' job. Each needle that is there must come after the one before it. */
@@ -627,6 +632,7 @@ function inOrder(body, needles) {
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`MC-SRC`, `MC-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null);
   if (missing.length > 0) {
     missing.forEach((rel) => E("MC-1", `${rel} is missing`));
@@ -661,7 +667,7 @@ function check(raw) {
   // MC-4: the foundation's own rule, over these files, as the notices file stands.
   for (const refusal of creditProblems(raw)) E("MC-4", refusal.message);
 
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
 
   // MC-5: core imports nothing outside the kernel and reads no file, clock, timer or environment.
   for (const rel of CORE_FILES) {
@@ -731,7 +737,8 @@ function check(raw) {
 
   // MC-19: nothing outside this module and its tests imports it, by path or by name.
   for (const [rel, text] of scannedFiles(raw[SCAN])) {
-    const body = withoutComments(rel === CORE_BARREL_REL ? text.split(BARREL_LINE).join("") : text);
+    if (isSourceFile(rel) && !strippedOf(text).ok) errors.push(["MC-SRC", `MC-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${strippedOf(text).why}`]);
+    const body = stripFor(rel, rel === CORE_BARREL_REL ? text.split(BARREL_LINE).join("") : text);
     if (/mcpConnectors/.test(body) || GUARDED_NAMES.test(body)) E("MC-19", `${rel} reaches this module`);
   }
   if (!raw[CORE_BARREL_REL].split("\n").includes(BARREL_LINE)) E("MC-20", "the core barrel does not export this module");
@@ -1704,6 +1711,7 @@ const MUTATIONS = [
   M("the-mark-moves-below-the-first-line", "MC-3", CALL, `${ORIGIN_LINE}\n`, `// Note.\n${ORIGIN_LINE}\n`),
   M("a-notices-entry-goes-missing", "MC-4", NOTICES_REL, "Source-Path: tools/mcp_tool_costs.py\n", "Source-Path: tools/mcp_tool_gone.py\n"),
   M("core-imports-the-file-system", "MC-5", ALLOW, "import { isTenantId } from '../tenant.js';", "import { isTenantId } from '../tenant.js';\nimport { readFileSync } from 'node:fs';"),
+  M("core-imports-the-file-system-after-a-glob-string", "MC-5", ALLOW, "import { isTenantId } from '../tenant.js';", "const GLOB_HINT = 'packages/*';\nimport { isTenantId } from '../tenant.js';\nimport { readFileSync } from 'node:fs';"),
   M("core-reads-the-clock", "MC-5", REQUESTS, "const recent = window.filter((at) => at > nowMs - ELICITATION_WINDOW_MS);", "const recent = window.filter((at) => at > Date.now() - ELICITATION_WINDOW_MS);"),
   M("core-sets-a-timer", "MC-5", LIFECYCLE, "const drain = async", "const tick = () => setTimeout(() => undefined, 1);\n  const drain = async"),
   M("core-imports-another-module", "MC-5", COSTS, "from './serverKeys.js';", "from '../workers.js';"),
@@ -1921,8 +1929,37 @@ function behaviour(raw) {
 }
 
 /** Every named mutation must fire its own rule, and only rules it declares. */
+/**
+ * MC-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly MC-SRC and nothing else. With the MC-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "mc-scanned-file-unlexable", rel: "projectos/core/src/mcpConnectors/serverKeys.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the MC-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`MC-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "MC-SRC") errors.push(`MC-M: source mutation '${m.name}' should be killed by MC-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => check(r)));
+  // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
+  errors.push(...routingProblems().map((problem) => `MC-M: ${problem}`));
   for (const m of MUTATIONS) {
     const text = raw[m.rel];
     if (text === null || text === undefined || !text.includes(m.from)) {
@@ -1930,6 +1967,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: text.split(m.from).join(m.to) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`MC-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`MC-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;

@@ -225,10 +225,13 @@ const PROCESS_OR_FILE = /child_process|\bspawn|\bexecSync|\bexecFile|\b(?:sys|sy
 
 const normalise = (text) => text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
 const importsOf = (text) => [...text.matchAll(/\bfrom\s+'([^']+)'/g)].map((m) => m[1]);
 const countOf = (text, needle) => text.split(needle).length - 1;
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const withoutJsComments = (text) => scanCode(text);
 
 function bodyOf(text, fn) {
   const start = new RegExp(String.raw`^(?:export )?function\*? ${fn}\b`, "m").exec(text);
@@ -431,6 +434,8 @@ const TRACKED_LINE = (rel) => `${rel}\n`;
 const TEXT_MUTATIONS = [
   // MP-2: nothing outside a committed read mints a proof, and the barrel offers the question, not the minting.
   T("MP-2", "the-agent-mints-a-proof", A_COMMITTED, "    committed: read.proof,", "    committed: mintCommittedProof({ commit: read.commit, blob: read.blob, path: read.path, kind: read.kind }),"),
+  // K1 (contract F20B S0-7), re-aimed to MP-8 IMPURE over the new core files (comment-stripped code). MP-2 reads committedBytes raw in its own text rule.
+  T("MP-8", "reaches-the-environment-after-a-glob-string", CBYTES, "import { mintCommittedProof, type CommittedProof } from './committedProof.js';", "const GLOB_HINT = 'packages/*';\nconst leaked = process.env.HOME;\n/* K1 */\nimport { mintCommittedProof, type CommittedProof } from './committedProof.js';"),
   T("MP-2", "the-barrel-exports-the-minting", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", "export * from './memory/committedProof.js';"),
   T("MP-2", "the-barrel-forgets-the-proof-question", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", ""),
   T("MP-2", "the-ranking-mints-a-proof", PROV, "const MAX_CONTRADICTS = 20;", "const MAX_CONTRADICTS = 20;\nconst minted = (p: string) => mintCommittedProof({ commit: p, blob: p, path: p, kind: 'plan-memory' });"),
@@ -579,6 +584,7 @@ function retentionProblems(raw, code, E) {
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`MP-SRC`, `MP-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null && rel !== TRACKED);
   if (missing.length > 0) {
     missing.forEach((rel) => E("MP-14", `${rel} is missing`));
@@ -586,7 +592,7 @@ function check(raw) {
   }
 
   registryProblems(raw, E);
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, text === null ? "" : isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
   retentionProblems(raw, code, E);
 
   // MP-14: every file this phase added is in git, with its tests and the validator.
@@ -1114,8 +1120,35 @@ function behaviour(raw) {
 // ---------------------------------------------------------------------------------------------------------
 
 /** Every named text mutation must fire its own rule, and only rules it declares. */
+/**
+ * MP-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly MP-SRC and nothing else. With the MP-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "mp-scanned-file-unlexable", rel: "projectos/core/src/memory/admission.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the MP-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`MP-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "MP-SRC") errors.push(`MP-M: source mutation '${m.name}' should be killed by MP-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => check(r)));
   const all = [...PINS.map(({ rule, name, rel, pin, to, also, once }) => ({ rule, name, rel, from: pin, to, also, once })), ...TEXT_MUTATIONS];
   for (const m of all) {
     const text = raw[m.rel];
@@ -1124,6 +1157,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: mutate(text, m) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`MP-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`MP-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;

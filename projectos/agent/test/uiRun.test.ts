@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { nodeSystem, type System } from '../src/system.js';
 import { createPage, type PageOptions } from '../src/ui/page.js';
 import { DEFAULT_LIMITS } from '../src/ui/narrow.js';
-import { OWNER_NEEDED, PHASE_SHOWN_MAX, RUN_PROVENANCE, runStatusOf, STOP_PHRASES, stopPhraseOf, UNNAMED_PHASE, UNNAMED_STOP } from '../src/ui/run.js';
+import { OWNER_NEEDED, PHASE_SHOWN_MAX, RUN_PROVENANCE, RUN_PROVENANCE_NO_RECORD, runStatusOf, STOP_PHRASES, stopPhraseOf, UNNAMED_PHASE, UNNAMED_STOP } from '../src/ui/run.js';
 import { WORK_STATES } from '../src/loop/workRecord.js';
 import {
   canonicalPath,
@@ -399,7 +399,10 @@ describe('C7 and F3: the provenance line is always there, and the run row says w
     writeWork(g.root, { state: 'EXECUTING' });
     const run = runBlock(await pageOf(g));
     expect(run).toContain(RUN_PROVENANCE);
-    expect(run).toContain('not confirmed against git');
+    // Literal caveat sentences, not the constant: a deleted sentence in run.ts must fail here.
+    expect(run).toContain('Last recorded checkpoint, from the project work file.');
+    expect(run).toContain('What is happening right now is not verified.');
+    expect(run).toContain('It is not confirmed against git.');
   });
 
   it('F3: the in-flight states say "in flight (last recorded)"; the row never says "live"', async () => {
@@ -407,7 +410,7 @@ describe('C7 and F3: the provenance line is always there, and the run row says w
     writeWork(g.root, { state: 'VALIDATING' });
     const run = runBlock(await pageOf(g));
     expect(run).toContain('In flight (last recorded)');
-    expect(run).toContain('Live execution is not verified.');
+    expect(run).toContain('What is happening right now is not verified.');
   });
 });
 
@@ -431,21 +434,27 @@ describe('C8: the run row sits beside the state-file status, and changes neither
   });
 });
 
-describe('R3 and R4c: the provenance line is on every run row, absent, unavailable and malformed included', () => {
-  it('R4c: the absent row carries the provenance line', async () => {
-    expect(runBlock(await pageOf(governed()))).toContain(RUN_PROVENANCE);
+describe('R3 and R4c: the caveat is on every run row, absent, unavailable and malformed included', () => {
+  // The absent and unavailable rows carry the two caveat sentences but not "Last recorded checkpoint": no checkpoint exists to show there.
+  // The recorded row keeps the full RUN_PROVENANCE. The R3 and R4c property (the caveat is always present) is kept.
+  it('R4c: the absent row carries the caveat sentences, and no "last recorded checkpoint" wording', async () => {
+    const row = runBlock(await pageOf(governed()));
+    expect(row).toContain(RUN_PROVENANCE_NO_RECORD);
+    expect(row).toContain('What is happening right now is not verified.');
+    expect(row).toContain('It is not confirmed against git.');
+    expect(row).not.toContain('Last recorded checkpoint');
   });
 
   it('R4c: the malformed (unavailable) row carries the provenance line', async () => {
     const g = governed();
     writeFileSync(join(g.root, WORK), '{ not json');
-    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE);
+    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE_NO_RECORD);
   });
 
   it('R4c: a record that names another project (unavailable) carries the provenance line', async () => {
     const g = governed();
     writeWork(g.root, { projectId: 'another-project' });
-    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE);
+    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE_NO_RECORD);
   });
 });
 
