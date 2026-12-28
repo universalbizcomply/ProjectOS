@@ -66,7 +66,12 @@ describe('N13: the status of another project of this tenant is read from its reg
     return page.html(true).then((html) => {
       expect(html).toContain('projectos');
       expect(html).toContain('In flight');
-      expect(html).toContain('recorded as: IN EXECUTION');
+      expect(html).toContain("(the project's status file says: IN EXECUTION)");
+      // A project named with --status is shown above under Status, so its My projects card must not say its status is
+      // not recorded here, and no line may claim that only the started-in project has its status shown.
+      expect(html).toContain('Status: shown above, in the Status section.');
+      expect(html).not.toContain('Status: not recorded here');
+      expect(html).not.toContain('Only the project');
       // The other tenant's project is neither named nor read: its row says only that it belongs elsewhere.
       expect(html).not.toContain(OTHER_PROJECT);
       expect(html).toContain('a project of another tenant');

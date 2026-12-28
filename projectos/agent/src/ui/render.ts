@@ -16,7 +16,7 @@ import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
 import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, NotesOutcome, UiSnapshot } from './snapshot.js';
 import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
-import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
+import { OWNER_NEEDED, RUN_PROVENANCE, RUN_PROVENANCE_NO_RECORD, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
@@ -423,8 +423,8 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
   return [
     '<article class="card">',
     `<h3>${shown(p.projectId)}</h3>`,
-    `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (recorded as: ${shown(p.rawStatus)})`}</p>`,
-    `<p>${p.since === null ? 'Since: not recorded' : `Since ${exactTime(p.since)}`}</p>`,
+    `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (the project's status file says: ${shown(p.rawStatus)})`}</p>`,
+    `<p>${p.since === null ? 'Status file last updated: not recorded' : `Status file last updated: ${exactTime(p.since)}`}</p>`,
     p.blockers.length === 0 ? '' : `<p>Blocked by:</p><ul>${p.blockers.map((b) => `<li>${shown(b)}</li>`).join('')}</ul>`,
     p.waitingTotal === 0 ? '' : `<p>Waiting for your approval:</p><ul>${approvalItems(p.waiting, asOf)}</ul>${more(p.waiting.length, p.waitingTotal)}`,
     p.pendingOtherTotal === 0 ? '' : `<p>Pending, not required from you:</p><ul>${approvalItems(p.pendingOther, asOf)}</ul>${more(p.pendingOther.length, p.pendingOtherTotal)}`,
@@ -441,11 +441,13 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
 function runBlock(run: RunOutcome): string {
   // The provenance line is on every outcome, absent and unavailable included (UI-1c C7, UI-1 item R3).
   const provenance = `<p class="muted">${shown(RUN_PROVENANCE)}</p>`;
+  // No record, or a record that could not be read: no "last recorded checkpoint" wording, since there is no checkpoint to show.
+  const noRecordProvenance = `<p class="muted">${shown(RUN_PROVENANCE_NO_RECORD)}</p>`;
   if (run.kind === 'absent') {
-    return `<article class="card"><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${provenance}</article>`;
+    return `<article class="card"><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${noRecordProvenance}</article>`;
   }
   if (run.kind === 'unavailable') {
-    return `<article class="card"><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${provenance}</article>`;
+    return `<article class="card"><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${noRecordProvenance}</article>`;
   }
   const r = run.run;
   return [
@@ -540,7 +542,7 @@ function projectsTile(view: PageView): string {
   const notRead = judged.filter((j) => j === 'not-read').length;
   const notChecked = own.total - list.length;
   // "not found" only for folders judged absent; "not read" for folders the page refused to read (UI-1d G5).
-  const parts = [`${notFound} not found here`, `${notRead} not read`];
+  const parts = [`${notFound} not found at their registered folder`, `${notRead} not read`];
   if (notChecked > 0) parts.push(`${notChecked} not checked (the list is truncated)`);
   return `<div class="tile"><strong>${present}</strong><span>project${present === 1 ? '' : 's'} on this computer, ${parts.join(', ')}</span></div>`;
 }
@@ -581,7 +583,7 @@ function noteBoxOf(view: PageView): string {
       '<textarea id="words" name="words" rows="4" required></textarea>',
       '<div class="do"><button type="submit" class="btn">Send</button><span class="ghost" aria-hidden="true">Talk</span></div>',
       '</form>',
-      '<p class="note">Sending records the note here. Nothing is started from it: no seat receives it and no work begins. Recipients are not chosen yet.</p>',
+      '<p class="note">Sending records the note here. Nothing is started from it: it is not sent to anyone and no work begins. Recipients are not chosen yet.</p>',
     ].join('');
   }
   return '<div class="notebox preview"><p class="muted">Notes are kept on the owner desk only. This checkout is not the owner desk, so no note can be sent from here.</p><div class="do"><span class="ghost" aria-hidden="true">Send</span><span class="ghost" aria-hidden="true">Talk</span></div></div>';
@@ -724,7 +726,14 @@ export function renderPage(view: PageView): string {
           const folder =
             judgement === 'absent' ? 'Not found on this computer.' : judgement === 'read' ? 'Present on this computer.' : `Not read: ${shown(p.headNote)}.`;
           const git = p.head === null ? 'not read' : `${shown(p.head)} (${shown(p.headNote)})`;
-          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Git: ${git}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`;
+          // The status line is true per card: shown above when the Status section holds this project, and otherwise the rule for
+          // which projects the Status section holds (the started-in project, plus any named with --status).
+          const statusLine = view.projects.some((s) => s.projectId === p.projectId)
+            ? 'Status: shown above, in the Status section.'
+            : view.checkout.ok
+              ? 'Status: not recorded here. Status is shown above for the project this page was started in, and for any project named when it was started.'
+              : 'Status: not recorded here. This page could not tell which project it was started in, so no project status is shown above.';
+          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Area: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Git: ${git}</p><p class="muted">${statusLine}</p></article>`;
         },
       )
       .join('');
