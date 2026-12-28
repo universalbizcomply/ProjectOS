@@ -373,7 +373,10 @@ const PIN_RULES = [
 
 const normalise = (text) => text.replace(/^\ufeff/, "").replace(/\r\n/g, "\n");
 /** Block comments, then whole-line and trailing line comments. A pin in a comment is not a pin. */
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "").replace(/\s+\/\/ .*$/gm, "");
 
 function bodyOf(text, fn) {
   const start = new RegExp(String.raw`^(?:export )?function\*? ${fn}\b`, "m").exec(text);
@@ -412,11 +415,12 @@ function modulesOf(text) {
   const end = text.indexOf("\n];", start);
   return start < 0 || end < 0 ? null : [...text.slice(start, end).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
-const withoutJsComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const withoutJsComments = (text) => scanCode(text);
 
 function check(raw) {
   const errors = [];
   const E = (rule, msg) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${msg}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`PS-SRC`, `PS-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const missing = Object.keys(raw).filter((rel) => raw[rel] === null);
   if (missing.length > 0) {
     missing.forEach((rel) => E("PS-1", `${rel} is missing`));
@@ -451,7 +455,7 @@ function check(raw) {
   // PS-4: the foundation's own rule, over these files, as the notices file stands.
   for (const refusal of creditProblems(raw)) E("PS-4", refusal.message);
 
-  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, withoutComments(text)]));
+  const code = Object.fromEntries(Object.entries(raw).map(([rel, text]) => [rel, isSourceFile(rel) ? withoutComments(text) : legacyWithoutComments(text)]));
   const coreFiles = SEARCH_FILES.filter((rel) => rel.startsWith(CORE_DIR));
   const agentFiles = SEARCH_FILES.filter((rel) => rel.startsWith(AGENT_DIR));
 
@@ -866,6 +870,7 @@ const MUTATIONS = [
   M("the-mark-moves-below-the-first-line", "PS-3", INDEX, `${ORIGIN_LINE}\n`, `// Note.\n${ORIGIN_LINE}\n`),
   M("a-notices-entry-goes-missing", "PS-4", NOTICES_REL, FIRST_NOTICE_PATH, "Source-Path: extensions/memory-core/src/memory/gone.ts\n"),
   M("core-imports-the-file-system", "PS-5", CITATION, "import { isProjectId } from '../tenant.js';", "import { isProjectId } from '../tenant.js';\nimport { readFileSync } from 'node:fs';"),
+  M("core-imports-the-file-system-after-a-glob-string", "PS-5", CITATION, "import { isProjectId } from '../tenant.js';", "const GLOB_HINT = 'packages/*';\nimport { isProjectId } from '../tenant.js';\nimport { readFileSync } from 'node:fs';"),
   M("core-reads-a-file-for-decay", "PS-5", core("temporalDecay.ts"), "const DAY_MS = 24", "const nowValue = process.env;\nconst DAY_MS = 24"),
   M("core-reads-the-clock", "PS-5", core("temporalDecay.ts"), "ageInDays: (params.nowMs - timestamp.getTime()) / DAY_MS,", "ageInDays: (Date.now() - timestamp.getTime()) / DAY_MS,"),
   M("core-imports-another-module", "PS-5", CITED, "from './mmr.js'", "from '../workers.js'"),
@@ -1050,8 +1055,35 @@ function behaviour(raw) {
 }
 
 /** Every named mutation must fire its own rule, and only rules it declares. */
+/**
+ * PS-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly PS-SRC and nothing else. With the PS-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "ps-scanned-file-unlexable", rel: "projectos/core/src/search/lexer.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the PS-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`PS-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "PS-SRC") errors.push(`PS-M: source mutation '${m.name}' should be killed by PS-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => check(r)));
   for (const m of MUTATIONS) {
     const text = raw[m.rel];
     if (text === null || text === undefined || !text.includes(m.from)) {
@@ -1059,6 +1091,7 @@ function selfTest(raw) {
       continue;
     }
     const fired = [...new Set(check({ ...raw, [m.rel]: text.split(m.from).join(m.to) }).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`PS-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     if (!fired.includes(m.rule)) {
       errors.push(`PS-M: mutation '${m.name}' survived; ${m.rule} did not fire`);
       continue;

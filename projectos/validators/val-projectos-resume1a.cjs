@@ -133,7 +133,10 @@ const RULE_NAMES = {
 };
 
 const normalise = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replace(/\r\n/g, "\n");
-const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
+const { scanCode, isSourceFile, sourceRefusals, isRefusalRule, strippedOf } = require("./lib/code-text.cjs");
+const withoutComments = (text) => scanCode(text);
+/** The regex the texts that are not JS/TS source keep (notices, listings, Markdown, JSON): exactly today's handling. */
+const legacyWithoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^\s*\/\/.*$/gm, "");
 const code = (text) => withoutComments(text);
 const NOT_ASCII = /[^\x00-\x7f]/;
 const GONE = "";
@@ -164,6 +167,7 @@ const WRITES = /\b(?:writeText|writeFileSync|appendFile|createExclusive|removeFi
 function textProblems(raw, tracked) {
   const errors = [];
   const E = (rule, message) => errors.push([rule, `${rule} ${RULE_NAMES[rule]}: ${message}`]);
+  for (const [rel, why] of sourceRefusals(raw)) errors.push([`RS-SRC`, `RS-SRC ${rel} is TypeScript or JavaScript that the scanner cannot read, so no rule can judge it: ${why}`]);
   const paths = code(raw[PATHS]);
   const record = code(raw[RECORD]);
   const render = code(raw[RENDER]);
@@ -477,6 +481,8 @@ const U = (name, rule, untracked) => ({ name, rule, untracked, also: [] });
 const MUTATIONS = [
   // RS-1
   M("a-free-text-field-is-read-for-the-worker", "RS-1", RECORD, "const session = dataField(raw, 'sessionId');", "const session = dataField(raw, 'sessionId');\n  const detail = dataField(raw, 'lastStopDetail');\n  void detail;"),
+  // K1 (contract F20B S0-7), re-aimed to RS-7 AUTHORITY_MODULE over the core and agent files (comment-stripped text).
+  M("an-authority-import-after-a-glob-string", "RS-7", RECORD, "import { isCommitName } from '../search/citation.js';", "const GLOB_HINT = 'packages/*';\nimport { ownerOnly } from './closure.js';\n/* K1 */\nimport { isCommitName } from '../search/citation.js';", ["RS-12"]),
   M("the-next-action-is-read-for-the-worker", "RS-1", RENDER, "    'Nothing the record said in words is repeated here.',", "    'Nothing the record said in words is repeated here.',\n    `- next: ${(fields as unknown as { nextCandidateAction: string }).nextCandidateAction}`,"),
   M("a-stop-code-outside-the-list-is-shown", "RS-1", RECORD, "if (typeof stop === 'string' && vocabulary.stopCodes.includes(stop)) lastStopCode = stop;", "if (typeof stop === 'string') lastStopCode = stop;"),
   M("a-state-outside-the-list-is-accepted", "RS-1", RECORD, "if (typeof state !== 'string' || !vocabulary.states.includes(state)) return { ok: false, code: 'RESUME_RECORD_STATE_UNKNOWN' };", "if (typeof state !== 'string') return { ok: false, code: 'RESUME_RECORD_STATE_UNKNOWN' };"),
@@ -668,8 +674,35 @@ const MUTATIONS = [
 
 const edit = (text, from, to) => text.replace(from, () => to);
 
+/**
+ * RS-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly RS-SRC and nothing else. With the RS-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "rs-scanned-file-unlexable", rel: "projectos/agent/src/loop/workRecord.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the RS-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`RS-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "RS-SRC") errors.push(`RS-M: source mutation '${m.name}' should be killed by RS-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw, tracked) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => textProblems(r, tracked)));
   for (const m of MUTATIONS) {
     if (m.untracked !== undefined) {
       if (tracked === null || !tracked.has(m.untracked)) errors.push(`RS-M: mutation '${m.name}' no longer applies: ${m.untracked} is not a tracked file`);
@@ -682,6 +715,7 @@ function selfTest(raw, tracked) {
       continue;
     }
     const fired = [...new Set(textProblems({ ...raw, [m.rel]: edit(text, m.from, m.to) }, tracked).map(([rule]) => rule))].sort();
+    if (fired.some(isRefusalRule)) { errors.push(`RS-M: mutation '${m.name}' is not readable as TypeScript source, so it is not credited as a kill of ${m.rule}`); continue; }
     const wanted = [...new Set([m.rule, ...m.also])].sort();
     if (!fired.includes(m.rule)) errors.push(`RS-M: mutation '${m.name}' survived; ${m.rule} did not fire (${fired.join(", ") || "nothing"})`);
     else if (JSON.stringify(fired) !== JSON.stringify(wanted)) errors.push(`RS-M: mutation '${m.name}' wanted ${wanted.join(", ")} and fired ${fired.join(", ")}`);

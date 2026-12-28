@@ -137,9 +137,11 @@ const strippedOf = (text) => {
   }
   return result;
 };
+// S0-4 (F20B amendment 2): a text the scanner refuses has no code to judge, so it is "" here, never the raw text; the
+// refusal is reported by textProblems (every rule that reads the file) and a mutant that causes one is a self-test error.
 const withoutComments = (text) => {
   const result = strippedOf(text);
-  return result.ok ? result.text : text;
+  return result.ok ? result.text : "";
 };
 const code = (text) => withoutComments(text);
 const NOT_ASCII = /[^\x00-\x7f]/;
@@ -687,6 +689,9 @@ const MUTATIONS = [
   //   RENAMED run-ts-gains-an-import-line -> run-ts-gains-a-context-import: a new import in run.ts that is not from ../context is no longer caught.
   M("the-envelope-option-is-gone", "CM-1", RUN_TS, RUN_OPTION_LINE + "\n", GONE),
   M("the-option-takes-the-context-not-the-envelope", "CM-1", RUN_TS, "{ runEnvelope: admittedRunEnvelopeOf(ctx) }", "{ runEnvelope: ctx }"),
+  // K1 (contract F20B S0-7), re-aimed: CM-1 counts runEnvelope in comment-stripped code. A hidden extra one is counted by the
+  // string-aware scanner and hidden by the old regex; the option line itself is untouched.
+  M("an-extra-envelope-option-after-a-glob-string", "CM-1", RUN_TS, "import { admittedRunEnvelopeOf, loadGovernedContext,", "const GLOB_HINT = 'packages/*';\nconst extra = { runEnvelope: ctx };\n/* K1 */\nimport { admittedRunEnvelopeOf, loadGovernedContext,"),
   M("the-envelope-comes-from-a-flag", "CM-1", RUN_TS, "{ runEnvelope: admittedRunEnvelopeOf(ctx) }", "{ runEnvelope: flags['envelope'] as never }"),
   M("the-import-is-not-extended", "CM-1", RUN_TS, "import { admittedRunEnvelopeOf, loadGovernedContext,", "import { loadGovernedContext,"),
   M("run-ts-gains-a-context-import", "CM-1", RUN_TS, "import { runLoop, type RunResult } from '../loop/runner.js';", "import { runLoop, type RunResult } from '../loop/runner.js';\nimport { prepareRunContext } from '../context/contextRun.js';"),
