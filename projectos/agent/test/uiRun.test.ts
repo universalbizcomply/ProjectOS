@@ -399,7 +399,10 @@ describe('C7 and F3: the provenance line is always there, and the run row says w
     writeWork(g.root, { state: 'EXECUTING' });
     const run = runBlock(await pageOf(g));
     expect(run).toContain(RUN_PROVENANCE);
-    expect(run).toContain('not confirmed against git');
+    // Literal caveat sentences, not the constant: a deleted sentence in run.ts must fail here.
+    expect(run).toContain('Last recorded checkpoint, from the project work file.');
+    expect(run).toContain('Whether it is still running is not verified.');
+    expect(run).toContain('It is not confirmed against git.');
   });
 
   it('F3: the in-flight states say "in flight (last recorded)"; the row never says "live"', async () => {
@@ -407,7 +410,7 @@ describe('C7 and F3: the provenance line is always there, and the run row says w
     writeWork(g.root, { state: 'VALIDATING' });
     const run = runBlock(await pageOf(g));
     expect(run).toContain('In flight (last recorded)');
-    expect(run).toContain('Live execution is not verified.');
+    expect(run).toContain('Whether it is still running is not verified.');
   });
 });
 

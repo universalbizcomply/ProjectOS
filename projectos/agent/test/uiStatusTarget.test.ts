@@ -66,7 +66,7 @@ describe('N13: the status of another project of this tenant is read from its reg
     return page.html(true).then((html) => {
       expect(html).toContain('projectos');
       expect(html).toContain('In flight');
-      expect(html).toContain('recorded as: IN EXECUTION');
+      expect(html).toContain('(the project file says: IN EXECUTION)');
       // The other tenant's project is neither named nor read: its row says only that it belongs elsewhere.
       expect(html).not.toContain(OTHER_PROJECT);
       expect(html).toContain('a project of another tenant');

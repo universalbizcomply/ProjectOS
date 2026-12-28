@@ -21,7 +21,7 @@ import type { Budget, GatherLimits, NarrowedSystem } from './narrow.js';
 import { inertPlain } from './text.js';
 
 /** The constant line on every run row: what the page can and cannot say about the record (C7, F3). */
-export const RUN_PROVENANCE = 'Last recorded checkpoint. Live execution is not verified. Read from the working files; not confirmed against git.';
+export const RUN_PROVENANCE = 'Last recorded checkpoint, from the project work file. Whether it is still running is not verified. It is not confirmed against git.';
 /** The owner line, shown only when the record says the owner is needed (C5, F3). */
 export const OWNER_NEEDED = 'The record says the owner is needed.';
 /** The stop phrase for an unknown code, or a code the table does not hold. The code itself is never shown (C3, F2, F5). */

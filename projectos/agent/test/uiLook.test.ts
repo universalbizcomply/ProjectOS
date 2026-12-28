@@ -365,7 +365,7 @@ describe('the decision previews: exact payload, refusals and the switched-off wo
     const html = renderPage(view());
     expect(html).toContain('<section class="chat" aria-label="Note to the team">');
     expect(html).toContain('Tell the team what you want, in your own words');
-    expect(html).toContain('Sending records the note here. Nothing is started from it');
+    expect(html).toContain('Sending records the note here. Nothing is started from it: nobody is sent it and no work begins. Recipients are not chosen yet.');
     expect(html).not.toMatch(/class="chip on"/);
   });
 });
@@ -471,7 +471,7 @@ describe('times: plain friendly times, exact instants where the record is exact 
 describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
   it('a truncated list says how many were not checked, and "not found" and "not read" are told apart', () => {
     const html = renderPage(STATES['projects truncated and not read'] as PageView);
-    expect(html).toContain('<strong>1</strong><span>project on this computer, 1 not found here, 1 not read, 11 not checked (the list is truncated)</span>');
+    expect(html).toContain('<strong>1</strong><span>project on this computer, 1 of your projects is not on this computer, 1 could not be checked, 11 not checked (the list is truncated)</span>');
   });
 
   it('an unreadable list is shown as unavailable, not as a count', () => {
@@ -516,7 +516,7 @@ describe('the page never states more than its source', () => {
 
   it('the run tile and row say live execution is not verified', () => {
     const html = renderPage(view({ run: blockedRun }));
-    expect(html).toContain('Live execution is not verified.');
+    expect(html).toContain('Whether it is still running is not verified.');
     expect(html).toContain('<strong class="word">Blocked (last recorded)</strong><span>current run</span>');
   });
 });
@@ -660,7 +660,7 @@ describe('a folder judged absent, refused or unread is said so the same way in t
 
   it('the tile counts a refused folder as not read, never as on this computer', () => {
     const html = renderPage(view({ ownProjects: ownOf(refused, absent, linked) }));
-    expect(html).toContain('<strong>0</strong><span>projects on this computer, 1 not found here, 2 not read</span>');
+    expect(html).toContain('<strong>0</strong><span>projects on this computer, 1 of your projects is not on this computer, 2 could not be checked</span>');
   });
 
   it('the row says "Not read" with the recorded reason for a refused folder, and "Not found" only for an absent one', () => {
@@ -683,7 +683,7 @@ describe('a folder judged absent, refused or unread is said so the same way in t
     const read = folder({ projectId: 'ok', governedRoot: 'D:/ok', rootPresent: true, head: 'main', headNote: 'read from git' });
     const html = renderPage(view({ ownProjects: ownOf(read) }));
     expect(html).toContain('Folder: D:/ok. Present on this computer.');
-    expect(html).toContain('<strong>1</strong><span>project on this computer, 0 not found here, 0 not read</span>');
+    expect(html).toContain('<strong>1</strong><span>project on this computer, 0 of your projects are not on this computer, 0 could not be checked</span>');
   });
 });
 

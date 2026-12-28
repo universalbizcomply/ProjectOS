@@ -229,7 +229,10 @@ describe('fixed-clock timing, ordering and status vocabulary', () => {
       }),
     );
     expect(html).toContain('Done');
-    expect(html).toContain('recorded as: COMPLETE');
+    expect(html).toContain('(the project file says: COMPLETE)');
+    expect(html).toContain('Last recorded on <time datetime="2026-12-20T00:00:00Z">2026-12-20T00:00:00Z</time>');
+    expect(html).toContain('Last recorded: not known');
+    expect(html).not.toContain('Since');
     expect(html).toContain('Blocked');
     expect(html).toContain('waiting on a key');
     expect(html).toContain('Not recorded');
@@ -365,6 +368,10 @@ describe('approvals, line endings, caps and truncation, as the owner reads them'
     const projects = Array.from({ length: 12 }, (_, i) => ({ projectId: `p${String(i)}`, domain: 'develop', governedRoot: `/work/p${String(i)}`, rootPresent: false, head: null, headNote: 'not read' }));
     const html = renderPage(snap({ ownProjects: { ok: true, projects, total: 13 } }));
     expect(html).toContain('Showing 12 of 13 projects. The list is truncated.');
-    expect(html).toContain('Status: not recorded. The status page shows the project this checkout is.');
+    expect(html).toContain('Status: not recorded here. Only the project this checkout is has its status shown, under Status above.');
+    expect(html).toContain('Area: develop');
+    expect(html).toContain('Code branch: not read');
+    expect(html).not.toContain('Domain:');
+    expect(html).not.toContain('The status page');
   });
 });

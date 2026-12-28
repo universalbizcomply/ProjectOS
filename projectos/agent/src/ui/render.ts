@@ -56,7 +56,7 @@ const OUTCOME_TEXT: Readonly<Record<OutcomeKind, string>> = {
 };
 
 /** The line every page ends with: how many requests were refused since start. No detail. */
-export const refusedLine = (n: number): string => `refused requests since start: ${n}`;
+export const refusedLine = (n: number): string => `requests this page turned away since it started: ${n}`;
 
 export interface CardStatus {
   readonly key: 'waiting' | 'approved' | 'approved-expired' | 'done' | 'failed' | 'rejected' | 'returned' | 'expired' | 'void' | 'unknown';
@@ -423,8 +423,8 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
   return [
     '<article class="card">',
     `<h3>${shown(p.projectId)}</h3>`,
-    `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (recorded as: ${shown(p.rawStatus)})`}</p>`,
-    `<p>${p.since === null ? 'Since: not recorded' : `Since ${exactTime(p.since)}`}</p>`,
+    `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (the project file says: ${shown(p.rawStatus)})`}</p>`,
+    `<p>${p.since === null ? 'Last recorded: not known' : `Last recorded on ${exactTime(p.since)}`}</p>`,
     p.blockers.length === 0 ? '' : `<p>Blocked by:</p><ul>${p.blockers.map((b) => `<li>${shown(b)}</li>`).join('')}</ul>`,
     p.waitingTotal === 0 ? '' : `<p>Waiting for your approval:</p><ul>${approvalItems(p.waiting, asOf)}</ul>${more(p.waiting.length, p.waitingTotal)}`,
     p.pendingOtherTotal === 0 ? '' : `<p>Pending, not required from you:</p><ul>${approvalItems(p.pendingOther, asOf)}</ul>${more(p.pendingOther.length, p.pendingOtherTotal)}`,
@@ -540,7 +540,7 @@ function projectsTile(view: PageView): string {
   const notRead = judged.filter((j) => j === 'not-read').length;
   const notChecked = own.total - list.length;
   // "not found" only for folders judged absent; "not read" for folders the page refused to read (UI-1d G5).
-  const parts = [`${notFound} not found here`, `${notRead} not read`];
+  const parts = [`${notFound} of your projects ${notFound === 1 ? 'is' : 'are'} not on this computer`, `${notRead} could not be checked`];
   if (notChecked > 0) parts.push(`${notChecked} not checked (the list is truncated)`);
   return `<div class="tile"><strong>${present}</strong><span>project${present === 1 ? '' : 's'} on this computer, ${parts.join(', ')}</span></div>`;
 }
@@ -581,7 +581,7 @@ function noteBoxOf(view: PageView): string {
       '<textarea id="words" name="words" rows="4" required></textarea>',
       '<div class="do"><button type="submit" class="btn">Send</button><span class="ghost" aria-hidden="true">Talk</span></div>',
       '</form>',
-      '<p class="note">Sending records the note here. Nothing is started from it: no seat receives it and no work begins. Recipients are not chosen yet.</p>',
+      '<p class="note">Sending records the note here. Nothing is started from it: nobody is sent it and no work begins. Recipients are not chosen yet.</p>',
     ].join('');
   }
   return '<div class="notebox preview"><p class="muted">Notes are kept on the owner desk only. This checkout is not the owner desk, so no note can be sent from here.</p><div class="do"><span class="ghost" aria-hidden="true">Send</span><span class="ghost" aria-hidden="true">Talk</span></div></div>';
@@ -724,7 +724,7 @@ export function renderPage(view: PageView): string {
           const folder =
             judgement === 'absent' ? 'Not found on this computer.' : judgement === 'read' ? 'Present on this computer.' : `Not read: ${shown(p.headNote)}.`;
           const git = p.head === null ? 'not read' : `${shown(p.head)} (${shown(p.headNote)})`;
-          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Git: ${git}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`;
+          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Area: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Code branch: ${git}</p><p class="muted">Status: not recorded here. Only the project this checkout is has its status shown, under Status above.</p></article>`;
         },
       )
       .join('');
