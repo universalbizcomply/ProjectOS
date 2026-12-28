@@ -14,6 +14,7 @@ import { loadAllCards } from '../inboxStore.js';
 import type { System } from '../system.js';
 import { Budget, DEFAULT_LIMITS, folderState, gitIn, uiSystem, type GatherLimits, type NarrowedSystem } from './narrow.js';
 import { deriveIdentity, realRegisteredFolder } from './identity.js';
+import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
 
 /** Own-tenant projects written out on the page. Kept as a name for the tests and the page; the limit lives in narrow.ts. */
@@ -70,6 +71,8 @@ export interface UiSnapshot {
   readonly cards: readonly core.DecisionCard[];
   readonly projects: readonly ProjectStatus[];
   readonly ownProjects: OwnProjectsResult;
+  /** The current run, from the work record, or why it is not shown. Never a status of the state file. */
+  readonly run: RunOutcome;
 }
 
 export interface GatherInput {
@@ -194,6 +197,11 @@ function approvalsOf(nar: NarrowedSystem, root: string, limits: GatherLimits, pr
   return { read, complete, unreadable };
 }
 
+/** A project status that says the page could not read it, with the plain reason. Never a status the page did not read. */
+function unreadStatus(project: string, note: string): ProjectStatus {
+  return { projectId: project, status: 'unknown', rawStatus: null, since: null, blockers: [], waiting: [], waitingTotal: 0, pendingOther: [], pendingOtherTotal: 0, problems: [], note };
+}
+
 /** The checkout's project status, from the CONFIGURED current-state file only (never by comparing timestamps across files). */
 export function projectStatusOf(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits = DEFAULT_LIMITS): ProjectStatus {
   const problems: string[] = [];
@@ -276,6 +284,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
       cards: [],
       projects: [],
       ownProjects: { ok: false, reason: id.registries === null ? inertPlain(id.reason).slice(0, 300) : 'not read: this checkout is not identified' },
+      run: { kind: 'unavailable', reason: 'not read: this checkout is not identified' },
     };
   }
 
@@ -288,25 +297,17 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   } catch (error) {
     integrity = { ok: false, reason: `the inbox could not be read (${inertPlain((error as Error)?.message ?? 'unknown').slice(0, 160)})` };
   }
-  // A read the budget refused, anywhere in the inbox, makes the inbox unavailable whatever the store answered: a partial inbox
-  // is never shown as whole, and the reason says the allowance ran out, not that a record is damaged (UI-1 item R4, R8).
+  // The elapsed-time allowance is checked when the inbox section completes (UI-1c C9, F6). A read the budget refused, anywhere in
+  // the inbox, or a section that ran past the allowance, makes the inbox unavailable whatever the store answered: a partial
+  // inbox is never shown as whole, and the reason says the allowance ran out, not that a record is damaged (UI-1 item R4, R8).
+  budget.checkTime();
   const spent = budget.spentReason();
   if (spent !== null) integrity = { ok: false, reason: `the inbox could not be read in full: ${spent}` };
   if (!integrity.ok) cards = [];
 
-  let projects: ProjectStatus[];
-  try {
-    projects = [projectStatusOf(id.checkout, input.root, id.project, limits)];
-  } catch {
-    projects = [{ projectId: id.project, status: 'unknown', rawStatus: null, since: null, blockers: [], waiting: [], waitingTotal: 0, pendingOther: [], pendingOtherTotal: 0, problems: [], note: 'not recorded: the project state could not be read' }];
-  }
-
-  let ownProjects: OwnProjectsResult;
-  try {
-    ownProjects = ownProjectsOf(input.sys, id.registries, id.tenant, budget, limits);
-  } catch {
-    ownProjects = { ok: false, reason: 'the installation tenant registry could not be read' };
-  }
+  const projects = statusSection(id.checkout, input.root, id.project, limits, budget);
+  const run = runSection(id.checkout, input.root, id.project, limits, budget);
+  const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -314,5 +315,51 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     cards,
     projects,
     ownProjects,
+    run,
   };
+}
+
+/**
+ * The project status section. A section that starts with the allowance spent, or that runs past it, is unavailable and says so
+ * (UI-1c F6): it is never reported as a missing file.
+ */
+function statusSection(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits, budget: Budget): ProjectStatus[] {
+  const before = budget.spentReason();
+  if (before !== null) return [unreadStatus(project, `not recorded: ${before}`)];
+  let status: ProjectStatus;
+  try {
+    status = projectStatusOf(nar, root, project, limits);
+  } catch {
+    status = unreadStatus(project, 'not recorded: the project state could not be read');
+  }
+  budget.checkTime();
+  const after = budget.spentReason();
+  return [after === null ? status : unreadStatus(project, `not recorded: ${after}`)];
+}
+
+/** The current run section: its own failure boundary, separate from the status section (UI-1c F6). */
+function runSection(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits, budget: Budget): RunOutcome {
+  try {
+    return runOf(nar, root, project, budget, limits);
+  } catch {
+    return { kind: 'unavailable', reason: 'the work record could not be read' };
+  }
+}
+
+/**
+ * The own-projects section. A section that runs past the allowance is unavailable, and says the allowance ran out (UI-1c C9).
+ * A section that starts already spent keeps its per-project answers, which name the same reason.
+ */
+function ownSection(sys: System, registries: InstallationRegistries, tenant: string, limits: GatherLimits, budget: Budget): OwnProjectsResult {
+  const before = budget.spentReason();
+  let result: OwnProjectsResult;
+  try {
+    result = ownProjectsOf(sys, registries, tenant, budget, limits);
+  } catch {
+    result = { ok: false, reason: 'the installation tenant registry could not be read' };
+  }
+  budget.checkTime();
+  const after = budget.spentReason();
+  if (before === null && after !== null) return { ok: false, reason: `not read in full: ${after}` };
+  return result;
 }
