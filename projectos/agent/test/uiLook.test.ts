@@ -217,6 +217,20 @@ describe('the hero, the badge and the decision count (UI-1d G2, D5)', () => {
     expect(html).not.toMatch(/class="badge"/);
   });
 
+  it('an empty inbox beside a run whose record says the owner is needed never says "Nothing needs you"', () => {
+    const base = view();
+    const run = {
+      kind: 'recorded',
+      run: { key: 'blocked', label: 'Blocked (last recorded)', phase: 'PHASE-1', attempt: 1, checkpoint: null, stop: null, ownerNeeded: true },
+    } as unknown as PageView['run'];
+    const html = renderPage({ ...base, run });
+    expect(hero(html)).not.toContain('Nothing needs you');
+    expect(hero(html)).toContain('No decision cards are waiting.');
+    expect(hero(html)).toContain('its record says the owner is needed');
+    const calm = renderPage({ ...base, run: { ...(run as object), run: { ...(run as { run: object }).run, ownerNeeded: false } } as unknown as PageView['run'] });
+    expect(hero(calm)).toContain('Nothing needs you.');
+  });
+
   it('expired cards are not counted: an inbox with only expired cards is the inbox-zero line', () => {
     const html = renderPage(STATES['expired only'] as PageView);
     expect(hero(html)).toContain('Nothing needs you.');

@@ -506,7 +506,12 @@ export function renderPage(view: PageView): string {
   if (batch === null) {
     hero = '<h2>The inbox could not be read.</h2><p>No decision count is shown, because the count cannot be trusted right now.</p>';
   } else if (batch.cards.length === 0) {
-    hero = `<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
+    // "Nothing needs you" is only said when the run record does not say the opposite further down the page.
+    const runNeedsOwner = view.run.kind === 'recorded' && view.run.run.ownerNeeded;
+    const zeroLine = runNeedsOwner
+      ? '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p><p>The current run is stopped and its record says the owner is needed. See Current run under Status.</p>'
+      : '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
+    hero = `${zeroLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
   } else {
     const n = batch.cards.length;
     const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
