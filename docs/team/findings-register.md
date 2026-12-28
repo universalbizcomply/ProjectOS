@@ -322,6 +322,8 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 
 **Follow-ups logged (one contract).** Close UI1-R1 (check the clock when a section completes) and UI1-R2 (line endings); a signal-killed git child must not read as "no matches"; a spent allowance should stop the whole gather; direct tests for the bounded listing and the not-started scan; the shape check on the config path; preserve a sibling's own refusal reason; budget verdicts keyed by one folder spelling; stop and identity checks on every path segment; the static test to follow re-exports and dynamic imports; the inbox store's own history check reads every committed record; status from execution records (most projects show "not recorded" today).
 
+**UI1-R1 closed (UI-1c).** The elapsed-time allowance is checked after each page section and before each git run starts. It is an admit-then-discard deadline, not an interruption of a synchronous read: a read or run admitted in time is not cut short, and its section is shown unavailable when the clock is past the allowance by then.
+
 **Lesson.** Making git safe by flags against someone who controls `.git` is an open-ended surface; the cure is that workers cannot write there. And a trial on the real installation must go through the real entry from a real clone: it found the worktree refusal and the line-ending limit that tests in a work folder did not.
 
 **Checks on `f37abf1f`.** Typecheck exit 0; build exit 0; agent suite 6,335 passed, 11 skipped, one test file that cannot load (same on main); 187 validator scripts same as main (15 re-run after the first comparison was starved of memory by an unrelated job on the machine).

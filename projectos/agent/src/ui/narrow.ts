@@ -94,13 +94,21 @@ export class Budget {
     return null;
   }
 
+  /**
+   * Records a refusal of the shared allowance and returns the reason. The FIRST reason is kept: once a refusal has happened,
+   * every later refusal in this gather names that same reason (UI-1c F7).
+   */
   private refuse(why: string): string {
-    this.refusedFor = why;
-    return why;
+    if (this.refusedFor === null) this.refusedFor = why;
+    return this.refusedFor;
   }
 
-  /** Null when one more git run may start; otherwise the reason it may not. A refusal is remembered for the gather. */
+  /**
+   * Null when one more git run may start; otherwise the reason it may not. STICKY: once the allowance has refused anything in
+   * this gather, every later git run is refused with the first reason (UI-1c F7, C10).
+   */
   admit(): string | null {
+    if (this.refusedFor !== null) return this.refusedFor;
     const time = this.overTime();
     if (time !== null) return this.refuse(time);
     if (this.runs >= this.limits.gitProcesses) {
@@ -112,9 +120,10 @@ export class Budget {
 
   /**
    * Null when a file of `bytes` may be read; otherwise the reason it may not. The byte count is the file's size from its
-   * entry, taken before any byte is read, and it is cumulative across the whole gather (UI-1 invariant 9).
+   * entry, taken before any byte is read, and it is cumulative across the whole gather (UI-1 invariant 9). STICKY, as `admit`.
    */
   admitRead(bytes: number): string | null {
+    if (this.refusedFor !== null) return this.refusedFor;
     const time = this.overTime();
     if (time !== null) return this.refuse(time);
     if (this.bytesRead + bytes > this.limits.readBytes) {
@@ -124,13 +133,25 @@ export class Budget {
     return null;
   }
 
-  /** Null when a folder may be listed in the time left; otherwise the reason it may not. */
+  /** Null when a folder may be listed in the time left; otherwise the reason it may not. STICKY, as `admit`. */
   admitList(): string | null {
+    if (this.refusedFor !== null) return this.refusedFor;
     const time = this.overTime();
     return time === null ? null : this.refuse(time);
   }
 
-  /** The reason some read was refused for lack of allowance during this gather, or null. */
+  /**
+   * The elapsed-time allowance, checked WITHOUT charging anything: after a section completes, and again before a git
+   * subprocess starts (UI-1c C9, F6, F7). This is an admit-then-discard deadline: a read or a run that was admitted in time
+   * is not interrupted, and the section it belonged to is marked unavailable when the clock is past the allowance by then.
+   */
+  checkTime(): string | null {
+    if (this.refusedFor !== null) return this.refusedFor;
+    const time = this.overTime();
+    return time === null ? null : this.refuse(time);
+  }
+
+  /** The first reason the shared allowance refused something during this gather, or null. Refusals of single files are not here. */
   spentReason(): string | null {
     return this.refusedFor;
   }
@@ -339,7 +360,8 @@ function runGit(sys: System, budget: Budget, folder: string, sub: string, rest: 
   let drivers: readonly string[] = [];
   if (FILTER_SUBS.has(sub)) {
     const named = driversOf(sys, folder, budget);
-    if (named === null) return refusedGit('the repository filter settings could not be read');
+    // A scan the shared allowance refused says so (UI-1 item R5); the reason is the budget's, not a file's.
+    if (named === null) return refusedGit(budget.spentReason() ?? 'the repository filter settings could not be read');
     drivers = named;
   }
   const driverOverrides = drivers.flatMap((d) => [
@@ -363,6 +385,9 @@ function runGit(sys: System, budget: Budget, folder: string, sub: string, rest: 
     ...(SIGNATURE_SUBS.has(sub) ? ['--no-show-signature'] : []),
     ...rest,
   ];
+  // The deadline is checked again after the configuration scan above and before this run starts. Nothing is charged twice.
+  const late = budget.checkTime();
+  if (late !== null) return refusedGit(late);
   const r = sys.exec('git', argv, { isolatedGit: {}, timeoutMs: GIT_TIMEOUT_MS, maxOutputBytes: GIT_OUTPUT_BYTES });
   // A run that did not COMPLETE (a bound reached, output past its limit, or no process) is a refusal, never a result: its
   // exit code is not an answer, and the code 1 it carries must not read as "no matches" (UI-1 item R3, ChatGPT D03).
@@ -475,11 +500,12 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
     listDir(path) {
       const f = folderOf(path);
       if (f === null) throw new Error('UNREADABLE: a folder outside the folders the page may read is not listed');
+      // The allowance is judged before an absent folder can answer "nothing here": an empty list is never given out of time.
+      const spent = budget.admitList();
+      if (spent !== null) throw new Error(`UNREADABLE: ${spent}`);
       const st = statIn(f, path);
       if (st.kind === 'nothing') return [];
       if (st.kind !== 'dir') throw new Error('UNREADABLE: a folder on the way is a link, a junction or not a folder');
-      const spent = budget.admitList();
-      if (spent !== null) throw new Error(`UNREADABLE: ${spent}`);
       // Bounded: at most MAX_LISTING + 1 entries are read, so a huge folder is never enumerated whole (UI-1 item R4).
       if (sys.listDirBounded === undefined) throw new Error('UNREADABLE: this system cannot list a folder without reading all of it');
       const got = sys.listDirBounded(path, MAX_LISTING);

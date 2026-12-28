@@ -31,6 +31,7 @@ function failedSnapshot(reason: string): UiSnapshot {
     cards: [],
     projects: [],
     ownProjects: { ok: false, reason: why },
+    run: { kind: 'unavailable', reason: why },
   };
 }
 

@@ -12,6 +12,7 @@ import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
 import type { ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
+import { OWNER_NEEDED, RUN_PROVENANCE, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
@@ -230,6 +231,34 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
   ].join('');
 }
 
+/**
+ * The current run row (UI-1c). Every line is a fixed phrase or a checked value; the provenance line is always shown. A run
+ * that is absent or unreadable says so in plain words and never shows a status.
+ */
+function runBlock(run: RunOutcome): string {
+  // The provenance line is on every outcome, absent and unavailable included (UI-1c C7, UI-1 item R3).
+  const provenance = `<p class="muted">${shown(RUN_PROVENANCE)}</p>`;
+  if (run.kind === 'absent') {
+    return `<article><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${provenance}</article>`;
+  }
+  if (run.kind === 'unavailable') {
+    return `<article><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${provenance}</article>`;
+  }
+  const r = run.run;
+  return [
+    '<article>',
+    '<h3>Current run</h3>',
+    `<p class="label">${shown(r.label)}</p>`,
+    `<p>Phase: ${shown(r.phase)}</p>`,
+    r.attempt === null ? '' : `<p>Attempt: ${shown(String(r.attempt))}</p>`,
+    `<p>${r.checkpoint === null ? 'Last checkpoint: not recorded' : `Last checkpoint: ${shown(r.checkpoint)}`}</p>`,
+    r.stop === null ? '' : `<p>Last recorded stop: ${shown(r.stop)}</p>`,
+    r.ownerNeeded ? `<p>${shown(OWNER_NEEDED)}</p>` : '',
+    provenance,
+    '</article>',
+  ].join('');
+}
+
 /** The whole page. `view.asOf` is the only clock. */
 export function renderPage(view: PageView): string {
   const asOf = view.asOf;
@@ -314,6 +343,7 @@ export function renderPage(view: PageView): string {
     '</section>',
     '<section id="status"><h2>Status</h2>',
     projects,
+    runBlock(view.run),
     '</section>',
     '<section id="projects"><h2>My projects</h2>',
     own,

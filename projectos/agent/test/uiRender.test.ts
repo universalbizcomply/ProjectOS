@@ -44,6 +44,7 @@ function snap(over: Partial<PageView> = {}): PageView {
     cards: [],
     projects: [],
     ownProjects: { ok: true, projects: [], total: 0 },
+    run: { kind: 'absent' },
     ...over,
   };
 }
