@@ -8,6 +8,7 @@ import { renderNoteOutcome, renderPage, renderReview, type Outcome, type Outcome
 import { gatherSnapshot, type GatherInput, type UiSnapshot } from './snapshot.js';
 import { readStopContained } from './stop.js';
 import { NoteFlow, type SendOutcome } from './notes.js';
+import { NoteTail } from '../notes/noteStore.js';
 import type { AppReply, UiApp } from './server.js';
 
 /** How long the checkout's git-derived data is reused. The platform stop and the clock are never reused. */
@@ -42,12 +43,13 @@ function failedSnapshot(reason: string): UiSnapshot {
 }
 
 /** The outcome of a send, as the page words it. A token refusal is never a page: it is a 403 with no detail. */
-const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token'>, OutcomeKind>> = {
+const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token' | 'desk'>, OutcomeKind>> = {
   busy: 'busy',
   identity: 'identity',
   stop: 'stop',
   limit: 'limit',
   duplicate: 'duplicate',
+  'store-full': 'store-full',
   unreadable: 'unreadable',
   'not-saved': 'not-saved',
   uncertain: 'uncertain',
@@ -58,13 +60,15 @@ export function createPage(opts: PageOptions): Page {
   const clock = opts.clock ?? processClock;
   let cached: { readonly at: number; readonly snap: UiSnapshot } | null = null;
   let refusedCount = 0;
-  const flow = new NoteFlow({ sys: opts.sys, root: opts.root, source: opts.source, clock });
+  // ONE tail for the page's gathers and its note flow: a note written here is the newest the gather must find (UI-2a M3).
+  const tail = new NoteTail();
+  const flow = new NoteFlow({ sys: opts.sys, root: opts.root, source: opts.source, clock, tail });
 
   const gathered = (): UiSnapshot => {
     if (cached !== null && ttl > 0 && clock() - cached.at < ttl) return cached.snap;
     let snap: UiSnapshot;
     try {
-      snap = gatherSnapshot({ ...opts, clock });
+      snap = gatherSnapshot({ ...opts, clock, noteTail: tail });
     } catch {
       snap = failedSnapshot('an internal read failed');
     }
@@ -80,7 +84,7 @@ export function createPage(opts: PageOptions): Page {
   };
 
   return {
-    async html() {
+    async html(takeNotice: boolean) {
       const snap = gathered();
       const asOf = opts.sys.now();
       // The greeting's hour is the server's local hour of the same instant the page is read at (UI-1d G4). No name is read.
@@ -90,13 +94,16 @@ export function createPage(opts: PageOptions): Page {
         asOf,
         hour,
         stop: readStopContained(opts.sys, opts.source.stateDir),
-        notice: flow.takeNotice(),
+        // The one-time confirmation is taken by a page the owner is shown, never by a HEAD request (UI-2a M7).
+        notice: takeNotice ? flow.takeNotice() : null,
         refused: refusedCount,
       });
     },
 
     async review(words: string): Promise<AppReply> {
       const r = flow.review(words);
+      // Not the owner desk: refused with 403 (the server counts it), and nothing is kept.
+      if (!r.ok && r.kind === 'desk') return { status: 403 };
       if (r.ok) return { status: 200, html: renderReview(r.words, r.token, refusedCount) };
       if (r.kind === 'full') return refusedWith({ kind: 'full', reason: r.reason });
       // A words refusal is the owner's words, not a refused request: the page says why and is not counted.
@@ -109,10 +116,8 @@ export function createPage(opts: PageOptions): Page {
         cached = null;
         return { status: 303, location: '/' };
       }
-      if (outcome.kind === 'token') {
-        refusedCount += 1;
-        return { status: 403 };
-      }
+      // A token refusal and a send from another project are 403s with no detail; the server counts every 403 (UI-2a M10).
+      if (outcome.kind === 'token' || outcome.kind === 'desk') return { status: 403 };
       if (outcome.kind === 'identity') return refusedWith({ kind: 'identity', reason: outcome.reason });
       return refusedWith({ kind: OUTCOME_KIND[outcome.kind] });
     },

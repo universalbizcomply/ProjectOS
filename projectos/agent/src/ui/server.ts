@@ -58,7 +58,8 @@ export interface AppReply {
 
 /** The page and the note flow, as the HTTP layer sees them. `refuse` counts a refused request. */
 export interface UiApp {
-  html(): Promise<string>;
+  /** The page. `takeNotice` is true for a GET the owner is shown the page by, and false for a HEAD (UI-2a M7). */
+  html(takeNotice: boolean): Promise<string>;
   review(words: string): Promise<AppReply>;
   send(token: string): Promise<AppReply>;
   refuse(): void;
@@ -85,6 +86,21 @@ export interface UiHandle {
 }
 
 const TEXT = 'text/plain; charset=utf-8';
+
+/** Every status the gate answers a refused request with. Each one is counted once, when it is written (UI-2a M10). */
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 405, 429]);
+
+/**
+ * Count every refusal the server writes, whatever the route: no key, wrong key, locked, wrong host, wrong method, a write
+ * guard, an unknown path. The count is taken as the status is written, so it is in place before the reply reaches anyone.
+ */
+function countRefusals(res: ServerResponse, app: UiApp): void {
+  const original = res.writeHead.bind(res) as unknown as (status: number, ...rest: unknown[]) => ServerResponse;
+  res.writeHead = ((status: number, ...rest: unknown[]) => {
+    if (REFUSED_STATUSES.has(status)) app.refuse();
+    return original(status, ...rest);
+  }) as unknown as typeof res.writeHead;
+}
 
 function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { ...UI_SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...extra });
@@ -132,7 +148,15 @@ function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
       chunks.push(chunk);
     }
     function onEnd(): void {
-      done(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));
+      // UI-2a M8: a body that is not valid UTF-8 is refused, never silently changed by replacement characters.
+      let text: string;
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+      } catch {
+        done(null);
+        return;
+      }
+      done(new URLSearchParams(text));
     }
     function onFail(): void {
       done(null);
@@ -153,7 +177,6 @@ interface Ctx {
 
 async function postNote(req: IncomingMessage, res: ServerResponse, path: string, port: number, ctx: Ctx): Promise<void> {
   const refuse = (): void => {
-    ctx.app.refuse();
     reply(res, 403, TEXT, 'Forbidden', false, { Connection: 'close' });
   };
   if (req.headers.origin !== `http://${UI_HOST}:${port}`) return refuse();
@@ -182,18 +205,15 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   // 1. THE KEY, for every request. A refusal has no body and names no reason beyond the status.
   const verdict = ctx.guard.check(req.headers.authorization);
   if (verdict === 'locked') {
-    ctx.app.refuse();
     return reply(res, 429, TEXT, 'Too many attempts. Wait a minute.', head, { 'Retry-After': '60' });
   }
   if (verdict === 'missing') return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
   if (verdict === 'wrong') {
-    ctx.app.refuse();
     return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
   }
 
   // 2. THE HOST.
   if (!hostAllowed(req.headers.host, port)) {
-    ctx.app.refuse();
     return reply(res, 403, TEXT, 'Forbidden', head);
   }
 
@@ -202,18 +222,15 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   const method = req.method ?? '';
   if (method === 'POST') {
     if (path !== NOTE_REVIEW_PATH && path !== NOTE_SEND_PATH) {
-      ctx.app.refuse();
       return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
     }
     // 4. THE POST GUARD, inside postNote.
     return postNote(req, res, path, port, ctx);
   }
   if (method !== 'GET' && method !== 'HEAD') {
-    ctx.app.refuse();
     return reply(res, 405, TEXT, 'Method Not Allowed', head, { Allow: 'GET, HEAD, POST' });
   }
   if (path === NOTE_REVIEW_PATH || path === NOTE_SEND_PATH) {
-    ctx.app.refuse();
     return reply(res, 405, TEXT, 'Method Not Allowed', head, { Allow: 'POST' });
   }
   // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a private table:
@@ -223,7 +240,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   // "/" is the only page. Nothing in the path chooses data.
   if (path !== '/') return reply(res, 404, TEXT, 'Not found', head);
   try {
-    const html = await ctx.app.html();
+    const html = await ctx.app.html(!head);
     return reply(res, 200, 'text/html; charset=utf-8', html, head, FORM_PAGE_HEADERS);
   } catch {
     return reply(res, 500, TEXT, 'The page could not be built.', head);
@@ -238,6 +255,7 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
   const key = opts.key ?? newUiKey();
   const ctx: Ctx = { app: opts.app, guard: new KeyGuard(key, opts.clock ?? (() => Date.now())) };
   const server: Server = createServer((req, res) => {
+    countRefusals(res, ctx.app);
     answer(server, req, res, ctx).catch(() => {
       if (!res.headersSent) reply(res, 500, TEXT, 'The page could not be built.', false);
     });

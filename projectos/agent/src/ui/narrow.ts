@@ -542,3 +542,43 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
     gitRefusal,
   };
 }
+
+/** The only file name the note store creates: six digits and `.json`. */
+const NOTE_FILE_NAME = /^\d{6}\.json$/;
+/** One folder name on the way to a note: no separator, no `..`, no empty part (`.projectops` and a tenant id both pass). */
+const SAFE_STEP = /^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** How a note file create ended. `kept`: a file is left that this call could not remove (the caller says so). */
+export type NoteFileCreate = 'created' | 'failed' | 'kept' | 'unsafe';
+
+/**
+ * THE ONE NOTE WRITE (UI-2a M1, M4). The only capability in the agent that creates a note file, and the only code that
+ * removes one. It is NOT on the page's System: `uiSystem` refuses every write. Only notes/noteStore.ts calls it.
+ *
+ *   * THE PATH IS FIXED: `root`, then the folders named in `segments`, then ONE new file `fileName` (six digits and .json).
+ *   * EVERY STEP IS CHECKED FIRST: each folder on the way is a real folder, or is missing with every folder above it real
+ *     (`statWithin`: a link or a junction on the way is `no`, even one that points inside the checkout). The file's own
+ *     name must be free. Anything else is `unsafe`, and nothing is written.
+ *   * A FAILED CREATE REMOVES ONLY THAT FILE, and only when this call found nothing at its name before and the create left
+ *     a plain file there. Nothing else in the folder is ever touched.
+ */
+export function createNoteFileWithin(sys: System, root: string, segments: readonly string[], fileName: string, content: string): NoteFileCreate {
+  if (!NOTE_FILE_NAME.test(fileName) || segments.some((s) => !SAFE_STEP.test(s))) return 'unsafe';
+  if (sys.statWithin === undefined || sys.createExclusive === undefined || sys.removeFile === undefined) return 'unsafe';
+  if (folderState(sys, root).kind !== 'dir') return 'unsafe';
+  let at = root;
+  for (const step of segments) {
+    at = join(at, step);
+    const kind = sys.statWithin(root, at).kind;
+    if (kind !== 'dir' && kind !== 'nothing') return 'unsafe';
+  }
+  const file = join(at, fileName);
+  if (sys.statWithin(root, file).kind !== 'nothing') return 'unsafe';
+  if (sys.createExclusive(file, content)) return 'created';
+  const left = sys.statWithin(root, file);
+  if (left.kind === 'nothing') return 'failed';
+  // Only a plain, single-name file that this call left behind is removed. Anything else is not ours to remove.
+  if (left.kind !== 'file' || left.links !== 1) return 'kept';
+  if (!sys.removeFile(file)) return 'kept';
+  return sys.statWithin(root, file).kind === 'nothing' ? 'failed' : 'kept';
+}

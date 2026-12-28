@@ -7,36 +7,43 @@
  *
  * EACH RECORD CARRIES THE HASH OF THE ONE BEFORE IT (`prevHash`), and its own hash over every other field. So a record
  * that is changed, removed from the middle, renamed or moved out of order is detected on read, and the whole list is
- * refused (never a partial list). STATED LIMIT: removing the newest record leaves a chain that still verifies; nothing
- * in this folder detects that, and the committed history (if the owner commits the desk) is where it would show.
+ * refused (never a partial list). THE NEWEST RECORD is covered by the in-process tail (`NoteTail`): a running page
+ * remembers the newest note it has written or read, so a store that later ends earlier, or differently, is refused. A
+ * page that is NOT running when the newest note is removed does not detect that: a stated residual, the same limit the
+ * uncommitted inbox records have.
  *
  * TWO HANDS, KEPT APART:
- *   * READ: `readNotes` takes any System with `listDir` and `readText`. The page passes its narrowed, read-only System.
- *   * WRITE: `noteWriterOf` is the one write capability. It can create a file ONLY inside this tenant's notes folder,
- *     named by a sequence number, and it never overwrites (the filesystem decides `wx`). Nothing else holds a writer.
+ *   * READ: `readNotes` takes a System with `listDir` and `readText`. The page passes the checkout's narrowed System,
+ *     which refuses any folder or file on the way that is a link or a junction.
+ *   * WRITE: `noteWriterOf` creates one file through `createNoteFileWithin` (narrow.ts), the only write in the agent that
+ *     makes a note file. It checks every folder on the way first, creates only a new numbered file, and on a failed
+ *     create removes only the file that same call made. Nothing else holds a writer.
  *
  * WORDS (N6): CRLF becomes LF; 1 to 2,000 characters and at most 60 lines, not empty or only spaces; a control,
  * direction-override or invisible character is refused with a plain reason. Otherwise the words are kept exactly.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { inbox as core } from '@projectos/core';
+import { inbox as core, isTenantId } from '@projectos/core';
 import { join, projectopsDir } from '../context.js';
 import type { System } from '../system.js';
+import { createNoteFileWithin, type NoteFileCreate } from '../ui/narrow.js';
 import { UNSAFE_MULTI_TEST } from '../ui/text.js';
 
 export const NOTE_MAX_CHARS = 2000;
 export const NOTE_MAX_LINES = 60;
 /** How many of the newest notes the page shows. */
 export const NOTES_SHOWN = 20;
-/** The most note files the page reads in full. More than this is "could not be read", never a partial list. */
+/** The most note files the store holds. A note past this is refused, so the store can never be written past what it reads. */
 export const NOTE_FILES_MAX = 2000;
-/** The same words within this many milliseconds are refused as a duplicate. */
+/** The same words within this many milliseconds of ANY note of the store are refused as a duplicate (UI-2a M6). */
 export const NOTE_DUPLICATE_MS = 60_000;
 /** Who a note is recorded as: the page, never a person. */
 export const NOTE_BY = 'owner-page';
-/** The line a recorded note shows, on the confirmation and under Your notes. Fixed words. */
+/** The project whose checkout is the owner desk. Notes are written only when the served checkout is this project (UI-2a M2). */
+export const DESK_PROJECT = 'owner-desk';
+/** The line a recorded note shows, beside a listed note. Fixed words. */
 export const NOTE_RECORDED_LINE = 'This note has been recorded. Nothing has been started from it.';
-/** The one line shown whenever the notes cannot be read in full. No partial list is ever shown with it. */
+/** The line shown whenever the notes cannot be read in full. No partial list is ever shown with it. */
 export const NOTES_UNREADABLE = 'notes could not be read';
 
 export type WordsCheck = { readonly ok: true; readonly words: string } | { readonly ok: false; readonly reason: string };
@@ -85,6 +92,30 @@ export function newNoteRef(): string {
 
 export type NotesRead = { readonly ok: true; readonly notes: readonly NoteRecord[] } | { readonly ok: false; readonly reason: string };
 
+/**
+ * THE TAIL, as this process has seen it (UI-2a M3). The newest note this process has written or read is remembered by its
+ * number and hash. A store that later ends earlier, or holds a different record at that number, is not read. A restart
+ * forgets the tail: that is the stated residual, not a cross-restart anchor.
+ */
+export class NoteTail {
+  private seen: { readonly folder: string; readonly seq: number; readonly hash: string } | null = null;
+
+  /** Does this store still hold the newest note this process has seen, unchanged? */
+  agrees(folder: string, notes: readonly NoteRecord[]): boolean {
+    if (this.seen === null || this.seen.folder !== folder) return true;
+    const at = notes[this.seen.seq - 1];
+    return at !== undefined && at.seq === this.seen.seq && at.hash === this.seen.hash;
+  }
+
+  remember(folder: string, note: NoteRecord): void {
+    this.seen = { folder, seq: note.seq, hash: note.hash };
+  }
+}
+
+/** The one line a broken store says, naming the file that broke it (only its name is ever shown, never its text). */
+const brokenAt = (name: string): NotesRead => ({ ok: false, reason: `${NOTES_UNREADABLE}: the file ${name} in the notes folder is not a valid note` });
+const unreadable: NotesRead = { ok: false, reason: NOTES_UNREADABLE };
+
 /** One record, judged. Returns the record, or a plain reason with the record number only (never file text). */
 function recordOf(text: string | null, tenant: string, seq: number, prevHash: string | null): NoteRecord | string {
   const at = `note ${seq}`;
@@ -114,30 +145,36 @@ function recordOf(text: string | null, tenant: string, seq: number, prevHash: st
 }
 
 /**
- * Every note of this tenant, in order, with the chain checked from the first note to the last. Any failure refuses the
- * WHOLE list: the caller shows NOTES_UNREADABLE and no note at all.
+ * Every note of this tenant, in order, with the chain checked from the first note to the last, and the tail checked
+ * against the newest note this process has seen. Any failure refuses the WHOLE list: the caller shows the reason and no
+ * note at all. A broken file is named by its file name.
  */
-export function readNotes(sys: System, root: string, tenant: string): NotesRead {
+export function readNotes(sys: System, root: string, tenant: string, tail?: NoteTail): NotesRead {
+  if (!isTenantId(tenant)) return unreadable;
   const dir = notesFolder(root, tenant);
   let names: string[];
   try {
     names = [...sys.listDir(dir)];
   } catch {
-    return { ok: false, reason: NOTES_UNREADABLE };
+    return unreadable;
   }
-  if (names.length > NOTE_FILES_MAX) return { ok: false, reason: NOTES_UNREADABLE };
-  if (names.some((n) => !FILE.test(n))) return { ok: false, reason: NOTES_UNREADABLE };
+  if (names.length > NOTE_FILES_MAX) return unreadable;
+  const stray = names.find((n) => !FILE.test(n));
+  if (stray !== undefined) return brokenAt(stray);
   names.sort();
   const notes: NoteRecord[] = [];
   let prevHash: string | null = null;
   for (const [i, name] of names.entries()) {
     const seq = i + 1;
-    if (name !== padded(seq)) return { ok: false, reason: NOTES_UNREADABLE };
+    if (name !== padded(seq)) return brokenAt(name);
     const judged = recordOf(sys.readText(join(dir, name)), tenant, seq, prevHash);
-    if (typeof judged === 'string') return { ok: false, reason: NOTES_UNREADABLE };
+    if (typeof judged === 'string') return brokenAt(name);
     notes.push(judged);
     prevHash = judged.hash;
   }
+  if (tail !== undefined && !tail.agrees(dir, notes)) return unreadable;
+  const newest = notes[notes.length - 1];
+  if (tail !== undefined && newest !== undefined) tail.remember(dir, newest);
   return { ok: true, notes };
 }
 
@@ -151,19 +188,16 @@ export function newestNotes(notes: readonly NoteRecord[]): readonly NoteRecord[]
  * else in the agent holds this capability; the page reaches it only through `recordNote`.
  */
 export interface NoteWriter {
-  create(seq: number, content: string): boolean;
-  exists(seq: number): boolean;
+  create(seq: number, content: string): NoteFileCreate;
 }
 
+/** The writer for one tenant of one checkout. A tenant id that is not valid, or a number out of range, creates nothing. */
 export function noteWriterOf(sys: System, root: string, tenant: string): NoteWriter {
-  const dir = notesFolder(root, tenant);
-  const pathOf = (seq: number): string => {
-    if (!Number.isSafeInteger(seq) || seq < 1 || seq > 999_999) throw new Error('a note number out of range');
-    return join(dir, padded(seq));
-  };
   return {
-    create: (seq, content) => sys.createExclusive(pathOf(seq), content),
-    exists: (seq) => sys.exists(pathOf(seq)),
+    create: (seq, content) => {
+      if (!isTenantId(tenant) || !Number.isSafeInteger(seq) || seq < 1 || seq > NOTE_FILES_MAX) return 'unsafe';
+      return createNoteFileWithin(sys, root, ['.projectops', 'notes', tenant], padded(seq), content);
+    },
   };
 }
 
@@ -171,33 +205,52 @@ export type RecordOutcome =
   | { readonly kind: 'saved'; readonly note: NoteRecord }
   | { readonly kind: 'unreadable'; readonly reason: string }
   | { readonly kind: 'duplicate' }
+  | { readonly kind: 'store-full' }
   | { readonly kind: 'not-saved' }
   | { readonly kind: 'uncertain' };
 
 /**
- * Record one note: read and check the whole chain first (a broken chain writes nothing), refuse the same words within the
- * duplicate window, then create the next record. If the create fails, the file is looked for: if it is there the outcome is
- * `uncertain` (it cannot be told whether it was saved), otherwise `not-saved`.
+ * Record one note. Read and check the whole chain first (a broken chain writes nothing). Refuse a store that is full, and the
+ * same words as ANY note of the last 60 seconds. Then create the next record. A create that fails leaves nothing behind
+ * (the writer removes its own file), and is `not-saved`; a file it could not remove is `uncertain`.
  */
-export function recordNote(sys: System, writer: NoteWriter, root: string, tenant: string, words: string, at: string, ref: string): RecordOutcome {
+export function recordNote(
+  readSys: System,
+  writer: NoteWriter,
+  root: string,
+  tenant: string,
+  words: string,
+  at: string,
+  ref: string,
+  tail?: NoteTail,
+): RecordOutcome {
   if (core.utcInstantMs(at) === null) return { kind: 'not-saved' };
-  const chain = readNotes(sys, root, tenant);
+  const chain = readNotes(readSys, root, tenant, tail);
   if (!chain.ok) return { kind: 'unreadable', reason: chain.reason };
+  if (chain.notes.length >= NOTE_FILES_MAX) return { kind: 'store-full' };
+  const now = Date.parse(at);
+  if (chain.notes.some((n) => n.words === words && Math.abs(now - Date.parse(n.at)) < NOTE_DUPLICATE_MS)) return { kind: 'duplicate' };
   const last = chain.notes[chain.notes.length - 1];
-  if (last !== undefined && last.words === words && Math.abs(Date.parse(at) - Date.parse(last.at)) < NOTE_DUPLICATE_MS) return { kind: 'duplicate' };
   const seq = (last?.seq ?? 0) + 1;
   const body: Omit<NoteRecord, 'hash'> = { schemaVersion: 1, tenantId: tenant, seq, ref, at, by: NOTE_BY, words, prevHash: last?.hash ?? null };
   const note: NoteRecord = { ...body, hash: noteHashOf(body) };
-  if (!writerCreate(writer, seq, `${JSON.stringify(note, null, 2)}\n`)) {
-    return writer.exists(seq) ? { kind: 'uncertain' } : { kind: 'not-saved' };
+  switch (writerCreate(writer, seq, `${JSON.stringify(note, null, 2)}\n`)) {
+    case 'created':
+      tail?.remember(notesFolder(root, tenant), note);
+      return { kind: 'saved', note };
+    case 'failed':
+      return { kind: 'not-saved' };
+    case 'kept':
+      return { kind: 'uncertain' };
+    case 'unsafe':
+      return { kind: 'unreadable', reason: NOTES_UNREADABLE };
   }
-  return { kind: 'saved', note };
 }
 
-function writerCreate(writer: NoteWriter, seq: number, content: string): boolean {
+function writerCreate(writer: NoteWriter, seq: number, content: string): NoteFileCreate {
   try {
     return writer.create(seq, content);
   } catch {
-    return false;
+    return 'failed';
   }
 }

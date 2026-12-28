@@ -1,19 +1,21 @@
 /**
  * The note flow of the page (UI-2a N5, N6, N10, N11). Two steps, and the second sends no text:
  *
- *   review(words)  checks the words (N6) and KEEPS them here, in memory, under a random single-use token. It returns the
- *                  token for the review page only. At most 8 reviews wait; each expires after 10 minutes.
+ *   review(words)  only on the owner desk (M2). Checks the words (N6) and KEEPS them here, in memory, under a random
+ *                  single-use token. It returns the token for the review page only. At most 8 reviews wait; each expires
+ *                  after 10 minutes.
  *   send(token)    takes the token (spending it BEFORE anything else), then makes the fresh checks (N10): the desk folder's
  *                  identity and tenant are read again, and the stop state is read again (engaged or unknown refuses). Then
- *                  the bounds (N11): at most 20 notes per process hour, and the same words within 60 seconds are a duplicate.
- *                  Then one record is written (notes/noteStore.ts). The saved words are the STORED ones, never the request's.
+ *                  the bounds (N11): at most 20 notes per process hour, and the same words within 60 seconds of any note are
+ *                  a duplicate. Then one record is written (notes/noteStore.ts), read and written only through the
+ *                  checkout's contained System (M1). The saved words are the STORED ones, never the request's.
  *
  * Nothing here touches the inbox: no card, no decision, no count. The only write is `recordNote` into the notes store.
  * One write at a time: a send that finds another in progress refuses. The write itself is synchronous, so two sends cannot
  * interleave inside it; the flag makes that explicit.
  */
 import { randomBytes } from 'node:crypto';
-import { checkWords, newNoteRef, NOTE_RECORDED_LINE, noteWriterOf, recordNote, type RecordOutcome } from '../notes/noteStore.js';
+import { checkWords, DESK_PROJECT, newNoteRef, NOTE_RECORDED_LINE, noteWriterOf, NoteTail, recordNote, type RecordOutcome } from '../notes/noteStore.js';
 import { deriveIdentity } from './identity.js';
 import { stopStateOf } from './render.js';
 import { Budget, DEFAULT_LIMITS } from './narrow.js';
@@ -32,11 +34,13 @@ export interface FlowInput {
   readonly source: TenantSource;
   /** The clock in milliseconds. Tests pass their own. */
   readonly clock: () => number;
+  /** The tail of the note store as this process has seen it (M3). The page passes the same one it gathers with. */
+  readonly tail: NoteTail;
 }
 
 export type ReviewOutcome =
   | { readonly ok: true; readonly words: string; readonly token: string }
-  | { readonly ok: false; readonly kind: 'words' | 'full'; readonly reason: string };
+  | { readonly ok: false; readonly kind: 'words' | 'full' | 'desk'; readonly reason: string };
 
 /** A send's outcome. `token` is the one case with no page of its own: the request is refused with 403 and no detail. */
 export type SendOutcome =
@@ -47,6 +51,8 @@ export type SendOutcome =
   | { readonly kind: 'stop' }
   | { readonly kind: 'limit' }
   | { readonly kind: 'duplicate' }
+  | { readonly kind: 'store-full' }
+  | { readonly kind: 'desk' }
   | { readonly kind: 'unreadable' }
   | { readonly kind: 'not-saved' }
   | { readonly kind: 'uncertain' };
@@ -66,6 +72,8 @@ export class NoteFlow {
 
   /** Check the words and keep them under a new token. Nothing is written. */
   review(raw: string): ReviewOutcome {
+    // M2: notes are written only from the owner desk. Checked before anything else is done with the request.
+    if (!this.onDesk()) return { ok: false, kind: 'desk', reason: 'this checkout is not the owner desk' };
     const checked = checkWords(raw);
     if (!checked.ok) return { ok: false, kind: 'words', reason: checked.reason };
     const now = this.input.clock();
@@ -98,11 +106,20 @@ export class NoteFlow {
     return line;
   }
 
+  /** Is the served checkout the owner desk, bound in the registry as that project? Read now, never remembered. */
+  private onDesk(): boolean {
+    const { sys, root, source } = this.input;
+    const id = deriveIdentity({ sys, root, source }, new Budget(DEFAULT_LIMITS, this.input.clock));
+    return id.ok && id.project === DESK_PROJECT;
+  }
+
   private write(words: string): SendOutcome {
     const { sys, root, source } = this.input;
     // N10: the desk folder's identity and tenant are read again, now, not when the words were reviewed.
     const id = deriveIdentity({ sys, root, source }, new Budget(DEFAULT_LIMITS, this.input.clock));
     if (!id.ok) return { kind: 'identity', reason: id.reason };
+    // M2: only the owner desk writes a note.
+    if (id.project !== DESK_PROJECT) return { kind: 'desk' };
     // N10: the stop state is read again. Engaged or unknown refuses; only "not engaged" lets a note through.
     if (stopStateOf(readStopContained(sys, source.stateDir)) !== 'off') return { kind: 'stop' };
     // N11: the hourly bound, counted in this process.
@@ -110,7 +127,9 @@ export class NoteFlow {
     while (this.sentAt.length > 0 && now - (this.sentAt[0] as number) >= HOUR_MS) this.sentAt.shift();
     if (this.sentAt.length >= NOTES_PER_HOUR) return { kind: 'limit' };
     const at = sys.now();
-    const outcome: RecordOutcome = recordNote(sys, noteWriterOf(sys, root, id.tenant), root, id.tenant, words, at, newNoteRef());
+    // M1: the store is read through the checkout's contained System, the one the identity check just judged. The write hand
+    // is the only thing that gets the raw System, and it checks every folder on the way itself.
+    const outcome: RecordOutcome = recordNote(id.checkout.sys, noteWriterOf(sys, root, id.tenant), root, id.tenant, words, at, newNoteRef(), this.input.tail);
     switch (outcome.kind) {
       case 'saved':
         this.sentAt.push(now);
@@ -118,6 +137,8 @@ export class NoteFlow {
         return { kind: 'saved' };
       case 'duplicate':
         return { kind: 'duplicate' };
+      case 'store-full':
+        return { kind: 'store-full' };
       case 'unreadable':
         return { kind: 'unreadable' };
       case 'uncertain':

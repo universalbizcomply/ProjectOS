@@ -14,7 +14,7 @@ import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
 import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, NotesOutcome, UiSnapshot } from './snapshot.js';
-import { NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
+import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
@@ -33,7 +33,7 @@ export interface PageView extends Omit<UiSnapshot, 'notes'> {
 }
 
 /** Why a note was not saved, or not kept, in the owner's words. Each is one plain sentence. */
-export type OutcomeKind = 'busy' | 'identity' | 'stop' | 'limit' | 'duplicate' | 'unreadable' | 'not-saved' | 'uncertain' | 'full' | 'words';
+export type OutcomeKind = 'busy' | 'identity' | 'stop' | 'limit' | 'duplicate' | 'store-full' | 'unreadable' | 'not-saved' | 'uncertain' | 'full' | 'words';
 export interface Outcome {
   readonly kind: OutcomeKind;
   /** The reason for an identity or words refusal, shown after the fixed sentence. Escaped like any text. */
@@ -46,6 +46,7 @@ const OUTCOME_TEXT: Readonly<Record<OutcomeKind, string>> = {
   stop: "The owner's emergency stop is engaged, or its state is unknown. This note was not saved.",
   limit: 'The limit of 20 notes an hour has been reached. This note was not saved.',
   duplicate: 'The same words were sent a moment ago. Nothing was saved.',
+  'store-full': 'The notes folder already holds the most notes the page reads (2,000). This note was not saved.',
   unreadable: 'Notes could not be read, so this note was not saved.',
   'not-saved': 'This note was not saved.',
   uncertain: 'It cannot be told whether this note was saved. Look under Your notes on the front page before sending again.',
@@ -232,6 +233,7 @@ code{font:14px/1.4 var(--mono);overflow-wrap:anywhere;word-break:break-word}
 .bottom .on{color:var(--green)}
 }
 .notebox{display:grid;gap:10px;margin:0}
+.notebox.preview{opacity:.6}
 .notebox .do{margin:0;align-items:center}
 .notebox textarea{font:15px/1.5 var(--sans);color:var(--ink);background:var(--surface-2);border:2px solid var(--line);border-radius:14px;padding:10px 12px;width:100%;min-height:96px;resize:vertical}
 .notebox textarea:focus-visible{outline:3px solid var(--green);outline-offset:2px}
@@ -558,11 +560,30 @@ function noteItem(n: NoteRecord): string {
 }
 
 function notesBlock(notes: NotesOutcome): string {
-  const head = `<section id="notes"><h2>Your notes</h2><p class="muted">${shown(NOTE_RECORDED_LINE)}</p>`;
+  const head = '<section id="notes"><h2>Your notes</h2>';
   if (!notes.ok) return `${head}<p class="warn">${shown(notes.reason)}</p></section>`;
   if (notes.total === 0) return `${head}<p class="muted">No notes yet.</p></section>`;
+  // The recorded line is said only beside a listed note (UI-2a M9): never on an empty or unreadable store.
   const more = notes.total > notes.newest.length ? `<p class="muted">Showing ${notes.newest.length} of ${notes.total} notes, newest first.</p>` : '';
-  return `${head}<div class="cards">${notes.newest.map(noteItem).join('')}</div>${more}</section>`;
+  return `${head}<p class="muted">${shown(NOTE_RECORDED_LINE)}</p><div class="cards">${notes.newest.map(noteItem).join('')}</div>${more}</section>`;
+}
+
+/**
+ * The note box (UI-2a N4, M2). On the owner desk it is the real form, and the only thing on the page that writes. On any other
+ * checkout it is the switched-off preview: no form, no field, nothing to post.
+ */
+function noteBoxOf(view: PageView): string {
+  if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
+    return [
+      '<form class="notebox" method="post" action="/note/review">',
+      '<label for="words">Tell the team what you want, in your own words</label>',
+      '<textarea id="words" name="words" rows="4" required></textarea>',
+      '<div class="do"><button type="submit" class="btn">Send</button><span class="ghost" aria-hidden="true">Talk</span></div>',
+      '</form>',
+      '<p class="note">Sending records the note here. Nothing is started from it: no seat receives it and no work begins. Recipients are not chosen yet.</p>',
+    ].join('');
+  }
+  return '<div class="notebox preview"><p class="muted">Notes are kept on the owner desk only. This checkout is not the owner desk, so no note can be sent from here.</p><div class="do"><span class="ghost" aria-hidden="true">Send</span><span class="ghost" aria-hidden="true">Talk</span></div></div>';
 }
 
 /** The plain shell for the pages that are not the inbox: the same look, the same headers, no script. */
@@ -650,7 +671,8 @@ export function renderPage(view: PageView): string {
     view.run.kind === 'unavailable' ||
     // Notes that could not be read in full (or not given at all) are not read: never green, never "Nothing needs you." (UI-2a).
     view.notes?.ok !== true ||
-    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note));
+    // A project the owner asked for (--status) that could not be read is never green (UI-2a M11).
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown'));
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
@@ -769,18 +791,13 @@ export function renderPage(view: PageView): string {
     '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
     `<p class="muted read-line">Read-only, except the note box. <a href="/">Refresh</a></p>`,
-    view.notice ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
+    view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
     `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div><div class="tile"><strong>&mdash;</strong><span>workers</span><em>Not wired yet</em></div></div>`,
     '<section class="chat" aria-label="Note to the team">',
     '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
-    '<form class="notebox" method="post" action="/note/review">',
-    '<label for="words">Tell the team what you want, in your own words</label>',
-    '<textarea id="words" name="words" rows="4" required></textarea>',
-    '<div class="do"><button type="submit" class="btn">Send</button><span class="ghost" aria-hidden="true">Talk</span></div>',
-    '</form>',
-    '<p class="note">Sending records the note here. Nothing is started from it: no seat receives it and no work begins. Recipients are not chosen yet.</p>',
+    noteBoxOf(view),
     '</section>',
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,

@@ -14,9 +14,10 @@ import { loadAllCards } from '../inboxStore.js';
 import type { System } from '../system.js';
 import { Budget, DEFAULT_LIMITS, folderState, gitIn, uiSystem, type GatherLimits, type NarrowedSystem } from './narrow.js';
 import { deriveIdentity, realRegisteredFolder, type Identity } from './identity.js';
+import { bindCheckout } from '../governedContext.js';
 import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
-import { newestNotes, NOTES_UNREADABLE, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
+import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
 
@@ -53,6 +54,8 @@ export interface ProjectStatus {
   readonly problems: readonly string[];
   /** Why the status is what it is, in plain words, when it is not a plain reading of the state file. */
   readonly note: string;
+  /** True for a project the owner ASKED for with --status (UI-2a N13, M11): an unread one makes the page amber. */
+  readonly requested?: boolean;
 }
 
 export interface OwnProject {
@@ -100,6 +103,8 @@ export interface GatherInput {
    * never read. Empty by default.
    */
   readonly statusFor?: readonly string[];
+  /** The tail of the note store this page has seen (UI-2a M3). The page passes its own; absent, a fresh one is used. */
+  readonly noteTail?: NoteTail;
 }
 
 function objectOf(text: string | null): Record<string, unknown> | null {
@@ -290,12 +295,12 @@ function ownProjectsOf(sys: System, registries: InstallationRegistries, tenant: 
  * The owner's notes, read through the checkout's narrowed (read-only) System. Any failure, a spent allowance included, is the
  * one plain line; a partial list is never returned (UI-2a N8).
  */
-function notesSection(nar: NarrowedSystem, root: string, tenant: string, budget: Budget): NotesOutcome {
+function notesSection(nar: NarrowedSystem, root: string, tenant: string, budget: Budget, tail: NoteTail): NotesOutcome {
   const unread: NotesOutcome = { ok: false, reason: NOTES_UNREADABLE };
   if (budget.spentReason() !== null) return unread;
   let read: NotesRead;
   try {
-    read = readNotes(nar.sys, root, tenant);
+    read = readNotes(nar.sys, root, tenant, tail);
   } catch {
     return unread;
   }
@@ -309,39 +314,36 @@ function notesSection(nar: NarrowedSystem, root: string, tenant: string, budget:
  * dropped before anything is read; a folder that is not a plain real checkout is said to be not read, never read.
  */
 function extraStatusSection(sys: System, id: IdentityOk, extra: readonly string[], limits: GatherLimits, budget: Budget): ProjectStatus[] {
-  const rows: ProjectStatus[] = [];
-  for (const project of extra) {
-    const named = id.registries.registry.projects.find((p) => p.projectId === project);
-    // A project of ANOTHER tenant is not read and not named on the page: its row says only that it belongs elsewhere.
-    if (named !== undefined && named.tenant !== id.tenant) {
-      rows.push(unreadStatus('a project of another tenant', 'not read: it belongs to another tenant'));
-      continue;
-    }
-    const entry = named;
-    if (entry === undefined) {
-      rows.push(unreadStatus(project, 'not recorded: no project of that name is registered for this tenant'));
-      continue;
-    }
-    const before = budget.spentReason();
-    if (before !== null) {
-      rows.push(unreadStatus(project, `not recorded: ${before}`));
-      continue;
-    }
-    if (!realRegisteredFolder(sys, entry.governedRoot)) {
-      rows.push(unreadStatus(project, 'not read: its folder is not its own real checkout, so it is not read'));
-      continue;
-    }
-    let status: ProjectStatus;
-    try {
-      status = projectStatusOf(uiSystem(sys, [entry.governedRoot], budget), entry.governedRoot, project, limits);
-    } catch {
-      status = unreadStatus(project, 'not recorded: the project state could not be read');
-    }
-    budget.checkTime();
-    const after = budget.spentReason();
-    rows.push(after === null ? status : unreadStatus(project, `not recorded: ${after}`));
+  return extra.map((project) => ({ ...targetStatusOf(sys, id, project, limits, budget), requested: true }));
+}
+
+/**
+ * One requested project, read from its registered folder only after that folder is bound to its registry line (UI-2a M11):
+ * the same binding the page makes for its own checkout (`bindCheckout`: the registry line, the repository and the tenant)
+ * must hold before one byte of the project is read. A folder that does not bind is "not read", never read.
+ */
+function targetStatusOf(sys: System, id: IdentityOk, project: string, limits: GatherLimits, budget: Budget): ProjectStatus {
+  const named = id.registries.registry.projects.find((p) => p.projectId === project);
+  // A project of ANOTHER tenant is not read and not named on the page: its row says only that it belongs elsewhere.
+  if (named !== undefined && named.tenant !== id.tenant) return unreadStatus('a project of another tenant', 'not read: it belongs to another tenant');
+  if (named === undefined) return unreadStatus(project, 'not recorded: no project of that name is registered for this tenant');
+  const before = budget.spentReason();
+  if (before !== null) return unreadStatus(project, `not recorded: ${before}`);
+  if (!realRegisteredFolder(sys, named.governedRoot)) return unreadStatus(project, 'not read: its folder is not its own real checkout, so it is not read');
+  const target = uiSystem(sys, [named.governedRoot], budget);
+  const bound = bindCheckout(target.sys, named.governedRoot, project, id.registries);
+  if (!bound.ok || bound.binding.tenant !== id.tenant || bound.binding.projectId !== project) {
+    return unreadStatus(project, 'not read: its checkout is not bound to this project in the registry (the repository does not match), so it is not read');
   }
-  return rows;
+  let status: ProjectStatus;
+  try {
+    status = projectStatusOf(target, named.governedRoot, project, limits);
+  } catch {
+    status = unreadStatus(project, 'not recorded: the project state could not be read');
+  }
+  budget.checkTime();
+  const after = budget.spentReason();
+  return after === null ? status : unreadStatus(project, `not recorded: ${after}`);
 }
 
 /** Gather the whole snapshot. Never throws: every failure is an explicit state in the result. */
@@ -382,7 +384,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const extra = extraStatusSection(input.sys, id, (input.statusFor ?? []).filter((p) => p !== id.project), limits, budget);
   const run = runSection(id.checkout, input.root, id.project, limits, budget);
   const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
-  const notes = notesSection(id.checkout, input.root, id.tenant, budget);
+  const notes = notesSection(id.checkout, input.root, id.tenant, budget, input.noteTail ?? new NoteTail());
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
