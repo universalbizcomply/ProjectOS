@@ -129,7 +129,7 @@ const endsWithPath = (path: string, suffix: string): boolean => path.split('\\')
 
 async function pageOf(g: Governed, sys: System, extra: Partial<PageOptions> = {}): Promise<string> {
   const page = createPage({ sys, root: g.root, source: { installRoot: g.inst.root, stateDir: g.inst.stateDir }, refreshMs: 0, ...extra });
-  return page.html();
+  return page.html(true);
 }
 
 /** One section of the page, by its id. */

@@ -71,7 +71,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
   it('a confirmed registry: the checkout shows its own tenant and never the other tenant', async () => {
     const { root, inst } = fixture();
     confirmInstallation(inst);
-    const html = await pageOf(root, inst).html();
+    const html = await pageOf(root, inst).html(true);
     expect(html).not.toContain('The inbox is unavailable');
     expect(html).toContain('Pay the supplier invoice');
     const mine = section(html, 'projects');
@@ -81,7 +81,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
 
   it('a registry without an owner receipt shows no project list and no inbox', async () => {
     const { root, inst } = fixture();
-    const html = await pageOf(root, inst).html();
+    const html = await pageOf(root, inst).html(true);
     expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('not confirmed by an owner receipt');
     expect(html).not.toContain('Pay the supplier invoice');
@@ -96,7 +96,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     writeFileSync(registryPath, readFileSync(registryPath, 'utf8').replace('"note": "fixture"', '"note": "fixture changed"'));
     git(inst.root, ['add', '-A']);
     git(inst.root, ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid', 'commit', '-q', '-m', 'change registry']);
-    const html = await pageOf(root, inst).html();
+    const html = await pageOf(root, inst).html(true);
     expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('not confirmed by an owner receipt');
     expect(section(html, 'projects')).not.toContain('polygo');
@@ -107,8 +107,8 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const { root, inst } = fixture();
     const stateBefore = treeDigest(inst.stateDir);
     const projectOsBefore = treeDigest(join(root, '.projectops'));
-    await pageOf(root, inst).html();
-    await pageOf(root, inst).html();
+    await pageOf(root, inst).html(true);
+    await pageOf(root, inst).html(true);
     expect(treeDigest(inst.stateDir)).toBe(stateBefore);
     expect(treeDigest(join(root, '.projectops'))).toBe(projectOsBefore);
   });
@@ -117,7 +117,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const { inst } = fixture();
     confirmInstallation(inst);
     const stranger = makeProjectCheckout('not-registered');
-    const html = await pageOf(stranger, inst).html();
+    const html = await pageOf(stranger, inst).html(true);
     expect(html).toContain('not set up for the inbox');
     expect(html).toContain('Decisions cannot be shown');
     expect(section(html, 'projects')).not.toContain('polygo');
@@ -127,7 +127,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const { inst } = fixture();
     confirmInstallation(inst);
     const bare = makeCheckout();
-    const html = await pageOf(bare, inst).html();
+    const html = await pageOf(bare, inst).html(true);
     expect(html).toContain('names no project');
   });
 
@@ -136,7 +136,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     confirmInstallation(inst);
     const root = makeCheckout();
     writeProjectConfig(root, 'Bad Id With Spaces');
-    const html = await pageOf(root, inst).html();
+    const html = await pageOf(root, inst).html(true);
     expect(html).toContain('names no project');
     expect(html).not.toContain('Bad Id With Spaces');
   });
@@ -145,7 +145,7 @@ describe('identity comes from the installation, through the owner receipt (B1)',
     const root = projectCheckoutWithCards();
     const inst = makeInstallation([{ projectId: PROJECT, tenant: 'agency-business', governedRoot: canonicalPath(root) }]);
     confirmInstallation(inst);
-    const html = await pageOf(root, inst).html();
+    const html = await pageOf(root, inst).html(true);
     expect(html).not.toContain('The inbox is unavailable');
     expect(html).not.toContain('Pay the supplier invoice');
     expect(html).toContain('No decisions or cards are recorded yet');

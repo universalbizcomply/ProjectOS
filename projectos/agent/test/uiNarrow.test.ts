@@ -35,7 +35,7 @@ describe('the allow-list: exactly these members, and no other', () => {
   it('the narrowed System has exactly the members the page is written against', () => {
     const nar = uiSystem(nodeSystem, [repo()]);
     expect(Object.keys(nar.sys).sort()).toEqual(
-      ['appendText', 'createExclusive', 'cwd', 'exec', 'exists', 'listDir', 'now', 'nothingAt', 'plainFilePlaceWithin', 'readText', 'regularFileWithin', 'removeFile', 'renameFile', 'statWithin', 'syncFile', 'writeText'].sort(),
+      ['appendText', 'createExclusive', 'createExclusiveChecked', 'cwd', 'exec', 'exists', 'listDir', 'now', 'nothingAt', 'plainFilePlaceWithin', 'readText', 'regularFileWithin', 'removeFile', 'renameFile', 'statWithin', 'syncFile', 'writeText'].sort(),
     );
   });
 

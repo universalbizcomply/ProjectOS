@@ -13,6 +13,7 @@ import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead, PlatformStopRecord } from '../src/loop/platformStop.js';
 import {
   BOTTOM_BAR_PX,
+  renderReview,
   exactTime,
   friendlyTime,
   greetingOf,
@@ -23,6 +24,7 @@ import {
   type PageView,
 } from '../src/ui/render.js';
 import type { OwnProject, ProjectStatus } from '../src/ui/snapshot.js';
+import { NOTES_UNREADABLE, type NoteRecord } from '../src/notes/noteStore.js';
 import type { RunOutcome } from '../src/ui/run.js';
 import { NOW, PROJECT, TENANT } from './support/uiWorld.js';
 
@@ -57,12 +59,13 @@ function view(over: Partial<PageView> = {}): PageView {
     asOf: NOW,
     hour: 10,
     stop: absentStop,
-    checkout: { ok: true, tenant: TENANT, project: PROJECT },
+    checkout: { ok: true, tenant: TENANT, project: 'owner-desk' },
     integrity: { ok: true },
     cards: [],
     projects: [],
     ownProjects: { ok: true, projects: [], total: 0 },
     run: noRun,
+    notes: { ok: true, newest: [], total: 0 },
     ...over,
   };
 }
@@ -126,17 +129,34 @@ const tags = (html: string): string[] => html.match(/<[a-zA-Z][^>]*>/g) ?? [];
 const classTokens = (html: string): string[] => [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => (m[1] ?? '').split(' ').filter((t) => t !== ''));
 
 describe('no editable or active element in any state (UI-1d D8, G7, G10)', () => {
-  it.each(Object.keys(STATES))('%s: no script, form, button, input, textarea, select, link, img, iframe, object, embed or media', (name) => {
+  it.each(Object.keys(STATES))('%s: no script, input, select, link, img, iframe, object, embed or media (the note box is the one form, below)', (name) => {
     const html = renderPage(STATES[name] as PageView);
-    for (const bad of ['script', 'form', 'button', 'input', 'textarea', 'select', 'option', 'link', 'img', 'iframe', 'object', 'embed', 'video', 'audio', 'svg', 'base']) {
+    for (const bad of ['script', 'input', 'select', 'option', 'link', 'img', 'iframe', 'object', 'embed', 'video', 'audio', 'svg', 'base']) {
       expect(html, `${name}: <${bad}`).not.toMatch(new RegExp(`<${bad}[\\s>/]`, 'i'));
     }
+  });
+
+  it.each(Object.keys(STATES))('%s: exactly one form, the note box, posting to /note/review, with one words box and one Send button (UI-2a N4)', (name) => {
+    const view = STATES[name] as PageView;
+    const html = renderPage(view);
+    // Off the owner desk the note box is the switched-off preview, with no form at all (UI-2a M2).
+    if (!(view.checkout.ok && view.checkout.project === 'owner-desk')) {
+      expect(html.match(/<form\b/gi)?.length ?? 0, name).toBe(0);
+      expect(html, name).toContain('Notes are kept on the owner desk only');
+      return;
+    }
+    expect(html.match(/<form\b/gi)?.length, name).toBe(1);
+    expect(html, name).toContain('<form class="notebox" method="post" action="/note/review">');
+    expect(html.match(/<textarea\b/gi)?.length, name).toBe(1);
+    expect(html, name).toContain('<textarea id="words" name="words" rows="4" required></textarea>');
+    expect(html.match(/<button\b/gi)?.length, name).toBe(1);
+    expect(html, name).not.toMatch(/<button[^>]*type="button"/i);
   });
 
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="#(decisions|projects)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -341,10 +361,11 @@ describe('the decision previews: exact payload, refusals and the switched-off wo
     expect(html).toContain(body.replace(/'/g, '&#39;'));
   });
 
-  it('the chat box is a preview too: no field, no send, and no recipient is selected', () => {
+  it('the chat box is the note box (UI-2a N4): one words field and one Send, and no recipient is selected', () => {
     const html = renderPage(view());
-    expect(html).toContain('<section class="chat" aria-label="Chat, not switched on">');
+    expect(html).toContain('<section class="chat" aria-label="Note to the team">');
     expect(html).toContain('Tell the team what you want, in your own words');
+    expect(html).toContain('Sending records the note here. Nothing is started from it');
     expect(html).not.toMatch(/class="chip on"/);
   });
 });
@@ -481,7 +502,7 @@ describe('the sections keep their words, their order and their anchors (UI-1d G9
   it('the footer rule and the read-only line stay on the page', () => {
     const html = renderPage(view());
     expect(html).toContain("Money, client messages and anything that can't be undone always wait for you.");
-    expect(html).toContain('Read-only. This page refreshes every 30 seconds.');
+    expect(html).toContain('Read-only, except the note box. <a href="/">Refresh</a>');
   });
 });
 
@@ -729,5 +750,45 @@ describe('the repaired rules are read from the code they name, so they cannot dr
 
   it('the folder wording snapshot.ts gives for an absent folder is the one the page judges by', () => {
     expect(read('snapshot.ts')).toContain("headNote: 'the folder is not on this computer'");
+  });
+});
+
+describe('UI-2a: notes that could not be read are not read in full (the same honesty rule as UI-1d L1, L2)', () => {
+  it('an empty inbox with notes that could not be read is not green, and never says "Nothing needs you."', () => {
+    const html = renderPage(view({ notes: { ok: false, reason: NOTES_UNREADABLE } }));
+    expect(heroOf(html)).toContain('No decision cards are waiting.');
+    expect(heroOf(html)).not.toContain('Nothing needs you');
+    expect(html).not.toContain('Emergency stop is off');
+    expect(html).toContain('Not everything could be read');
+    expect(html).toContain(NOTES_UNREADABLE);
+  });
+
+  it('an empty inbox with readable, empty notes keeps the calm line', () => {
+    const html = renderPage(view());
+    expect(heroOf(html)).toContain('Nothing needs you.');
+  });
+});
+
+describe('UI-2a: exact text that starts with a line break is shown exactly (UI-1d L5)', () => {
+  const words = '\nFirst line of the note';
+  const note: NoteRecord = {
+    schemaVersion: 1,
+    tenantId: TENANT,
+    seq: 1,
+    ref: `note_${'a'.repeat(32)}`,
+    at: NOW,
+    by: 'owner-page',
+    words,
+    prevHash: null,
+    hash: `sha256:${'0'.repeat(64)}`,
+  };
+
+  it('the review page writes its exact block with the one break the browser drops, so the leading break survives', () => {
+    expect(renderReview(words, 'token-value', 0)).toContain(`<pre class="exact">\n\nFirst line of the note</pre>`);
+  });
+
+  it('the notes list writes its exact block the same way', () => {
+    const html = renderPage(view({ notes: { ok: true, newest: [note], total: 1 } }));
+    expect(html).toContain(`<pre class="exact">\n\nFirst line of the note</pre>`);
   });
 });

@@ -128,9 +128,9 @@ function governed() {
 /** Serve through the real entry (`serveUi`), fetch the page once, stop the server. */
 async function servedPage(root: string, inst: ReturnType<typeof governed>['inst'], sys = fixedClock()): Promise<{ readonly status: number; readonly html: string }> {
   const served = await serveUi(ctxFor(root, inst, sys), { port: '0' });
-  if (served.handle === undefined) throw new Error(`the page did not start: ${served.lines.join(' | ')}`);
+  if (served.handle === undefined) throw new Error(`the page did not start: ${served.lines.join(' | ').replace(/this password: \S+/, 'this password: [masked]')}`);
   try {
-    const response = await fetch(served.handle.url);
+    const response = await fetch(served.handle.url, { headers: { Authorization: `Basic ${Buffer.from(`owner:${served.handle.key}`, 'utf8').toString('base64')}` } });
     return { status: response.status, html: await response.text() };
   } finally {
     await served.handle.close();
@@ -266,20 +266,21 @@ describe('A: no repository-controlled program runs, and nothing is written (cana
     expect(existsSync(bin)).toBe(true);
     const child = spawn(process.execPath, [bin, 'ui', 'serve', '--port', '0'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     try {
-      const url = await new Promise<string>((resolveUrl, reject) => {
+      const { url, key } = await new Promise<{ url: string; key: string }>((resolveUrl, reject) => {
         let out = '';
-        const timer = setTimeout(() => reject(new Error(`no URL printed: ${out}`)), 60_000);
+        const timer = setTimeout(() => reject(new Error(`no URL printed: ${out.replace(/this password: \S+/, 'this password: [masked]')}`)), 60_000);
         child.stdout.on('data', (chunk: Buffer) => {
           out += chunk.toString('utf8');
           const m = /ProjectOS decision inbox: (http:\/\/127\.0\.0\.1:\d+\/)/.exec(out);
-          if (m !== null) {
+          const k = /this password: (\S+)/.exec(out);
+          if (m !== null && k !== null) {
             clearTimeout(timer);
-            resolveUrl(m[1] as string);
+            resolveUrl({ url: m[1] as string, key: k[1] as string });
           }
         });
-        child.on('exit', (code) => reject(new Error(`the server exited early with ${String(code)}: ${out}`)));
+        child.on('exit', (code) => reject(new Error(`the server exited early with ${String(code)}: ${out.replace(/this password: \S+/, 'this password: [masked]')}`)));
       });
-      const response = await fetch(url);
+      const response = await fetch(url, { headers: { Authorization: `Basic ${Buffer.from(`owner:${key}`, 'utf8').toString('base64')}` } });
       expect(response.status).toBe(200);
       const html = await response.text();
       expect(html).toContain('<title>ProjectOS decision inbox</title>');
