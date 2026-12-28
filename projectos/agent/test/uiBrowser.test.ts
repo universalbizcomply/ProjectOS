@@ -66,6 +66,9 @@ async function waitFor<T>(what: string, probe: () => Promise<T | null | false>, 
   }
 }
 
+// A plain line in the test output when the real-browser check cannot run here, so a skipped run is never mistaken for a pass.
+if (!existsSync(EDGE)) console.log(`uiBrowser: SKIPPED. Microsoft Edge is not installed at ${EDGE}, so the real browser note test did NOT run.`);
+
 describe.skipIf(!existsSync(EDGE))('a real browser submits the real note form (UI-2a N14)', () => {
   it('types a note, clicks Send, then Send this: the note is recorded, shown, and stored with the exact words', async () => {
     const w: NoteWorld = await noteWorld();
@@ -127,6 +130,8 @@ describe.skipIf(!existsSync(EDGE))('a real browser submits the real note form (U
       await clickOn('form[action="/note/send"] button');
       await waitFor('the confirmation', async () => (await evaluate('document.body.innerText.includes("This note has been recorded.")')) === true);
       expect(await evaluate('location.pathname')).toBe('/');
+      // The sent words are on the page the browser lands on, as the owner typed them.
+      expect(await evaluate('document.body.innerText.includes(' + JSON.stringify(words) + ')')).toBe(true);
 
       // The note is in the store, with the exact words the owner typed.
       const read = readNotes(nodeSystem, w.root, TENANT);

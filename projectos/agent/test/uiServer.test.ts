@@ -340,10 +340,10 @@ describe('bounded git work (invariant 11, item G)', () => {
       },
     };
     const page = createPage({ sys, root: fx.root, source: { installRoot: fx.inst.root, stateDir: fx.inst.stateDir }, refreshMs: 2000, clock: () => now });
-    await page.html();
+    await page.html(true);
     const afterFirst = counted.gitRuns.length;
     expect(afterFirst, 'the first gather ran git').toBeGreaterThan(0);
-    await page.html();
+    await page.html(true);
     expect(counted.gitRuns.length, 'the second request is answered from the first gather, which finished just now').toBe(afterFirst);
   });
 });

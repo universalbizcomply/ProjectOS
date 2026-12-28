@@ -59,7 +59,7 @@ function view(over: Partial<PageView> = {}): PageView {
     asOf: NOW,
     hour: 10,
     stop: absentStop,
-    checkout: { ok: true, tenant: TENANT, project: PROJECT },
+    checkout: { ok: true, tenant: TENANT, project: 'owner-desk' },
     integrity: { ok: true },
     cards: [],
     projects: [],
@@ -137,7 +137,14 @@ describe('no editable or active element in any state (UI-1d D8, G7, G10)', () =>
   });
 
   it.each(Object.keys(STATES))('%s: exactly one form, the note box, posting to /note/review, with one words box and one Send button (UI-2a N4)', (name) => {
-    const html = renderPage(STATES[name] as PageView);
+    const view = STATES[name] as PageView;
+    const html = renderPage(view);
+    // Off the owner desk the note box is the switched-off preview, with no form at all (UI-2a M2).
+    if (!(view.checkout.ok && view.checkout.project === 'owner-desk')) {
+      expect(html.match(/<form\b/gi)?.length ?? 0, name).toBe(0);
+      expect(html, name).toContain('Notes are kept on the owner desk only');
+      return;
+    }
     expect(html.match(/<form\b/gi)?.length, name).toBe(1);
     expect(html, name).toContain('<form class="notebox" method="post" action="/note/review">');
     expect(html.match(/<textarea\b/gi)?.length, name).toBe(1);

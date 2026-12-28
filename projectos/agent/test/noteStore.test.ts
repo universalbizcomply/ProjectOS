@@ -3,15 +3,18 @@
  * foreign record as a whole, the one write hand that creates a file only inside the tenant's notes folder, and the two
  * create outcomes (not saved, and uncertain: the file is there though the create said no).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { nodeSystem, type System } from '../src/system.js';
 import {
   checkWords,
   NOTE_RECORDED_LINE,
+  NOTE_FILES_MAX,
   NOTES_UNREADABLE,
   newNoteRef,
+  NoteTail,
   newestNotes,
   noteHashOf,
   noteWriterOf,
@@ -21,9 +24,12 @@ import {
 } from '../src/notes/noteStore.js';
 import { cleanupScratch, scratch, TENANT } from './support/uiWorld.js';
 
+const at = (ms: number): string => new Date(Date.parse(AT) + ms).toISOString();
+
 afterAll(cleanupScratch);
 
 const AT = '2026-12-27T10:00:00.000Z';
+const padded = (seq: number): string => `${String(seq).padStart(6, '0')}.json`;
 
 function freshRoot(label: string): string {
   const root = scratch(label);
@@ -85,11 +91,13 @@ describe('the chain: a changed, removed, reordered, foreign or unreadable record
     if (read.ok) expect(newestNotes(read.notes).map((n) => n.words)).toEqual(['three', 'two', 'one']);
   });
 
-  it('a record whose words were changed is refused: its own hash no longer matches', () => {
+  it('a record whose words were changed is refused: its own hash no longer matches, and the page names the file', () => {
     const root = freshRoot('notes-changed');
     const a = recordFor(1, 'original', null);
     putNote(root, { ...a, words: 'changed' });
-    expect(readNotes(nodeSystem, root, TENANT)).toEqual({ ok: false, reason: NOTES_UNREADABLE });
+    const read = readNotes(nodeSystem, root, TENANT);
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.reason).toContain(`${NOTES_UNREADABLE}: the file 000001.json`);
   });
 
   it('a record with a broken link to the one before is refused', () => {
@@ -134,7 +142,9 @@ describe('the chain: a changed, removed, reordered, foreign or unreadable record
     const root = freshRoot('notes-stray');
     putNote(root, recordFor(1, 'one', null));
     writeFileSync(join(root, '.projectops', 'notes', TENANT, 'readme.txt'), 'x');
-    expect(readNotes(nodeSystem, root, TENANT)).toEqual({ ok: false, reason: NOTES_UNREADABLE });
+    const read = readNotes(nodeSystem, root, TENANT);
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.reason).toContain('readme.txt');
   });
 
   it('a read that throws is "could not be read", never an empty list', () => {
@@ -156,12 +166,12 @@ describe('the write hand: one note file, created once, inside the tenant notes f
   it('the writer creates only a sequence-numbered file in the tenant folder, and refuses a number out of range', () => {
     const root = freshRoot('notes-writer');
     const writer = noteWriterOf(nodeSystem, root, TENANT);
-    expect(() => writer.create(0, 'x')).toThrow();
-    expect(() => writer.create(1.5, 'x')).toThrow();
-    expect(() => writer.create(1_000_000, 'x')).toThrow();
+    expect(writer.create(0, 'x')).toBe('unsafe');
+    expect(writer.create(1.5, 'x')).toBe('unsafe');
+    expect(writer.create(2001, 'x')).toBe('unsafe');
     expect(existsSync(join(root, '.projectops', 'notes', TENANT))).toBe(false);
-    expect(writer.create(1, 'first')).toBe(true);
-    expect(writer.create(1, 'second')).toBe(false);
+    expect(writer.create(1, 'first')).toBe('created');
+    expect(writer.create(1, 'second')).toBe('unsafe');
     expect(readFileSync(join(root, '.projectops', 'notes', TENANT, '000001.json'), 'utf8')).toBe('first');
   });
 
@@ -173,9 +183,9 @@ describe('the write hand: one note file, created once, inside the tenant notes f
     expect(NOTE_RECORDED_LINE).toContain('recorded');
   });
 
-  it('a create that says no but leaves the file is "uncertain": it cannot be told whether the note was saved', () => {
+  it('a create that says no and leaves a file that cannot be removed is "uncertain": the file is named as left, not hidden', () => {
     const root = freshRoot('notes-uncertain');
-    const half = { ...nodeSystem, createExclusive: (p: string, c: string) => { nodeSystem.createExclusive(p, c); return false; } } as unknown as System;
+    const half = { ...nodeSystem, createExclusive: (p: string, c: string) => { nodeSystem.createExclusive(p, c); return false; }, removeFile: () => false } as unknown as System;
     const out = recordNote(half, noteWriterOf(half, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
     expect(out.kind).toBe('uncertain');
   });
@@ -188,5 +198,120 @@ describe('the write hand: one note file, created once, inside the tenant notes f
     const out = recordNote(counting, noteWriterOf(counting, root, TENANT), root, TENANT, 'two', AT, newNoteRef());
     expect(out.kind).toBe('unreadable');
     expect(created).toBe(0);
+  });
+});
+
+describe('M4: a failed create leaves nothing behind, and removes only the file that same call made', () => {
+  it('a create that writes part of the file and then fails leaves no file, and the outcome is not saved', () => {
+    const root = freshRoot('notes-partial');
+    const partial = { ...nodeSystem, createExclusive: (p: string, c: string) => { writeFileSync(p, c.slice(0, 20)); return false; } } as unknown as System;
+    const out = recordNote(partial, noteWriterOf(partial, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
+    expect(out.kind).toBe('not-saved');
+    expect(existsSync(join(root, '.projectops', 'notes', TENANT, '000001.json'))).toBe(false);
+  });
+
+  it('the removal is for the one file the call named, and nothing else in the folder is touched', () => {
+    const root = freshRoot('notes-only-own');
+    const folder = join(root, '.projectops', 'notes', TENANT);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'keep.txt'), 'mine');
+    const removed: string[] = [];
+    const sys = {
+      ...nodeSystem,
+      createExclusive: (p: string, c: string) => { writeFileSync(p, c.slice(0, 5)); return false; },
+      removeFile: (p: string) => { removed.push(p); return nodeSystem.removeFile(p); },
+    } as unknown as System;
+    expect(noteWriterOf(sys, root, TENANT).create(1, 'a whole note')).toBe('failed');
+    expect(removed).toEqual([join(folder, '000001.json')]);
+    expect(readFileSync(join(folder, 'keep.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('a file already at the number is never removed or written over', () => {
+    const root = freshRoot('notes-existing');
+    putNote(root, recordFor(1, 'old', null));
+    const folder = join(root, '.projectops', 'notes', TENANT);
+    const before = readFileSync(join(folder, '000001.json'), 'utf8');
+    const removed: string[] = [];
+    const sys = { ...nodeSystem, removeFile: (p: string) => { removed.push(p); return nodeSystem.removeFile(p); } } as unknown as System;
+    expect(noteWriterOf(sys, root, TENANT).create(1, 'new')).toBe('unsafe');
+    expect(removed).toEqual([]);
+    expect(readFileSync(join(folder, '000001.json'), 'utf8')).toBe(before);
+  });
+});
+
+describe('M1: the note folder is read and written only inside the checkout, through real folders', () => {
+  it('a junction at the tenant folder: the writer refuses, and nothing is written outside the checkout', () => {
+    const root = freshRoot('notes-junction-tenant');
+    const outside = scratch('notes-outside-tenant');
+    mkdirSync(join(root, '.projectops', 'notes'), { recursive: true });
+    symlinkSync(outside, join(root, '.projectops', 'notes', TENANT), 'junction');
+    expect(noteWriterOf(nodeSystem, root, TENANT).create(1, 'x')).toBe('unsafe');
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('a tenant id that is not valid writes nothing and is not read', () => {
+    const root = freshRoot('notes-bad-tenant');
+    const bad = '../escape';
+    expect(noteWriterOf(nodeSystem, root, bad).create(1, 'x')).toBe('unsafe');
+    expect(readNotes(nodeSystem, root, bad).ok).toBe(false);
+    expect(existsSync(join(root, '.projectops', 'escape'))).toBe(false);
+  });
+});
+
+describe('M3: a running page sees the newest note removed (the tail)', () => {
+  it('with the tail, a store that ends earlier than the newest note this process saw is refused', () => {
+    const root = freshRoot('notes-tail');
+    const tail = new NoteTail();
+    const writer = noteWriterOf(nodeSystem, root, TENANT);
+    expect(recordNote(nodeSystem, writer, root, TENANT, 'first note', at(0), newNoteRef(), tail).kind).toBe('saved');
+    expect(recordNote(nodeSystem, writer, root, TENANT, 'second note', at(120_000), newNoteRef(), tail).kind).toBe('saved');
+    rmSync(join(root, '.projectops', 'notes', TENANT, '000002.json'));
+    const seen = readNotes(nodeSystem, root, TENANT, tail);
+    expect(seen.ok).toBe(false);
+    // Stated residual: a page that is not running (no tail) reads the shorter list without noticing.
+    const fresh = readNotes(nodeSystem, root, TENANT);
+    expect(fresh.ok && fresh.notes.length).toBe(1);
+  });
+});
+
+describe('M5: note 2,001 is refused, and a full store is never written past what it reads', () => {
+  it('a store of 2,000 notes refuses the next note, and writes nothing', () => {
+    const root = freshRoot('notes-full');
+    const files = new Map<string, string>();
+    let prev: string | null = null;
+    for (let seq = 1; seq <= NOTE_FILES_MAX; seq += 1) {
+      const n = recordFor(seq, `note ${seq}`, prev, at(seq * 1000));
+      files.set(padded(seq), JSON.stringify(n));
+      prev = n.hash;
+    }
+    const names = [...files.keys()];
+    let created = 0;
+    const sys = {
+      ...nodeSystem,
+      listDir: () => names,
+      readText: (p: string) => files.get(basename(p)) ?? null,
+      createExclusive: () => { created += 1; return true; },
+    } as unknown as System;
+    const out = recordNote(sys, noteWriterOf(sys, root, TENANT), root, TENANT, 'one more', at(9_999_999), newNoteRef());
+    expect(out.kind).toBe('store-full');
+    expect(created).toBe(0);
+  });
+
+  it('a folder with more than 2,000 note files is not read at all', () => {
+    const names = Array.from({ length: NOTE_FILES_MAX + 1 }, (_, i) => padded(i + 1));
+    const sys = { ...nodeSystem, listDir: () => names } as unknown as System;
+    expect(readNotes(sys, freshRoot('notes-over'), TENANT).ok).toBe(false);
+  });
+});
+
+describe('M6: the same words within 60 seconds are a duplicate of ANY note, not only the last one', () => {
+  it('A, then B, then A again within a minute: the third is refused as a duplicate', () => {
+    const root = freshRoot('notes-aba');
+    const writer = noteWriterOf(nodeSystem, root, TENANT);
+    const send = (words: string, ms: number) => recordNote(nodeSystem, writer, root, TENANT, words, at(ms), newNoteRef()).kind;
+    expect(send('A', 0)).toBe('saved');
+    expect(send('B', 10_000)).toBe('saved');
+    expect(send('A', 20_000)).toBe('duplicate');
+    expect(send('A', 70_000)).toBe('saved');
   });
 });

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { nodeSystem, type System } from '../../src/system.js';
 import { createPage, type Page } from '../../src/ui/page.js';
 import { startUiServer, type UiHandle } from '../../src/ui/server.js';
-import { canonicalPath, commitInbox, confirmInstallation, makeInstallation, makeProjectCheckout, NOW, PROJECT, receiptPathOf, seedCard, STANDARD_CARDS, TENANT, type Installation } from './uiWorld.js';
+import { canonicalPath, commitInbox, confirmInstallation, makeInstallation, makeProjectCheckout, NOW, receiptPathOf, seedCard, STANDARD_CARDS, TENANT, type Installation } from './uiWorld.js';
 
 export const START_MS = Date.parse(NOW);
 
@@ -31,12 +31,15 @@ export interface NoteWorld {
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-export async function noteWorld(): Promise<NoteWorld> {
-  const root = makeProjectCheckout(PROJECT, { currentStatePath: '.projectops/current-state.json' });
-  writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId: PROJECT, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
+/** The project the fixture checkout is registered as. The desk (owner-desk) is the only project whose notes are written (UI-2a M2). */
+export const DESK_FIXTURE = 'owner-desk';
+
+export async function noteWorld(project: string = DESK_FIXTURE): Promise<NoteWorld> {
+  const root = makeProjectCheckout(project, { currentStatePath: '.projectops/current-state.json' });
+  writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId: project, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
   for (const spec of STANDARD_CARDS) seedCard(root, spec);
   commitInbox(root);
-  const inst = makeInstallation([{ projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) }]);
+  const inst = makeInstallation([{ projectId: project, tenant: TENANT, governedRoot: canonicalPath(root) }]);
   confirmInstallation(inst);
   const clock = { t: START_MS };
   const sys: System = { ...nodeSystem, now: () => iso(clock.t) };
@@ -87,7 +90,7 @@ export interface Sent {
 }
 
 /** A request with the headers a real browser form would send, unless the test overrides one. */
-export function request(port: number, method: string, path: string, body: string | null, sent: Sent = {}): Promise<Reply> {
+export function request(port: number, method: string, path: string, body: string | Buffer | null, sent: Sent = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {};
     const host = sent.host === undefined ? `127.0.0.1:${port}` : sent.host;

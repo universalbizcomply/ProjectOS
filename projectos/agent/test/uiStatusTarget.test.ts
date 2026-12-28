@@ -4,6 +4,7 @@
  * or its state file. A registered folder that is not its own real checkout is said to be not read, never read.
  */
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { nodeSystem, type System } from '../src/system.js';
@@ -16,8 +17,13 @@ afterAll(cleanupScratch);
 const OTHER_TENANT = 'agency-business';
 const OTHER_PROJECT = 'elsewhere-project';
 /** The registry allows one governed root per repository, so each fixture project names its own repository. */
-const STATUS_REPO = 'github.com/example-org/projectos-status-fixture';
 const ELSEWHERE_REPO = 'github.com/example-org/elsewhere-fixture';
+/** The desk has its own origin, so each checkout binds to its own registry line (one governed root per repository). */
+const DESK_REPO = 'github.com/example-org/desk-fixture';
+const DESK_URL = 'https://github.com/example-org/desk-fixture.git';
+const setOrigin = (root: string, url: string): void => {
+  execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', url], { stdio: 'ignore', windowsHide: true });
+};
 
 function stateFile(root: string, projectId: string, status: string): void {
   writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId, currentStatus: status, activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
@@ -26,13 +32,14 @@ function stateFile(root: string, projectId: string, status: string): void {
 describe('N13: the status of another project of this tenant is read from its registered folder', () => {
   it('shows the projectos row from its folder, and never reads another tenant\'s folder', () => {
     const desk = makeProjectCheckout('owner-desk', 'none');
+    setOrigin(desk, DESK_URL);
     const projectos = makeProjectCheckout('projectos', { currentStatePath: '.projectops/current-state.json' });
     stateFile(projectos, 'projectos', 'IN EXECUTION');
     const elsewhere = makeProjectCheckout(OTHER_PROJECT, { currentStatePath: '.projectops/current-state.json' });
     stateFile(elsewhere, OTHER_PROJECT, 'IN EXECUTION');
     const inst = makeInstallation([
-      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk) },
-      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(projectos), repository: STATUS_REPO },
+      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk), repository: DESK_REPO },
+      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(projectos) },
       { projectId: OTHER_PROJECT, tenant: OTHER_TENANT, governedRoot: canonicalPath(elsewhere), repository: ELSEWHERE_REPO },
     ]);
     confirmInstallation(inst);
@@ -56,7 +63,7 @@ describe('N13: the status of another project of this tenant is read from its reg
       statusFor: ['projectos', OTHER_PROJECT],
     });
 
-    return page.html().then((html) => {
+    return page.html(true).then((html) => {
       expect(html).toContain('projectos');
       expect(html).toContain('In flight');
       expect(html).toContain('recorded as: IN EXECUTION');
@@ -72,13 +79,14 @@ describe('N13: the status of another project of this tenant is read from its reg
 
   it('a same-tenant project whose folder is not its own real checkout is said to be not read', () => {
     const desk = makeProjectCheckout('owner-desk', 'none');
+    setOrigin(desk, DESK_URL);
     const projectos = makeProjectCheckout('projectos', { currentStatePath: '.projectops/current-state.json' });
     stateFile(projectos, 'projectos', 'IN EXECUTION');
     // A real folder that is NOT a git checkout (no .git): the registry accepts it, and the status read refuses it.
     const plain = scratch('plain-folder');
     const inst = makeInstallation([
-      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk) },
-      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(plain), repository: STATUS_REPO },
+      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk), repository: DESK_REPO },
+      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(plain) },
     ]);
     confirmInstallation(inst);
     const page = createPage({
@@ -88,7 +96,7 @@ describe('N13: the status of another project of this tenant is read from its reg
       refreshMs: 0,
       statusFor: ['projectos'],
     });
-    return page.html().then((html) => {
+    return page.html(true).then((html) => {
       expect(html).toContain('not read: its folder is not its own real checkout');
       expect(html).not.toContain('In flight');
     });
@@ -96,18 +104,46 @@ describe('N13: the status of another project of this tenant is read from its reg
 
   it('with no --status, the page reads only the checkout\'s own project status (as before)', () => {
     const desk = makeProjectCheckout('owner-desk', 'none');
+    setOrigin(desk, DESK_URL);
     const projectos = makeProjectCheckout('projectos', { currentStatePath: '.projectops/current-state.json' });
     stateFile(projectos, 'projectos', 'IN EXECUTION');
     const inst = makeInstallation([
-      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk) },
-      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(projectos), repository: STATUS_REPO },
+      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk), repository: DESK_REPO },
+      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(projectos) },
     ]);
     confirmInstallation(inst);
     const reads: string[] = [];
     const counted: System = { ...nodeSystem, now: () => NOW, readText: (p: string) => { reads.push(p); return nodeSystem.readText(p); } };
     const page = createPage({ sys: counted, root: desk, source: { installRoot: inst.root, stateDir: inst.stateDir }, refreshMs: 0 });
-    return page.html().then(() => {
+    return page.html(true).then(() => {
       expect(reads.some((p) => p.startsWith(projectos))).toBe(false);
     });
+  });
+});
+
+describe('M11: a requested project is read only after its folder is bound to its registry line', () => {
+  it('a folder whose repository does not match its registry line is not read, and the page is never green', async () => {
+    const desk = makeProjectCheckout('owner-desk', 'none');
+    setOrigin(desk, DESK_URL);
+    const projectos = makeProjectCheckout('projectos', { currentStatePath: '.projectops/current-state.json' });
+    stateFile(projectos, 'projectos', 'IN EXECUTION');
+    const inst = makeInstallation([
+      { projectId: 'owner-desk', tenant: TENANT, governedRoot: canonicalPath(desk), repository: DESK_REPO },
+      { projectId: 'projectos', tenant: TENANT, governedRoot: canonicalPath(projectos), repository: 'github.com/example-org/not-this-checkout' },
+    ]);
+    confirmInstallation(inst);
+    const page = createPage({
+      sys: { ...nodeSystem, now: () => NOW },
+      root: desk,
+      source: { installRoot: inst.root, stateDir: inst.stateDir },
+      refreshMs: 0,
+      statusFor: ['projectos'],
+    });
+    const html = await page.html(true);
+    expect(html).toContain('is not bound to this project in the registry');
+    expect(html).not.toContain('In flight');
+    expect(html).not.toContain('Nothing needs you.');
+    expect(html).not.toContain('Emergency stop is off');
+    expect(html).toContain('Not everything could be read');
   });
 });

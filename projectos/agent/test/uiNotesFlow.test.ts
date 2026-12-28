@@ -10,6 +10,7 @@ import { engagePlatformStop } from '../src/loop/platformStop.js';
 import { nodeSystem, type System } from '../src/system.js';
 import { NOTE_RECORDED_LINE, NOTE_MAX_CHARS, NOTE_MAX_LINES } from '../src/notes/noteStore.js';
 import { NoteFlow, REVIEW_TTL_MS, REVIEW_WAITING_MAX } from '../src/ui/notes.js';
+import { NoteTail } from '../src/notes/noteStore.js';
 import { getPage, noteWorld, post, receiptOf, request, tokenOf, writableBytes, type NoteWorld } from './support/noteWorld.js';
 import { cleanupScratch, NOW } from './support/uiWorld.js';
 
@@ -428,7 +429,7 @@ describe('one write at a time (UI-2a N11)', () => {
         return nodeSystem.createExclusive(path, content);
       },
     };
-    flow = new NoteFlow({ sys, root: w.root, source, clock: () => w.clock.t });
+    flow = new NoteFlow({ sys, root: w.root, source, clock: () => w.clock.t, tail: new NoteTail() });
     const a = flow.review('the first note');
     const b = flow.review('the second note');
     expect(a.ok && b.ok).toBe(true);

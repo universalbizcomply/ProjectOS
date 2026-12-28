@@ -20,13 +20,15 @@ afterEach(async () => {
 });
 
 /** What the decision code shows, read through its own functions: the batch, the count, the minutes, and the list. */
-function decisionView(w: NoteWorld): { readonly header: string; readonly ids: readonly string[]; readonly list: readonly string[]; readonly inbox: string } {
+function decisionView(w: NoteWorld): { readonly batch: string; readonly header: string; readonly ids: readonly string[]; readonly list: readonly string[]; readonly inbox: string } {
   const ctx = ctxFor(w.root, w.inst, fixedClock());
   const all = loadAllCards(nodeSystem, w.root, TENANT);
   if (!all.ok) throw new Error('the inbox could not be read');
   const batch = core.assembleBatch(all.value, TENANT, NOW);
   const list = inbox(ctx, {}, ['list']);
   return {
+    // The WHOLE batch, every field, in canonical form (UI-2a M12): nothing about it may move when a note is sent.
+    batch: core.canonicalJson(batch),
     header: batch.header,
     ids: batch.cards.map((c) => c.id),
     list: [...list.lines, `code ${list.code}`],

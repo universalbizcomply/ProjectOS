@@ -39,7 +39,7 @@ function snap(over: Partial<PageView> = {}): PageView {
   return {
     asOf: NOW,
     stop: absentStop,
-    checkout: { ok: true, tenant: TENANT, project: PROJECT },
+    checkout: { ok: true, tenant: TENANT, project: 'owner-desk' },
     integrity: { ok: true },
     cards: [],
     projects: [],

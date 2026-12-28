@@ -126,7 +126,8 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
     const fsImports = facts.imports.filter((i) => /^(node:)?(fs|fs\/promises|child_process)$/.test(i.from));
     expect(fsImports, `${name} imports fs or child_process`).toEqual([]);
     for (const api of WRITE_API) expect(facts.identifiers, `${name} names ${api}`).not.toContain(api);
-    for (const w of SYSTEM_WRITERS) expect(facts.calls, `${name} calls .${w}(`).not.toContain(w);
+    // narrow.ts holds the one note write primitive (UI-2a M1); its writers are checked by their own test below.
+    if (name !== 'ui/narrow.ts') for (const w of SYSTEM_WRITERS) expect(facts.calls, `${name} calls .${w}(`).not.toContain(w);
     // narrow.ts is the one place the real exec is narrowed; every other UI file has no spawner of any kind.
     if (name !== 'ui/narrow.ts') for (const s of SPAWNERS) expect(facts.calls, `${name} calls ${s}(`).not.toContain(s);
   });
@@ -161,11 +162,27 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
     expect([...new Set(literals)].sort()).toEqual(['GET', 'HEAD', 'POST']);
   });
 
-  it('no UI file names a System writer, and only the note write hand (notes/noteStore.ts) creates a file', () => {
+  it('no UI file but narrow.ts names a System writer; in narrow.ts only the note write primitive calls one (UI-2a M1, M4)', () => {
     const writers = UI_FILES.filter((f) => factsOf(f).calls.some((c) => SYSTEM_WRITERS.includes(c)));
-    expect(writers).toEqual([]);
-    const creators = [join(src, 'notes', 'noteStore.ts')].filter((f) => factsOf(f).calls.includes('createExclusive'));
-    expect(creators.map(rel)).toEqual(['notes/noteStore.ts']);
+    expect(writers.map(rel)).toEqual(['ui/narrow.ts']);
+    const narrow = readFileSync(join(src, 'ui', 'narrow.ts'), 'utf8');
+    const start = narrow.indexOf('export function createNoteFileWithin(');
+    expect(start).toBeGreaterThan(0);
+    const end = narrow.indexOf('\n}\n', start) + 3;
+    const outside = narrow.slice(0, start) + narrow.slice(end);
+    expect(/\.(writeText|createExclusive|renameFile|removeFile|appendText|syncFile)\(/.test(outside), 'a writer is called outside the note write primitive').toBe(false);
+    const inside = narrow.slice(start, end);
+    expect(inside).toContain('sys.createExclusive(file, content)');
+    expect(inside).toContain('sys.removeFile(file)');
+  });
+
+  it('only the note store calls the note write primitive, and nothing else in the agent does', () => {
+    const all = readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).map((f) => join(src, f));
+    const callers = all.filter((f) => {
+      const text = readFileSync(f, 'utf8');
+      return /\bcreateNoteFileWithin\(/.test(text) && !text.includes('export function createNoteFileWithin(');
+    });
+    expect(callers.map(rel)).toEqual(['notes/noteStore.ts']);
   });
 
   it('the rest of the agent is unchanged in its mutating seam: only the inbox command and its store use decideStoredCard', () => {
