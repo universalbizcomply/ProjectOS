@@ -156,9 +156,16 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
     }
   });
 
-  it('the server names no method other than GET and HEAD', () => {
+  it('the server names no method other than GET, HEAD and POST (POST only on the two note paths, UI-2a N3)', () => {
     const literals = factsOf(join(src, 'ui', 'server.ts')).strings.filter((s) => METHODS.includes(s));
-    expect([...new Set(literals)].sort()).toEqual(['GET', 'HEAD']);
+    expect([...new Set(literals)].sort()).toEqual(['GET', 'HEAD', 'POST']);
+  });
+
+  it('no UI file names a System writer, and only the note write hand (notes/noteStore.ts) creates a file', () => {
+    const writers = UI_FILES.filter((f) => factsOf(f).calls.some((c) => SYSTEM_WRITERS.includes(c)));
+    expect(writers).toEqual([]);
+    const creators = [join(src, 'notes', 'noteStore.ts')].filter((f) => factsOf(f).calls.includes('createExclusive'));
+    expect(creators.map(rel)).toEqual(['notes/noteStore.ts']);
   });
 
   it('the rest of the agent is unchanged in its mutating seam: only the inbox command and its store use decideStoredCard', () => {

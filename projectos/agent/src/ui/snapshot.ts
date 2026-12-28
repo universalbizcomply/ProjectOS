@@ -13,9 +13,12 @@ import type { InstallationRegistries } from '../governedContext.js';
 import { loadAllCards } from '../inboxStore.js';
 import type { System } from '../system.js';
 import { Budget, DEFAULT_LIMITS, folderState, gitIn, uiSystem, type GatherLimits, type NarrowedSystem } from './narrow.js';
-import { deriveIdentity, realRegisteredFolder } from './identity.js';
+import { deriveIdentity, realRegisteredFolder, type Identity } from './identity.js';
 import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
+import { newestNotes, NOTES_UNREADABLE, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
+
+type IdentityOk = Extract<Identity, { readonly ok: true }>;
 
 /** Own-tenant projects written out on the page. Kept as a name for the tests and the page; the limit lives in narrow.ts. */
 export const MAX_OWN_PROJECTS = DEFAULT_LIMITS.ownProjects;
@@ -64,6 +67,9 @@ export interface OwnProject {
 
 export type OwnProjectsResult = { readonly ok: true; readonly projects: readonly OwnProject[]; readonly total: number } | { readonly ok: false; readonly reason: string };
 
+/** The owner's notes as the page reads them: the newest, or the one plain line when the store cannot be read in full. */
+export type NotesOutcome = { readonly ok: true; readonly newest: readonly NoteRecord[]; readonly total: number } | { readonly ok: false; readonly reason: string };
+
 export interface UiSnapshot {
   readonly checkout: { readonly ok: true; readonly tenant: string; readonly project: string } | { readonly ok: false; readonly reason: string };
   readonly integrity: { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -73,6 +79,8 @@ export interface UiSnapshot {
   readonly ownProjects: OwnProjectsResult;
   /** The current run, from the work record, or why it is not shown. Never a status of the state file. */
   readonly run: RunOutcome;
+  /** The owner's notes, read through the same read-only path. Never counted as decisions (UI-2a N8). */
+  readonly notes: NotesOutcome;
 }
 
 export interface GatherInput {
@@ -86,6 +94,12 @@ export interface GatherInput {
   readonly limits?: Partial<GatherLimits>;
   /** The clock the gather's time allowance is measured by. The page passes its own; the default is the process clock. */
   readonly clock?: () => number;
+  /**
+   * Other projects of THIS checkout's tenant whose status the page also reads, from their registered folders (UI-2a N13).
+   * Read-only, bounded, on the one request budget. A project of another tenant, or one without a plain real folder, is
+   * never read. Empty by default.
+   */
+  readonly statusFor?: readonly string[];
 }
 
 function objectOf(text: string | null): Record<string, unknown> | null {
@@ -272,6 +286,64 @@ function ownProjectsOf(sys: System, registries: InstallationRegistries, tenant: 
   return { ok: true, projects, total: mine.length };
 }
 
+/**
+ * The owner's notes, read through the checkout's narrowed (read-only) System. Any failure, a spent allowance included, is the
+ * one plain line; a partial list is never returned (UI-2a N8).
+ */
+function notesSection(nar: NarrowedSystem, root: string, tenant: string, budget: Budget): NotesOutcome {
+  const unread: NotesOutcome = { ok: false, reason: NOTES_UNREADABLE };
+  if (budget.spentReason() !== null) return unread;
+  let read: NotesRead;
+  try {
+    read = readNotes(nar.sys, root, tenant);
+  } catch {
+    return unread;
+  }
+  budget.checkTime();
+  if (budget.spentReason() !== null) return unread;
+  return read.ok ? { ok: true, newest: newestNotes(read.notes), total: read.notes.length } : unread;
+}
+
+/**
+ * The status of OTHER projects of this checkout's tenant (N13), each from its registered folder. A project of another tenant is
+ * dropped before anything is read; a folder that is not a plain real checkout is said to be not read, never read.
+ */
+function extraStatusSection(sys: System, id: IdentityOk, extra: readonly string[], limits: GatherLimits, budget: Budget): ProjectStatus[] {
+  const rows: ProjectStatus[] = [];
+  for (const project of extra) {
+    const named = id.registries.registry.projects.find((p) => p.projectId === project);
+    // A project of ANOTHER tenant is not read and not named on the page: its row says only that it belongs elsewhere.
+    if (named !== undefined && named.tenant !== id.tenant) {
+      rows.push(unreadStatus('a project of another tenant', 'not read: it belongs to another tenant'));
+      continue;
+    }
+    const entry = named;
+    if (entry === undefined) {
+      rows.push(unreadStatus(project, 'not recorded: no project of that name is registered for this tenant'));
+      continue;
+    }
+    const before = budget.spentReason();
+    if (before !== null) {
+      rows.push(unreadStatus(project, `not recorded: ${before}`));
+      continue;
+    }
+    if (!realRegisteredFolder(sys, entry.governedRoot)) {
+      rows.push(unreadStatus(project, 'not read: its folder is not its own real checkout, so it is not read'));
+      continue;
+    }
+    let status: ProjectStatus;
+    try {
+      status = projectStatusOf(uiSystem(sys, [entry.governedRoot], budget), entry.governedRoot, project, limits);
+    } catch {
+      status = unreadStatus(project, 'not recorded: the project state could not be read');
+    }
+    budget.checkTime();
+    const after = budget.spentReason();
+    rows.push(after === null ? status : unreadStatus(project, `not recorded: ${after}`));
+  }
+  return rows;
+}
+
 /** Gather the whole snapshot. Never throws: every failure is an explicit state in the result. */
 export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const limits: GatherLimits = { ...DEFAULT_LIMITS, ...(input.limits ?? {}) };
@@ -285,6 +357,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
       projects: [],
       ownProjects: { ok: false, reason: id.registries === null ? inertPlain(id.reason).slice(0, 300) : 'not read: this checkout is not identified' },
       run: { kind: 'unavailable', reason: 'not read: this checkout is not identified' },
+      notes: { ok: false, reason: NOTES_UNREADABLE },
     };
   }
 
@@ -305,17 +378,20 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   if (spent !== null) integrity = { ok: false, reason: `the inbox could not be read in full: ${spent}` };
   if (!integrity.ok) cards = [];
 
-  const projects = statusSection(id.checkout, input.root, id.project, limits, budget);
+  const own = statusSection(id.checkout, input.root, id.project, limits, budget);
+  const extra = extraStatusSection(input.sys, id, (input.statusFor ?? []).filter((p) => p !== id.project), limits, budget);
   const run = runSection(id.checkout, input.root, id.project, limits, budget);
   const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
+  const notes = notesSection(id.checkout, input.root, id.tenant, budget);
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
     integrity,
     cards,
-    projects,
+    projects: [...own, ...extra],
     ownProjects,
     run,
+    notes,
   };
 }
 

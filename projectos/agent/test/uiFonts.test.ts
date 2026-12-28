@@ -45,9 +45,12 @@ interface Raw {
 }
 
 /** A request whose body is kept as bytes, so a font is compared byte for byte. `host` undefined lets Node name the server. */
+let KEY = '';
 function raw(port: number, method: string, path: string, host?: string): Promise<Raw> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers: host === undefined ? {} : { Host: host } }, (res) => {
+    const headers: Record<string, string> = host === undefined ? {} : { Host: host };
+    headers['Authorization'] = `Basic ${Buffer.from(`owner:${KEY}`, 'utf8').toString('base64')}`;
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -57,7 +60,7 @@ function raw(port: number, method: string, path: string, host?: string): Promise
   });
 }
 
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 describe('the font module holds the asset files, and SHA256SUMS names them', () => {
   it('serves exactly the six fixed paths', () => {
@@ -85,7 +88,9 @@ describe('the font route answers exactly (UI-1d G1)', () => {
   const html = vi.fn(async () => '<!DOCTYPE html><html></html>');
 
   const up = async (): Promise<UiHandle> => {
-    const h = await startUiServer({ port: 0, html });
+    const app = { html, review: async () => ({ status: 200, html: '' }), send: async () => ({ status: 403 }), refuse: () => undefined };
+    const h = await startUiServer({ port: 0, app });
+    KEY = h.key;
     opened.push(h);
     return h;
   };
@@ -147,11 +152,12 @@ describe('the font route answers exactly (UI-1d G1)', () => {
     expect(r.body.toString('utf8'), path).toBe('Not found');
   });
 
-  it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])('%s to a font path is refused with 405 and Allow: GET, HEAD', async (method) => {
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])('%s to a font path is refused with 405 and names the methods the page takes', async (method) => {
     const h = await up();
     const r = await raw(h.port, method, PATHS[0] ?? '');
     expect(r.status, method).toBe(405);
-    expect(r.headers['allow'], method).toBe('GET, HEAD');
+    // POST is taken only on the two note paths (UI-2a N3); every other method is named as GET, HEAD, POST or GET, HEAD.
+    expect(r.headers['allow'], method).toBe(method === 'POST' ? 'GET, HEAD' : 'GET, HEAD, POST');
     expect(r.body.length, method).toBeGreaterThan(0);
     expect(r.body.equals(FONT_ROUTES.get(PATHS[0] ?? '')?.bytes ?? Buffer.alloc(0)), method).toBe(false);
   });

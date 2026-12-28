@@ -1,69 +1,229 @@
 /**
- * The HTTP layer of `projectos ui serve`: thin, and nothing more than routing and headers. It binds 127.0.0.1 only,
- * checks the Host header, answers GET and HEAD on "/" and on the six fixed font paths (the query string is ignored, and a
- * path is never a choice of data), refuses every other method with 405, and sends the same security headers on every response.
+ * The HTTP layer of `projectos ui serve`. It is the ONLY gate in front of the page and the note flow, and it judges every
+ * request in this order, with nothing done before an earlier check passes:
+ *
+ *   1. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request. Missing or
+ *      wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
+ *   2. THE HOST (N2): exactly `127.0.0.1:<port>`. `localhost` is refused, for reads as well.
+ *   3. THE ROUTE: GET and HEAD on "/" and the six fixed font paths; POST only on the two fixed note paths; anything else 405.
+ *   4. THE POST GUARD (N3), for the note paths only: `Origin` must be exactly `http://127.0.0.1:<port>` (absent or `null`
+ *      refused); `Sec-Fetch-Site`, when sent, must be `same-origin`; content type `application/x-www-form-urlencoded` with
+ *      an optional `charset=utf-8` and nothing else; the body is read to at most 32 KiB, cut off mid-stream, with a read
+ *      time limit; the form has exactly the one field its path takes. Any failure: 403, nothing written, no detail.
+ *
+ * Every response carries `Cache-Control: no-store`. The key is never in a response, a redirect or a log line.
+ * The app (page.ts) decides what a page or a note says; this file decides only whether a request may reach it.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { FONT_ROUTES } from './fontData.js';
+import { KeyGuard, newUiKey } from './auth.js';
 
 export const UI_HOST = '127.0.0.1';
+export const NOTE_REVIEW_PATH = '/note/review';
+export const NOTE_SEND_PATH = '/note/send';
+/** The largest form the page reads. A bigger body is cut off as it streams (N3). */
+export const MAX_FORM_BYTES = 32 * 1024;
+/** How long a form body may take to arrive. */
+export const FORM_READ_MS = 10_000;
 
-/** The headers every response carries (UI-1 invariant 8). No CORS header is ever sent. */
+/**
+ * The headers every response carries (UI-1 invariant 8). No CORS header is ever sent. UI-2a N4: the one change to the policy
+ * is `form-action 'self'` (was 'none'): the note box may post to this server and nowhere else. No script.
+ */
 export const UI_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  // The one addition to the old policy is `font-src 'self'`: the page's own fonts, from this server and nowhere else (UI-1d D2).
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
 });
 
-/** DNS rebinding defence: the Host header must name this server's own loopback address and port. */
+/** Pages that carry a form send `same-origin`, so the browser sends a real Origin on the POST (N3). Fonts keep no-referrer. */
+export const FORM_PAGE_HEADERS: Readonly<Record<string, string>> = Object.freeze({ 'Referrer-Policy': 'same-origin' });
+
+const AUTH_CHALLENGE = { 'WWW-Authenticate': 'Basic realm="ProjectOS", charset="UTF-8"' };
+const FORM_TYPE = /^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$/i;
+
+/** DNS rebinding defence: the Host header must be exactly this server's loopback address and port. */
 export function hostAllowed(header: string | undefined, port: number): boolean {
-  if (typeof header !== 'string') return false;
-  const h = header.toLowerCase();
-  return h === `${UI_HOST}:${port}` || h === `localhost:${port}`;
+  return typeof header === 'string' && header === `${UI_HOST}:${port}`;
+}
+
+/** What the app answers for a note request or the page. `location` is a redirect; `html` is a page. */
+export interface AppReply {
+  readonly status: number;
+  readonly html?: string;
+  readonly location?: string;
+}
+
+/** The page and the note flow, as the HTTP layer sees them. `refuse` counts a refused request. */
+export interface UiApp {
+  html(): Promise<string>;
+  review(words: string): Promise<AppReply>;
+  send(token: string): Promise<AppReply>;
+  refuse(): void;
 }
 
 export interface UiServerOptions {
   readonly port: number;
   /** Only the loopback address is accepted; anything else is refused before a socket is opened. */
   readonly host?: string;
-  /** The page for this request. Its failure is a plain 500 with no detail. */
-  readonly html: () => Promise<string>;
+  readonly app: UiApp;
+  /** The key. Tests pass one; the command makes a new one per process. */
+  readonly key?: string;
+  /** The clock the wrong-key window is measured by. */
+  readonly clock?: () => number;
 }
 
 export interface UiHandle {
   readonly host: string;
   readonly port: number;
   readonly url: string;
+  /** The process key. Held in memory only: the command prints it once, and nothing else reads it. */
+  readonly key: string;
   close(): Promise<void>;
 }
+
+const TEXT = 'text/plain; charset=utf-8';
 
 function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { ...UI_SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...extra });
   res.end(head ? undefined : body);
 }
 
-const TEXT = 'text/plain; charset=utf-8';
+function replyApp(res: ServerResponse, app: AppReply, head: boolean): void {
+  if (app.location !== undefined) {
+    res.writeHead(app.status, { ...UI_SECURITY_HEADERS, ...FORM_PAGE_HEADERS, Location: app.location, 'Content-Length': 0 });
+    res.end();
+    return;
+  }
+  const body = app.html ?? '';
+  res.writeHead(app.status, { ...UI_SECURITY_HEADERS, ...FORM_PAGE_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(body) });
+  res.end(head ? undefined : body);
+}
 
-async function answer(server: Server, req: IncomingMessage, res: ServerResponse, html: () => Promise<string>): Promise<void> {
+/**
+ * The form body, read as it streams. Past the size cap or the time limit the read stops and the result is null: the body is
+ * never read further, and the request is refused.
+ */
+function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const done = (value: URLSearchParams | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onFail);
+      req.removeListener('close', onFail);
+      req.pause();
+      resolve(value);
+    };
+    function onData(chunk: Buffer): void {
+      size += chunk.length;
+      if (size > MAX_FORM_BYTES) {
+        done(null);
+        return;
+      }
+      chunks.push(chunk);
+    }
+    function onEnd(): void {
+      done(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));
+    }
+    function onFail(): void {
+      done(null);
+    }
+    timer = setTimeout(() => done(null), FORM_READ_MS);
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onFail);
+    req.on('close', onFail);
+    req.resume();
+  });
+}
+
+interface Ctx {
+  readonly app: UiApp;
+  readonly guard: KeyGuard;
+}
+
+async function postNote(req: IncomingMessage, res: ServerResponse, path: string, port: number, ctx: Ctx): Promise<void> {
+  const refuse = (): void => {
+    ctx.app.refuse();
+    reply(res, 403, TEXT, 'Forbidden', false, { Connection: 'close' });
+  };
+  if (req.headers.origin !== `http://${UI_HOST}:${port}`) return refuse();
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin') return refuse();
+  const type = req.headers['content-type'];
+  if (typeof type !== 'string' || !FORM_TYPE.test(type.trim())) return refuse();
+  const form = await readForm(req);
+  if (form === null) return refuse();
+  const keys = [...form.keys()];
+  if (path === NOTE_REVIEW_PATH) {
+    if (keys.length !== 1 || keys[0] !== 'words') return refuse();
+    return replyApp(res, await ctx.app.review(form.get('words') ?? ''), false);
+  }
+  if (keys.length !== 1 || keys[0] !== 'token') return refuse();
+  return replyApp(res, await ctx.app.send(form.get('token') ?? ''), false);
+}
+
+async function answer(server: Server, req: IncomingMessage, res: ServerResponse, ctx: Ctx): Promise<void> {
   const head = req.method === 'HEAD';
   // The port is the one the socket is bound to, read from the server. A socket with no address answers 503, never throws.
   const address = server.address();
   if (address === null || typeof address === 'string') return reply(res, 503, TEXT, 'Unavailable', head);
   const port = address.port;
-  if (!hostAllowed(req.headers.host, port)) return reply(res, 403, TEXT, 'Forbidden', head);
-  if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
-  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a frozen map:
-  // nothing is decoded, normalised or joined to a folder, and no gather or file read happens (UI-1d D2).
+
+  // 1. THE KEY, for every request. A refusal has no body and names no reason beyond the status.
+  const verdict = ctx.guard.check(req.headers.authorization);
+  if (verdict === 'locked') {
+    ctx.app.refuse();
+    return reply(res, 429, TEXT, 'Too many attempts. Wait a minute.', head, { 'Retry-After': '60' });
+  }
+  if (verdict === 'missing') return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
+  if (verdict === 'wrong') {
+    ctx.app.refuse();
+    return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
+  }
+
+  // 2. THE HOST.
+  if (!hostAllowed(req.headers.host, port)) {
+    ctx.app.refuse();
+    return reply(res, 403, TEXT, 'Forbidden', head);
+  }
+
+  // 3. THE ROUTE.
   const path = (req.url ?? '').split('?')[0] ?? '';
+  const method = req.method ?? '';
+  if (method === 'POST') {
+    if (path !== NOTE_REVIEW_PATH && path !== NOTE_SEND_PATH) {
+      ctx.app.refuse();
+      return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
+    }
+    // 4. THE POST GUARD, inside postNote.
+    return postNote(req, res, path, port, ctx);
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    ctx.app.refuse();
+    return reply(res, 405, TEXT, 'Method Not Allowed', head, { Allow: 'GET, HEAD, POST' });
+  }
+  if (path === NOTE_REVIEW_PATH || path === NOTE_SEND_PATH) {
+    ctx.app.refuse();
+    return reply(res, 405, TEXT, 'Method Not Allowed', head, { Allow: 'POST' });
+  }
+  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a frozen map.
   const font = FONT_ROUTES.get(path);
   if (font !== undefined) return reply(res, 200, 'font/woff2', font.bytes, head);
   // "/" is the only page. Nothing in the path chooses data.
   if (path !== '/') return reply(res, 404, TEXT, 'Not found', head);
   try {
-    return reply(res, 200, 'text/html; charset=utf-8', await html(), head);
+    const html = await ctx.app.html();
+    return reply(res, 200, 'text/html; charset=utf-8', html, head, FORM_PAGE_HEADERS);
   } catch {
     return reply(res, 500, TEXT, 'The page could not be built.', head);
   }
@@ -74,8 +234,12 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
   const host = opts.host ?? UI_HOST;
   if (host !== UI_HOST) return Promise.reject(new Error(`the page binds 127.0.0.1 only; ${JSON.stringify(host)} is not a loopback address this page will serve on`));
   if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) return Promise.reject(new Error('the port must be a whole number from 0 to 65535'));
+  const key = opts.key ?? newUiKey();
+  const ctx: Ctx = { app: opts.app, guard: new KeyGuard(key, opts.clock ?? (() => Date.now())) };
   const server: Server = createServer((req, res) => {
-    void answer(server, req, res, opts.html);
+    answer(server, req, res, ctx).catch(() => {
+      if (!res.headersSent) reply(res, 500, TEXT, 'The page could not be built.', false);
+    });
   });
   return new Promise<UiHandle>((resolve, reject) => {
     server.once('error', reject);
@@ -92,6 +256,7 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
         host: UI_HOST,
         port,
         url: `http://${UI_HOST}:${port}/`,
+        key,
         close: () =>
           new Promise<void>((done) => {
             server.closeAllConnections();

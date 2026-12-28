@@ -51,9 +51,9 @@ function governed(opts: { commit?: boolean } = {}): { root: string; inst: Instal
 /** The page's HTML, through the real composer and a real server, fetched once. */
 async function pageHtml(root: string, inst: Installation, sys: System = fixedClock(), extra: Partial<PageOptions> = {}): Promise<string> {
   const page = createPage({ sys, root, source: { installRoot: inst.root, stateDir: inst.stateDir }, refreshMs: 0, ...extra });
-  const h = await startUiServer({ port: 0, html: () => page.html() });
+  const h = await startUiServer({ port: 0, app: page });
   try {
-    return await (await fetch(h.url)).text();
+    return await (await fetch(h.url, { headers: { Authorization: `Basic ${Buffer.from(`owner:${h.key}`, 'utf8').toString('base64')}` } })).text();
   } finally {
     await h.close();
   }

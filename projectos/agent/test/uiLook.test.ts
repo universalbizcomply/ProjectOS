@@ -124,17 +124,27 @@ const tags = (html: string): string[] => html.match(/<[a-zA-Z][^>]*>/g) ?? [];
 const classTokens = (html: string): string[] => [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => (m[1] ?? '').split(' ').filter((t) => t !== ''));
 
 describe('no editable or active element in any state (UI-1d D8, G7, G10)', () => {
-  it.each(Object.keys(STATES))('%s: no script, form, button, input, textarea, select, link, img, iframe, object, embed or media', (name) => {
+  it.each(Object.keys(STATES))('%s: no script, input, select, link, img, iframe, object, embed or media (the note box is the one form, below)', (name) => {
     const html = renderPage(STATES[name] as PageView);
-    for (const bad of ['script', 'form', 'button', 'input', 'textarea', 'select', 'option', 'link', 'img', 'iframe', 'object', 'embed', 'video', 'audio', 'svg', 'base']) {
+    for (const bad of ['script', 'input', 'select', 'option', 'link', 'img', 'iframe', 'object', 'embed', 'video', 'audio', 'svg', 'base']) {
       expect(html, `${name}: <${bad}`).not.toMatch(new RegExp(`<${bad}[\\s>/]`, 'i'));
     }
+  });
+
+  it.each(Object.keys(STATES))('%s: exactly one form, the note box, posting to /note/review, with one words box and one Send button (UI-2a N4)', (name) => {
+    const html = renderPage(STATES[name] as PageView);
+    expect(html.match(/<form\b/gi)?.length, name).toBe(1);
+    expect(html, name).toContain('<form class="notebox" method="post" action="/note/review">');
+    expect(html.match(/<textarea\b/gi)?.length, name).toBe(1);
+    expect(html, name).toContain('<textarea id="words" name="words" rows="4" required></textarea>');
+    expect(html.match(/<button\b/gi)?.length, name).toBe(1);
+    expect(html, name).not.toMatch(/<button[^>]*type="button"/i);
   });
 
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="#(decisions|projects)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -335,10 +345,11 @@ describe('the decision previews: exact payload, refusals and the switched-off wo
     expect(html).toContain(body.replace(/'/g, '&#39;'));
   });
 
-  it('the chat box is a preview too: no field, no send, and no recipient is selected', () => {
+  it('the chat box is the note box (UI-2a N4): one words field and one Send, and no recipient is selected', () => {
     const html = renderPage(view());
-    expect(html).toContain('<section class="chat" aria-label="Chat, not switched on">');
+    expect(html).toContain('<section class="chat" aria-label="Note to the team">');
     expect(html).toContain('Tell the team what you want, in your own words');
+    expect(html).toContain('Sending records the note here. Nothing is started from it');
     expect(html).not.toMatch(/class="chip on"/);
   });
 });
@@ -464,7 +475,7 @@ describe('the sections keep their words, their order and their anchors (UI-1d G9
   it('the footer rule and the read-only line stay on the page', () => {
     const html = renderPage(view());
     expect(html).toContain("Money, client messages and anything that can't be undone always wait for you.");
-    expect(html).toContain('Read-only. This page refreshes every 30 seconds.');
+    expect(html).toContain('Read-only, except the note box. <a href="/">Refresh</a>');
   });
 });
 
