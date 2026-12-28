@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { engagePlatformStop } from '../src/loop/platformStop.js';
-import { nodeSystem } from '../src/system.js';
+import { nodeSystem, type System } from '../src/system.js';
 import { NOTE_RECORDED_LINE, NOTE_MAX_CHARS, NOTE_MAX_LINES } from '../src/notes/noteStore.js';
-import { REVIEW_TTL_MS, REVIEW_WAITING_MAX } from '../src/ui/notes.js';
+import { NoteFlow, REVIEW_TTL_MS, REVIEW_WAITING_MAX } from '../src/ui/notes.js';
 import { getPage, noteWorld, post, receiptOf, request, tokenOf, writableBytes, type NoteWorld } from './support/noteWorld.js';
 import { cleanupScratch, NOW } from './support/uiWorld.js';
 
@@ -410,5 +410,35 @@ describe('N7 and the hostile words: markup stays inert on the review page, the p
     const page = (await getPage(w)).body;
     expect(sectionOf(page, 'notes')).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(page).not.toMatch(/<img |<script>x/i);
+  });
+});
+
+describe('one write at a time (UI-2a N11)', () => {
+  it('a send that arrives while another send is writing is refused as busy, spends its token, and writes nothing of its own', async () => {
+    const w = await world();
+    const source = { installRoot: w.inst.root, stateDir: w.inst.stateDir };
+    let tokenB = '';
+    let inner: unknown = null;
+    let flow: NoteFlow | null = null;
+    // The store's create runs inside the first send, while its write is in progress: a second send is made from inside it.
+    const sys: System = {
+      ...nodeSystem,
+      createExclusive: (path: string, content: string) => {
+        if (inner === null && flow !== null) inner = flow.send(tokenB);
+        return nodeSystem.createExclusive(path, content);
+      },
+    };
+    flow = new NoteFlow({ sys, root: w.root, source, clock: () => w.clock.t });
+    const a = flow.review('the first note');
+    const b = flow.review('the second note');
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    tokenB = b.token;
+
+    expect(flow.send(a.token)).toEqual({ kind: 'saved' });
+    expect(inner).toEqual({ kind: 'busy' });
+    // The busy attempt spent the second token: it cannot be used afterwards.
+    expect(flow.send(b.token)).toEqual({ kind: 'token' });
+    expect(storedNotes(w).map((n) => n['words'])).toEqual(['the first note']);
   });
 });

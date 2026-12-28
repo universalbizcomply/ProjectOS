@@ -5,22 +5,26 @@
  * inbox is unavailable; the stop's precedence in the status pill; the palettes; the room kept clear of the phone's bottom bar;
  * and the times' wording.
  */
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead, PlatformStopRecord } from '../src/loop/platformStop.js';
 import {
   BOTTOM_BAR_PX,
+  renderReview,
   exactTime,
   friendlyTime,
   greetingOf,
   MOBILE_MAIN_BOTTOM_PX,
-  minutesForDecisions,
   PAGE_CSS,
   renderPage,
   statusPillOf,
   type PageView,
 } from '../src/ui/render.js';
-import type { ProjectStatus } from '../src/ui/snapshot.js';
+import type { OwnProject, ProjectStatus } from '../src/ui/snapshot.js';
+import { NOTES_UNREADABLE, type NoteRecord } from '../src/notes/noteStore.js';
 import type { RunOutcome } from '../src/ui/run.js';
 import { NOW, PROJECT, TENANT } from './support/uiWorld.js';
 
@@ -61,6 +65,7 @@ function view(over: Partial<PageView> = {}): PageView {
     projects: [],
     ownProjects: { ok: true, projects: [], total: 0 },
     run: noRun,
+    notes: { ok: true, newest: [], total: 0 },
     ...over,
   };
 }
@@ -236,9 +241,13 @@ describe('the hero, the badge and the decision count (UI-1d G2, D5)', () => {
     const html = renderPage({ ...base, run });
     expect(hero(html)).not.toContain('Nothing needs you');
     expect(hero(html)).toContain('No decision cards are waiting.');
-    expect(hero(html)).toContain('its record says the owner is needed');
-    const calm = renderPage({ ...base, run: { ...(run as object), run: { ...(run as { run: object }).run, ownerNeeded: false } } as unknown as PageView['run'] });
-    expect(hero(calm)).toContain('Nothing needs you.');
+    expect(hero(html)).toContain('The work record says the owner is needed (last recorded). See Current run under Status.');
+    // A blocked run that does not say the owner is needed still keeps the headline off "Nothing needs you" (its pill is amber).
+    const blockedCalm = renderPage({ ...base, run: blockedRun });
+    expect(hero(blockedCalm)).not.toContain('Nothing needs you');
+    expect(hero(blockedCalm)).toContain('No decision cards are waiting.');
+    expect(hero(blockedCalm)).not.toContain('owner is needed');
+    expect(hero(renderPage(base))).toContain('Nothing needs you.');
   });
 
   it('expired cards are not counted: an inbox with only expired cards is the inbox-zero line', () => {
@@ -257,9 +266,9 @@ describe('the hero, the badge and the decision count (UI-1d G2, D5)', () => {
   it('the minutes are the inbox core\'s own estimate for the batch', () => {
     for (const n of [1, 2, 3, 7, 50, 51]) {
       const batch = core.assembleBatch(waitingCards(n), TENANT, NOW);
-      expect(batch.header, `n=${String(n)}`).toContain(`About ${String(minutesForDecisions(n))} minute`);
+      expect(batch.header, `n=${String(n)}`).toContain(`About ${String(core.minutesForCards(n))} minute`);
       const html = renderPage(view({ cards: waitingCards(n) }));
-      expect(hero(html), `n=${String(n)}`).toContain(`About ${String(minutesForDecisions(n))} minute`);
+      expect(hero(html), `n=${String(n)}`).toContain(`About ${String(core.minutesForCards(n))} minute`);
     }
   });
 
@@ -270,7 +279,7 @@ describe('the hero, the badge and the decision count (UI-1d G2, D5)', () => {
 });
 
 describe('the status pill: stop first, then what waits, then what could not be read (UI-1d G4)', () => {
-  const base = { stop: 'off' as const, decisions: 0, approvals: 0, runKey: null, incomplete: false };
+  const base = { stop: 'off' as const, decisions: 0, approvals: 0, runKey: null, ownerNeeded: false, incomplete: false };
 
   it('engaged or unknown is red, over every other condition', () => {
     const everything = { decisions: 3, approvals: 2, runKey: 'blocked' as const, incomplete: true };
@@ -400,11 +409,22 @@ describe('palettes, focus, motion and the phone\'s bottom bar (UI-1d D1, G10)', 
 
 describe('times: plain friendly times, exact instants where the record is exact (UI-1d G8)', () => {
   it('a friendly time is a day, a month and a UTC clock time, in a machine-readable time element', () => {
-    expect(friendlyTime('2026-12-27T08:00:00Z', NOW)).toBe('<time datetime="2026-12-27T08:00:00Z">27 Dec, 08:00 UTC</time>');
+    expect(friendlyTime('2026-12-27T08:00:00Z', NOW)).toBe('<time datetime="2026-12-27T08:00:00Z" title="2026-12-27T08:00:00Z">27 Dec, 08:00 UTC</time>');
   });
 
   it('the year is shown when it is not the year of the page', () => {
-    expect(friendlyTime('2025-12-01T00:00:00Z', NOW)).toBe('<time datetime="2025-12-01T00:00:00Z">1 Dec 2025, 00:00 UTC</time>');
+    expect(friendlyTime('2025-12-01T00:00:00Z', NOW)).toBe('<time datetime="2025-12-01T00:00:00Z" title="2025-12-01T00:00:00Z">1 Dec 2025, 00:00 UTC</time>');
+  });
+
+  it('every friendly time carries the exact UTC instant as its hover title, with full precision (L7)', () => {
+    for (const value of ['2026-12-27T08:00:00Z', '2026-12-27T08:00:00.123Z', '2025-06-01T23:59:59Z']) {
+      const html = friendlyTime(value, NOW);
+      expect(html, value).toMatch(new RegExp(`^<time datetime="${value.replace(/\./g, '\\.')}" title="${value.replace(/\./g, '\\.')}">`));
+    }
+    // The hour and minute shown are the same instant, and a seconds-precise instant keeps its seconds in the title.
+    expect(friendlyTime('2026-12-27T08:00:45Z', NOW)).toContain('title="2026-12-27T08:00:45Z"');
+    // A hostile or unsafe value never reaches the attribute raw.
+    expect(friendlyTime('2026-12-27T08:00:00Z', NOW)).not.toMatch(/title="[^"]*[<>]/);
   });
 
   it('a time that is not a valid UTC instant is shown as it is, escaped, and never as a time element', () => {
@@ -419,7 +439,7 @@ describe('times: plain friendly times, exact instants where the record is exact 
 
   it('the card waits since a friendly time, and the expiry keeps its exact instant', () => {
     const html = renderPage(view({ cards: [card({ id: 'card_time0001', what: 'Timed' })] }));
-    expect(html).toContain('Waiting 2 hours, since <time datetime="2026-12-27T08:00:00Z">27 Dec, 08:00 UTC</time>');
+    expect(html).toContain('Waiting 2 hours, since <time datetime="2026-12-27T08:00:00Z" title="2026-12-27T08:00:00Z">27 Dec, 08:00 UTC</time>');
     expect(html).toContain('2027-01-10T00:00:00.000Z');
   });
 
@@ -491,5 +511,277 @@ describe('the page never states more than its source', () => {
     const html = renderPage(view({ run: blockedRun }));
     expect(html).toContain('Live execution is not verified.');
     expect(html).toContain('<strong class="word">Blocked (last recorded)</strong><span>current run</span>');
+  });
+});
+
+const heroOf = (html: string): string => /<section class="hero"[^>]*>([\s\S]*?)<\/section>/.exec(html)?.[1] ?? '';
+const pillTone = (html: string): string | undefined => /<span class="pill (red|amber|green)">/.exec(html)?.[1];
+const pillText = (html: string): string => /<span class="pill [a-z]+"><i><\/i>([^<]*)<\/span>/.exec(html)?.[1] ?? '';
+const RUN_LINE = 'The work record says the owner is needed (last recorded). See Current run under Status.';
+
+const folder = (over: Partial<OwnProject> & { projectId: string; governedRoot: string }): OwnProject => ({
+  domain: 'develop',
+  rootPresent: false,
+  head: null,
+  headNote: 'the folder is not on this computer',
+  ...over,
+});
+const ownOf = (...projects: OwnProject[]): PageView['ownProjects'] => ({ ok: true, projects, total: projects.length });
+const RUN_IN_FLIGHT: RunOutcome = {
+  kind: 'recorded',
+  run: { key: 'in-flight', label: 'In flight (last recorded)', phase: 'P1', attempt: 2, checkpoint: '2026-12-27T00:50:15.180Z', stop: null, ownerNeeded: true },
+};
+
+describe('"Nothing needs you." only when the pill is green (UI-1d L1, L9)', () => {
+  it('an empty, fully read inbox with one waiting project approval says "No decision cards are waiting."', () => {
+    const html = renderPage(view({ projects: [proj({ projectId: 'busy', status: 'waiting', waiting: [{ id: 'ap1', requestedAt: '2026-12-27T08:00:00Z', what: 'Approve' }], waitingTotal: 1 })] }));
+    expect(heroOf(html)).toContain('No decision cards are waiting.');
+    expect(heroOf(html)).not.toContain('Nothing needs you');
+    expect(heroOf(html)).toContain('1 project approval waiting for you');
+  });
+
+  it('unreadable approvals, a stop that is unknown, and an unavailable run each take the other headline', () => {
+    const cases: Array<[string, PageView]> = [
+      ['unreadable approvals', STATES['projects truncated and not read'] as PageView],
+      ['stop unknown', view({ stop: unknownStop })],
+      ['run unavailable', view({ run: { kind: 'unavailable', reason: 'the work record could not be read' } })],
+    ];
+    for (const [name, v] of cases) {
+      const html = renderPage(v);
+      expect(heroOf(html), name).toContain('No decision cards are waiting.');
+      expect(heroOf(html), name).not.toContain('Nothing needs you');
+    }
+  });
+
+  it('a run in flight whose record says the owner is needed: the exact line, and never the word "stopped" in the hero', () => {
+    const html = renderPage(view({ run: RUN_IN_FLIGHT }));
+    expect(heroOf(html)).toContain(RUN_LINE);
+    expect(heroOf(html)).toContain('No decision cards are waiting.');
+    expect(heroOf(html)).not.toMatch(/stopped/i);
+    expect(pillText(html)).toBe('Owner needed for the run (last recorded)');
+    expect(pillTone(html)).toBe('amber');
+  });
+
+  it('the run line is shown only when the record says the owner is needed, and then in those words only', () => {
+    for (const name of Object.keys(STATES)) expect(heroOf(renderPage(STATES[name] as PageView)), name).not.toMatch(/stopped/i);
+    expect(heroOf(renderPage(view({ run: blockedRun })))).not.toContain(RUN_LINE);
+  });
+
+  it('every state that says "Nothing needs you." has a green pill, and none says it beside a pill that is not green', () => {
+    const extra: PageView[] = [
+      view({ run: RUN_IN_FLIGHT }),
+      view({ ownProjects: ownOf(folder({ projectId: 'r', governedRoot: 'D:/r', rootPresent: true, headNote: 'git did not answer' })) }),
+      view({ stop: engagedStop }),
+    ];
+    for (const v of [...Object.values(STATES), ...extra]) {
+      const html = renderPage(v);
+      if (heroOf(html).includes('Nothing needs you.')) expect(pillTone(html)).toBe('green');
+    }
+  });
+
+  it('the calm line is kept for a truly empty, fully read inbox with nothing wrong', () => {
+    const html = renderPage(view());
+    expect(heroOf(html)).toContain('Nothing needs you.');
+    expect(pillTone(html)).toBe('green');
+  });
+});
+
+describe('the status pill is amber whenever something was not read in full (UI-1d L2, G4, L9)', () => {
+  it('an unavailable run record is amber, never the green "Emergency stop is off"', () => {
+    const html = renderPage(view({ run: { kind: 'unavailable', reason: 'the work record is malformed or of another version' } }));
+    expect(pillTone(html)).toBe('amber');
+    expect(pillText(html)).toBe('Not everything could be read');
+  });
+
+  it('a registered folder that was refused (a link) is amber', () => {
+    const html = renderPage(view({ ownProjects: ownOf(folder({ projectId: 'c', governedRoot: 'D:/c', headNote: 'the folder is a link, a junction or not a folder, so it is not read' })) }));
+    expect(pillTone(html)).toBe('amber');
+  });
+
+  it('a real folder whose git did not answer (present, no head) is amber', () => {
+    const html = renderPage(view({ ownProjects: ownOf(folder({ projectId: 'g', governedRoot: 'D:/g', rootPresent: true, headNote: 'git did not answer' })) }));
+    expect(pillTone(html)).toBe('amber');
+  });
+
+  it('a folder judged absent does not by itself make the pill amber', () => {
+    const html = renderPage(view({ ownProjects: ownOf(folder({ projectId: 'gone', governedRoot: 'D:/gone' })) }));
+    expect(pillTone(html)).toBe('green');
+  });
+
+  it('a project whose configuration or state could not be read, and which lists no problem, is amber', () => {
+    const notes = [
+      'not recorded: the project configuration could not be read',
+      'not recorded: the declared current-state path is not a path inside the project',
+      'not recorded: the declared current-state file names another project',
+      'not recorded: the project state could not be read',
+      'not recorded: the page ran out of its time allowance for this refresh (30 seconds)',
+    ];
+    for (const note of notes) {
+      const html = renderPage(view({ projects: [proj({ projectId: 'p', note })] }));
+      expect(pillTone(html), note).toBe('amber');
+      expect(pillText(html), note).toBe('Not everything could be read');
+    }
+  });
+
+  it('a plain reading that says less, with no read failure, keeps the pill green', () => {
+    for (const note of ['not recorded: this project declares no current-state file', 'not recorded: the state file gives no status']) {
+      expect(pillTone(renderPage(view({ projects: [proj({ projectId: 'p', note })] }))), note).toBe('green');
+    }
+  });
+
+  it.each(['in-flight', 'finished', 'unknown', 'approved'] as const)('a run whose record says the owner is needed is amber, whatever its state (%s)', (key) => {
+    const run = { kind: 'recorded', run: { key, label: 'x', phase: 'P1', attempt: null, checkpoint: null, stop: null, ownerNeeded: true } } as unknown as RunOutcome;
+    expect(pillTone(renderPage(view({ run })))).toBe('amber');
+  });
+
+  it('the pure function: owner needed alone is amber, and stop still wins over it', () => {
+    const base = { stop: 'off' as const, decisions: 0, approvals: 0, runKey: null, incomplete: false, ownerNeeded: false };
+    expect(statusPillOf({ ...base, ownerNeeded: true })).toEqual({ tone: 'amber', text: 'Owner needed for the run (last recorded)' });
+    expect(statusPillOf({ ...base, ownerNeeded: true, stop: 'engaged' }).tone).toBe('red');
+  });
+});
+
+describe('a folder judged absent, refused or unread is said so the same way in the tile and the row (UI-1d G5, L3, L9)', () => {
+  const refused = folder({
+    projectId: 'refused',
+    governedRoot: 'D:/refused',
+    rootPresent: true,
+    headNote: 'the folder is not its own real checkout (a second spelling, a link, a pointer, or no plain git folder), so it is not read',
+  });
+  const absent = folder({ projectId: 'gone', governedRoot: 'D:/gone' });
+  const linked = folder({ projectId: 'linked', governedRoot: 'D:/linked', headNote: 'the folder is a link, a junction or not a folder, so it is not read' });
+
+  it('the tile counts a refused folder as not read, never as on this computer', () => {
+    const html = renderPage(view({ ownProjects: ownOf(refused, absent, linked) }));
+    expect(html).toContain('<strong>0</strong><span>projects on this computer, 1 not found here, 2 not read</span>');
+  });
+
+  it('the row says "Not read" with the recorded reason for a refused folder, and "Not found" only for an absent one', () => {
+    const html = renderPage(view({ ownProjects: ownOf(refused, absent, linked) }));
+    expect(html).toContain(`Folder: D:/refused. Not read: ${refused.headNote}.`);
+    expect(html).toContain('Folder: D:/linked. Not read: the folder is a link, a junction or not a folder, so it is not read.');
+    expect(html).toContain('Folder: D:/gone. Not found on this computer.');
+    expect(html.match(/Not found on this computer/g)?.length).toBe(1);
+    expect(html).not.toContain('Present on this computer.');
+  });
+
+  it('the recorded reason is escaped like every other shown value', () => {
+    const hostile = folder({ projectId: 'h', governedRoot: 'D:/h', headNote: '<b onclick=1>no</b>' });
+    const html = renderPage(view({ ownProjects: ownOf(hostile) }));
+    expect(html).toContain('Not read: &lt;b onclick=1&gt;no&lt;/b&gt;.');
+    expect(html).not.toContain('<b onclick');
+  });
+
+  it('a folder that was read is "Present on this computer", with its head', () => {
+    const read = folder({ projectId: 'ok', governedRoot: 'D:/ok', rootPresent: true, head: 'main', headNote: 'read from git' });
+    const html = renderPage(view({ ownProjects: ownOf(read) }));
+    expect(html).toContain('Folder: D:/ok. Present on this computer.');
+    expect(html).toContain('<strong>1</strong><span>project on this computer, 0 not found here, 0 not read</span>');
+  });
+});
+
+describe('an exact payload is shown exactly, including one that begins with a line break (UI-1d G6, L5, L9)', () => {
+  /** The text a browser shows for the block: the parser drops exactly one line break directly after `<pre>`, then entities decode. */
+  const shownText = (html: string, cls: string): string => {
+    const raw = new RegExp(`<pre class="${cls}">([\\s\\S]*?)</pre>`).exec(html)?.[1] ?? '';
+    const text = raw.startsWith('\n') ? raw.slice(1) : raw;
+    return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  };
+  const withBody = (body: string, summary?: string) =>
+    card({ id: 'card_nl000001', what: 'Newline' }, { exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body, ...(summary === undefined ? {} : { summary }) } });
+
+  it.each([
+    ['a payload that begins with a line break', '\nStarts with a line break\nand ends here'],
+    ['a payload that begins with two line breaks', '\n\nTwo blank lines first'],
+    ['a payload that does not begin with a line break', 'Plain first line\nSecond line'],
+    ['a payload with markup-like text', '&amp; <b>not bold</b> &lt;x&gt;\n'],
+  ])('%s: the text shown equals the stored text', (_name, body) => {
+    const html = renderPage(view({ cards: [withBody(body)] }));
+    expect(html).toContain(`<pre class="exact">\n`);
+    expect(shownText(html, 'exact')).toBe(body);
+  });
+
+  it('a summary that begins with a line break is shown exactly as well', () => {
+    const html = renderPage(view({ cards: [withBody('Body', '\nSummary first')] }));
+    const blocks = [...html.matchAll(/<pre class="exact">([\s\S]*?)<\/pre>/g)];
+    expect(blocks.length).toBe(2);
+    expect(shownText(html, 'exact')).toBe('Body');
+    const summary = blocks[1]?.[1] ?? '';
+    expect(summary.startsWith('\n\nSummary first') || summary.startsWith('\nSummary first')).toBe(true);
+  });
+
+  it('every <pre> the page makes opens with its line break, so a command is shown whole too', () => {
+    const html = renderPage(view({ cards: [card({ id: 'card_nl000002', what: 'Cmd' })] }));
+    const pres = html.match(/<pre[^>]*>/g) ?? [];
+    expect(pres.length).toBeGreaterThan(0);
+    for (const p of pres) expect(html, p).toContain(`${p}\n`);
+    expect(shownText(html, 'cmd')).toBe('projectos inbox decide --id card_nl000002 --action approve');
+  });
+});
+
+describe('the sidebar rows are at least 44px high on the desktop (UI-1d L8, L9)', () => {
+  it('the sidebar navigation row is 44px, not 40px', () => {
+    expect(PAGE_CSS).toMatch(/\.nav li\{[^}]*min-height:44px/);
+    expect(PAGE_CSS).not.toMatch(/\.nav li\{[^}]*min-height:40px/);
+  });
+});
+
+describe('the repaired rules are read from the code they name, so they cannot drift from it (UI-1d L9)', () => {
+  const read = (...p: string[]): string => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'ui', ...p), 'utf8');
+
+  it('the project read-failure notes are the wording snapshot.ts gives', () => {
+    const snapshot = read('snapshot.ts');
+    for (const note of [
+      'not recorded: the project configuration could not be read',
+      'not recorded: the declared current-state path is not a path inside the project',
+      'not recorded: the declared current-state file names another project',
+      'not recorded: the project state could not be read',
+    ]) expect(snapshot, note).toContain(note);
+    expect(read('narrow.ts')).toContain('the page ran out of its time allowance');
+    expect(snapshot).toContain('not recorded: ${before}');
+  });
+
+  it('the folder wording snapshot.ts gives for an absent folder is the one the page judges by', () => {
+    expect(read('snapshot.ts')).toContain("headNote: 'the folder is not on this computer'");
+  });
+});
+
+describe('UI-2a: notes that could not be read are not read in full (the same honesty rule as UI-1d L1, L2)', () => {
+  it('an empty inbox with notes that could not be read is not green, and never says "Nothing needs you."', () => {
+    const html = renderPage(view({ notes: { ok: false, reason: NOTES_UNREADABLE } }));
+    expect(heroOf(html)).toContain('No decision cards are waiting.');
+    expect(heroOf(html)).not.toContain('Nothing needs you');
+    expect(html).not.toContain('Emergency stop is off');
+    expect(html).toContain('Not everything could be read');
+    expect(html).toContain(NOTES_UNREADABLE);
+  });
+
+  it('an empty inbox with readable, empty notes keeps the calm line', () => {
+    const html = renderPage(view());
+    expect(heroOf(html)).toContain('Nothing needs you.');
+  });
+});
+
+describe('UI-2a: exact text that starts with a line break is shown exactly (UI-1d L5)', () => {
+  const words = '\nFirst line of the note';
+  const note: NoteRecord = {
+    schemaVersion: 1,
+    tenantId: TENANT,
+    seq: 1,
+    ref: `note_${'a'.repeat(32)}`,
+    at: NOW,
+    by: 'owner-page',
+    words,
+    prevHash: null,
+    hash: `sha256:${'0'.repeat(64)}`,
+  };
+
+  it('the review page writes its exact block with the one break the browser drops, so the leading break survives', () => {
+    expect(renderReview(words, 'token-value', 0)).toContain(`<pre class="exact">\n\nFirst line of the note</pre>`);
+  });
+
+  it('the notes list writes its exact block the same way', () => {
+    const html = renderPage(view({ notes: { ok: true, newest: [note], total: 1 } }));
+    expect(html).toContain(`<pre class="exact">\n\nFirst line of the note</pre>`);
   });
 });

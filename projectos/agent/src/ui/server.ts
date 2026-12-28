@@ -15,7 +15,7 @@
  * The app (page.ts) decides what a page or a note says; this file decides only whether a request may reach it.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { FONT_ROUTES } from './fontData.js';
+import { fontRouteFor } from './fontData.js';
 import { KeyGuard, newUiKey } from './auth.js';
 
 export const UI_HOST = '127.0.0.1';
@@ -216,8 +216,9 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
     ctx.app.refuse();
     return reply(res, 405, TEXT, 'Method Not Allowed', head, { Allow: 'POST' });
   }
-  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a frozen map.
-  const font = FONT_ROUTES.get(path);
+  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a private table:
+  // nothing is decoded, normalised or joined to a folder, and no gather or file read happens (UI-1d D2).
+  const font = fontRouteFor(path);
   if (font !== undefined) return reply(res, 200, 'font/woff2', font.bytes, head);
   // "/" is the only page. Nothing in the path chooses data.
   if (path !== '/') return reply(res, 404, TEXT, 'Not found', head);
