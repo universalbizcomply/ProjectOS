@@ -250,7 +250,7 @@ const outcomeWord = (ok: boolean | null): string => (ok === true ? 'ended withou
 
 /** The text the tile always carries: what the figures are, and what they are not. */
 export const USAGE_HONESTY =
-  'This shows the last recorded call, not whether anything is working now. Only calls made through ProjectOS are recorded. Times are when a call started. The newest 7 day files are read for each project. Research calls are recorded without a project, so they are not shown here.';
+  'This shows the last recorded call, not whether anything is working now. Only calls made through ProjectOS are recorded. Times are when a call started. Only the newest 7 day files of each project are looked at; anything that could not be read is listed above. Research calls are recorded without a project, so they are not shown here.';
 
 function projectBlock(p: UsageProject): string {
   const name = `<b>${shown(p.projectId)}</b>`;

@@ -309,8 +309,8 @@ describe('F4: only real calendar days up to today are day files; other names are
     expect(p.ignored).toBe(8);
     const html = usageTile(sectionFor(stateDir));
     expect(html).toContain('8 file(s) ignored: not a day file up to today');
-    expect(html).toContain('The newest 7 day files are read for each project.');
-    expect(USAGE_HONESTY).toContain('The newest 7 day files are read for each project.');
+    expect(html).toContain('Only the newest 7 day files of each project are looked at; anything that could not be read is listed above.');
+    expect(USAGE_HONESTY).toContain('Only the newest 7 day files of each project are looked at; anything that could not be read is listed above.');
     expect(USAGE_DAY_FILES).toBe(7);
   });
 });
