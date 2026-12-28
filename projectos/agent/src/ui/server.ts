@@ -1,15 +1,17 @@
 /**
  * The HTTP layer of `projectos ui serve`: thin, and nothing more than routing and headers. It binds 127.0.0.1 only,
- * checks the Host header, answers GET and HEAD on "/" (the query string is ignored, and a path is never a choice of
- * data), refuses every other method with 405, and sends the same security headers on every response.
+ * checks the Host header, answers GET and HEAD on "/" and on the six fixed font paths (the query string is ignored, and a
+ * path is never a choice of data), refuses every other method with 405, and sends the same security headers on every response.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { fontRouteFor } from './fontData.js';
 
 export const UI_HOST = '127.0.0.1';
 
 /** The headers every response carries (UI-1 invariant 8). No CORS header is ever sent. */
 export const UI_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  // The one addition to the old policy is `font-src 'self'`: the page's own fonts, from this server and nowhere else (UI-1d D2).
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
@@ -38,7 +40,7 @@ export interface UiHandle {
   close(): Promise<void>;
 }
 
-function reply(res: ServerResponse, status: number, type: string, body: string, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
+function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { ...UI_SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...extra });
   res.end(head ? undefined : body);
 }
@@ -53,8 +55,12 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   const port = address.port;
   if (!hostAllowed(req.headers.host, port)) return reply(res, 403, TEXT, 'Forbidden', head);
   if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
-  // The path is compared as the raw request target, before the query: "/" is the only page. Nothing in it chooses data.
-  const path = (req.url ?? '').split('?')[0];
+  // The path is compared as the raw request target, before the query. A font is looked up by its exact path in a private table:
+  // nothing is decoded, normalised or joined to a folder, and no gather or file read happens (UI-1d D2).
+  const path = (req.url ?? '').split('?')[0] ?? '';
+  const font = fontRouteFor(path);
+  if (font !== undefined) return reply(res, 200, 'font/woff2', font.bytes, head);
+  // "/" is the only page. Nothing in the path chooses data.
   if (path !== '/') return reply(res, 404, TEXT, 'Not found', head);
   try {
     return reply(res, 200, 'text/html; charset=utf-8', await html(), head);

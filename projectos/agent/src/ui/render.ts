@@ -1,24 +1,28 @@
 /**
  * The page, as a PURE function of a view: data in, one HTML string out. No I/O, no clock read (the time is the view's
- * `asOf`), no script, no external asset, no link built from data (UI-1 invariant 8).
+ * `asOf`, and the greeting's hour is the view's `hour`), no script, no form, no button, no input, no textarea, no link to
+ * anything but an in-page anchor, and no external asset (UI-1 invariant 8; UI-1d D8, D10). The page's fonts are served by
+ * this page's own server, from fixed paths (server.ts).
  *
  * Every value that came from a card, a project file or the registry goes through `shown()` (made visible, then escaped).
  * An EXACT value that cannot be shown as it is written is refused (`exactShowProblem`): the page then prints no decision
  * command for that card, only the instruction to inspect it in a terminal. The three decision commands are built from a
- * CARD_ID-validated id and fixed words.
+ * CARD_ID-validated id and fixed words. The decision controls are PREVIEWS: static, not switched on, and they decide nothing.
  */
 import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
-import type { ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
-import { OWNER_NEEDED, RUN_PROVENANCE, type RunOutcome } from './run.js';
+import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
+import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends UiSnapshot {
   readonly asOf: string;
   readonly stop: PlatformStopRead;
+  /** The server's local hour (0 to 23) of `asOf`, for the greeting. Absent: the UTC hour of `asOf`. */
+  readonly hour?: number;
 }
 
 export interface CardStatus {
@@ -80,46 +84,145 @@ const PROJECT_LABEL: Readonly<Record<ProjectStatusKey, string>> = {
   unknown: 'Not recorded',
 };
 
-const CSS = `
+/** The height of the phone's fixed bottom bar, and the bottom padding the phone page keeps clear of it (UI-1d G10). */
+export const BOTTOM_BAR_PX = 64;
+export const MOBILE_MAIN_BOTTOM_PX = 96;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/**
+ * The page's style, in full. The light palette is the approved one (UI-1d D1); the dark palette is the same set through
+ * `prefers-color-scheme` only, with no script and no toggle. The fonts are this page's own (server.ts), and the fallback
+ * is the system font when they are missing.
+ */
+export const PAGE_CSS = `
+@font-face{font-family:"Public Sans";font-style:normal;font-weight:400;font-display:swap;src:url("/fonts/public-sans-400.woff2") format("woff2")}
+@font-face{font-family:"Public Sans";font-style:normal;font-weight:600;font-display:swap;src:url("/fonts/public-sans-600.woff2") format("woff2")}
+@font-face{font-family:"Public Sans";font-style:normal;font-weight:700;font-display:swap;src:url("/fonts/public-sans-700.woff2") format("woff2")}
+@font-face{font-family:"Public Sans";font-style:normal;font-weight:800;font-display:swap;src:url("/fonts/public-sans-800.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:400;font-display:swap;src:url("/fonts/ibm-plex-mono-400.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:500;font-display:swap;src:url("/fonts/ibm-plex-mono-500.woff2") format("woff2")}
+:root{color-scheme:light dark;--bg:#f3f6f2;--surface:#ffffff;--surface-2:#eaf0ea;--ink:#14211b;--muted:#5c6d62;--line:#dbe4dc;--green:#0e7a52;--green-soft:#e2f2e8;--amber:#b45309;--amber-soft:#fdf0dc;--red:#b42318;--red-soft:#fdecea;--blue:#1d5fa8;--blue-soft:#e6eff8;--r:18px;--sans:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#101915;--surface:#18241e;--surface-2:#22322a;--ink:#ecf3ee;--muted:#a3b5aa;--line:#2e4037;--green:#3ecf8e;--green-soft:#1d3d2e;--amber:#f2b04a;--amber-soft:#3b2e14;--red:#ff7a6e;--red-soft:#43221f;--blue:#7db3e8;--blue-soft:#1d2f44}}
 *{box-sizing:border-box}
-:root{color-scheme:light dark}
-body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f6f6f4;color:#1b1b1b;overflow-wrap:anywhere}
-main{max-width:36rem;margin:0 auto;padding:12px}
-h1{font-size:1.4rem;margin:.2rem 0}
-h2{font-size:1.15rem;border-bottom:2px solid #c8c8c4;padding-bottom:4px;margin:1.4rem 0 .4rem}
-h3{font-size:1.05rem;margin:.1rem 0 .4rem}
-h4{font-size:.95rem;margin:.8rem 0 .2rem}
-article{background:#fff;border:1px solid #d6d6d2;border-radius:10px;padding:12px;margin:10px 0}
-article.irrev{border-left:6px solid #b00020}
-.banner{border-radius:10px;padding:12px;margin:10px 0;font-weight:600}
-.banner.stop{background:#b00020;color:#fff}
-.banner.warn{background:#fff3cd;color:#3d2b00}
-.warn{background:#fff3cd;color:#3d2b00;padding:8px;border-radius:6px;margin:8px 0}
-.ok{color:#1d6b2f;font-weight:600}
-.muted{color:#555}
-.label{font-weight:600}
-.irrev-note{color:#b00020;font-weight:700}
-.refused{background:#fff3cd;color:#3d2b00;padding:8px;border-radius:6px}
-.exact{white-space:pre-wrap;overflow-wrap:anywhere}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f0f0ee;color:#1b1b1b;padding:8px;border-radius:6px;margin:.3rem 0;font:14px/1.4 ui-monospace,Consolas,monospace}
-pre.cmd{white-space:pre-wrap;word-break:break-all}
-code{font:14px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere;word-break:break-word}
-.fp{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;color:#555}
+html{background:var(--bg)}
+body{margin:0;color:var(--ink);font:15px/1.5 var(--sans);overflow-wrap:anywhere;-webkit-text-size-adjust:100%}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--green);outline-offset:2px;border-radius:4px}
+section{scroll-margin-top:12px}
+h1{font-size:20px;font-weight:700;letter-spacing:-.015em;margin:0}
+h2{font-size:17px;font-weight:700;margin:28px 0 12px}
+h3{font-size:18px;font-weight:700;letter-spacing:-.015em;line-height:1.25;margin:0 0 12px}
+h4{font-size:15px;font-weight:700;margin:12px 0 4px}
 ul{padding-left:1.2rem;margin:.3rem 0}
-@media (prefers-color-scheme:dark){body{background:#151515;color:#eee}article{background:#1f1f1f;border-color:#333}pre{background:#2a2a2a;color:#eee}.muted{color:#aaa}.ok{color:#7fd38f}.fp{color:#aaa}.warn,.refused,.banner.warn{background:#3a3000;color:#ffe9a6}}
+.shell{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100vh}
+.side{background:var(--surface);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column}
+.brand{font-weight:800;font-size:18px;letter-spacing:-.02em;padding:0 10px}
+.nav{list-style:none;margin:22px 0 0;padding:0}
+.nav li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;min-height:44px;padding:0 10px;border-radius:10px;font-weight:600;font-size:14.5px;color:var(--muted)}
+.nav li.on{background:var(--green-soft);color:var(--green)}
+.nav li.live{color:var(--ink)}
+.nav a{text-decoration:none}
+.nav .lbl{white-space:nowrap}
+.nav .soon{margin-left:auto}
+.badge{background:var(--red);color:var(--surface);font-size:12px;font-weight:700;min-width:22px;height:22px;border-radius:11px;display:inline-grid;place-items:center;padding:0 6px}
+.soon{font-size:11px;font-weight:600;color:var(--muted);background:var(--surface-2);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.rule{margin-top:auto;font-size:12.5px;color:var(--muted);border-top:1px solid var(--line);padding:14px 10px 0}
+.main{padding:22px 34px 60px;min-width:0}
+.appbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.appbar h1{margin-right:auto}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 14px;border-radius:999px;font-weight:700;font-size:13.5px}
+.pill i{width:9px;height:9px;border-radius:50%;background:currentColor}
+.pill.red{background:var(--red-soft);color:var(--red)}
+.pill.amber{background:var(--amber-soft);color:var(--amber)}
+.pill.green{background:var(--green-soft);color:var(--green)}
+.read-line{margin:6px 0 0;font-size:13.5px}
+.stop-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stop-preview p{margin:0;font-size:13px;color:var(--muted)}
+.ghost{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:2px dashed var(--muted);border-radius:12px;font-weight:700;font-size:14px;color:var(--muted)}
+.hero{margin:26px 0 20px}
+.hero h2{font-size:clamp(28px,4.6vw,44px);font-weight:800;letter-spacing:-.03em;line-height:1.08;margin:0}
+.hero p{margin:10px 0 0;color:var(--muted);max-width:60ch}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 18px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;min-width:0}
+.tile strong{display:block;font:500 26px/1.1 var(--mono);letter-spacing:-.02em;overflow-wrap:anywhere}
+.tile strong.word{font:700 16px/1.3 var(--sans)}
+.tile span{display:block;font-size:13.5px;color:var(--muted)}
+.tile em{display:block;font-style:normal;font-size:12px;font-weight:600;color:var(--amber);margin-top:6px}
+.chat{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin:0 0 6px}
+.who{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.chip{font-size:13px;font-weight:700;padding:5px 12px;border-radius:999px;background:var(--surface-2);color:var(--muted)}
+.ghostbox{display:flex;gap:8px;align-items:center;border:2px dashed var(--line);border-radius:14px;padding:6px 6px 6px 14px;flex-wrap:wrap}
+.ghostbox .ph{flex:1 1 200px;color:var(--muted);font-size:15px;padding:6px 0}
+.chat .note{margin:10px 0 0;font-size:12.5px;color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;min-width:0}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tag{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px}
+.tag-money{background:var(--amber-soft);color:var(--amber)}
+.tag-client{background:var(--blue-soft);color:var(--blue)}
+.tag-internal{background:var(--green-soft);color:var(--green)}
+.tag-other,.tag-project{background:var(--surface-2);color:var(--muted)}
+.cannot{background:var(--red-soft);color:var(--red);font-weight:700;border:2px solid var(--red);border-radius:12px;padding:10px 12px;margin:0 0 12px}
+dl.facts{margin:0 0 12px;display:grid;grid-template-columns:minmax(84px,auto) minmax(0,1fr);gap:7px 12px;font-size:14.5px}
+dl.facts dt{color:var(--muted);font-weight:600}
+dl.facts dd{margin:0;min-width:0}
+.ev{margin:12px 0 0;font-size:13px;color:var(--blue);font-weight:700}
+.ev code{font:500 12.5px var(--mono);color:var(--muted);margin-left:6px;overflow-wrap:anywhere}
+.preview-group{margin-top:14px;border-top:1px solid var(--line);padding-top:4px}
+.do{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 0}
+.do span{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:2px dashed var(--line);border-radius:12px;color:var(--muted);font-weight:700;font-size:14px}
+.preview-note{font-size:12.5px;color:var(--muted);margin:8px 0 0}
+.refused,.warn{background:var(--amber-soft);color:var(--ink);padding:8px 10px;border-radius:10px}
+.exact{white-space:pre-wrap;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-2);color:var(--ink);padding:10px;border-radius:10px;margin:.3rem 0;font:14px/1.4 var(--mono)}
+pre.cmd{white-space:pre-wrap;word-break:break-all}
+code{font:14px/1.4 var(--mono);overflow-wrap:anywhere;word-break:break-word}
+.fp{font:13px var(--mono);overflow-wrap:anywhere;color:var(--muted)}
+.muted{color:var(--muted)}
+.ok{color:var(--green);font-weight:700}
+.label{font-weight:700}
+.banner{border-radius:14px;padding:14px 16px;margin:12px 0}
+.banner p{margin:4px 0}
+.banner.stop{background:var(--red);color:var(--surface)}
+.banner.warn{background:var(--amber-soft);color:var(--ink)}
+.foot{margin-top:28px;font-size:12.5px}
+.bottom{display:none}
+@media (max-width:760px){
+.shell{grid-template-columns:minmax(0,1fr)}
+.side{display:none}
+.main{padding:16px 16px ${MOBILE_MAIN_BOTTOM_PX}px}
+.appbar h1{flex-basis:100%}
+.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cards{grid-template-columns:minmax(0,1fr)}
+.bottom{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:1;background:var(--surface);border-top:1px solid var(--line)}
+.bottom a,.bottom span{min-height:${BOTTOM_BAR_PX}px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px;font-size:12.5px;font-weight:700;color:var(--muted);text-decoration:none;text-align:center}
+.bottom small{font-size:10px;font-weight:600}
+.bottom .on{color:var(--green)}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 `;
 
+/** The stop as the page may state it: engaged, unknown (treated as engaged), or off. */
+export type StopState = 'off' | 'engaged' | 'unknown';
+
+export function stopStateOf(stop: PlatformStopRead): StopState {
+  if (stop.kind === 'ok') return stop.record.state === 'lifted' ? 'off' : 'engaged';
+  if (stop.kind === 'absent') return 'off';
+  return 'unknown';
+}
+
 function stopBanner(stop: PlatformStopRead): string {
-  if (stop.kind === 'ok') {
+  const state = stopStateOf(stop);
+  if (stop.kind === 'ok' && state === 'engaged') {
     const r = stop.record;
-    if (r.state === 'lifted') return '<p class="ok">Emergency stop: not engaged.</p>';
-    return `<div class="banner stop" role="alert"><p>THE OWNER'S EMERGENCY STOP IS ENGAGED.</p><p>ProjectOS does nothing while it is engaged. This page only reads.</p><p>Stop ${shown(r.stopId)}, engaged since ${shown(r.engagedAt)}. Reason as given: ${shown(r.reason)}.</p></div>`;
+    return `<div class="banner stop" role="alert"><p><strong>The owner's emergency stop is engaged.</strong></p><p>ProjectOS does nothing while it is engaged. This page only reads.</p><p>Stop ${shown(r.stopId)}, engaged since ${exactTime(r.engagedAt)}. Reason as given: ${shown(r.reason)}.</p></div>`;
   }
-  if (stop.kind === 'absent') return '<p class="ok">Emergency stop: not engaged.</p>';
+  if (state === 'off') return '<p class="ok">Emergency stop: not engaged.</p>';
   if (stop.kind === 'unreadable') {
-    return `<div class="banner stop" role="alert"><p>EMERGENCY STOP STATE UNKNOWN.</p><p>The stop record at ${shown(stop.path)} cannot be read (${shown(stop.why)}). It is treated as STOPPED until it is checked and repaired by hand.</p></div>`;
+    return `<div class="banner stop" role="alert"><p><strong>Emergency stop state unknown.</strong></p><p>The stop record at ${shown(stop.path)} cannot be read (${shown(stop.why)}). It is treated as stopped until it is checked and repaired by hand.</p></div>`;
   }
-  return '<div class="banner stop" role="alert"><p>EMERGENCY STOP STATE UNKNOWN.</p><p>The state folder for the stop could not be found. It is treated as STOPPED.</p></div>';
+  return '<div class="banner stop" role="alert"><p><strong>Emergency stop state unknown.</strong></p><p>The state folder for the stop could not be found. It is treated as stopped.</p></div>';
 }
 
 /**
@@ -141,7 +244,39 @@ export function exactShowProblem(p: core.ExactPayload): string | null {
   return null;
 }
 
-/** The card's exact payload, written out in full, or the refusal to decide it here. */
+/**
+ * A `<pre>` block. The line break written straight after the opening tag is the one the HTML parser drops (it drops exactly
+ * one leading line break in `pre`), so the text that follows is shown exactly as stored, even when it starts with a line
+ * break (UI-1d G6). Every `<pre>` on the page is made here.
+ */
+function preBlock(cls: string, text: string, multiline = false): string {
+  return `<pre class="${cls}">\n${shown(text, multiline)}</pre>`;
+}
+
+/**
+ * A recorded instant, at full visible precision: the exact UTC instant as it is written, in a machine-readable `<time>`
+ * (UI-1d G8). Text that is not a valid instant is shown as it is, escaped, and never as a time.
+ */
+export function exactTime(value: string): string {
+  return core.utcInstantMs(value) === null ? shown(value) : `<time datetime="${shown(value)}">${shown(value)}</time>`;
+}
+
+/**
+ * A time as a plain day and UTC clock time, such as "27 Dec, 08:00 UTC", in a machine-readable `<time>`. The year is shown
+ * when it is not the year of the page's clock (UI-1d G8). Text that is not a valid instant is shown as it is, escaped.
+ */
+export function friendlyTime(value: string, asOf: string): string {
+  const ms = core.utcInstantMs(value);
+  if (ms === null) return shown(value);
+  const d = new Date(ms);
+  const now = Date.parse(asOf);
+  const year = Number.isNaN(now) || new Date(now).getUTCFullYear() === d.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`;
+  const clock = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  // The exact UTC instant is also the hover title, so the friendly words never hide the instant (UI-1d G8, L7).
+  return `<time datetime="${shown(value)}" title="${shown(value)}">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${clock} UTC</time>`;
+}
+
+/** The payload, written out in full, or the refusal to decide it here. */
 function payloadBlock(card: core.DecisionCard): { readonly html: string; readonly exact: boolean } {
   const p = card.exactPayload;
   const refusal = exactShowProblem(p);
@@ -158,8 +293,8 @@ function payloadBlock(card: core.DecisionCard): { readonly html: string; readonl
   if (p.recipientDisplay !== undefined) rows.push(`<p>to: <span class="exact">${shown(p.recipientDisplay)}</span></p>`);
   if (p.payeeDisplay !== undefined) rows.push(`<p>paid to: <span class="exact">${shown(p.payeeDisplay)}</span></p>`);
   if (p.amountPence !== undefined) rows.push(`<p>amount: <span class="exact">${shown(core.formatPounds(p.amountPence))}</span></p>`);
-  if (p.body !== undefined) rows.push(`<pre class="exact">${shown(p.body, true)}</pre>`);
-  if (p.summary !== undefined) rows.push(`<pre class="exact">${shown(p.summary, true)}</pre>`);
+  if (p.body !== undefined) rows.push(preBlock('exact', p.body, true));
+  if (p.summary !== undefined) rows.push(preBlock('exact', p.summary, true));
   for (const [k, v] of Object.entries(p.details ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const kind = typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : 'yes/no';
     rows.push(`<p><span class="exact">${shown(k)}</span> (${kind}): <span class="exact">${shown(String(v))}</span></p>`);
@@ -168,38 +303,64 @@ function payloadBlock(card: core.DecisionCard): { readonly html: string; readonl
   return { exact: true, html: rows.join('') };
 }
 
-/** The three decision commands, each on its own, each copyable as it stands. The feedback text is the owner's to write. */
-function decideCommands(id: string): string {
+/**
+ * The three decisions, as switched-off previews, with the terminal command that makes each one today (UI-1d D8, G7). The
+ * words say the controls are not switched on; the commands are plain selectable text; nothing here can be pressed.
+ */
+function decisionPreview(id: string): string {
   const base = `projectos inbox decide --id ${id}`;
   return [
+    '<div class="preview-group">',
     '<h4>Decide it in a terminal</h4>',
-    '<p class="muted">Copy one of these lines into PowerShell or Windows Terminal.</p>',
-    `<pre class="cmd">${shown(`${base} --action approve`)}</pre>`,
-    `<pre class="cmd">${shown(`${base} --action not-approve`)}</pre>`,
-    `<pre class="cmd">${shown(`${base} --action feedback --feedback "<write your feedback here>"`)}</pre>`,
+    '<p class="preview-note">Preview. Not switched on yet. Copy one of these lines into PowerShell or Windows Terminal.</p>',
+    '<div class="do" aria-hidden="true"><span>Approve</span><span>Not approve</span><span>Feedback</span></div>',
+    preBlock('cmd', `${base} --action approve`),
+    preBlock('cmd', `${base} --action not-approve`),
+    preBlock('cmd', `${base} --action feedback --feedback "<write your feedback here>"`),
+    '</div>',
   ].join('');
 }
 
-function cardBlock(card: core.DecisionCard, n: number, asOf: string): string {
+/** The kind tag for a stored category: a closed mapping, with a neutral fallback. Never a class built from stored text (UI-1d G6). */
+const KIND_CLASS: Readonly<Record<core.CardCategory, string>> = { money: 'tag-money', client: 'tag-client', internal: 'tag-internal' };
+
+function kindTagOf(category: unknown): { readonly cls: string; readonly label: string } {
+  if (typeof category === 'string' && Object.prototype.hasOwnProperty.call(KIND_CLASS, category)) {
+    const known = category as core.CardCategory;
+    return { cls: KIND_CLASS[known], label: core.categoryLabel(known) };
+  }
+  return { cls: 'tag-other', label: 'Other decision' };
+}
+
+function cardBlock(card: core.DecisionCard, asOf: string): string {
   const waited = waitingText(card.createdAt, asOf);
-  const waiting = waited === 'not recorded' ? 'Waiting time: not recorded' : `Waiting ${waited} (since ${card.createdAt})`;
+  const waiting = waited === 'not recorded' ? 'Waiting time: not recorded' : `Waiting ${shown(waited)}, since ${friendlyTime(card.createdAt, asOf)}`;
   const status = cardStatusOf(card, asOf);
   const payload = payloadBlock(card);
-  // No decision command for a card whose exact thing cannot be shown in full (UI-1 item B9).
+  const refs = card.sourceRef.evidenceRefs;
+  const evidence = refs.length === 0 ? '' : `<p class="ev">Evidence recorded, not opened or verified: ${refs.map((r) => `<code>${shown(r)}</code>`).join(' ')}</p>`;
+  // No decision preview for a card whose exact thing cannot be shown in full (UI-1 item B9), and none for a card whose id is not valid.
   const commands = !payload.exact
     ? ''
     : CARD_ID.test(card.id)
-      ? decideCommands(card.id)
+      ? decisionPreview(card.id)
       : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
+  const kind = kindTagOf(card.category);
   return [
-    `<article class="${card.reversible ? '' : 'irrev'}">`,
-    `<h3>${n}. ${shown(core.categoryLabel(card.category))}: ${shown(card.what)}</h3>`,
-    `<p><span class="label">Why:</span> ${shown(card.why)}</p>`,
-    `<p>Cost: ${shown(core.formatPounds(card.cost.amountPence))}. Risk: ${shown(card.risk)}. Can be undone: ${card.reversible ? 'yes' : 'no'}.</p>`,
-    card.reversible ? '' : `<p class="irrev-note">${shown(core.IRREVERSIBLE_BANNER)}</p>`,
-    `<p>${shown(waiting)}</p>`,
+    '<article class="card">',
+    `<div class="tags"><span class="tag ${kind.cls}">${shown(kind.label)}</span><span class="tag tag-project">${shown(card.project)}</span></div>`,
+    `<h3>${shown(card.what)}</h3>`,
+    card.reversible ? '' : `<p class="cannot">${shown(core.IRREVERSIBLE_BANNER)}</p>`,
+    '<dl class="facts">',
+    `<dt>Why</dt><dd>${shown(card.why)}</dd>`,
+    `<dt>Cost</dt><dd><strong>${shown(core.formatPounds(card.cost.amountPence))}</strong></dd>`,
+    `<dt>Risk</dt><dd>${shown(card.risk)}</dd>`,
+    `<dt>Can be undone</dt><dd>${card.reversible ? 'yes' : 'no'}</dd>`,
+    '</dl>',
+    `<p>${waiting}</p>`,
     `<p>${shown(expiryText(card, asOf))}</p>`,
     `<p class="muted">Status: ${shown(status.label)}</p>`,
+    evidence,
     payload.html,
     commands,
     '</article>',
@@ -218,10 +379,10 @@ function approvalItems(list: readonly PendingApproval[], asOf: string): string {
 function projectBlock(p: ProjectStatus, asOf: string): string {
   const more = (shownCount: number, total: number): string => (total > shownCount ? `<p class="muted">Showing ${shownCount} of ${total}.</p>` : '');
   return [
-    '<article>',
+    '<article class="card">',
     `<h3>${shown(p.projectId)}</h3>`,
     `<p class="label">${shown(PROJECT_LABEL[p.status])}${p.rawStatus === null ? '' : ` (recorded as: ${shown(p.rawStatus)})`}</p>`,
-    `<p>${p.since === null ? 'Since: not recorded' : `Since ${shown(p.since)}`}</p>`,
+    `<p>${p.since === null ? 'Since: not recorded' : `Since ${exactTime(p.since)}`}</p>`,
     p.blockers.length === 0 ? '' : `<p>Blocked by:</p><ul>${p.blockers.map((b) => `<li>${shown(b)}</li>`).join('')}</ul>`,
     p.waitingTotal === 0 ? '' : `<p>Waiting for your approval:</p><ul>${approvalItems(p.waiting, asOf)}</ul>${more(p.waiting.length, p.waitingTotal)}`,
     p.pendingOtherTotal === 0 ? '' : `<p>Pending, not required from you:</p><ul>${approvalItems(p.pendingOther, asOf)}</ul>${more(p.pendingOther.length, p.pendingOtherTotal)}`,
@@ -239,19 +400,19 @@ function runBlock(run: RunOutcome): string {
   // The provenance line is on every outcome, absent and unavailable included (UI-1c C7, UI-1 item R3).
   const provenance = `<p class="muted">${shown(RUN_PROVENANCE)}</p>`;
   if (run.kind === 'absent') {
-    return `<article><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${provenance}</article>`;
+    return `<article class="card"><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${provenance}</article>`;
   }
   if (run.kind === 'unavailable') {
-    return `<article><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${provenance}</article>`;
+    return `<article class="card"><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${provenance}</article>`;
   }
   const r = run.run;
   return [
-    '<article>',
+    '<article class="card">',
     '<h3>Current run</h3>',
     `<p class="label">${shown(r.label)}</p>`,
     `<p>Phase: ${shown(r.phase)}</p>`,
     r.attempt === null ? '' : `<p>Attempt: ${shown(String(r.attempt))}</p>`,
-    `<p>${r.checkpoint === null ? 'Last checkpoint: not recorded' : `Last checkpoint: ${shown(r.checkpoint)}`}</p>`,
+    `<p>${r.checkpoint === null ? 'Last checkpoint: not recorded' : `Last checkpoint: ${exactTime(r.checkpoint)}`}</p>`,
     r.stop === null ? '' : `<p>Last recorded stop: ${shown(r.stop)}</p>`,
     r.ownerNeeded ? `<p>${shown(OWNER_NEEDED)}</p>` : '',
     provenance,
@@ -259,28 +420,160 @@ function runBlock(run: RunOutcome): string {
   ].join('');
 }
 
+/** The greeting for an hour of the server's clock. No name: nothing the page reads holds one (UI-1d G4). */
+export function greetingOf(hour: number): string {
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+export interface AttentionInput {
+  readonly stop: StopState;
+  /** The decisions the page could read and counted, or null when the inbox could not be read. */
+  readonly decisions: number | null;
+  /** Project approvals waiting for the owner. */
+  readonly approvals: number;
+  readonly runKey: RunKey | null;
+  /** True when the run record says the owner is needed, whatever its state (UI-1d G4). */
+  readonly ownerNeeded: boolean;
+  /** True when a source could not be read in full. */
+  readonly incomplete: boolean;
+}
+
+/**
+ * The status pill, from the facts the page has (UI-1d G4). Red over everything for a stop that is engaged or unknown; amber
+ * when anything waits for the owner, a run is recorded as blocked or waiting or says the owner is needed, or a source was
+ * not read in full; otherwise green, and the words are exactly "Emergency stop is off". The page never says that everything
+ * is normal.
+ */
+export function statusPillOf(i: AttentionInput): { readonly tone: 'red' | 'amber' | 'green'; readonly text: string } {
+  if (i.stop === 'engaged') return { tone: 'red', text: 'Emergency stop is engaged' };
+  if (i.stop === 'unknown') return { tone: 'red', text: 'Emergency stop state unknown' };
+  if (i.decisions !== null && i.decisions > 0) return { tone: 'amber', text: `${plural(i.decisions, 'decision')} waiting for you` };
+  if (i.approvals > 0) return { tone: 'amber', text: `${plural(i.approvals, 'approval')} waiting for you` };
+  if (i.runKey === 'blocked') return { tone: 'amber', text: 'Run blocked (last recorded)' };
+  if (i.runKey === 'waiting') return { tone: 'amber', text: 'Run waiting (last recorded)' };
+  if (i.ownerNeeded) return { tone: 'amber', text: 'Owner needed for the run (last recorded)' };
+  if (i.incomplete || i.decisions === null) return { tone: 'amber', text: 'Not everything could be read' };
+  return { tone: 'green', text: 'Emergency stop is off' };
+}
+
+/** The note snapshot.ts gives when it reads that a folder does not exist (its exact wording). */
+const NOT_ON_THIS_COMPUTER = 'the folder is not on this computer';
+
+/**
+ * What the page may say of a registered folder (UI-1d G5, L3): absent ("not found"), read (its git head was read), or not
+ * read (refused, a link, not its own checkout, or git did not answer). A folder that is not read is never counted as present.
+ */
+export type FolderJudgement = 'absent' | 'read' | 'not-read';
+
+export function folderJudgementOf(p: OwnProject): FolderJudgement {
+  if (!p.rootPresent) return p.headNote === NOT_ON_THIS_COMPUTER ? 'absent' : 'not-read';
+  return p.head === null ? 'not-read' : 'read';
+}
+
+/**
+ * The notes snapshot.ts gives a project whose state or configuration could not be read, and which carry no problem entry
+ * (its exact wording; a test reads snapshot.ts to keep these in step). A budget that ran out is the other kind.
+ */
+const PROJECT_READ_FAILURE_NOTES: readonly string[] = [
+  'not recorded: the project configuration could not be read',
+  'not recorded: the declared current-state path is not a path inside the project',
+  'not recorded: the declared current-state file names another project',
+  'not recorded: the project state could not be read',
+];
+const PAGE_RAN_OUT_NOTE = 'not recorded: the page ran out of ';
+
+export function projectNoteIsReadFailure(note: string): boolean {
+  return PROJECT_READ_FAILURE_NOTES.includes(note) || note.startsWith(PAGE_RAN_OUT_NOTE);
+}
+
+function projectsTile(view: PageView): string {
+  const own = view.ownProjects;
+  if (!own.ok) return '<div class="tile"><strong class="word">Unavailable</strong><span>projects on this computer: the list could not be read</span></div>';
+  const list = own.projects;
+  const judged = list.map(folderJudgementOf);
+  const present = judged.filter((j) => j === 'read').length;
+  const notFound = judged.filter((j) => j === 'absent').length;
+  const notRead = judged.filter((j) => j === 'not-read').length;
+  const notChecked = own.total - list.length;
+  // "not found" only for folders judged absent; "not read" for folders the page refused to read (UI-1d G5).
+  const parts = [`${notFound} not found here`, `${notRead} not read`];
+  if (notChecked > 0) parts.push(`${notChecked} not checked (the list is truncated)`);
+  return `<div class="tile"><strong>${present}</strong><span>project${present === 1 ? '' : 's'} on this computer, ${parts.join(', ')}</span></div>`;
+}
+
+function runTile(run: RunOutcome): string {
+  if (run.kind === 'absent') return '<div class="tile"><strong class="word">Not recorded</strong><span>current run</span></div>';
+  if (run.kind === 'unavailable') return '<div class="tile"><strong class="word">Not read</strong><span>current run: the work record could not be read</span></div>';
+  return `<div class="tile"><strong class="word">${shown(run.run.label)}</strong><span>current run</span></div>`;
+}
+
 /** The whole page. `view.asOf` is the only clock. */
 export function renderPage(view: PageView): string {
   const asOf = view.asOf;
+  const stop = stopStateOf(view.stop);
   const banners: string[] = [stopBanner(view.stop)];
   if (!view.integrity.ok) {
-    banners.push(`<div class="banner stop" role="alert"><p>THE INBOX IS UNAVAILABLE.</p><p>${shown(view.integrity.reason)}.</p><p>No decisions are shown, because the inbox cannot be trusted right now.</p></div>`);
+    banners.push(`<div class="banner stop" role="alert"><p><strong>The inbox is unavailable.</strong></p><p>Reason: ${shown(view.integrity.reason)}.</p><p>No decisions are shown, because the inbox cannot be trusted right now.</p></div>`);
   }
   if (!view.checkout.ok) {
     banners.push(`<div class="banner warn"><p>This checkout is not set up for the inbox: ${shown(view.checkout.reason)}.</p></div>`);
   }
 
-  let decisions: string;
-  if (!view.checkout.ok || !view.integrity.ok) {
-    decisions = '<p class="muted">Decisions cannot be shown while the inbox is unavailable.</p>';
-  } else {
-    const tenant = view.checkout.tenant;
+  // The decisions: one count, taken before the display cap (UI-1d G2). Absent when the inbox cannot be read in full.
+  let batch: core.InboxBatch | null = null;
+  if (view.checkout.ok && view.integrity.ok) {
     const waiting = view.cards.filter((c) => c.state === 'waiting' && core.isDecidable(c, asOf));
-    const batch = core.assembleBatch(waiting, tenant, asOf);
-    const cap = DEFAULT_LIMITS.cardsShown;
+    batch = core.assembleBatch(waiting, view.checkout.tenant, asOf);
+  }
+  const cap = DEFAULT_LIMITS.cardsShown;
+  const approvals = view.projects.reduce((n, p) => n + p.waitingTotal, 0);
+  const runKey: RunKey | null = view.run.kind === 'recorded' ? view.run.run.key : null;
+  // The owner is needed when the run record says so, in any state (UI-1d G4). Stated as "last recorded" wherever it is shown.
+  const runNeedsOwner = view.run.kind === 'recorded' && view.run.run.ownerNeeded;
+  // Anything not read in full makes the pill amber, never green (UI-1d G4, G5): the run, a refused or unread folder, a
+  // truncated list, and a project whose state or configuration could not be read.
+  const ownNotRead = view.ownProjects.ok && view.ownProjects.projects.some((p) => folderJudgementOf(p) === 'not-read');
+  const truncated = view.ownProjects.ok && view.ownProjects.total > view.ownProjects.projects.length;
+  const incomplete =
+    !view.checkout.ok ||
+    !view.integrity.ok ||
+    !view.ownProjects.ok ||
+    truncated ||
+    ownNotRead ||
+    view.run.kind === 'unavailable' ||
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note));
+  const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
+
+  let hero: string;
+  if (batch === null) {
+    hero = '<h2>The inbox could not be read.</h2><p>No decision count is shown, because the count cannot be trusted right now.</p>';
+  } else if (batch.cards.length === 0) {
+    // "Nothing needs you." is said only when the status pill is green (UI-1d L1). The pill is green only when no approval waits,
+    // the stop is off, no run is blocked or waiting, the run record is readable and does not say the owner is needed, and
+    // every source was read in full (statusPillOf and the inputs above). Otherwise the headline states only the count.
+    const calm = pill.tone === 'green';
+    const headline = calm
+      ? '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
+      : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
+    const runLine = runNeedsOwner ? '<p>The work record says the owner is needed (last recorded). See Current run under Status.</p>' : '';
+    hero = `${headline}${runLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
+  } else {
+    const n = batch.cards.length;
+    const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
+    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
+  }
+
+  let decisions: string;
+  if (batch === null) {
+    decisions = '<p class="muted">Decisions cannot be shown while the inbox is unavailable.</p>';
+  } else if (batch.cards.length === 0) {
+    decisions = '<p class="muted">No decision cards are waiting.</p>';
+  } else {
     const listed = batch.cards.slice(0, cap);
     const more = batch.cards.length > listed.length ? `<p class="muted">Showing ${listed.length} of ${batch.cards.length} decisions.</p>` : '';
-    decisions = `<p class="muted">${shown(batch.header)}</p>${listed.map((c, i) => cardBlock(c, i + 1, asOf)).join('')}${more}`;
+    decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf)).join('')}</div>${more}`;
   }
 
   let projects: string;
@@ -294,8 +587,15 @@ export function renderPage(view: PageView): string {
   else {
     const list = view.ownProjects.projects
       .map(
-        (p) =>
-          `<article><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${p.rootPresent ? 'Present on this computer.' : 'Not found on this computer.'}</p><p>Git: ${p.head === null ? shown(p.headNote) : `${shown(p.head)} (${shown(p.headNote)})`}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`,
+        (p) => {
+          // The folder line and the tile use the same judgement (UI-1d L3): absent is "Not found", a refused or unread folder
+          // is "Not read" with the recorded reason.
+          const judgement = folderJudgementOf(p);
+          const folder =
+            judgement === 'absent' ? 'Not found on this computer.' : judgement === 'read' ? 'Present on this computer.' : `Not read: ${shown(p.headNote)}.`;
+          const git = p.head === null ? 'not read' : `${shown(p.head)} (${shown(p.headNote)})`;
+          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Git: ${git}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`;
+        },
       )
       .join('');
     const total = view.ownProjects.total;
@@ -309,7 +609,7 @@ export function renderPage(view: PageView): string {
         .slice(0, 20)
         .map((c) => {
           const s = cardStatusOf(c, asOf);
-          const decided = c.decision === null ? '' : ` Decided ${shown(c.decision.at)} by ${shown(c.decision.by)}.`;
+          const decided = c.decision === null ? '' : ` Decided ${exactTime(c.decision.at)} by ${shown(c.decision.by)}.`;
           return `<li><strong>${shown(s.label)}</strong> ${shown(core.categoryLabel(c.category))}: ${shown(c.what)}.${decided}</li>`;
         })
         .join('')
@@ -319,6 +619,19 @@ export function renderPage(view: PageView): string {
     : history === ''
       ? '<p class="muted">No decisions or cards are recorded yet.</p>'
       : `<ul>${history}</ul>`;
+
+  const hour = view.hour ?? new Date(asOf).getUTCHours();
+  const badge =
+    batch === null
+      ? '<span class="soon">Unavailable</span>'
+      : batch.cards.length > 0
+        ? `<span class="badge">${batch.cards.length}</span>`
+        : '';
+  const soon = ['Workers', 'Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
+  const sideItems = soon.map((label) => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`).join('');
+  const bottomItems = ['Workers', 'Money', 'Chat']
+    .map((label) => `<span>${label}<small>Not wired yet</small></span>`)
+    .join('');
 
   return [
     '<!DOCTYPE html>',
@@ -332,12 +645,32 @@ export function renderPage(view: PageView): string {
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="ProjectOS">',
     '<title>ProjectOS decision inbox</title>',
-    `<style>${CSS}</style>`,
+    `<style>${PAGE_CSS}</style>`,
     '</head>',
     '<body>',
-    '<main>',
-    '<header><h1>ProjectOS</h1><p class="muted">Read-only. This page refreshes every 30 seconds.</p></header>',
+    '<div class="shell">',
+    '<aside class="side">',
+    '<div class="brand">ProjectOS</div>',
+    '<ul class="nav">',
+    `<li class="on"><a href="#decisions">Inbox</a>${badge}</li>`,
+    '<li class="live"><a href="#projects">Projects</a></li>',
+    sideItems,
+    '</ul>',
+    '<p class="rule">Money, client messages and anything that can\'t be undone always wait for you.</p>',
+    '</aside>',
+    '<main class="main">',
+    `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
+    '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
+    '</header>',
+    '<p class="muted read-line">Read-only. This page refreshes every 30 seconds.</p>',
     banners.join(''),
+    `<section class="hero" aria-label="Summary">${hero}</section>`,
+    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div><div class="tile"><strong>&mdash;</strong><span>workers</span><em>Not wired yet</em></div></div>`,
+    '<section class="chat" aria-label="Chat, not switched on">',
+    '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
+    '<div class="ghostbox" aria-hidden="true"><span class="ph">Tell the team what you want, in your own words…</span><span class="ghost">Talk</span><span class="ghost">Send</span></div>',
+    '<p class="note">Preview. Not switched on yet. Sending is not wired on this page.</p>',
+    '</section>',
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,
     '</section>',
@@ -351,8 +684,14 @@ export function renderPage(view: PageView): string {
     '<section id="history"><h2>Recent decisions</h2>',
     historyBlock,
     '</section>',
-    `<footer><p class="muted">Generated ${shown(asOf)}. Only this computer can open this page.</p></footer>`,
+    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. Only this computer can open this page.</p></footer>`,
     '</main>',
+    '</div>',
+    '<nav class="bottom" aria-label="Main">',
+    '<a href="#decisions">Inbox</a>',
+    '<a href="#projects">Projects</a>',
+    bottomItems,
+    '</nav>',
     '</body>',
     '</html>',
     '',

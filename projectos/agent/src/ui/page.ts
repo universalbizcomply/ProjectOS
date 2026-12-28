@@ -56,7 +56,9 @@ export function createPage(opts: PageOptions): Page {
     async html() {
       const snap = gathered();
       const asOf = opts.sys.now();
-      return renderPage({ ...snap, asOf, stop: readStopContained(opts.sys, opts.source.stateDir) });
+      // The greeting's hour is the server's local hour of the same instant the page is read at (UI-1d G4). No name is read.
+      const hour = new Date(asOf).getHours();
+      return renderPage({ ...snap, asOf, hour, stop: readStopContained(opts.sys, opts.source.stateDir) });
     },
   };
 }

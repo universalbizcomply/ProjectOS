@@ -338,7 +338,7 @@ describe('F8 and C9: the allowance crossed DURING the final successful read of a
       },
     });
     const html = await pageOf(g, rec.sys, { clock: () => now.at });
-    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('The inbox is unavailable');
     expect(html).toContain('ran out of its time allowance');
     expect(html).not.toContain('Pay the supplier invoice');
   });
