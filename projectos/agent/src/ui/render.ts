@@ -396,11 +396,13 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
  * that is absent or unreadable says so in plain words and never shows a status.
  */
 function runBlock(run: RunOutcome): string {
+  // The provenance line is on every outcome, absent and unavailable included (UI-1c C7, UI-1 item R3).
+  const provenance = `<p class="muted">${shown(RUN_PROVENANCE)}</p>`;
   if (run.kind === 'absent') {
-    return '<article class="card"><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p></article>';
+    return `<article class="card"><h3>Current run</h3><p>Not recorded: this checkout has no work record.</p>${provenance}</article>`;
   }
   if (run.kind === 'unavailable') {
-    return `<article class="card"><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p></article>`;
+    return `<article class="card"><h3>Current run</h3><p class="warn">Not recorded: the work record could not be read. ${shown(run.reason)}.</p>${provenance}</article>`;
   }
   const r = run.run;
   return [
@@ -412,7 +414,7 @@ function runBlock(run: RunOutcome): string {
     `<p>${r.checkpoint === null ? 'Last checkpoint: not recorded' : `Last checkpoint: ${exactTime(r.checkpoint)}`}</p>`,
     r.stop === null ? '' : `<p>Last recorded stop: ${shown(r.stop)}</p>`,
     r.ownerNeeded ? `<p>${shown(OWNER_NEEDED)}</p>` : '',
-    `<p class="muted">${shown(RUN_PROVENANCE)}</p>`,
+    provenance,
     '</article>',
   ].join('');
 }

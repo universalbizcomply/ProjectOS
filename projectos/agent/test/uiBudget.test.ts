@@ -365,3 +365,123 @@ describe('C10 on the page: after a read is refused for bytes, the later reads of
     expect(projectBlock(html)).toMatch(/ran out of its allowance/);
   });
 });
+
+/**
+ * A System whose check of the work record moves the clock past the allowance, then answers as the real one does. By default the
+ * clock moves at the entry check. With `throwOnRead` it moves inside the read, which then throws (the narrowed read admits it first).
+ */
+function crossingOnWorkStat(now: { at: number }, throwOnRead = false): System {
+  return {
+    ...nodeSystem,
+    statWithin(root, path) {
+      if (!throwOnRead && endsWithPath(path, WORK)) now.at = SECOND;
+      return nodeSystem.statWithin?.(root, path) ?? { kind: 'no', size: 0, links: 0 };
+    },
+    readText(path) {
+      if (throwOnRead && endsWithPath(path, WORK)) {
+        now.at = SECOND;
+        throw new Error('the reader failed');
+      }
+      return nodeSystem.readText(path);
+    },
+  };
+}
+
+describe('R1 and R4a: the run section checks the allowance on every exit, so a crossed deadline is never a file answer', () => {
+  it.each([
+    ['an absent record', (_g: Governed) => {}, undefined],
+    ['a record that is not a regular file', (g: Governed) => mkdirSync(join(g.root, WORK)), undefined],
+    [
+      'a hard-linked record',
+      (g: Governed) => {
+        writeWork(g.root);
+        linkSync(join(g.root, WORK), join(g.root, '.projectops', 'second-name.json'));
+      },
+      undefined,
+    ],
+    ['an oversized record', (g: Governed) => writeWork(g.root), { ...DEFAULT_LIMITS, stateBytes: 64 }],
+    ['a reader that throws', (g: Governed) => writeWork(g.root), undefined],
+  ] as const)('%s: a deadline crossed during its check or its read gives the time reason, not the file reason', async (label, setup, limits) => {
+    const g = governed();
+    setup(g);
+    const now = { at: 0 };
+    const sys = crossingOnWorkStat(now, label === 'a reader that throws');
+    const html = await pageOf(g, sys, { clock: () => now.at, ...(limits === undefined ? {} : { limits }) });
+    const run = runBlock(html);
+    expect(run, label).toContain('ran out of its time allowance');
+    expect(run, label).not.toContain('no work record');
+    expect(run, label).not.toContain('regular file');
+    expect(run, label).not.toContain('link, a junction');
+    expect(run, label).not.toContain('larger than this page reads');
+    expect(run, label).not.toContain('could not be read. the work record');
+    expect(run, label).not.toContain('In flight');
+  });
+});
+
+describe('R2 and R4b: the own-projects section is refused when the allowance is spent on entry, and claims no folder absent', () => {
+  it('a second registered project whose folder is not on the computer, with the allowance spent in the status section: the section is unavailable and says nothing of the folder', async () => {
+    const root = makeProjectCheckout(PROJECT, { currentStatePath: STATE });
+    writeFileSync(
+      join(root, STATE),
+      `${JSON.stringify({ projectId: PROJECT, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`,
+    );
+    for (const spec of STANDARD_CARDS) seedCard(root, spec);
+    commitInbox(root);
+    const inst = makeInstallation([
+      { projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) },
+      {
+        projectId: 'second-project',
+        tenant: TENANT,
+        governedRoot: `${canonicalPath(root)}-missing`,
+        repository: 'github.com/universalbizcomply/projectos-second',
+      },
+    ]);
+    confirmInstallation(inst);
+    const g: Governed = { root, inst };
+    const now = { at: 0 };
+    const rec = recorder(fixedClock(), {
+      afterRead: (_index, path) => {
+        if (endsWithPath(path, STATE)) now.at = SECOND;
+      },
+    });
+    // Every folder look the page makes is recorded, so the unread project's folder can be seen never to be looked at.
+    const looked: string[] = [];
+    const sys: System = {
+      ...rec.sys,
+      statWithin(dir, path) {
+        looked.push(path);
+        return nodeSystem.statWithin?.(dir, path) ?? { kind: 'no', size: 0, links: 0 };
+      },
+    };
+    const html = await pageOf(g, sys, { clock: () => now.at });
+    const own = section(html, 'projects');
+    expect(own).toContain('not read in full: the page ran out of its time allowance');
+    expect(own).not.toContain('not on this computer');
+    expect(own).not.toContain('Not found on this computer');
+    expect(looked.some((p) => p.endsWith('-missing')), 'the second project is refused on entry, so its folder is never looked at').toBe(false);
+  });
+});
+
+describe('F7 and R4e: a git run after the configuration scan is charged once, not twice', () => {
+  it('a run that is not expired after the scan leaves the git-run count exactly one higher than before it', () => {
+    const root = makeProjectCheckout(PROJECT, 'none');
+    const budget = new Budget();
+    const nar = uiSystem(nodeSystem, [root], budget);
+    nar.sys.exec('git', ['-C', root, 'log', '-1', '--format=%H']);
+    const first = budget.gitRuns;
+    nar.sys.exec('git', ['-C', root, 'log', '-1', '--format=%H']);
+    expect(budget.gitRuns, 'the second run is charged once, the scans being cached').toBe(first + 1);
+  });
+});
+
+describe('R5: a filter-settings scan the shared allowance refuses reports the allowance, not the settings', () => {
+  it('the git run after a refused filter-settings scan says the allowance ran out', () => {
+    const root = makeProjectCheckout(PROJECT, 'none');
+    // One run for the verdict, one for the run itself: the filter-settings scan is the one the allowance refuses.
+    const budget = new Budget({ ...DEFAULT_LIMITS, gitProcesses: 2 });
+    const nar = uiSystem(nodeSystem, [root], budget);
+    const r = nar.sys.exec('git', ['-C', root, 'log', '-1', '--format=%H']);
+    expect(r.stderr).toMatch(/ran out of its allowance of 2 git reads/);
+    expect(r.stderr).not.toMatch(/filter settings could not be read/);
+  });
+});
