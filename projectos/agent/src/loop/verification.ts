@@ -333,10 +333,89 @@ export function configuredChecks(config: Record<string, unknown>): {
  * A test that echoes its environment, or a tool that prints the token it was handed, would put a
  * live secret there — and the project's own secrets policy requires redaction.
  */
-const CREDENTIAL_IN_OUTPUT = /((?:[A-Za-z0-9_-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]*)\s*[:=]\s*)(\S+)/gi;
+/*
+ * THE PATTERN THIS REPLACES, kept verbatim as the reference the test compares against (and read by no code):
+ *   /((?:[A-Za-z0-9_-]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]*)\s*[:=]\s*)(\S+)/gi
+ * with `text.replace(pattern, (_m, prefix) => `${prefix}<redacted>`)`. Its leading `[A-Za-z0-9_-]*` is unanchored, so it
+ * was retried from every letter of a word, and the keyword alternation and the tail were retried from every keyword in
+ * it: cubic on `KEY` repeated, quadratic on a long word, and check output is redacted whole, before any cap.
+ *
+ * The scanner below gives the same output on every input (see test/loopRedactBounds.test.ts). The pattern's match
+ * always starts at the start of a maximal run of [A-Za-z0-9_-] that holds a keyword, because the separator must
+ * follow the run's end, so a run is decided once: whether it holds a keyword, and whether `\s*[:=]\s*\S+` follows it.
+ * A match consumes its value, and the scan resumes after the value, as the global replace does.
+ *
+ * LINEAR. Each character is read by a bounded number of steps: a word run is read once to find its end, then checked
+ * for a keyword in one pass (six keywords of at most ten characters, so a constant factor per character); the
+ * whitespace after a run is read by that run's separator check and again by the skip to the next run, and the value
+ * is read once and skipped over on a match. No character is revisited by a later run.
+ */
+const WHITESPACE_UNIT: Uint8Array = (() => {
+  const table = new Uint8Array(0x10000);
+  for (let unit = 0; unit < 0x10000; unit += 1) table[unit] = /\s/.test(String.fromCharCode(unit)) ? 1 : 0;
+  return table;
+})();
+
+const CREDENTIAL_KEYWORDS: readonly (readonly number[])[] = ['key', 'token', 'secret', 'password', 'passwd', 'credential'].map(
+  (word) => [...word].map((ch) => ch.charCodeAt(0)),
+);
+
+/** ASCII word character of the credential name class: [A-Za-z0-9_-]. */
+function isNameUnit(unit: number): boolean {
+  return (unit >= 0x30 && unit <= 0x39) || (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a) || unit === 0x5f || unit === 0x2d;
+}
+
+/** ASCII case fold, as the `i` flag applies to this pattern (no `u` flag: only ASCII letters fold to each other). */
+function foldUnit(unit: number): number {
+  return unit >= 0x41 && unit <= 0x5a ? unit + 0x20 : unit;
+}
+
+/** Whether a keyword occurs inside text[start, end). Keywords are word characters, so an occurrence lies inside one run. */
+function runHoldsKeyword(text: string, start: number, end: number): boolean {
+  for (let at = start; at < end; at += 1) {
+    const unit = foldUnit(text.charCodeAt(at));
+    for (const word of CREDENTIAL_KEYWORDS) {
+      if (unit !== word[0] || at + word.length > end) continue;
+      let matched = true;
+      for (let k = 1; k < word.length; k += 1) {
+        if (foldUnit(text.charCodeAt(at + k)) !== word[k]) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return true;
+    }
+  }
+  return false;
+}
 
 export function redact(text: string): string {
-  return text.replace(CREDENTIAL_IN_OUTPUT, (_m, prefix: string) => `${prefix}<redacted>`);
+  const n = text.length;
+  let out = '';
+  let copied = 0;
+  let i = 0;
+  while (i < n) {
+    if (!isNameUnit(text.charCodeAt(i))) {
+      i += 1;
+      continue;
+    }
+    const runStart = i;
+    while (i < n && isNameUnit(text.charCodeAt(i))) i += 1;
+    const runEnd = i;
+    if (!runHoldsKeyword(text, runStart, runEnd)) continue;
+    let sep = runEnd;
+    while (sep < n && WHITESPACE_UNIT[text.charCodeAt(sep)] === 1) sep += 1;
+    if (sep >= n || (text[sep] !== ':' && text[sep] !== '=')) continue;
+    let valueStart = sep + 1;
+    while (valueStart < n && WHITESPACE_UNIT[text.charCodeAt(valueStart)] === 1) valueStart += 1;
+    if (valueStart >= n) continue;
+    let valueEnd = valueStart;
+    while (valueEnd < n && WHITESPACE_UNIT[text.charCodeAt(valueEnd)] !== 1) valueEnd += 1;
+    out += text.slice(copied, valueStart) + '<redacted>';
+    copied = valueEnd;
+    i = valueEnd;
+  }
+  return out + text.slice(copied);
 }
 
 /** Terminal colour and cursor codes: they carry nothing a reader of the evidence needs, and cost a third of its room. */
