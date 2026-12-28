@@ -1,0 +1,366 @@
+/**
+ * The decision-inbox page is a pure function of a snapshot: data in, HTML string out (UI-1 structure).
+ * These tests build snapshots by hand and read the page at a FIXED clock (NOW), so every waiting time,
+ * expiry and ordering is exact.
+ */
+import { describe, expect, it } from 'vitest';
+import { inbox as core } from '@projectos/core';
+import type { PlatformStopRead, PlatformStopRecord } from '../src/loop/platformStop.js';
+import { renderPage, cardStatusOf, waitingText, type PageView } from '../src/ui/render.js';
+import type { ProjectStatus } from '../src/ui/snapshot.js';
+import { NOW, PROJECT, TENANT } from './support/uiWorld.js';
+
+const card = (over: Partial<core.DecisionCard> & { id: string; what: string }, input: Partial<core.CreateCardInput> = {}): core.DecisionCard => {
+  const made = core.createCard({
+    id: over.id,
+    tenantId: TENANT,
+    project: PROJECT,
+    employee: 'fixture',
+    category: 'internal',
+    kind: 'internal-change',
+    what: over.what,
+    why: 'A reason.',
+    cost: { amountPence: 0, display: 'no cost' },
+    risk: 'low',
+    reversible: true,
+    exactPayload: { type: 'change', summary: 'Update the notes' },
+    sourceRef: { evidenceRefs: [] },
+    createdAt: '2026-12-27T08:00:00Z',
+    expiresAt: '2027-01-10T00:00:00Z',
+    ...input,
+  });
+  if (!made.ok) throw new Error(made.error);
+  return { ...made.value, ...over };
+};
+
+const absentStop: PlatformStopRead = { kind: 'absent', path: '/state/platform-stop.json' };
+
+function snap(over: Partial<PageView> = {}): PageView {
+  return {
+    asOf: NOW,
+    stop: absentStop,
+    checkout: { ok: true, tenant: TENANT, project: PROJECT },
+    integrity: { ok: true },
+    cards: [],
+    projects: [],
+    ownProjects: { ok: true, projects: [], total: 0 },
+    ...over,
+  };
+}
+
+describe('the page: structure, zero script, phone layout', () => {
+  it('renders a phone-first page with no script, no external asset and no form', () => {
+    const html = renderPage(snap());
+    expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
+    expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">');
+    expect(html).toContain('<meta http-equiv="refresh" content="30">');
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<link\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toMatch(/<form\b/i);
+    expect(html).not.toMatch(/\son[a-z]+=/i);
+    expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes">');
+    expect(html).toContain('max-width');
+  });
+
+  it('shows the sections in order, in plain English', () => {
+    const html = renderPage(snap());
+    const at = (s: string) => html.indexOf(s);
+    expect(at('Needs your decision')).toBeGreaterThan(0);
+    expect(at('Needs your decision')).toBeLessThan(at('Status'));
+    expect(at('Status')).toBeLessThan(at('My projects'));
+    expect(at('My projects')).toBeLessThan(at('Recent decisions'));
+  });
+});
+
+describe('the banner: platform stop and store integrity', () => {
+  it('shows an unmistakable banner when the emergency stop is engaged, with the reason inert', () => {
+    const record = { state: 'engaged', stopId: 'stop_1', engagedAt: '2026-12-27T09:30:00Z', reason: '<b>halt</b>\u202e' } as unknown as PlatformStopRecord;
+    const html = renderPage(snap({ stop: { kind: 'ok', path: '/state/platform-stop.json', record } }));
+    expect(html).toContain('EMERGENCY STOP IS ENGAGED');
+    expect(html).toContain('stop_1');
+    expect(html).toContain('&lt;b&gt;halt&lt;/b&gt;');
+    expect(html).not.toContain('\u202e');
+  });
+
+  it('says the stop is not engaged only when it is absent or lifted', () => {
+    expect(renderPage(snap({ stop: absentStop }))).toContain('Emergency stop: not engaged');
+    const lifted = { state: 'lifted', stopId: 'stop_1', engagedAt: '2026-12-27T09:30:00Z', reason: 'x' } as unknown as PlatformStopRecord;
+    expect(renderPage(snap({ stop: { kind: 'ok', path: '/p', record: lifted } }))).toContain('Emergency stop: not engaged');
+  });
+
+  it('shows an UNREADABLE stop as unknown and treated as stopped, never as inactive', () => {
+    const html = renderPage(snap({ stop: { kind: 'unreadable', path: '/state/platform-stop.json', why: 'it could not be parsed' } }));
+    expect(html).toContain('EMERGENCY STOP STATE UNKNOWN');
+    expect(html).toContain('treated as STOPPED');
+    expect(html).not.toContain('not engaged');
+    const unresolved = renderPage(snap({ stop: { kind: 'unresolvable' } }));
+    expect(unresolved).toContain('EMERGENCY STOP STATE UNKNOWN');
+    expect(unresolved).not.toContain('not engaged');
+  });
+
+  it('a store integrity refusal shows the refusal banner and ZERO cards, never an empty inbox', () => {
+    const c = card({ id: 'card_zzzzzz9', what: 'Pay the supplier invoice' }, { category: 'money', cost: { amountPence: 100, display: '£1.00' }, exactPayload: { type: 'payment', amountPence: 100, payeeDisplay: 'Acme' } });
+    const html = renderPage(snap({ integrity: { ok: false, reason: 'a committed inbox record was changed' }, cards: [c] }));
+    expect(html).toContain('THE INBOX IS UNAVAILABLE');
+    expect(html).toContain('a committed inbox record was changed');
+    expect(html).not.toContain('Pay the supplier invoice');
+    expect(html).not.toContain('Nothing needs you');
+    expect(html).not.toContain('projectos inbox decide');
+  });
+});
+
+describe('injection: untrusted card text is inert', () => {
+  const evil = card(
+    { id: 'card_evil0001', what: '<script>alert(1)</script>', why: '"><img src=x onerror=1> \u202e\u001b[31mRED' },
+    { exactPayload: { type: 'change', summary: 'ok; whoami' } },
+  );
+
+  it('escapes markup, strips bidi and ANSI controls, and never renders a script or attribute breakout', () => {
+    const html = renderPage(snap({ cards: [evil] }));
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('&quot;&gt;&lt;img src=x onerror=1&gt;');
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<img/i);
+    expect(html).not.toContain('\u202e');
+    expect(html).not.toContain('\u001b');
+    expect(html).toContain('[U+202E]');
+    expect(html).toContain('[U+001B]');
+  });
+
+  it('interpolates only CARD_ID-valid ids into the decide command, and quotes nothing from data', () => {
+    const html = renderPage(snap({ cards: [evil] }));
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action approve</pre>');
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action not-approve</pre>');
+    expect(html).toContain('projectos inbox decide --id card_evil0001 --action feedback --feedback &quot;&lt;write your feedback here&gt;&quot;</pre>');
+    const bad = { ...evil, id: 'card_x; whoami' } as core.DecisionCard;
+    const refused = renderPage(snap({ cards: [bad] }));
+    expect(refused).not.toContain('--id card_x; whoami');
+    expect(refused).not.toContain('projectos inbox decide --id');
+    expect(refused).toContain('Command not shown');
+  });
+
+  it('escapes project names and paths in the projects sections', () => {
+    const html = renderPage(
+      snap({
+        ownProjects: { ok: true, projects: [{ projectId: 'p<i>x', domain: 'develop', governedRoot: '/work/"><b>', rootPresent: false, head: null, headNote: 'not read' }], total: 1 },
+      }),
+    );
+    expect(html).toContain('p&lt;i&gt;x');
+    expect(html).toContain('/work/&quot;&gt;&lt;b&gt;');
+    expect(html).not.toContain('<b>');
+  });
+});
+
+function proj(over: Partial<ProjectStatus>): ProjectStatus {
+  return { projectId: 'x', status: 'unknown', rawStatus: null, since: null, blockers: [], waiting: [], waitingTotal: 0, pendingOther: [], pendingOtherTotal: 0, problems: [], note: '', ...over };
+}
+
+describe('fixed-clock timing, ordering and status vocabulary', () => {
+  it('waiting time is exact from createdAt and the fixed clock', () => {
+    expect(waitingText('2026-12-27T08:00:00Z', NOW)).toBe('2 hours');
+    expect(waitingText('2026-12-27T09:30:00Z', NOW)).toBe('30 minutes');
+    expect(waitingText('2026-12-20T10:00:00Z', NOW)).toBe('7 days');
+  });
+
+  it('a waiting time is "not recorded" when createdAt is unreadable or after now, never invented', () => {
+    expect(waitingText('not a time', NOW)).toBe('not recorded');
+    expect(waitingText('2026-12-27T11:00:00Z', NOW)).toBe('not recorded');
+    expect(waitingText(undefined as unknown as string, NOW)).toBe('not recorded');
+  });
+
+  it('orders the batch money first (largest first), then client, then internal; irreversible pinned on top of its category', () => {
+    const money = (id: string, amount: number) =>
+      card({ id, what: `Pay ${id}` }, { category: 'money', cost: { amountPence: amount, display: 'x' }, exactPayload: { type: 'payment', amountPence: amount, payeeDisplay: 'Acme' } });
+    const html = renderPage(
+      snap({
+        cards: [
+          card({ id: 'card_internal1', what: 'Internal one' }),
+          card({ id: 'card_client0001', what: 'Client one' }, { category: 'client', exactPayload: { type: 'message', body: 'Hi', channel: 'email', recipientDisplay: 'Sam' } }),
+          money('card_moneysmall', 1000),
+          money('card_moneybig00', 90000),
+        ],
+      }),
+    );
+    const at = (s: string) => html.indexOf(s);
+    expect(at('Pay card_moneybig00')).toBeLessThan(at('Pay card_moneysmall'));
+    expect(at('Pay card_moneysmall')).toBeLessThan(at('Client one'));
+    expect(at('Client one')).toBeLessThan(at('Internal one'));
+    expect(html).toContain('2 payments totalling £910.00.');
+  });
+
+  it('shows the expiry line and the irreversible banner from the card state', () => {
+    const irreversible = card({ id: 'card_irrev0001', what: 'Send the letter' }, { reversible: false, category: 'client', exactPayload: { type: 'message', body: 'Hi', channel: 'email', recipientDisplay: 'Sam' } });
+    const html = renderPage(snap({ cards: [irreversible] }));
+    expect(html).toContain('This cannot be undone.');
+    expect(html).toContain('Can be undone: no');
+    const expired = card({ id: 'card_expd0001', what: 'Old note', expiresAt: '2026-12-02T00:00:00Z', createdAt: '2026-12-01T00:00:00Z' });
+    expect(renderPage(snap({ cards: [expired] }))).toContain('Expired. Nothing was done.');
+  });
+
+  it('maps every stored state to one plain status, and an approval is never shown as carried out', () => {
+    const w = card({ id: 'card_stat0001', what: 'x' });
+    expect(cardStatusOf(w, NOW).key).toBe('waiting');
+    expect(cardStatusOf({ ...w, expiresAt: '2026-12-28T00:00:00Z' }, NOW).key).toBe('waiting');
+    expect(cardStatusOf({ ...w, expiresAt: '2026-12-01T00:00:00Z' }, NOW).key).toBe('expired');
+    const approved = { ...w, state: 'approved' as const, decision: { action: 'approve' as const, by: 'owner-terminal', at: '2026-12-27T09:00:00Z', feedbackText: null, feedbackAudioRef: null, payloadHashApproved: w.payloadHash } };
+    const apStatus = cardStatusOf(approved, NOW);
+    expect(apStatus.key).toBe('approved');
+    expect(apStatus.label).toContain('not yet recorded as carried out');
+    expect(cardStatusOf({ ...approved, state: 'done' }, NOW).label).toBe('Done');
+    expect(cardStatusOf({ ...approved, state: 'failed' }, NOW).key).toBe('failed');
+    expect(cardStatusOf({ ...w, state: 'rejected' }, NOW).key).toBe('rejected');
+    expect(cardStatusOf({ ...w, state: 'void' }, NOW).key).toBe('void');
+    expect(cardStatusOf({ ...w, state: 'something-else' as core.CardState }, NOW).key).toBe('unknown');
+  });
+
+  it('project status uses the vocabulary done / in flight / blocked / waiting / not recorded, with the raw recorded status', () => {
+    const html = renderPage(
+      snap({
+        projects: [
+          proj({ projectId: 'projectos', status: 'done', rawStatus: 'COMPLETE', since: '2026-12-20T00:00:00Z' }),
+          proj({ projectId: 'alpha', status: 'blocked', rawStatus: 'ACTIVE', blockers: ['waiting on a key'] }),
+          proj({ projectId: 'beta', status: 'unknown', note: 'not recorded: no state file' }),
+        ],
+      }),
+    );
+    expect(html).toContain('Done');
+    expect(html).toContain('recorded as: COMPLETE');
+    expect(html).toContain('Blocked');
+    expect(html).toContain('waiting on a key');
+    expect(html).toContain('Not recorded');
+    expect(html).toContain('no state file');
+  });
+
+  it('an unreadable source is shown as unreadable, not as an empty list', () => {
+    const html = renderPage(snap({ ownProjects: { ok: false, reason: 'the installation registry could not be read' } }));
+    expect(html).toContain('the installation registry could not be read');
+    expect(html).not.toContain('No projects');
+  });
+});
+
+describe('payload: shown in full or refused, never truncated', () => {
+  it('shows every field of a payload that fits', () => {
+    const c = card({ id: 'card_full0001', what: 'Reply to Sam' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam Lee', body: 'Line one\nLine two' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('Line one');
+    expect(html).toContain('Line two');
+    expect(html).toContain(`fingerprint: ${c.payloadHash}`);
+  });
+
+  it('refuses to show a payload that cannot be shown in full, and offers no decision for it', () => {
+    const huge = 'x'.repeat(4001);
+    const c = card({ id: 'card_huge0001', what: 'Long message' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: huge } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('cannot be shown in full');
+    expect(html).not.toContain(huge.slice(0, 50));
+    expect(html).toContain('it cannot be decided from here');
+    expect(html, 'no decide command for a payload that cannot be shown in full').not.toContain('projectos inbox decide');
+  });
+});
+
+describe('R6: an exact payload is shown exactly, or no decision is offered for it (Gemini delta finding 2)', () => {
+  const offered = (id: string): string => `projectos inbox decide --id ${id}`;
+
+  it('a tab in a single-line recipient refuses the payload: no decide command, and no stand-in appears', () => {
+    const c = card({ id: 'card_r6tab001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam\tLee', body: 'Hi' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('cannot be shown in full');
+    expect(html).not.toContain(offered('card_r6tab001'));
+    expect(html).not.toContain('[U+0009]');
+  });
+
+  it('a tab in a single-line payee refuses the payload', () => {
+    const c = card({ id: 'card_r6tab002', what: 'Pay' }, { category: 'money', kind: 'payment', cost: { amountPence: 1000, display: core.formatPounds(1000) }, exactPayload: { type: 'payment', amountPence: 1000, payeeDisplay: 'Acme\tLtd' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6tab002'));
+  });
+
+  it('a line break in the single-line type refuses the payload', () => {
+    // A type that is not one of the store's kinds, with a line break in it: the cast is the test's own, to build the bad value.
+    const badType = 'change\nfake' as unknown as 'change';
+    const c = card({ id: 'card_r6type01', what: 'Change' }, { category: 'internal', exactPayload: { type: badType, summary: 'Update notes' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6type01'));
+    expect(html).not.toContain('[U+000A]');
+  });
+
+  it('a tab in a detail value refuses the payload (a detail is one line)', () => {
+    const c = card({ id: 'card_r6det001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'Hi', details: { Ref: 'a\tb' } } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain(offered('card_r6det001'));
+  });
+
+  it('a detail key keeps its exact spacing: it is rendered inside the exact span', () => {
+    const c = card({ id: 'card_r6det002', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'Hi', details: { 'two  spaces': 'v' } } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('<span class="exact">two  spaces</span>');
+    expect(html).toContain(offered('card_r6det002'));
+  });
+
+  it('a tab inside the multi-line body is shown as it is, and its decision is offered', () => {
+    const c = card({ id: 'card_r6body1', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'col1\tcol2' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('col1\tcol2');
+    expect(html).toContain(offered('card_r6body1'));
+  });
+});
+
+describe('history', () => {
+  it('lists recent decisions from the store with their recorded decision', () => {
+    const decided = { ...card({ id: 'card_hist0001', what: 'Old decision' }), state: 'rejected' as const, decision: { action: 'not-approve' as const, by: 'owner-terminal', at: '2026-12-26T09:00:00Z', feedbackText: null, feedbackAudioRef: null, payloadHashApproved: 'sha256:x' } };
+    const html = renderPage(snap({ cards: [decided] }));
+    expect(html).toContain('Old decision');
+    expect(html).toContain('Not approved');
+  });
+});
+
+describe('approvals, line endings, caps and truncation, as the owner reads them', () => {
+  it('an approved card past its expiry says the approval expired and that no outcome is recorded (never "carried out")', () => {
+    const w = card({ id: 'card_expap001', what: 'Send the invoice' });
+    const approvedPast = {
+      ...w,
+      state: 'approved' as const,
+      expiresAt: '2026-12-02T00:00:00Z',
+      decision: { action: 'approve' as const, by: 'owner-terminal', at: '2026-12-01T09:00:00Z', feedbackText: null, feedbackAudioRef: null, payloadHashApproved: w.payloadHash },
+    };
+    expect(cardStatusOf(approvedPast, NOW).key).toBe('approved-expired');
+    const html = renderPage(snap({ cards: [approvedPast] }));
+    expect(html).toContain('Approval expired; execution outcome not recorded.');
+    expect(html).not.toMatch(/carried out<\/|Done</);
+  });
+
+  it('a payload with CRLF line breaks is shown with LF, in full, and its command is offered', () => {
+    const c = card({ id: 'card_crlf0001', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'line one\r\nline two' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).toContain('line one\nline two');
+    expect(html).not.toContain('\r');
+    expect(html).toContain('projectos inbox decide --id card_crlf0001 --action approve</pre>');
+  });
+
+  it('a payload with a bare carriage return cannot be shown in full, so no decision command is offered for it', () => {
+    const c = card({ id: 'card_crlf0002', what: 'Reply' }, { category: 'client', exactPayload: { type: 'message', channel: 'email', recipientDisplay: 'Sam', body: 'a\rb' } });
+    const html = renderPage(snap({ cards: [c] }));
+    expect(html).not.toContain('projectos inbox decide --id card_crlf0002');
+    expect(html).toContain('The exact thing cannot be shown in full');
+  });
+
+  it('more decisions than the page lists say how many are shown, of how many', () => {
+    const many = Array.from({ length: 51 }, (_, i) => card({ id: `card_cap${String(i).padStart(5, '0')}`, what: `Item ${String(i)}` }));
+    const html = renderPage(snap({ cards: many }));
+    expect(html).toContain('Showing 50 of 51 decisions.');
+  });
+
+  it('a project with more waiting approvals than it lists says how many are shown, of how many', () => {
+    const waiting = Array.from({ length: 20 }, (_, i) => ({ id: `ap${String(i)}`, requestedAt: '2026-12-27T08:00:00Z', what: `Step ${String(i)}` }));
+    const html = renderPage(snap({ projects: [proj({ projectId: 'busy', status: 'waiting', waiting, waitingTotal: 25 })] }));
+    expect(html).toContain('Showing 20 of 25.');
+  });
+
+  it('a list of own projects that is truncated says so, and each project says its status is not recorded here', () => {
+    const projects = Array.from({ length: 12 }, (_, i) => ({ projectId: `p${String(i)}`, domain: 'develop', governedRoot: `/work/p${String(i)}`, rootPresent: false, head: null, headNote: 'not read' }));
+    const html = renderPage(snap({ ownProjects: { ok: true, projects, total: 13 } }));
+    expect(html).toContain('Showing 12 of 13 projects. The list is truncated.');
+    expect(html).toContain('Status: not recorded. The status page shows the project this checkout is.');
+  });
+});

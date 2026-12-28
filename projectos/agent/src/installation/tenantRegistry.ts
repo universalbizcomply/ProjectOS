@@ -351,7 +351,8 @@ export function writeTenantReceipt(sys: System, stateDir: string, blob: string, 
  * THE CHECKOUT.
  * ------------------------------------------------------------------------------------------- */
 
-const pathKey = (path: string): string =>
+/** One spelling per folder on Windows: separators, trailing slash and ASCII letter case. Shared with the page's folder check. */
+export const pathKey = (path: string): string =>
   path.split(String.fromCharCode(92)).join('/').replace(/\/+$/, '').replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 export type CanonicalCheckout = { readonly ok: true; readonly root: string } | TenantRefusal;
