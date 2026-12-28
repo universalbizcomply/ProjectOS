@@ -14,7 +14,7 @@ import { engagePlatformStop } from '../src/loop/platformStop.js';
 import { nodeSystem, type System } from '../src/system.js';
 import { serveUi, uiServeOptions, UI_DEFAULT_PORT } from '../src/commands/ui.js';
 import { createPage } from '../src/ui/page.js';
-import { startUiServer, UI_SECURITY_HEADERS, type UiHandle } from '../src/ui/server.js';
+import { startUiServer, UI_SECURITY_HEADERS, type UiApp, type UiHandle } from '../src/ui/server.js';
 import {
   canonicalPath,
   cleanupScratch,
@@ -70,9 +70,16 @@ interface Reply {
   readonly body: string;
 }
 
-function send(port: number, method: string, path: string, host?: string): Promise<Reply> {
+/** The key of each test server, by port: a request carries it unless a test says otherwise (UI-2a N1). */
+const KEYS = new Map<number, string>();
+const basicOf = (key: string): string => `Basic ${Buffer.from(`owner:${key}`, 'utf8').toString('base64')}`;
+
+function send(port: number, method: string, path: string, host?: string, extra: Record<string, string> = {}, withKey = true): Promise<Reply> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers: host === undefined ? {} : { Host: host } }, (res) => {
+    const key = KEYS.get(port);
+    const headers: Record<string, string> = { ...(host === undefined ? {} : { Host: host }), ...extra };
+    if (withKey && key !== undefined) headers['Authorization'] = basicOf(key);
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
@@ -85,7 +92,8 @@ function send(port: number, method: string, path: string, host?: string): Promis
 /** A request with NO Host header at all, written to the socket (a client library would add one). */
 function rawNoHost(port: number): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {
-    const sock = connect({ host: '127.0.0.1', port }, () => sock.write('GET / HTTP/1.0\r\n\r\n'));
+    const auth = KEYS.has(port) ? `Authorization: ${basicOf(KEYS.get(port) as string)}\r\n` : '';
+    const sock = connect({ host: '127.0.0.1', port }, () => sock.write(`GET / HTTP/1.0\r\n${auth}\r\n`));
     let data = '';
     sock.on('data', (c: Buffer) => (data += c.toString('utf8')));
     sock.on('end', () => resolve({ status: Number(/^HTTP\/1\.[01] (\d{3})/.exec(data)?.[1] ?? 0) }));
@@ -126,10 +134,21 @@ function governed(): Fixture {
 
 const open: UiHandle[] = [];
 
+/** An app that answers nothing useful: for the tests that only exercise the HTTP layer. */
+export function stubApp(): UiApp {
+  return {
+    html: async () => '',
+    review: async () => ({ status: 200, html: '' }),
+    send: async () => ({ status: 403 }),
+    refuse: () => undefined,
+  };
+}
+
 /** The page as the real composer builds it, on a real server. `refreshMs` 0 gathers on every request. */
 async function serve(fx: Fixture, sys: System, refreshMs = 0): Promise<UiHandle> {
   const page = createPage({ sys, root: fx.root, source: { installRoot: fx.inst.root, stateDir: fx.inst.stateDir }, refreshMs });
-  const h = await startUiServer({ port: 0, html: () => page.html() });
+  const h = await startUiServer({ port: 0, app: page });
+  KEYS.set(h.port, h.key);
   open.push(h);
   return h;
 }
@@ -148,10 +167,11 @@ describe('routes, methods and the Host check (invariants 1, 3, 8)', () => {
     const r = await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`);
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
-    expect(r.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    expect(r.headers['content-security-policy']).toBe("default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     expect(r.headers['x-content-type-options']).toBe('nosniff');
     expect(r.headers['x-frame-options']).toBe('DENY');
-    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    // The page carries a form, so the browser sends a real Origin on its POST (UI-2a N3).
+    expect(r.headers['referrer-policy']).toBe('same-origin');
     expect(r.headers['cache-control']).toBe('no-store');
     expect(Object.keys(r.headers).filter((k) => k.startsWith('access-control-'))).toEqual([]);
     expect(UI_SECURITY_HEADERS['Cache-Control']).toBe('no-store');
@@ -178,23 +198,36 @@ describe('routes, methods and the Host check (invariants 1, 3, 8)', () => {
     expect((await send(h.port, 'GET', '/other', `127.0.0.1:${h.port}`)).status).toBe(404);
   });
 
-  it('refuses every other method with 405 and says which two are allowed', async () => {
+  it('refuses every method the page does not take with 405 and says which are allowed (POST only on the note paths)', async () => {
     const fx = governed();
     const h = await serve(fx, fixedClock());
-    for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+    const post = await send(h.port, 'POST', '/', `127.0.0.1:${h.port}`);
+    expect(post.status).toBe(405);
+    expect(post.headers['allow']).toBe('GET, HEAD');
+    for (const method of ['PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
       const r = await send(h.port, method, '/', `127.0.0.1:${h.port}`);
       expect(r.status, method).toBe(405);
-      expect(r.headers['allow']).toBe('GET, HEAD');
+      expect(r.headers['allow']).toBe('GET, HEAD, POST');
     }
+    // A GET to a note path is refused and spends nothing (N5).
+    const get = await send(h.port, 'GET', '/note/send', `127.0.0.1:${h.port}`);
+    expect(get.status).toBe(405);
+    expect(get.headers['allow']).toBe('POST');
   });
 
-  it('refuses a foreign Host header and a request with no Host at all (DNS rebinding), and accepts localhost:port', async () => {
+  it('refuses a foreign Host header and a request with no Host at all (DNS rebinding), and refuses localhost too (UI-2a N2)', async () => {
     const fx = governed();
     const h = await serve(fx, fixedClock());
     expect((await send(h.port, 'GET', '/', `evil.example:${h.port}`)).status).toBe(403);
     expect((await send(h.port, 'GET', '/', `127.0.0.1:${h.port + 1}`)).status).toBe(403);
     expect((await rawNoHost(h.port)).status).toBe(403);
-    expect((await send(h.port, 'GET', '/', `localhost:${h.port}`)).status).toBe(200);
+    // The same request with no key is refused by the key check first (N1), before the Host check is reached.
+    KEYS.delete(h.port);
+    expect((await rawNoHost(h.port)).status).toBe(401);
+    KEYS.set(h.port, h.key);
+    // One host, one origin: `localhost` is not accepted, for reads as well.
+    expect((await send(h.port, 'GET', '/', `localhost:${h.port}`)).status).toBe(403);
+    expect((await send(h.port, 'GET', '/', `127.0.0.1:${h.port}`)).status).toBe(200);
   });
 
   it('answers 503 and never throws when the socket has no address', async () => {
@@ -307,21 +340,21 @@ describe('bounded git work (invariant 11, item G)', () => {
       },
     };
     const page = createPage({ sys, root: fx.root, source: { installRoot: fx.inst.root, stateDir: fx.inst.stateDir }, refreshMs: 2000, clock: () => now });
-    await page.html();
+    await page.html(true);
     const afterFirst = counted.gitRuns.length;
     expect(afterFirst, 'the first gather ran git').toBeGreaterThan(0);
-    await page.html();
+    await page.html(true);
     expect(counted.gitRuns.length, 'the second request is answered from the first gather, which finished just now').toBe(afterFirst);
   });
 });
 
 describe('the command: options and words are refused, never ignored (no way to reach the page from elsewhere)', () => {
   it('the default port is 4317 and a numeric --port is taken', () => {
-    expect(uiServeOptions({})).toEqual({ ok: true, port: UI_DEFAULT_PORT });
+    expect(uiServeOptions({})).toEqual({ ok: true, port: UI_DEFAULT_PORT, status: [] });
     expect(UI_DEFAULT_PORT).toBe(4317);
-    expect(uiServeOptions({ port: '8080' })).toEqual({ ok: true, port: 8080 });
-    expect(uiServeOptions({ port: '0' })).toEqual({ ok: true, port: 0 });
-    expect(uiServeOptions({ port: '65535' })).toEqual({ ok: true, port: 65535 });
+    expect(uiServeOptions({ port: '8080' })).toEqual({ ok: true, port: 8080, status: [] });
+    expect(uiServeOptions({ port: '0' })).toEqual({ ok: true, port: 0, status: [] });
+    expect(uiServeOptions({ port: '65535' })).toEqual({ ok: true, port: 65535, status: [] });
   });
 
   it('refuses --host and --bind by name, and any other flag', () => {
@@ -350,6 +383,6 @@ describe('the command: options and words are refused, never ignored (no way to r
   });
 
   it('startUiServer refuses any host other than 127.0.0.1 before it opens a socket', async () => {
-    await expect(startUiServer({ port: 0, host: '0.0.0.0', html: async () => '' })).rejects.toThrow(/127\.0\.0\.1 only/);
+    await expect(startUiServer({ port: 0, host: '0.0.0.0', app: stubApp() })).rejects.toThrow(/127\.0\.0\.1 only/);
   });
 });

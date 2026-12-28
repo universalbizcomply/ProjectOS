@@ -166,6 +166,9 @@ export type BoundedListing =
   | { readonly kind: 'over' }
   | { readonly kind: 'failed' };
 
+/** How a checked exclusive create ended (see `System.createExclusiveChecked`). */
+export type ExclusiveCreate = 'created' | 'exists' | 'partial' | 'failed';
+
 /** What `statWithin` found at a path. See the member's own note. */
 export interface WithinStat {
   readonly kind: 'file' | 'dir' | 'nothing' | 'no';
@@ -252,6 +255,13 @@ export interface System {
    * ledger, where a lost update means a spent grant looks unused. Never throws.
    */
   createExclusive(path: string, content: string): boolean;
+  /**
+   * The same create, but it SAYS what happened, so a caller can tell "something else already holds this name" from "this call
+   * made the file and then failed to write it" (UI-2a M4). `created`: this call made the file and wrote all of it. `exists`:
+   * the name was taken before this call, and this call did NOT touch it. `partial`: this call made the file and the write or
+   * close failed, so the file is this call's to remove. `failed`: no file was made. Optional: absent means the caller refuses.
+   */
+  createExclusiveChecked?(path: string, content: string): ExclusiveCreate;
   /** Delete a file. `true` if it is gone afterwards, including when it was never there. Never throws. */
   removeFile(path: string): boolean;
   /** Run a command, capturing output. Never throws; non-zero code is returned. */
@@ -747,6 +757,29 @@ export const nodeSystem: System = {
       return true;
     } catch {
       return false;
+    }
+  },
+  createExclusiveChecked(path, content) {
+    let fd: number;
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      // 'wx' through openSync: EEXIST means the name was taken BEFORE this call, so this call owns nothing at it.
+      fd = openSync(path, 'wx');
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'failed';
+    }
+    // From here the file is this call's own: any failure after the open is 'partial' and the caller removes it.
+    try {
+      writeFileSync(fd, content, 'utf8');
+      closeSync(fd);
+      return 'created';
+    } catch {
+      try {
+        closeSync(fd);
+      } catch {
+        // already closed, or failed to close: the caller checks what is left on disk
+      }
+      return 'partial';
     }
   },
   removeFile(path) {

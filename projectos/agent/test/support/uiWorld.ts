@@ -37,7 +37,8 @@ export function scratch(label: string): string {
   return d;
 }
 export function cleanupScratch(): void {
-  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+  // Windows holds a browser profile for a moment after its process ends, so a removal is retried before it is given up.
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
 }
 
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid'];

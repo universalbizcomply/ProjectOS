@@ -79,7 +79,7 @@ function writeWork(root: string, over: Record<string, unknown> = {}): void {
 
 async function pageOf(g: Governed, sys: System = fixedClock(), extra: Partial<PageOptions> = {}): Promise<string> {
   const page = createPage({ sys, root: g.root, source: { installRoot: g.inst.root, stateDir: g.inst.stateDir }, refreshMs: 0, ...extra });
-  return page.html();
+  return page.html(true);
 }
 
 /** The current-run article, or '' when the page has none. */

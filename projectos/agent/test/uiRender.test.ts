@@ -39,7 +39,7 @@ function snap(over: Partial<PageView> = {}): PageView {
   return {
     asOf: NOW,
     stop: absentStop,
-    checkout: { ok: true, tenant: TENANT, project: PROJECT },
+    checkout: { ok: true, tenant: TENANT, project: 'owner-desk' },
     integrity: { ok: true },
     cards: [],
     projects: [],
@@ -50,15 +50,18 @@ function snap(over: Partial<PageView> = {}): PageView {
 }
 
 describe('the page: structure, zero script, phone layout', () => {
-  it('renders a phone-first page with no script, no external asset and no form', () => {
+  it('renders a phone-first page with no script, no external asset, and exactly one form: the note box (UI-2a N4)', () => {
     const html = renderPage(snap());
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">');
-    expect(html).toContain('<meta http-equiv="refresh" content="30">');
+    // No automatic refresh any more: a plain Refresh link instead (UI-2a N4).
+    expect(html).not.toMatch(/http-equiv="refresh"/i);
+    expect(html).toContain('href="/">Refresh</a>');
     expect(html).not.toMatch(/<script/i);
     expect(html).not.toMatch(/<link\b/i);
     expect(html).not.toMatch(/<img\b/i);
-    expect(html).not.toMatch(/<form\b/i);
+    expect(html.match(/<form\b/gi)?.length).toBe(1);
+    expect(html).toContain('<form class="notebox" method="post" action="/note/review">');
     expect(html).not.toMatch(/\son[a-z]+=/i);
     expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes">');
     expect(html).toContain('max-width');

@@ -10,7 +10,7 @@
  *     (`statWithin`), and no bigger than `MAX_READ_BYTES` (the size is checked from the entry before any byte is read).
  *     A folder is listed only if it is a real folder reached through real folders (`statWithin`, then `listDirStrict`),
  *     and a folder that cannot be listed THROWS. "Nothing there" is `[]` only when every folder above it was checked.
- *   * NO WRITES. `writeText`, `createExclusive`, `renameFile`, `removeFile`, `appendText` and `syncFile` are refused.
+ *   * NO WRITES. `writeText`, `createExclusive`, `createExclusiveChecked`, `renameFile`, `removeFile`, `appendText` and `syncFile` are refused.
  *   * GIT, NARROWED. Only read subcommands run, each with the hardened environment of `isolatedGit` (no system or global
  *     configuration, no hooks, no replacement objects, no lazy fetch, no prompt), `--no-pager`, `core.pager=cat`,
  *     `core.fsmonitor` off, no credential helper, no signature checks (`log.showSignature` off, `gpg.*.program` blank,
@@ -25,7 +25,7 @@
  * The store (`inboxStore`) is NOT modified: it reads through this wrapper exactly as it reads the real System.
  */
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import type { ExecResult, System, WithinStat } from '../system.js';
+import type { ExclusiveCreate, ExecResult, System, WithinStat } from '../system.js';
 import { pathKey } from '../installation/tenantRegistry.js';
 
 export const GIT_TIMEOUT_MS = 8000;
@@ -527,6 +527,10 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
     },
     writeText: refuseWrite('the page writes nothing (writeText)'),
     createExclusive: refuseWriteFlag('the page writes nothing (createExclusive)'),
+    createExclusiveChecked: (): ExclusiveCreate => {
+      refusals.push('the page writes nothing (createExclusiveChecked)');
+      return 'failed';
+    },
     renameFile: refuseWriteFlag('the page writes nothing (renameFile)'),
     removeFile: refuseWriteFlag('the page writes nothing (removeFile)'),
     appendText: refuseWriteFlag('the page writes nothing (appendText)'),
@@ -542,3 +546,60 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
     gitRefusal,
   };
 }
+
+/** The only file name the note store creates: six digits and `.json`. */
+const NOTE_FILE_NAME = /^\d{6}\.json$/;
+/** One folder name on the way to a note: no separator, no `..`, no empty part (`.projectops` and a tenant id both pass). */
+const SAFE_STEP = /^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/**
+ * How a note file create ended. `taken`: the name was held by something else before this call, and it was not touched.
+ * `kept`: a file this call made is left, and this call could not remove it (the caller says so).
+ */
+export type NoteFileCreate = 'created' | 'taken' | 'failed' | 'kept' | 'unsafe';
+
+/**
+ * THE ONE NOTE WRITE (UI-2a M1, M4). The only capability in the agent that creates a note file, and the only code that
+ * removes one. It is NOT on the page's System: `uiSystem` refuses every write. Only notes/noteStore.ts calls it.
+ *
+ *   * THE PATH IS FIXED: `root`, then the folders named in `segments`, then ONE new file `fileName` (six digits and .json).
+ *   * EVERY STEP IS CHECKED FIRST: each folder on the way is a real folder, or is missing with every folder above it real
+ *     (`statWithin`: a link or a junction on the way is `no`, even one that points inside the checkout). The file's own
+ *     name must be free. Anything else is `unsafe`, and nothing is written.
+ *   * A FAILED CREATE REMOVES ONLY THAT FILE, and only when this call made it (`createExclusiveChecked` says so: a name that
+ *     was taken before is `taken` and is never touched). Nothing else in the folder is ever touched.
+ *   * A CLEAN-UP THAT FAILS IS TRIED ONCE MORE (UI-2a F2). If the file is still there after both tries, the answer is `kept`,
+ *     and the send names that file.
+ *   * RESIDUAL, STATED: a torn file can remain after a killed process, or after a clean-up that failed twice. It is always
+ *     named (every later read names it as not a valid note), never silent, and a torn file never parses, so it is never
+ *     read as a note. A file that was written WHOLE and then failed only to close is a complete note, and is read as one.
+ */
+export function createNoteFileWithin(sys: System, root: string, segments: readonly string[], fileName: string, content: string): NoteFileCreate {
+  if (!NOTE_FILE_NAME.test(fileName) || segments.some((s) => !SAFE_STEP.test(s))) return 'unsafe';
+  if (sys.statWithin === undefined || sys.createExclusiveChecked === undefined || sys.removeFile === undefined) return 'unsafe';
+  if (folderState(sys, root).kind !== 'dir') return 'unsafe';
+  let at = root;
+  for (const step of segments) {
+    at = join(at, step);
+    const kind = sys.statWithin(root, at).kind;
+    if (kind !== 'dir' && kind !== 'nothing') return 'unsafe';
+  }
+  const file = join(at, fileName);
+  if (sys.statWithin(root, file).kind !== 'nothing') return 'unsafe';
+  const made = sys.createExclusiveChecked(file, content);
+  // A name that something else took between the check above and this create is NOT ours: nothing at it is touched.
+  if (made === 'created') return 'created';
+  if (made === 'exists') return 'taken';
+  if (made === 'failed') return 'failed';
+  // 'partial': this call made the file and failed to finish it. Only that file is removed, and only as a plain single-name file.
+  const left = sys.statWithin(root, file);
+  if (left.kind === 'nothing') return 'failed';
+  if (left.kind !== 'file' || left.links !== 1) return 'kept';
+  // F2: the removal is tried once more when the first try leaves the file; still there after both, the answer is 'kept'.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    sys.removeFile(file);
+    if (sys.statWithin(root, file).kind === 'nothing') return 'failed';
+  }
+  return 'kept';
+}
+

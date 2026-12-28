@@ -1,7 +1,8 @@
 /**
  * The page, as a PURE function of a view: data in, one HTML string out. No I/O, no clock read (the time is the view's
- * `asOf`, and the greeting's hour is the view's `hour`), no script, no form, no button, no input, no textarea, no link to
- * anything but an in-page anchor, and no external asset (UI-1 invariant 8; UI-1d D8, D10). The page's fonts are served by
+ * `asOf`, and the greeting's hour is the view's `hour`), no script, and no link to anything but an in-page anchor, and no
+ * external asset (UI-1 invariant 8; UI-1d D8, D10). The note box is the one form on the page, and only on the owner desk (UI-2a
+ * N4); any other checkout gets the switched-off preview, which has no form, field or button. The page's fonts are served by
  * this page's own server, from fixed paths (server.ts).
  *
  * Every value that came from a card, a project file or the registry goes through `shown()` (made visible, then escaped).
@@ -13,17 +14,49 @@ import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
-import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
+import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, NotesOutcome, UiSnapshot } from './snapshot.js';
+import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
-export interface PageView extends UiSnapshot {
+export interface PageView extends Omit<UiSnapshot, 'notes'> {
   readonly asOf: string;
   readonly stop: PlatformStopRead;
   /** The server's local hour (0 to 23) of `asOf`, for the greeting. Absent: the UTC hour of `asOf`. */
   readonly hour?: number;
+  /** The one-time confirmation line, taken by the page for this request. Null when there is none. */
+  readonly notice?: string | null;
+  /** Refused requests since start (UI-2a N12). */
+  readonly refused?: number;
+  /** The notes, when the view carries them. Absent reads as "could not be read": no partial list is ever shown. */
+  readonly notes?: NotesOutcome;
 }
+
+/** Why a note was not saved, or not kept, in the owner's words. Each is one plain sentence. */
+export type OutcomeKind = 'busy' | 'identity' | 'stop' | 'limit' | 'duplicate' | 'store-full' | 'unreadable' | 'not-saved' | 'uncertain' | 'full' | 'words';
+export interface Outcome {
+  readonly kind: OutcomeKind;
+  /** The reason for an identity or words refusal, shown after the fixed sentence. Escaped like any text. */
+  readonly reason?: string;
+}
+
+const OUTCOME_TEXT: Readonly<Record<OutcomeKind, string>> = {
+  busy: 'Another note is being recorded. Nothing was saved.',
+  identity: 'The desk is not confirmed for notes, so nothing was saved.',
+  stop: "The owner's emergency stop is engaged, or its state is unknown. This note was not saved.",
+  limit: 'The limit of 20 notes an hour has been reached. This note was not saved.',
+  duplicate: 'The same words were sent a moment ago. Nothing was saved.',
+  'store-full': 'The notes folder already holds the most notes the page reads (2,000). This note was not saved.',
+  unreadable: 'Notes could not be read, so this note was not saved.',
+  'not-saved': 'This note was not saved.',
+  uncertain: 'It cannot be told whether this note was saved. Look under Your notes on the front page before sending again.',
+  full: 'Too many notes are waiting to be sent. Nothing was kept.',
+  words: 'This note was not kept.',
+};
+
+/** The line every page ends with: how many requests were refused since start. No detail. */
+export const refusedLine = (n: number): string => `refused requests since start: ${n}`;
 
 export interface CardStatus {
   readonly key: 'waiting' | 'approved' | 'approved-expired' | 'done' | 'failed' | 'rejected' | 'returned' | 'expired' | 'void' | 'unknown';
@@ -200,6 +233,15 @@ code{font:14px/1.4 var(--mono);overflow-wrap:anywhere;word-break:break-word}
 .bottom small{font-size:10px;font-weight:600}
 .bottom .on{color:var(--green)}
 }
+.notebox{display:grid;gap:10px;margin:0}
+.notebox.preview{opacity:.6}
+.notebox .do{margin:0;align-items:center}
+.notebox textarea{font:15px/1.5 var(--sans);color:var(--ink);background:var(--surface-2);border:2px solid var(--line);border-radius:14px;padding:10px 12px;width:100%;min-height:96px;resize:vertical}
+.notebox textarea:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 18px;border:0;border-radius:12px;background:var(--green);color:var(--surface);font:700 14px var(--sans)}
+.linkbtn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;font-weight:700}
+.banner.ok{background:var(--green-soft);color:var(--ink)}
+.refusedline{margin:24px 0 0;font-size:12.5px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 `;
 
@@ -509,6 +551,91 @@ function runTile(run: RunOutcome): string {
   return `<div class="tile"><strong class="word">${shown(run.run.label)}</strong><span>current run</span></div>`;
 }
 
+
+/**
+ * "Your notes" (UI-2a N8): the newest notes, each shown exactly. A note is never under "Needs your decision" and is never
+ * counted in the headline, the badge or the minutes. When the store cannot be read in full, the one line is all that shows.
+ */
+function noteItem(n: NoteRecord): string {
+  return `<article class="card"><p class="fp">${exactTime(n.at)}, ${shown(n.ref)}</p>${preBlock('exact', n.words, true)}</article>`;
+}
+
+function notesBlock(notes: NotesOutcome): string {
+  const head = '<section id="notes"><h2>Your notes</h2>';
+  if (!notes.ok) return `${head}<p class="warn">${shown(notes.reason)}</p></section>`;
+  if (notes.total === 0) return `${head}<p class="muted">No notes yet.</p></section>`;
+  // The recorded line is said only beside a listed note (UI-2a M9): never on an empty or unreadable store.
+  const more = notes.total > notes.newest.length ? `<p class="muted">Showing ${notes.newest.length} of ${notes.total} notes, newest first.</p>` : '';
+  return `${head}<p class="muted">${shown(NOTE_RECORDED_LINE)}</p><div class="cards">${notes.newest.map(noteItem).join('')}</div>${more}</section>`;
+}
+
+/**
+ * The note box (UI-2a N4, M2). On the owner desk it is the real form, and the only thing on the page that writes. On any other
+ * checkout it is the switched-off preview: a box with the words, no form, no field, nothing to post.
+ */
+function noteBoxOf(view: PageView): string {
+  if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
+    return [
+      '<form class="notebox" method="post" action="/note/review">',
+      '<label for="words">Tell the team what you want, in your own words</label>',
+      '<textarea id="words" name="words" rows="4" required></textarea>',
+      '<div class="do"><button type="submit" class="btn">Send</button><span class="ghost" aria-hidden="true">Talk</span></div>',
+      '</form>',
+      '<p class="note">Sending records the note here. Nothing is started from it: no seat receives it and no work begins. Recipients are not chosen yet.</p>',
+    ].join('');
+  }
+  return '<div class="notebox preview"><p class="muted">Notes are kept on the owner desk only. This checkout is not the owner desk, so no note can be sent from here.</p><div class="do"><span class="ghost" aria-hidden="true">Send</span><span class="ghost" aria-hidden="true">Talk</span></div></div>';
+}
+
+/** The plain shell for the pages that are not the inbox: the same look, the same headers, no script. */
+function shellOf(title: string, body: string, refused: number): string {
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="referrer" content="same-origin">',
+    '<meta name="color-scheme" content="light dark">',
+    `<title>${shown(title)}</title>`,
+    `<style>${PAGE_CSS}</style>`,
+    '</head>',
+    '<body>',
+    '<main class="main" style="margin:0 auto;max-width:720px">',
+    body,
+    `<p class="refusedline">${shown(refusedLine(refused))}</p>`,
+    '</main>',
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+}
+
+/** The review page: the words exactly, and the one button that sends them. The token is the only thing the send carries. */
+export function renderReview(words: string, token: string, refused: number): string {
+  const body = [
+    '<h1>Check your note</h1>',
+    '<p>Nothing has been recorded yet. These are your words, exactly as they will be kept:</p>',
+    preBlock('exact', words, true),
+    '<div class="do">',
+    `<form method="post" action="/note/send"><input type="hidden" name="token" value="${shown(token)}"><button type="submit" class="btn">Send this</button></form>`,
+    '<a class="linkbtn" href="/">Go back</a>',
+    '</div>',
+  ].join('');
+  return shellOf('ProjectOS: check your note', body, refused);
+}
+
+/** A plain outcome page: one fixed sentence, the reason when there is one, and a way back. */
+export function renderNoteOutcome(outcome: Outcome, refused: number): string {
+  const reason = outcome.reason === undefined ? '' : ` ${shown(outcome.reason)}.`;
+  const body = [
+    `<h1>${shown(OUTCOME_TEXT[outcome.kind])}</h1>`,
+    reason === '' ? '' : `<p>${reason.trim()}</p>`,
+    '<p><a class="linkbtn" href="/">Go back</a></p>',
+  ].join('');
+  return shellOf('ProjectOS: note', body, refused);
+}
+
 /** The whole page. `view.asOf` is the only clock. */
 export function renderPage(view: PageView): string {
   const asOf = view.asOf;
@@ -543,7 +670,10 @@ export function renderPage(view: PageView): string {
     truncated ||
     ownNotRead ||
     view.run.kind === 'unavailable' ||
-    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note));
+    // Notes that could not be read in full (or not given at all) are not read: never green, never "Nothing needs you." (UI-2a).
+    view.notes?.ok !== true ||
+    // A project the owner asked for (--status) that could not be read is never green (UI-2a M11).
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown'));
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
@@ -639,8 +769,7 @@ export function renderPage(view: PageView): string {
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    '<meta name="referrer" content="no-referrer">',
-    '<meta http-equiv="refresh" content="30">',
+    '<meta name="referrer" content="same-origin">',
     '<meta name="color-scheme" content="light dark">',
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="ProjectOS">',
@@ -662,18 +791,19 @@ export function renderPage(view: PageView): string {
     `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
     '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
-    '<p class="muted read-line">Read-only. This page refreshes every 30 seconds.</p>',
+    `<p class="muted read-line">Read-only, except the note box. <a href="/">Refresh</a></p>`,
+    view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
     `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div><div class="tile"><strong>&mdash;</strong><span>workers</span><em>Not wired yet</em></div></div>`,
-    '<section class="chat" aria-label="Chat, not switched on">',
+    '<section class="chat" aria-label="Note to the team">',
     '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
-    '<div class="ghostbox" aria-hidden="true"><span class="ph">Tell the team what you want, in your own words…</span><span class="ghost">Talk</span><span class="ghost">Send</span></div>',
-    '<p class="note">Preview. Not switched on yet. Sending is not wired on this page.</p>',
+    noteBoxOf(view),
     '</section>',
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,
     '</section>',
+    notesBlock(view.notes ?? { ok: false, reason: NOTES_UNREADABLE }),
     '<section id="status"><h2>Status</h2>',
     projects,
     runBlock(view.run),
@@ -684,7 +814,7 @@ export function renderPage(view: PageView): string {
     '<section id="history"><h2>Recent decisions</h2>',
     historyBlock,
     '</section>',
-    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. Only this computer can open this page.</p></footer>`,
+    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. Only this computer can open this page.</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
     '</main>',
     '</div>',
     '<nav class="bottom" aria-label="Main">',

@@ -41,7 +41,15 @@ const SECRET_NAMES = 'API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PW|CREDENTI
 const ASSIGNED = new RegExp(String.raw`(?<![A-Z0-9_])((?:[A-Z0-9_]{0,50}_)?(?:${SECRET_NAMES})(?:_[A-Z0-9_]{0,50})?\s*=\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)`, 'g');
 const CONFIGURED = /(?<![A-Za-z])((?:password|passwd|pwd|passphrase|secret|credential|token|api[ _.-]?key)(?:[_.-][A-Za-z0-9_.-]*)?\s*:\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const JSON_FIELD = /("[A-Za-z0-9_.-]*(?:api_?key|token|secret|password|passwd|credential)[A-Za-z0-9_.-]*"\s*:\s*)"(?:[^"\\\n]|\\.)*"/gi;
-const URL_PASSWORD = /([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi;
+// The anchor lets a match start only at the first letter of a scheme run (a maximal run of
+// [A-Za-z0-9+.-]). Every letter in the run reaches the same "://", so the unanchored form
+// rescanned the run from each letter (quadratic). The anchor must not be the simpler
+// (?<![a-z0-9+.-]): that refuses runs starting with a digit or + . -, e.g. "1http://u:p@h",
+// and stops redacting them.
+// The (?=[a-z]) in front keeps the lookbehind from running at non-letters, so the linear bound
+// does not rest on the engine skipping those positions by itself. Measured in Node today the
+// pattern is as fast without it; it is kept so that stays true by construction.
+const URL_PASSWORD = /(?=[a-z])(?<![a-z][0-9+.-]*)([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi;
 const AUTH_HEADER = /((?:Proxy-)?Authorization:\s*)([A-Za-z][\w.+-]*\s+)?[^\s"']+/gi;
 const PRIVATE_KEY = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g;
 const JWT = /eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}/g;
