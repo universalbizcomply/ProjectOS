@@ -18,7 +18,7 @@ import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, Note
 import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
-import { usageTile } from './usage.js';
+import { usageIncomplete, usageTile } from './usage.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends Omit<UiSnapshot, 'notes'> {
@@ -674,7 +674,9 @@ export function renderPage(view: PageView): string {
     // Notes that could not be read in full (or not given at all) are not read: never green, never "Nothing needs you." (UI-2a).
     view.notes?.ok !== true ||
     // A project the owner asked for (--status) that could not be read is never green (UI-2a M11).
-    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown'));
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown')) ||
+    // The latest AI work is not read in full (a file unreadable, lines skipped or past the bound, a name ignored, a project left out).
+    usageIncomplete(view.usage);
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;

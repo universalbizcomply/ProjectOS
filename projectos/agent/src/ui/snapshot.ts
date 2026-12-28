@@ -404,7 +404,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const run = runSection(id.checkout, input.root, id.project, limits, budget);
   const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
   const notes = notesSection(id.checkout, input.root, id.tenant, budget, input.noteTail ?? new NoteTail());
-  const usage = usageSectionOf(input.sys, input.source.stateDir, usageTargetsOf(id, input.statusFor ?? []), id.tenant, now(), budget);
+  const usage = usageSectionOf(input.sys, input.source.stateDir, usageTargetsOf(id, input.statusFor ?? []), id.tenant, Date.parse(input.sys.now()), budget);
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
