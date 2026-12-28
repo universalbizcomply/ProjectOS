@@ -337,21 +337,31 @@ function statusSection(nar: NarrowedSystem, root: string, project: string, limit
   return [after === null ? status : unreadStatus(project, `not recorded: ${after}`)];
 }
 
-/** The current run section: its own failure boundary, separate from the status section (UI-1c F6). */
+/**
+ * The current run section: its own failure boundary, separate from the status section (UI-1c F6). The allowance is checked on
+ * EVERY exit, here and not in runOf, so no early return there can skip it (UI-1 item R1): a spent allowance is the row's reason,
+ * never "absent" and never a file reason.
+ */
 function runSection(nar: NarrowedSystem, root: string, project: string, limits: GatherLimits, budget: Budget): RunOutcome {
+  let outcome: RunOutcome;
   try {
-    return runOf(nar, root, project, budget, limits);
+    outcome = runOf(nar, root, project, budget, limits);
   } catch {
-    return { kind: 'unavailable', reason: 'the work record could not be read' };
+    outcome = { kind: 'unavailable', reason: 'the work record could not be read' };
   }
+  budget.checkTime();
+  const spent = budget.spentReason();
+  return spent === null ? outcome : { kind: 'unavailable', reason: spent };
 }
 
 /**
- * The own-projects section. A section that runs past the allowance is unavailable, and says the allowance ran out (UI-1c C9).
- * A section that starts already spent keeps its per-project answers, which name the same reason.
+ * The own-projects section. A section that starts with the allowance spent is refused, and no project of it is read (so no
+ * "not on this computer" can be claimed from an unread folder). A section whose final check reports the allowance spent is
+ * unavailable, whatever it read before (UI-1c C9, UI-1 item R2). The reason shown is the budget reason.
  */
 function ownSection(sys: System, registries: InstallationRegistries, tenant: string, limits: GatherLimits, budget: Budget): OwnProjectsResult {
   const before = budget.spentReason();
+  if (before !== null) return { ok: false, reason: `not read in full: ${before}` };
   let result: OwnProjectsResult;
   try {
     result = ownProjectsOf(sys, registries, tenant, budget, limits);
@@ -360,6 +370,6 @@ function ownSection(sys: System, registries: InstallationRegistries, tenant: str
   }
   budget.checkTime();
   const after = budget.spentReason();
-  if (before === null && after !== null) return { ok: false, reason: `not read in full: ${after}` };
+  if (after !== null) return { ok: false, reason: `not read in full: ${after}` };
   return result;
 }

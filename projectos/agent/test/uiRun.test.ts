@@ -141,17 +141,23 @@ describe('C1 and F1: the work record is read through the page, and each way it i
     const g = governed();
     writeWork(g.root, { state: 'BLOCKED', lastStopCode: 'OWNER_GATE' });
     linkSync(join(g.root, WORK), join(g.root, '.projectops', 'second-name.json'));
-    const run = runBlock(await pageOf(g));
+    const sys = fixedClock();
+    const read = vi.spyOn(sys, 'readText');
+    const run = runBlock(await pageOf(g, sys));
     expect(run).toContain('the work record is a link, a junction or has another name, so it is not read');
     expect(run).not.toContain('Blocked');
+    expect(read.mock.calls.some(([p]) => String(p).endsWith('work.v1.json')), 'the record bytes are never read').toBe(false);
   });
 
   it('F1: a record over the state limit is refused by size, before any byte is read', async () => {
     const g = governed();
     writeWork(g.root);
-    const run = runBlock(await pageOf(g, fixedClock(), { limits: { ...DEFAULT_LIMITS, stateBytes: 64 } }));
+    const sys = fixedClock();
+    const read = vi.spyOn(sys, 'readText');
+    const run = runBlock(await pageOf(g, sys, { limits: { ...DEFAULT_LIMITS, stateBytes: 64 } }));
     expect(run).toContain('the work record is larger than this page reads');
     expect(run).not.toContain('In flight');
+    expect(read.mock.calls.some(([p]) => String(p).endsWith('work.v1.json')), 'the record bytes are never read').toBe(false);
   });
 
   it('F1: a folder where the record should be is refused as not a regular file', async () => {
@@ -185,6 +191,32 @@ describe('C2 and F4: the closed mapping from work state to the run status', () =
       if (state !== 'COMPLETE') expect(got.label, state).not.toMatch(/\b(done|failed)\b/i);
     }
   });
+
+  it('R4g: every state shows its exact label, and a stale stop code is shown only in the four stop states', async () => {
+    const labels: Readonly<Record<string, string>> = {
+      QUEUED: 'In flight (last recorded)',
+      PLANNING: 'In flight (last recorded)',
+      RESUMING: 'In flight (last recorded)',
+      EXECUTING: 'In flight (last recorded)',
+      WAITING_AI: 'In flight (last recorded)',
+      VALIDATING: 'In flight (last recorded)',
+      CORRECTION_REQUIRED: 'In flight (last recorded)',
+      AWAITING_GATE: 'Waiting for a gate decision (last recorded)',
+      WAITING_OWNER: 'Waiting for the owner (last recorded)',
+      GATE_APPROVED: 'Approved by the gate (last recorded). Approval is not yet action.',
+      BLOCKED: 'Blocked (last recorded)',
+      COMPLETE: 'Run finished; closure is tracked separately (not confirmed done)',
+    };
+    const stopStates: ReadonlySet<string> = new Set(['BLOCKED', 'WAITING_OWNER', 'AWAITING_GATE', 'CORRECTION_REQUIRED']);
+    const g = governed();
+    for (const state of WORK_STATES) {
+      writeWork(g.root, { state, lastStopCode: 'REVIEW_OUTSTANDING' });
+      const run = runBlock(await pageOf(g));
+      expect(run, state).toContain(labels[state] ?? '<no label>');
+      if (stopStates.has(state)) expect(run, state).toContain('Last recorded stop: a required review was not established');
+      else expect(run, state).not.toContain('Last recorded stop');
+    }
+  }, 180_000);
 
   it('C2: an unrecognised state is "not recorded", never a guess', () => {
     expect(runStatusOf('SOMETHING_ELSE')).toEqual({ key: 'unknown', label: 'Not recorded' });
@@ -257,6 +289,14 @@ describe('C3 and F5: stop codes through a closed table, with the fixed phrases',
 });
 
 describe('C4: the time is a checkpoint; an invalid time is not shown', () => {
+  it.each(['2026-12-27T00:50:15+01:00', '2026-12-27'])('R4d: %s is parsed by Date but is not a strict UTC instant, so it is not shown', async (updatedAt) => {
+    const g = governed();
+    writeWork(g.root, { updatedAt });
+    const run = runBlock(await pageOf(g));
+    expect(run).toContain('Last checkpoint: not recorded');
+    expect(run).not.toContain(updatedAt);
+  });
+
   it('C4: an invalid time is "not recorded" and the raw text is never shown', async () => {
     const g = governed();
     writeWork(g.root, { updatedAt: 'not a time at all' });
@@ -388,6 +428,24 @@ describe('C8: the run row sits beside the state-file status, and changes neither
     expect(runBlock(html)).toContain('In flight (last recorded)');
     expect(projectBlock(html)).toContain('Not recorded');
     expect(projectBlock(html)).not.toContain('In flight');
+  });
+});
+
+describe('R3 and R4c: the provenance line is on every run row, absent, unavailable and malformed included', () => {
+  it('R4c: the absent row carries the provenance line', async () => {
+    expect(runBlock(await pageOf(governed()))).toContain(RUN_PROVENANCE);
+  });
+
+  it('R4c: the malformed (unavailable) row carries the provenance line', async () => {
+    const g = governed();
+    writeFileSync(join(g.root, WORK), '{ not json');
+    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE);
+  });
+
+  it('R4c: a record that names another project (unavailable) carries the provenance line', async () => {
+    const g = governed();
+    writeWork(g.root, { projectId: 'another-project' });
+    expect(runBlock(await pageOf(g))).toContain(RUN_PROVENANCE);
   });
 });
 

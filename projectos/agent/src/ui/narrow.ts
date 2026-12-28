@@ -360,7 +360,8 @@ function runGit(sys: System, budget: Budget, folder: string, sub: string, rest: 
   let drivers: readonly string[] = [];
   if (FILTER_SUBS.has(sub)) {
     const named = driversOf(sys, folder, budget);
-    if (named === null) return refusedGit('the repository filter settings could not be read');
+    // A scan the shared allowance refused says so (UI-1 item R5); the reason is the budget's, not a file's.
+    if (named === null) return refusedGit(budget.spentReason() ?? 'the repository filter settings could not be read');
     drivers = named;
   }
   const driverOverrides = drivers.flatMap((d) => [
