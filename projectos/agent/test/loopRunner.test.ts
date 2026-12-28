@@ -34,12 +34,13 @@ function priorJudgedAttempt(sys: System, sessionId: string): void {
 import { inMemoryResolverForTests } from '../src/loop/credentialResolver.js';
 import { deriveUnavailabilityId } from '../src/loop/degradedMode.js';
 import { APPROVED_PILOT_POLICY } from '@projectos/core';
-import { PLATFORM_STOP_STATEMENT } from '../src/loop/platformStop.js';
+import { PLATFORM_STOP_STATEMENT, osInstallationStateDir } from '../src/loop/platformStop.js';
+import { nodeInstallationStateDir } from '../src/nodeRuntimeRoot.js';
 import type { AdapterRegistry, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
-import { nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
+import { REVIEWER_ID, nonceOf, requestedReviews, reviewerReply, reviewing, withReviewer } from './support/fakeReviewer.js';
 import { DELTA_BAR, DELTA_NO_BASELINE } from '../src/loop/reviewRoles.js';
 import { reviewedDigest } from '../src/loop/independentReview.js';
-import { ATTESTATION_STATEMENT, reviewBaselinePath } from '../src/loop/reviewerSeats.js';
+import { ATTESTATION_STATEMENT, limitMarkPath, reviewBaselinePath, reviewStateUnverifiable, seatPinPath, seatStateFolders, writeLimitMark } from '../src/loop/reviewerSeats.js';
 import { codexReviewEnvelope, readCodexEvents } from '../src/loop/adapters/codexCli.js';
 import type { System, ExecResult } from '../src/system.js';
 import type { InteractiveHandoff, InteractiveQuestion } from '../src/loop/interactiveGatekeeper.js';
@@ -5321,6 +5322,103 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   });
 
   // ATTESTATION-TESTS-END
+
+  // OS-1a (P1, P3): the production state folder cannot be verified. The environment names a folder that the account profile does not agree
+  // with, so the run must refuse before any reviewer is asked, and nothing in the redirected folder may have an effect.
+  /** A real temp folder, native to this host, used as LOCALAPPDATA for one body and removed afterwards. Its state folder is the production one. */
+  function withRedirectedFolder(body: (local: string, envFolder: string) => void): void {
+    const home = mkdtempSync(join(tmpdir(), 'os1a-local-'));
+    try {
+      const local = home.replace(/\\/g, '/');
+      const envFolder = nodeInstallationStateDir({ LOCALAPPDATA: local }) as string;
+      // The precondition of the whole group: the redirected folder disagrees with the account profile folder.
+      expect(envFolder).not.toBe(osInstallationStateDir());
+      body(local, envFolder);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * Real review state in `folder`, written by the production code: a kept rejection of section files-1 (a review-only pass keeps it), the
+   * seat pin of this session, and a live limit mark on the reviewer seat (`writeLimitMark`). Returns the paths, each checked to exist.
+   */
+  function plantReviewState(p: Preserved, folder: string, withLimit = true): string[] {
+    pass(p, {
+      options: { contextStateDir: folder, platformStopStateDir: '/stop-elsewhere' },
+      reply: (i) => (sectionOf(i) === 'files-1'
+        ? line(i, { verdict: 'REJECT', findings: [{ id: 'N1', severity: 'HIGH', category: 'security', summary: 'src/scoped.ts still drops the check' }], dispositions: [{ id: 'E1', status: 'STILL_OPEN', reason: 'still dropped', finding: 1 }, { id: 'E2', status: 'RESOLVED', reason: 'the bound is stated' }] })
+        : lastSectionDenied(i)),
+    });
+    const { pins, limits } = seatStateFolders(folder);
+    const now = Date.parse(p.sys.now()); // the test world's clock, so the mark is live for the loop (OS1A-R3)
+    if (withLimit) expect(writeLimitMark(p.sys, ROOT, limits, { schemaVersion: '1', workerId: REVIEWER_ID, markedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60 * 60 * 1000).toISOString(), reason: 'planted by the OS-1a test' })).toBe(true);
+    const planted = [seatPinPath(pins, SESSION) as string, ...(withLimit ? [limitMarkPath(limits, REVIEWER_ID) as string] : []), ...keptFiles(p).filter((f) => f.startsWith(`${folder}/`) && f.includes('/files-1.'))];
+    expect(planted).toHaveLength(withLimit ? 3 : 2);
+    for (const f of planted) expect(p.sys.read(f)).not.toBeNull();
+    return planted;
+  }
+
+  it('[OS-1a, P1/P3] with the state folder unverifiable (LOCALAPPDATA redirected), the run refuses: no reviewer, no pin, no limit mark, no kept section, no write', () => {
+    withRedirectedFolder((local, envFolder) => {
+      const p = preserved();
+      const planted = plantReviewState(p, envFolder);
+      const before = planted.map((f) => p.sys.read(f));
+      const done = withLocalAppData(local, () => pass(p, { options: { platformStopStateDir: '/stop-elsewhere' } }));
+      expect(done.r.ok).toBe(false);
+      expect(done.text).toContain('REVIEW_STATE_UNVERIFIABLE');
+      untouched(done);
+      expect(planted.map((f) => p.sys.read(f))).toEqual(before);
+    });
+  });
+
+  it('[OS-1a, P3] inside the same mismatch, a state folder the caller names is not refused for the folder, and the run is the one it always was', () => {
+    withRedirectedFolder((local, envFolder) => {
+      const named = preserved();
+      // No limit mark here: a live mark stops the review before any kept section is read (the next test covers the mark).
+      plantReviewState(named, envFolder, false);
+      const done = withLocalAppData(local, () => {
+        expect(reviewStateUnverifiable(undefined)).toBe(true);
+        return pass(named, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } });
+      });
+      // The control: the same planted state, the same named folder, outside any redirect.
+      const control = preserved();
+      plantReviewState(control, envFolder, false);
+      const same = pass(control, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } });
+      expect(done.text).not.toContain('REVIEW_STATE_UNVERIFIABLE');
+      expect(done.r.ok).toBe(same.r.ok);
+      // The prompts carry a fresh nonce each time, so the sections asked for are compared, not the text.
+      expect(done.asked.map(sectionOf)).toEqual(same.asked.map(sectionOf));
+      // The same files are written; their random temp suffixes and request ids are not compared.
+      const shape = (ws: readonly string[]) => ws.map((w) => w.replace(/\.[0-9a-f]{12}\.tmp$/, '.tmp').replace(/\.[0-9a-f]{32}\.json$/, '.json').replace(/GKREQ-[0-9a-f]+/, 'GKREQ'));
+      expect(shape(done.written)).toEqual(shape(same.written));
+      // The planted kept rejection is honoured, as the override always honoured it: other sections are asked for, files-1 is not.
+      expect(done.asked.length).toBeGreaterThan(0);
+      expect(done.asked.map(sectionOf)).not.toContain('files-1');
+    });
+  });
+
+  it('[OS-1a, P3] inside the same mismatch, a live limit mark in the folder the caller names is honoured: no reviewer is asked (OS1A-R3)', () => {
+    withRedirectedFolder((local, envFolder) => {
+      const named = preserved();
+      plantReviewState(named, envFolder);
+      const done = withLocalAppData(local, () => pass(named, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } }));
+      expect(done.text).not.toContain('REVIEW_STATE_UNVERIFIABLE');
+      expect(done.asked).toEqual([]);
+      expect(done.text).toContain('is limited until');
+    });
+  });
+
+  function withLocalAppData<T>(local: string, body: () => T): T {
+    const prior = process.env['LOCALAPPDATA'];
+    process.env['LOCALAPPDATA'] = local;
+    try {
+      return body();
+    } finally {
+      if (prior === undefined) delete process.env['LOCALAPPDATA'];
+      else process.env['LOCALAPPDATA'] = prior;
+    }
+  }
 
   it('[contract 4, K7] a pass writes its kept sections and its note outside the checkout only', () => {
     const p = preserved();
