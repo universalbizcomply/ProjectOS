@@ -1,7 +1,7 @@
 /**
  * The HTTP layer of `projectos ui serve`: thin, and nothing more than routing and headers. It binds 127.0.0.1 only,
- * checks the Host header, answers GET and HEAD on "/" (the query string is ignored, and a path is never a choice of
- * data), refuses every other method with 405, and sends the same security headers on every response.
+ * checks the Host header, answers GET and HEAD on "/" and on the six fixed font paths (the query string is ignored, and a
+ * path is never a choice of data), refuses every other method with 405, and sends the same security headers on every response.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { FONT_ROUTES } from './fontData.js';
