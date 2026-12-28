@@ -39,8 +39,17 @@ const SECRET_PREFIXES = [
 const PREFIXED = new RegExp(`(?<![A-Za-z0-9_-])(?:${SECRET_PREFIXES.join('|')})`, 'g');
 const SECRET_NAMES = 'API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PW|CREDENTIAL|AUTH';
 const ASSIGNED = new RegExp(String.raw`(?<![A-Z0-9_])((?:[A-Z0-9_]{0,50}_)?(?:${SECRET_NAMES})(?:_[A-Z0-9_]{0,50})?\s*=\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)`, 'g');
-const CONFIGURED = /(?<![A-Za-z])((?:password|passwd|pwd|passphrase|secret|credential|token|api[ _.-]?key)(?:[_.-][A-Za-z0-9_.-]*)?\s*:\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const JSON_FIELD = /("[A-Za-z0-9_.-]*(?:api_?key|token|secret|password|passwd|credential)[A-Za-z0-9_.-]*"\s*:\s*)"(?:[^"\\\n]|\\.)*"/gi;
+// CONFIGURED is applied by redactConfigured below. Its original pattern, kept as the reference the
+// differential test compares against, was (?<![A-Za-z])(KEYWORD(?:[_.-][A-Za-z0-9_.-]*)?\s*:\s*)VALUE
+// with the gi flags. The tail run after a keyword is the same for every keyword in that run, and
+// the unanchored pattern rescanned it from each keyword (quadratic).
+const CONFIGURED_KEYWORD = /(?<![A-Za-z])(?:password|passwd|pwd|passphrase|secret|credential|token|api[ _.-]?key)/gi;
+const CONFIGURED_RUN = /[A-Za-z0-9_.-]*/iy;
+const CONFIGURED_SEPARATOR_VALUE = /(\s*:\s*)(?:"[^"\n]*"|'[^'\n]*'|\S+)/iy;
+// The first lookahead checks, once per opening quote, that a run of key characters is closed by a
+// quote; the second that a keyword lies inside it. The original rescanned the run's tail from each
+// keyword before it failed on the missing quote, which made it quadratic. Same captured text.
+export const JSON_FIELD = /("(?=[A-Za-z0-9_.-]*")(?=[A-Za-z0-9_.-]*?(?:api_?key|token|secret|password|passwd|credential)[A-Za-z0-9_.-]*")[A-Za-z0-9_.-]*"\s*:\s*)"(?:[^"\\\n]|\\.)*"/gi;
 // The anchor lets a match start only at the first letter of a scheme run (a maximal run of
 // [A-Za-z0-9+.-]). Every letter in the run reaches the same "://", so the unanchored form
 // rescanned the run from each letter (quadratic). The anchor must not be the simpler
@@ -52,22 +61,83 @@ const JSON_FIELD = /("[A-Za-z0-9_.-]*(?:api_?key|token|secret|password|passwd|cr
 const URL_PASSWORD = /(?=[a-z])(?<![a-z][0-9+.-]*)([a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+@/gi;
 const AUTH_HEADER = /((?:Proxy-)?Authorization:\s*)([A-Za-z][\w.+-]*\s+)?[^\s"']+/gi;
 const PRIVATE_KEY = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g;
+// Every END occurrence, overlapping ones included. Used to find where the last block can end.
+const PRIVATE_KEY_END = /(?=(-----END[A-Z ]*PRIVATE KEY-----))/g;
 const JWT = /eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}/g;
 /** Everything memory calls invisible, and a broken surrogate. A newline and a tab are ordinary text. */
 const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
 
+/**
+ * PRIVATE_KEY, applied to the text up to the end of the last END marker. A block that starts after that
+ * point has no END and cannot match, so the lazy pattern never scans past it. Its match is the same, so
+ * is the output: every match ends at an END marker, and no match can start after the last one.
+ */
+export function redactPrivateKeyBlocks(text: string): string {
+  let stop = -1;
+  for (const m of text.matchAll(PRIVATE_KEY_END)) stop = Math.max(stop, m.index + (m[1] ?? '').length);
+  if (stop < 0) return text;
+  return text.slice(0, stop).replace(PRIVATE_KEY, REDACTED) + text.slice(stop);
+}
+
+/**
+ * CONFIGURED, as a scan. Keyword occurrences are visited in order. The tail that follows a keyword ends
+ * at the end of its class run, and that end is the same for every keyword in the run, so it is found
+ * once. A keyword whose separator fails is passed over, as the pattern passes over it.
+ */
+export function redactConfigured(text: string): string {
+  const keyword = new RegExp(CONFIGURED_KEYWORD.source, 'gi');
+  let out = '';
+  let last = 0;
+  let pos = 0;
+  let runStart = -1;
+  let runEnd = -1;
+  let checkedEnd = -1;
+  let checked: RegExpExecArray | null = null;
+  for (;;) {
+    keyword.lastIndex = pos;
+    const m = keyword.exec(text);
+    if (m === null) break;
+    const start = m.index;
+    const afterKeyword = start + m[0].length;
+    pos = start + 1;
+    let end = afterKeyword;
+    const next = text[afterKeyword];
+    if (next === '_' || next === '.' || next === '-') {
+      if (runStart >= 0 && afterKeyword >= runStart && afterKeyword <= runEnd) {
+        end = runEnd;
+      } else {
+        CONFIGURED_RUN.lastIndex = afterKeyword;
+        end = afterKeyword + (CONFIGURED_RUN.exec(text) as RegExpExecArray)[0].length;
+        runStart = afterKeyword;
+        runEnd = end;
+      }
+    }
+    if (end !== checkedEnd) {
+      CONFIGURED_SEPARATOR_VALUE.lastIndex = end;
+      checked = CONFIGURED_SEPARATOR_VALUE.exec(text);
+      checkedEnd = end;
+    }
+    if (checked !== null) {
+      out += text.slice(last, start) + text.slice(start, end) + checked[1] + REDACTED;
+      last = end + checked[0].length;
+      pos = last;
+      checkedEnd = -1;
+    }
+  }
+  return out + text.slice(last);
+}
+
 /** The shapes that are a credential on their face. */
 function redactShapes(text: string): string {
-  return text.replace(PRIVATE_KEY, REDACTED).replace(JWT, REDACTED).replace(PREFIXED, REDACTED);
+  return redactPrivateKeyBlocks(text).replace(JWT, REDACTED).replace(PREFIXED, REDACTED);
 }
 
 export function redactSecrets(text: string): string {
-  return redactShapes(text)
+  const shaped = redactShapes(text)
     .replace(AUTH_HEADER, `$1$2${REDACTED}`)
     .replace(ASSIGNED, `$1${REDACTED}`)
-    .replace(JSON_FIELD, `$1"${REDACTED}"`)
-    .replace(CONFIGURED, `$1${REDACTED}`)
-    .replace(URL_PASSWORD, `$1${REDACTED}@`);
+    .replace(JSON_FIELD, `$1"${REDACTED}"`);
+  return redactConfigured(shaped).replace(URL_PASSWORD, `$1${REDACTED}@`);
 }
 
 /** What a draft is held to. The broader patterns are for input only. */
