@@ -59,5 +59,8 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F35 | Owner steps on the page: confirm a registry change and vouch for a review with a presence proof a worker cannot give; registry confirmation no longer tied to one project root (REG-R1, OWN-R1, UI2-R1) | Claude proposes | groundwork |
 | F36 | F20 as narrow checks, slice 0: string-aware comment stripping in the 14 validators that name the stripper; inventory of the other 48 files | Claude; both seats read | in flight |
 | F37 | F20 slice 1: core-purity (PP-5) as a narrow syntax-tree check with the seats' corrections C3 to C8 | Claude proposes | planned |
-| F38 | ISO-1: worker isolation. Read probe done; separate-account test approved (Card 114) | Claude | in flight |
+| F38 | ISO-1: worker isolation. Read probe, separate-account test and Linux-subsystem test done (Cards 114 to 116); neither route gives a boundary. Owed: path limits on the two reviewer seats; the real boundary is an owner cost decision at Stage C | Claude | tests done, boundary open |
 | F39 | Review bars in three tiers (Card 113), from the measured pace | Murad | decided |
+| F40 | OS-1a: the loop refuses when its state folder cannot be verified; honest wording for the owner's statement (Card 120). Residuals OS1A-R1, OS1A-R2 | Claude | done (PR #86) |
+| F41 | Run 13 (demo proof): one review-only pass under Cards 117 and 118; not completed; parked (Card 119). Residuals RUN13-R1, RUN13-R2. A fresh run is needed for the demo proof | Murad decides the fresh run | parked |
+| F42 | ROOT-1: move the registered ProjectOS folder to the installation and restore the owner-desk line (Card 119). Unblocks F34. Confirmation step is the owner's card | Claude; both seats read | in flight |
