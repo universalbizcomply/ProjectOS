@@ -375,4 +375,38 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 **Validators (F20 slice 0): residuals recorded in the contract (open limitations, not repairs).**
 - **F20-R1.** `.tsx` and `.jsx` files keep the old regex stripper, chosen by extension, because the string-aware scanner cannot lex JSX.
 - **F20-R2.** The two exit-proof validators are unchanged.
-- A slowdown in one validator was traced to a memo that was too small for the product walk and re-lexed the same files; timing is still being settled before the change is put to the seats.
+- A slowdown in one validator was traced to a memo that was too small for the product walk and re-lexed the same files. Fixed; the remaining cost was in a product redactor pattern (F43). Timing accepted by the lead as F20-R3.
+
+## Folder move, validators, redactor speed, the chat note and two page slices (28 December, evening)
+
+**Folder move (ROOT-1, PR #89; ROOT-R1, PR #90). Done.**
+- The registered folder of the ProjectOS project is now the installation itself, and the owner-desk line is restored. Both seats read the change; all 187 validator scripts gave the same result as main.
+- The registry receipt was entered once in a real console by Claude as the owner's scribe, on the owner's explicit card (Card 121). It is the owner's statement, recorded as such on the issue.
+- REG-R1 is closed for this installation. **ROOT-R1-01 (LOW, open):** confirm the next plan record names the new folder, and reconcile one comment in the gatekeeper configuration code. The gatekeeper's own settings file still names the old folder in its thread binding; that file belongs to the gatekeeper relay and is the owner's to change.
+- The owner desk's settings file lacked two required lists, so the page said the desk named no project. Fixed in the desk repository.
+
+**Chat note (PR #83). Merged.** A note typed on the page is reviewed, confirmed with a one-time token and stored in the owner desk as a hash-chained record. Nothing is started from it. Tried for real on this installation. UI2-R3 closed; UI2-R1 and UI2-R2 stay open.
+
+**Validators (F20B slice 0, PR #91). Merged after two reads.**
+- First read: both seats blocked. An allowed importer that could not be lexed counted as a verified importer, kernel-closure reads did not fail closed, and the new source rules had no mutation that bit. The lead's paper had claimed "none reduced" without a clause-deletion test.
+- Repair R1 to R5, then both seats passed with follow-ups. All 187 scripts same as main.
+- **Follow-ups:** F20C-1 an integrated mutation through the real importer discovery; F20C-2 one mutation per source-rule site where a file is covered twice; F20C-3 offsets in two inline messages; F20C-4 the `scanCode()` wrapper returns an empty string on refusal for a caller that skips the refusal check; F20C-5 a K1 fixture that is valid TypeScript.
+- **Residuals:** F20-R1, F20-R2 as before; **F20-R3** timing accepted; about 48 other files still use the regex stripper.
+
+**Redactor speed (F43).**
+- **F43a (PRs #92, #93). Merged (Card 122).** The URL-password pattern was quadratic; fixed with an anchor, with an equivalence table, a seeded differential against the original and work bounds. A simpler anchor suggested by the lead would have leaked and was rejected by measurement. A reviewer's claim that a lookahead was needed for linear time was measured false and the comment corrected.
+- **F43b (PR #96). In review, not merged.** Exact rewrites of the three other slow patterns. Both seats found no differing output, and both found the configured-value scanner still quadratic on one shape (a keyword followed by a letter evicts the cached result for the run's end). Reproduced by the lead. In repair.
+- **F44 (open, HIGH).** A second, separate redactor in the loop's verification code is cubic on a run of a keyword: 6.3 seconds at 4,000 characters, measured on main. It handles reply excerpts (capped at 8,000 characters, which does not make it safe) and check output. Under analysis for an exact rewrite.
+- **Open:** nothing bounds the length of a turn's text before the context redactor runs.
+
+**Page slices.**
+- **Plain words (UI-3a, PR #94). Merged with one item withdrawn.** First read blocked by both seats: three new phrases claimed more than the code knows. After one repair, one seat blocked a single line (the refused-requests counter does not count 500 and 503 answers); that line was left exactly as on main rather than reworded a third time. **UI3A-F1** plain words for that line; **UI3A-F2**, **UI3A-F3** small test and guard follow-ups.
+- **Latest AI work (UI-3b, PR #95). Merged by the owner's decision (Card 123) after a split final read.** The tile shows the last recorded call per role from existing usage records, read-only, same tenant only, with lower-bound wording and an amber pill when anything was not read in full. First read blocked by both seats (a clean "not recorded" or 0 could be shown after a partial read; research calls would never appear). **Recorded dissent (one seat) and residuals:** **UI3B-RES-1** the page's shared reader checks a file and then opens it by name, so a file swapped or appended in between could pass the boundary or the byte bound (applies to every page section); **UI3B-RES-2** a tenant literally named `no-tenant` with a project `no-project` would share the folder research calls are recorded in; **UI3B-RES-3** the page is cached for two seconds, so just after midnight UTC a dated figure can be the previous day's.
+- The new file is well over the Standard guide of about 150 lines; recorded.
+
+**OS1A-R3** (the planted limit mark in the override test was not live) is closed by PR #88.
+
+**Lessons recorded.**
+- A report was posted from the same script as the step it reported, and the step had failed. Reports are written from checked results only.
+- Two page slices were blocked on first read for wording that claimed more than the code knows, some of it suggested by the lead. Contract notes for page slices now list, per sentence, the state in which it must stay true.
+- Speed claims need an adversarial search for other slow shapes, not only timings on the shape that prompted the work.

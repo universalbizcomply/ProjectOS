@@ -55,12 +55,16 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F31 | UI-1 follow-ups: close UI1-R2 (UI1-R1 closed by F32) and the items listed in the findings register; status from execution records | Claude proposes | planned |
 | F32 | UI-1c: the current run on the page from the work record; closes UI1-R1 | Claude | done (PR #80) |
 | F33 | UI-1d: the approved look (fonts served locally, no scripts), honest headline and status pill | Claude | done (PR #81) |
-| F34 | UI-2a: chat note to the lead in the owner desk, behind a sign-in key (Cards 108 to 110). Held: the owner desk cannot be registered (REG-R1) | Claude | held (PR #83) |
+| F34 | UI-2a: chat note to the lead in the owner desk, behind a sign-in key (Cards 108 to 110). Was held on REG-R1; unblocked by F42 | Claude | done (PR #83) |
 | F35 | Owner steps on the page: confirm a registry change and vouch for a review. Parked behind the isolation boundary (F38): no tap is to be called a presence proof under the same-user model. The registry part of REG-R1 is taken by F42 (OWN-R1, UI2-R1 stay open) | Claude proposes | parked |
-| F36 | F20 as narrow checks, slice 0: string-aware comment stripping in the 14 validators that name the stripper; inventory of the other 48 files | Claude; both seats read | in flight |
+| F36 | F20 as narrow checks, slice 0: string-aware comment stripping in the 14 validators that name the stripper; inventory of the other 48 files. Merged after two reads (PR #91). Follow-ups F20C-1 to F20C-5; residuals F20-R1 to F20-R3 | Claude; both seats read | done |
 | F37 | F20 slice 1: core-purity (PP-5) as a narrow syntax-tree check with the seats' corrections C3 to C8 | Claude proposes | planned |
 | F38 | ISO-1: worker isolation. Read probe, separate-account test and Linux-subsystem test done (Cards 114, 115, 116a, 116b); neither route gives a boundary. Owed: path limits on the two reviewer seats; the real boundary is an owner cost decision at Stage C | Claude | tests done, boundary open |
 | F39 | Review bars in three tiers (Card 113), from the measured pace | Murad | decided |
 | F40 | OS-1a: the loop refuses when its state folder cannot be verified; honest wording for the owner's statement (Card 120). Residuals OS1A-R1, OS1A-R2 | Claude | done (PR #86) |
 | F41 | Run 13 (demo proof; listed here because it has left the demo path, see T5): one review-only pass under Cards 117 and 118; not completed; parked (Card 119). Residuals RUN13-R1, RUN13-R2. A fresh run is needed for the demo proof | Murad decides the fresh run | parked |
-| F42 | ROOT-1: move the registered ProjectOS folder to the installation and restore the owner-desk line (Card 119). Unblocks F34. Confirmation step is the owner's card | Claude; both seats read | in flight |
+| F42 | ROOT-1: move the registered ProjectOS folder to the installation and restore the owner-desk line (Card 119). Unblocks F34. Confirmation step is the owner's card | Claude; both seats read | done (PRs #89, #90; Card 121). ROOT-R1-01 open |
+| F43 | Context redactor speed. F43a URL-password pattern done (PRs #92, #93; Card 122). F43b three other patterns: exact rewrites, in repair after first read (PR #96); merge is the owner's card | Claude; both seats read | F43a done, F43b in review |
+| F44 | The loop's second redactor is cubic on a keyword run (6.3 s at 4,000 characters). Exact rewrite under analysis; merge is the owner's card | Claude | open, HIGH |
+| F45 | Page reader: check-then-open race and append past the byte bound (UI3B-RES-1); two-second cache across midnight (UI3B-RES-3); reserve the `no-tenant` and `no-project` names (UI3B-RES-2) | Claude proposes | open |
+| F46 | Page slices: plain words (UI-3a, PR #94) and Latest AI work (UI-3b, PR #95; Card 123) merged. Follow-ups UI3A-F1 to F3 and the UI-3b test follow-ups | Claude | done, follow-ups open |
