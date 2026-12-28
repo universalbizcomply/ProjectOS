@@ -1,0 +1,286 @@
+/**
+ * "Latest AI work" on the owner's page (UI-3b): the last RECORDED model call per role, and the calls recorded today (UTC),
+ * for the page's own project and each `--status` project of the SAME tenant. READ-ONLY: it lists and reads the named usage
+ * folders through the page's narrowed System, and writes nothing and starts no process.
+ *
+ * WHAT IS READ, AND THE BOUNDS. For each project, its usage folder `<tenant>__<project>` under the installation state
+ * folder: the newest USAGE_DAY_FILES day files (names that are a real calendar date, not after today in UTC), at most
+ * USAGE_LINES_PER_FILE lines of each file, and a file of at most 1 MiB. Every byte is charged to the page's one read
+ * allowance for the refresh, and the allowance is checked before any filesystem claim. At most USAGE_PROJECTS projects are
+ * read. No other tenant's folder is listed or read, and nothing outside the usage root is.
+ *
+ * WHAT IS NOT SAID. A record is the START time of a call (a strict UTC instant) and whether it ended without an error, as
+ * the record says. Research calls are recorded without a project and are not in any folder read here. Anything not read
+ * in full is said first, and every figure for that project is a lower bound.
+ */
+import { join } from 'node:path';
+import { inbox as core } from '@projectos/core';
+import type { System } from '../system.js';
+import { USAGE_SUBDIR, projectKeyOf } from '../usage/location.js';
+import type { UsageRole } from '../usage/record.js';
+import { parseUsageLine } from '../usage/summary.js';
+import { Budget, folderState, MAX_READ_BYTES, uiSystem, type NarrowedSystem } from './narrow.js';
+import { shown } from './text.js';
+
+/** Day files read per project: the newest seven. */
+export const USAGE_DAY_FILES = 7;
+/** Non-empty lines parsed per file. A line past this is counted as past the bound and never parsed. */
+export const USAGE_LINES_PER_FILE = 20_000;
+/** Projects read on the page: the bound project and up to five `--status` projects. */
+export const USAGE_PROJECTS = 6;
+
+const ROLES: readonly { readonly role: UsageRole; readonly label: string }[] = [
+  { role: 'implementer', label: 'Builder' },
+  { role: 'reviewer', label: 'Reviewer' },
+];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const JSONL = /^(.+)\.jsonl$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A project to read, or why it is not read (a project not registered for this tenant). */
+export interface UsageTarget {
+  readonly projectId: string;
+  readonly unread: string | null;
+}
+
+export interface RoleLast {
+  readonly label: string;
+  /** The start time of the newest recorded call of this role (UTC milliseconds); null when none was found. */
+  readonly at: number | null;
+  readonly ok: boolean | null;
+}
+
+export interface UsageProject {
+  readonly projectId: string;
+  /** `read`: its folder was read. `absent`: no usage folder yet. `unread`: not read in full, for `reason`. */
+  readonly state: 'read' | 'absent' | 'unread';
+  readonly reason: string;
+  readonly last: readonly RoleLast[];
+  /** Calls whose start time is on today's UTC date. Counts only lines with a strict UTC time. */
+  readonly today: number;
+  /** Lines that are not usage records, or whose time is not a strict UTC instant: skipped, and counted once. */
+  readonly skipped: number;
+  /** Non-empty lines past USAGE_LINES_PER_FILE: not read, and not claimed as unreadable. */
+  readonly capped: number;
+  /** Records in this folder that name another project: left out, and counted apart. */
+  readonly leftOut: number;
+  /** Day files that could not be read in full: unreadable, a link, or over 1 MiB. */
+  readonly unreadFiles: number;
+  /** `.jsonl` names that are not a real day file up to today (in UTC): counted, not read. */
+  readonly ignored: number;
+}
+
+export type UsageSection =
+  | { readonly ok: true; readonly projects: readonly UsageProject[]; readonly omittedProjects: number }
+  | { readonly ok: false; readonly reason: string };
+
+const emptyProject = (projectId: string, state: UsageProject['state'], reason = ''): UsageProject => ({
+  projectId,
+  state,
+  reason,
+  last: ROLES.map(({ label }) => ({ label, at: null, ok: null })),
+  today: 0,
+  skipped: 0,
+  capped: 0,
+  leftOut: 0,
+  unreadFiles: 0,
+  ignored: 0,
+});
+
+/** The reason the shared allowance is spent, or null. Checked before any filesystem claim. */
+function spentReason(budget: Budget): string | null {
+  budget.checkTime();
+  return budget.spentReason();
+}
+
+/** A day file name: a real calendar date, not after today, both in UTC. Anything else is ignored. */
+function isDayFile(date: string, today: string): boolean {
+  if (!DAY.test(date)) return false;
+  const ms = Date.parse(`${date}T00:00:00Z`);
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === date && date <= today;
+}
+
+/** The newest day files to read, and how many other `.jsonl` names there are (counted, never read). */
+function dayFilesOf(names: readonly string[], today: string): { readonly days: readonly string[]; readonly ignored: number } {
+  const days: string[] = [];
+  let ignored = 0;
+  for (const name of names) {
+    const m = name.match(JSONL);
+    if (m === null) continue;
+    if (isDayFile(m[1] ?? '', today)) days.push(name);
+    else ignored += 1;
+  }
+  return { days: days.sort().reverse().slice(0, USAGE_DAY_FILES), ignored };
+}
+
+/** One project's usage folder, read within the bounds. A spent allowance makes the project unread, never partial. */
+function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant: string, today: string, budget: Budget): UsageProject {
+  const key = projectKeyOf(tenant, projectId);
+  const unread = (why: string): UsageProject => emptyProject(projectId, 'unread', why);
+  const stop = spentReason(budget);
+  if (stop !== null) return unread(`not read in full: ${stop}`);
+  const st = nar.fileState(dir);
+  const afterStat = spentReason(budget);
+  if (afterStat !== null) return unread(`not read in full: ${afterStat}`);
+  if (st.kind === 'nothing') return emptyProject(projectId, 'absent');
+  if (st.kind !== 'dir') return unread('its usage folder is a link, a junction or not a folder, so it is not read');
+  let names: readonly string[];
+  try {
+    names = nar.sys.listDir(dir);
+  } catch {
+    return unread(spentReason(budget) ?? 'its usage folder could not be listed');
+  }
+  const { days, ignored } = dayFilesOf(names, today);
+  let skipped = 0;
+  let capped = 0;
+  let leftOut = 0;
+  let unreadFiles = 0;
+  let todayCount = 0;
+  const latest = new Map<UsageRole, { readonly at: number; readonly ok: boolean | null }>();
+  for (const name of days) {
+    const again = spentReason(budget);
+    if (again !== null) return unread(`not read in full: ${again}`);
+    const path = join(dir, name);
+    const file = nar.fileState(path);
+    if (file.kind !== 'file' || file.links !== 1 || file.size > MAX_READ_BYTES) {
+      unreadFiles += 1;
+      continue;
+    }
+    const text = nar.sys.readText(path);
+    if (text === null) {
+      unreadFiles += 1;
+      continue;
+    }
+    let lines = 0;
+    for (const line of text.split(/\r?\n/)) {
+      if (line.trim() === '') continue;
+      lines += 1;
+      if (lines > USAGE_LINES_PER_FILE) {
+        capped += 1;
+        continue;
+      }
+      const rec = parseUsageLine(line);
+      if (rec === null) {
+        skipped += 1;
+        continue;
+      }
+      if (rec.projectKey !== key) {
+        leftOut += 1;
+        continue;
+      }
+      const ms = core.utcInstantMs(rec.ts);
+      if (ms === null) {
+        skipped += 1;
+        continue;
+      }
+      if (new Date(ms).toISOString().slice(0, 10) === today) todayCount += 1;
+      const prior = latest.get(rec.role);
+      if (prior === undefined || ms > prior.at) latest.set(rec.role, { at: ms, ok: rec.ok ?? null });
+    }
+  }
+  const end = spentReason(budget);
+  if (end !== null) return unread(`not read in full: ${end}`);
+  return {
+    projectId,
+    state: 'read',
+    reason: '',
+    last: ROLES.map(({ role, label }) => {
+      const l = latest.get(role);
+      return { label, at: l?.at ?? null, ok: l?.ok ?? null };
+    }),
+    today: todayCount,
+    skipped,
+    capped,
+    leftOut,
+    unreadFiles,
+    ignored,
+  };
+}
+
+/**
+ * The usage section for the given targets, judged against `nowMs` (the page's own clock, as UTC milliseconds). Duplicate
+ * targets are read once; registered projects come before unregistered names; at most USAGE_PROJECTS are read, and the rest
+ * are counted as omitted. A spent allowance is checked before every filesystem claim.
+ */
+export function usageSectionOf(sys: System, stateDir: string | null, targets: readonly UsageTarget[], tenant: string, nowMs: number, budget: Budget): UsageSection {
+  if (stateDir === null) return { ok: false, reason: 'not read: no installation state folder can be established' };
+  if (Number.isNaN(nowMs)) return { ok: false, reason: 'not read: the page clock could not be read' };
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const unique = [...new Map(targets.map((t) => [t.projectId, t] as const)).values()];
+  const ordered = [...unique.filter((t) => t.unread === null), ...unique.filter((t) => t.unread !== null)];
+  const usageRoot = join(stateDir, USAGE_SUBDIR);
+  const nar = uiSystem(sys, [usageRoot], budget);
+  const projects = ordered.slice(0, USAGE_PROJECTS).map((t): UsageProject => {
+    if (t.unread !== null) return emptyProject(t.projectId, 'unread', t.unread);
+    const stop = spentReason(budget);
+    if (stop !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${stop}`);
+    const root = folderState(sys, usageRoot);
+    const afterRoot = spentReason(budget);
+    if (afterRoot !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${afterRoot}`);
+    if (root.kind === 'nothing') return emptyProject(t.projectId, 'absent');
+    if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', 'the usage folder is a link, a junction or not a folder, so it is not read');
+    return readProject(nar, join(usageRoot, projectKeyOf(tenant, t.projectId)), t.projectId, tenant, today, budget);
+  });
+  return { ok: true, projects, omittedProjects: ordered.length - projects.length };
+}
+
+/**
+ * True when the usage section is not read in full: it is not ok, a project is unread, a day file is unread, lines were
+ * skipped or are past the bound, a `.jsonl` name was ignored, or projects were left out. The page's pill turns amber on it.
+ * An absent section (not identified, so the page is not read at all) is judged by the page's own checks, not here.
+ */
+export function usageIncomplete(section: UsageSection | undefined): boolean {
+  if (section === undefined) return false;
+  if (!section.ok) return true;
+  return (
+    section.omittedProjects > 0 ||
+    section.projects.some((p) => p.state === 'unread' || p.unreadFiles > 0 || p.skipped > 0 || p.capped > 0 || p.ignored > 0)
+  );
+}
+
+/** A recorded time as the owner reads it, in UTC, with the year: "27 Dec 2026, 08:05 UTC". */
+export function utcStamp(ms: number): string {
+  const d = new Date(ms);
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
+}
+
+const outcomeWord = (ok: boolean | null): string => (ok === true ? 'ended without an error' : ok === false ? 'ended with an error' : 'outcome not recorded');
+
+/** The text the tile always carries: what the figures are, and what they are not. */
+export const USAGE_HONESTY =
+  'This shows the last recorded call, not whether anything is working now. Only calls made through ProjectOS are recorded. Times are when a call started. Only the newest 7 day files of each project are looked at; anything that could not be read is listed above. Research calls are recorded without a project, so they are not shown here.';
+
+function projectBlock(p: UsageProject): string {
+  const name = `<b>${shown(p.projectId)}</b>`;
+  if (p.state === 'unread') return `<span>${name}: not read (${shown(p.reason)})</span>`;
+  const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
+  const roles = p.last.map((r) => {
+    if (r.at === null) return `${r.label}: ${partial ? 'none found in what was read' : 'not recorded'}`;
+    return `${r.label}: ${partial ? 'latest found' : 'last recorded call'} ${utcStamp(r.at)} (${outcomeWord(r.ok)})`;
+  });
+  const facts = [
+    p.unreadFiles > 0 ? `${p.unreadFiles} record file(s) could not be read in full (unreadable, a link, or over 1 MiB)` : '',
+    p.skipped > 0 ? `${p.skipped} line(s) skipped: not a usage record, or no UTC time` : '',
+    p.capped > 0 ? `${p.capped} line(s) past the ${USAGE_LINES_PER_FILE}-line bound, not read` : '',
+    p.ignored > 0 ? `${p.ignored} file(s) ignored: not a day file up to today` : '',
+    p.leftOut > 0 ? `${p.leftOut} line(s) left out: they name no project of this name` : '',
+  ].filter((f) => f !== '');
+  const lead = partial ? ['Not read in full, so every figure is a lower bound.'] : [];
+  const today = `Calls recorded today (UTC): ${partial ? 'at least ' : ''}${p.today}`;
+  return `<span>${name}<br>${[...lead, ...roles, today, ...facts].map((l) => shown(l)).join('<br>')}</span>`;
+}
+
+/** The page's "Latest AI work" tile. Absent section: the page could not identify its checkout, so nothing is read. */
+export function usageTile(section: UsageSection | undefined): string {
+  let body: string;
+  if (section === undefined) body = shown('not read: this page could not identify its checkout');
+  else if (!section.ok) body = shown(section.reason);
+  else {
+    const blocks = section.projects.map(projectBlock).join('<br><br>');
+    const omitted = section.omittedProjects > 0 ? `<br>${shown(`${section.omittedProjects} project(s) past the limit of ${USAGE_PROJECTS} were left out`)}` : '';
+    body = blocks + omitted;
+  }
+  return `<div class="tile"><strong class="word">Latest AI work</strong><span>${body}</span><span>${shown(USAGE_HONESTY)}</span></div>`;
+}

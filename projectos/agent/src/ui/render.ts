@@ -18,6 +18,7 @@ import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, Note
 import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, RUN_PROVENANCE_NO_RECORD, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
+import { usageIncomplete, usageTile } from './usage.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends Omit<UiSnapshot, 'notes'> {
@@ -675,7 +676,9 @@ export function renderPage(view: PageView): string {
     // Notes that could not be read in full (or not given at all) are not read: never green, never "Nothing needs you." (UI-2a).
     view.notes?.ok !== true ||
     // A project the owner asked for (--status) that could not be read is never green (UI-2a M11).
-    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown'));
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown')) ||
+    // The latest AI work is not read in full (a file unreadable, lines skipped or past the bound, a name ignored, a project left out).
+    usageIncomplete(view.usage);
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
@@ -804,7 +807,7 @@ export function renderPage(view: PageView): string {
     view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
-    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div><div class="tile"><strong>&mdash;</strong><span>workers</span><em>Not wired yet</em></div></div>`,
+    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div>${usageTile(view.usage)}</div>`,
     '<section class="chat" aria-label="Note to the team">',
     '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
     noteBoxOf(view),

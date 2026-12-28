@@ -38,6 +38,8 @@ export interface ParsedRecord {
   readonly cachedInputTokens: number | null;
   readonly outputTokens: number | null;
   readonly turns: number | null;
+  /** Whether the call succeeded, as the record says. Null when the record does not say (older or partial records). */
+  readonly ok?: boolean | null;
 }
 
 const isCount = (v: unknown): v is number | null => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
@@ -69,6 +71,7 @@ export function parseUsageLine(line: string): ParsedRecord | null {
     cachedInputTokens: row['cachedInputTokens'] as number | null,
     outputTokens: row['outputTokens'] as number | null,
     turns: row['turns'] as number | null,
+    ok: typeof row['ok'] === 'boolean' ? row['ok'] : null,
   };
 }
 
