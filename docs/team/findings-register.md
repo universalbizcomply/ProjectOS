@@ -329,3 +329,25 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 **Checks on `f37abf1f`.** Typecheck exit 0; build exit 0; agent suite 6,335 passed, 11 skipped, one test file that cannot load (same on main); 187 validator scripts same as main (15 re-run after the first comparison was starved of memory by an unrelated job on the machine).
 
 **Cost of disagreement.** 6 seat sessions (first read, delta read, verification across both seats), 3 writer sessions, 2 failed reads and one split verification, two owner cards.
+
+## UI-1c, UI-1d, the chat note, and the plan track (28 December)
+
+**Merged.** UI-1c (PR #80): the current run on the page, read from the work record, and UI1-R1 closed. UI-1d (PR #81): the approved look, with the fonts served from the page itself and no scripts; one named repair after both seats blocked the first read (the headline said "Nothing needs you" while a source was unread or the run needed the owner; a mutable font table; a duplicated minutes rule). The owner-desk registry line (PR #82) was merged and then reverted (PR #84).
+
+**What went wrong with the registry line.** The plan told the owner that one typed confirmation from the installation would accept the new line. That was never tried first. The confirmation refuses unless it is run from the registered root of the installation's own project, and that folder is held unchanged by an unfinished governed run. With the line merged and no confirmation possible, the page showed the inbox as unreadable until the revert (Card 112). Two lessons: an owner step is proved by a dry run before it is put on a card; and a registry change must not depend on one folder that can be frozen (follow-up below).
+
+**Chat note (PR #83), held, not merged.** A note from the owner to the lead, kept in a create-only chained store inside the owner desk, behind a sign-in key. Two failed reads reached the loop breaker; Card 110 allowed one final fix with no further read. State: Gemini APPROVE; ChatGPT chat closed two of the three final points and dissented on the third (a leading byte-order mark dropped by the decoder), answered by a later commit that no seat has read. It stays unmerged because the owner desk cannot be registered (above).
+
+**Residuals and follow-ups recorded.**
+- **UI2-R1.** The sign-in key is printed where any process of the owner's Windows user can read it. It proves "this Windows user", not "a person". It must be settled before the key guards Stop all or any decision.
+- **UI2-R2.** The note store's tail anchor is held in memory; a note removed from the end while the page is not running is not noticed at the next start.
+- **UI2-R3.** The real-installation trial of the note could not be run (no registered desk).
+- **REG-R1.** The registry confirmation is tied to one project root. Follow-up: allow it from the installation, with a presence proof a worker cannot give.
+- **OWN-R1.** The typed-terminal check on the confirmation and the unchecked `review attest-earlier` do not prove a person under the same-user model; a console can be driven by a process. Owned by the owner-steps-on-the-page work and by ISO-1.
+- UI-1d follow-ups: wording on Status and My projects; the remaining screens of the approved reference.
+
+**Plan track.**
+- **Pace (step B8).** 25 changes measured. Median paper to merge: small 19 minutes, medium 1 h 16 min, large 8 h 52 min; docs-only and tests-only 3 to 4 minutes. Review is the largest phase. The first read failed on 19 of 20 reviewed changes, so the reads are finding real faults.
+- **Bars (step B9, Card 113): three tiers.** Light (docs, comments, tests only): one seat reads the diff, lead merges. Standard (page or read-only changes under about 150 lines, away from gates): short note, both seats read once, one repair. Full (anything that writes, or touches a gate, stop or approval controls, secrets, the gatekeeper or the registry): unchanged.
+- **Validators (F20 returned as narrow checks).** A real wrong pass on main: the regex comment stripper is not string-aware, so a string holding `/*` hides the code after it from the core-purity rule. Slice 0 swaps in the existing string-aware scanner for the 14 validators that name the stripper; the same regex sits in 48 more files, inventoried for a later slice. The paper's count of 14 was wrong as a count of the fault and neither seat caught it; the writer did.
+- **Isolation (ISO-1, Card 114).** Measured with dummy files: the Claude reviewer and the Codex reviewer can read outside the project folder; the Claude implementer and the Antigravity seat were refused by their permission setup, not by the folder. Drive D grants every signed-in account Modify by inheritance. A test of a separate low-privilege worker account is approved and running.
