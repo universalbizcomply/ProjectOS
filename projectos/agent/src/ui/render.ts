@@ -758,9 +758,9 @@ export function renderPage(view: PageView): string {
       : batch.cards.length > 0
         ? `<span class="badge">${batch.cards.length}</span>`
         : '';
-  const soon = ['Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
+  const soon = ['Workers', 'Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
   const sideItems = soon.map((label) => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`).join('');
-  const bottomItems = ['Money', 'Chat']
+  const bottomItems = ['Workers', 'Money', 'Chat']
     .map((label) => `<span>${label}<small>Not wired yet</small></span>`)
     .join('');
 

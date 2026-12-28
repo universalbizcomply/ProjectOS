@@ -486,8 +486,8 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
     expect(html).toContain('<strong>&mdash;</strong><span>running cost today</span>');
     expect(html).toContain('<strong class="word">Latest AI work</strong>');
     expect(html).not.toContain('<span>workers</span>');
-    expect(html).not.toContain('<span class="lbl">Workers</span>');
-    expect(html).not.toContain('<span>Workers<small>');
+    // The Workers screen itself is still not built, so its menu entries stay and still say so.
+    expect(html).toContain('<span class="lbl">Workers</span><span class="soon">Not wired yet</span>');
   });
 });
 
