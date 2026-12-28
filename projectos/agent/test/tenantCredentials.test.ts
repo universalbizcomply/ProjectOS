@@ -257,7 +257,9 @@ describe('the requester is a kernel-issued run handle', () => {
   it('reads the real committed registry whole, and the core agrees', () => {
     const w = credentialWorld(made, sys);
     // THE REAL LINES, with this world's checkout as the installation: only that line says where it stands.
-    const realBytes = readFileSync(join(PROJECTOS_ROOT, 'security/tenant-registry.json'), 'utf8').split('"governedRoot": "C:/dev/ProjectOS"').join(`"governedRoot": "${w.installation.root}"`);
+    const realBytes = readFileSync(join(PROJECTOS_ROOT, 'security/tenant-registry.json'), 'utf8').split('"governedRoot": "E:/ProjectOS"').join(`"governedRoot": "${w.installation.root}"`);
+    // Guard against a silent no-op: the projectos line must have been replaced by this world's checkout.
+    expect(realBytes).toContain(`"governedRoot": "${w.installation.root}"`);
     w.installation.commitRegistryText(realBytes);
     w.installation.confirm(sys);
     expect(parseTenantRegistry(JSON.parse(realBytes)).ok).toBe(true);

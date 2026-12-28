@@ -266,7 +266,7 @@ const RULINGS = {
 
 /** The three bindings the owner decided (D2), and nothing about any other line. */
 const BINDINGS = [
-  { projectId: "projectos", repository: "github.com/universalbizcomply/ProjectOS", governedRoot: "C:/dev/ProjectOS", tenant: "owner-personal", domain: "develop" },
+  { projectId: "projectos", repository: "github.com/universalbizcomply/ProjectOS", governedRoot: "E:/ProjectOS", tenant: "owner-personal", domain: "develop" },
   { projectId: "polygo", repository: "github.com/polygonia-apres/polygo", governedRoot: "C:/dev/Polygo/polygo", tenant: "owner-personal", domain: "develop" },
   { projectId: "seo-agency", repository: "127.0.0.1:47900/SEOAgency-remote/seo-agency", governedRoot: "C:/dev/SEOAgency", tenant: "agency-business", domain: "business" },
 ];
