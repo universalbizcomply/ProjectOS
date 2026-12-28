@@ -480,10 +480,14 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
     expect(html).toContain('the list could not be read');
   });
 
-  it('the cost and workers tiles are dashes that say they are not wired', () => {
+  it('the cost tile is a dash that says it is not wired; the workers tile is now the latest AI work (UI-3b)', () => {
     const html = renderPage(view());
-    expect(html.match(/<em>Not wired yet<\/em>/g)?.length).toBe(2);
+    expect(html.match(/<em>Not wired yet<\/em>/g)?.length).toBe(1);
     expect(html).toContain('<strong>&mdash;</strong><span>running cost today</span>');
+    expect(html).toContain('<strong class="word">Latest AI work</strong>');
+    expect(html).not.toContain('<span>workers</span>');
+    expect(html).not.toContain('<span class="lbl">Workers</span>');
+    expect(html).not.toContain('<span>Workers<small>');
   });
 });
 

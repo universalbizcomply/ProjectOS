@@ -17,6 +17,7 @@ import { deriveIdentity, realRegisteredFolder, type Identity } from './identity.
 import { bindCheckout } from '../governedContext.js';
 import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
+import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -84,6 +85,8 @@ export interface UiSnapshot {
   readonly run: RunOutcome;
   /** The owner's notes, read through the same read-only path. Never counted as decisions (UI-2a N8). */
   readonly notes: NotesOutcome;
+  /** The latest recorded AI work per role, for the page's project and its same-tenant status projects (UI-3b). */
+  readonly usage?: UsageSection;
 }
 
 export interface GatherInput {
@@ -319,6 +322,20 @@ function extraStatusSection(sys: System, id: IdentityOk, extra: readonly string[
 }
 
 /**
+ * The projects whose usage the page reads: the bound project, then each `--status` project. A project of ANOTHER tenant is
+ * left out entirely (not read, not named), as its status row is; a project that is not registered is named as not read.
+ */
+function usageTargetsOf(id: IdentityOk, statusFor: readonly string[]): UsageTarget[] {
+  const targets: UsageTarget[] = [{ projectId: id.project, unread: null }];
+  for (const project of statusFor.filter((p) => p !== id.project)) {
+    const named = id.registries.registry.projects.find((p) => p.projectId === project);
+    if (named === undefined) targets.push({ projectId: project, unread: 'no project of that name is registered for this tenant' });
+    else if (named.tenant === id.tenant) targets.push({ projectId: project, unread: null });
+  }
+  return targets;
+}
+
+/**
  * One requested project, read from its registered folder only after that folder is bound to its registry line (UI-2a M11):
  * the same binding the page makes for its own checkout (`bindCheckout`: the registry line, the repository and the tenant)
  * must hold before one byte of the project is read. A folder that does not bind is "not read", never read.
@@ -350,7 +367,8 @@ function targetStatusOf(sys: System, id: IdentityOk, project: string, limits: Ga
 /** Gather the whole snapshot. Never throws: every failure is an explicit state in the result. */
 export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const limits: GatherLimits = { ...DEFAULT_LIMITS, ...(input.limits ?? {}) };
-  const budget = new Budget(limits, input.clock ?? (() => Date.now()));
+  const now = input.clock ?? (() => Date.now());
+  const budget = new Budget(limits, now);
   const id = deriveIdentity({ sys: input.sys, root: input.root, source: input.source }, budget);
   if (!id.ok) {
     return {
@@ -386,6 +404,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const run = runSection(id.checkout, input.root, id.project, limits, budget);
   const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
   const notes = notesSection(id.checkout, input.root, id.tenant, budget, input.noteTail ?? new NoteTail());
+  const usage = usageSectionOf(input.sys, input.source.stateDir, usageTargetsOf(id, input.statusFor ?? []), id.tenant, now(), budget);
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -395,6 +414,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     ownProjects,
     run,
     notes,
+    usage,
   };
 }
 

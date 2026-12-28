@@ -18,6 +18,7 @@ import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, Note
 import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } from '../notes/noteStore.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
+import { usageTile } from './usage.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends Omit<UiSnapshot, 'notes'> {
@@ -757,9 +758,9 @@ export function renderPage(view: PageView): string {
       : batch.cards.length > 0
         ? `<span class="badge">${batch.cards.length}</span>`
         : '';
-  const soon = ['Workers', 'Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
+  const soon = ['Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
   const sideItems = soon.map((label) => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`).join('');
-  const bottomItems = ['Workers', 'Money', 'Chat']
+  const bottomItems = ['Money', 'Chat']
     .map((label) => `<span>${label}<small>Not wired yet</small></span>`)
     .join('');
 
@@ -795,7 +796,7 @@ export function renderPage(view: PageView): string {
     view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
-    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div><div class="tile"><strong>&mdash;</strong><span>workers</span><em>Not wired yet</em></div></div>`,
+    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div>${usageTile(view.usage)}</div>`,
     '<section class="chat" aria-label="Note to the team">',
     '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
     noteBoxOf(view),
