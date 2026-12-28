@@ -63,4 +63,9 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F39 | Review bars in three tiers (Card 113), from the measured pace | Murad | decided |
 | F40 | OS-1a: the loop refuses when its state folder cannot be verified; honest wording for the owner's statement (Card 120). Residuals OS1A-R1, OS1A-R2 | Claude | done (PR #86) |
 | F41 | Run 13 (demo proof; listed here because it has left the demo path, see T5): one review-only pass under Cards 117 and 118; not completed; parked (Card 119). Residuals RUN13-R1, RUN13-R2. A fresh run is needed for the demo proof | Murad decides the fresh run | parked |
-| F42 | ROOT-1: move the registered ProjectOS folder to the installation and restore the owner-desk line (Card 119). Unblocks F34. Confirmation step is the owner's card | Claude; both seats read | in flight |
+| F42 | ROOT-1: move the registered ProjectOS folder to the installation and restore the owner-desk line (Card 119). Unblocks F34. Confirmation step is the owner's card | Claude; both seats read | done (PRs #89, #90; Card 121). ROOT-R1-01 open |
+| F43 | Context redactor speed. F43a URL-password pattern done (PRs #92, #93; Card 122). F43b three other patterns: exact rewrites, in repair after first read (PR #96); merge is the owner's card | Claude; both seats read | F43a done, F43b in review |
+| F44 | The loop's second redactor is cubic on a keyword run (6.3 s at 4,000 characters). Exact rewrite under analysis; merge is the owner's card | Claude | open, HIGH |
+| F45 | Page reader: check-then-open race and append past the byte bound (UI3B-RES-1); two-second cache across midnight (UI3B-RES-3); reserve the `no-tenant` and `no-project` names (UI3B-RES-2) | Claude proposes | open |
+| F46 | Page slices: plain words (UI-3a, PR #94) and Latest AI work (UI-3b, PR #95; Card 123) merged. Follow-ups UI3A-F1 to F3 and the UI-3b test follow-ups | Claude | done, follow-ups open |
+| F47 | Validators F20B slice 0 merged (PR #91). Follow-ups F20C-1 to F20C-5; slice 1 and the other files still on the regex stripper | Claude | slice 0 done |
