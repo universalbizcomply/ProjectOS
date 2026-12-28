@@ -47,7 +47,7 @@ describe('URL password redaction: differential against the original pattern', ()
   const ALPHABET = 'a1+.-:/@ uZ';
 
   it('gives the same output as the original pattern on deterministic random strings', () => {
-    // The alphabet has no uppercase letters, no '_', '=', quotes or "eyJ", so no other rule in
+    // Its only letters are a, u and Z, and it has no '_', '=', quotes or "eyJ", so no other rule in
     // redactSecrets can fire. For these inputs redactSecrets is the URL step alone, and it must
     // equal the original pattern applied to the same string.
     const next = rng(0x5eed43);
