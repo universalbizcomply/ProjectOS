@@ -5343,7 +5343,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
    * Real review state in `folder`, written by the production code: a kept rejection of section files-1 (a review-only pass keeps it), the
    * seat pin of this session, and a live limit mark on the reviewer seat (`writeLimitMark`). Returns the paths, each checked to exist.
    */
-  function plantReviewState(p: Preserved, folder: string): string[] {
+  function plantReviewState(p: Preserved, folder: string, withLimit = true): string[] {
     pass(p, {
       options: { contextStateDir: folder, platformStopStateDir: '/stop-elsewhere' },
       reply: (i) => (sectionOf(i) === 'files-1'
@@ -5351,10 +5351,10 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
         : lastSectionDenied(i)),
     });
     const { pins, limits } = seatStateFolders(folder);
-    const now = Date.now();
-    expect(writeLimitMark(p.sys, ROOT, limits, { schemaVersion: '1', workerId: REVIEWER_ID, markedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60 * 60 * 1000).toISOString(), reason: 'planted by the OS-1a test' })).toBe(true);
-    const planted = [seatPinPath(pins, SESSION) as string, limitMarkPath(limits, REVIEWER_ID) as string, ...keptFiles(p).filter((f) => f.startsWith(`${folder}/`) && f.includes('/files-1.'))];
-    expect(planted).toHaveLength(3);
+    const now = Date.parse(p.sys.now()); // the test world's clock, so the mark is live for the loop (OS1A-R3)
+    if (withLimit) expect(writeLimitMark(p.sys, ROOT, limits, { schemaVersion: '1', workerId: REVIEWER_ID, markedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60 * 60 * 1000).toISOString(), reason: 'planted by the OS-1a test' })).toBe(true);
+    const planted = [seatPinPath(pins, SESSION) as string, ...(withLimit ? [limitMarkPath(limits, REVIEWER_ID) as string] : []), ...keptFiles(p).filter((f) => f.startsWith(`${folder}/`) && f.includes('/files-1.'))];
+    expect(planted).toHaveLength(withLimit ? 3 : 2);
     for (const f of planted) expect(p.sys.read(f)).not.toBeNull();
     return planted;
   }
@@ -5375,14 +5375,15 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
   it('[OS-1a, P3] inside the same mismatch, a state folder the caller names is not refused for the folder, and the run is the one it always was', () => {
     withRedirectedFolder((local, envFolder) => {
       const named = preserved();
-      plantReviewState(named, envFolder);
+      // No limit mark here: a live mark stops the review before any kept section is read (the next test covers the mark).
+      plantReviewState(named, envFolder, false);
       const done = withLocalAppData(local, () => {
         expect(reviewStateUnverifiable(undefined)).toBe(true);
         return pass(named, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } });
       });
       // The control: the same planted state, the same named folder, outside any redirect.
       const control = preserved();
-      plantReviewState(control, envFolder);
+      plantReviewState(control, envFolder, false);
       const same = pass(control, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } });
       expect(done.text).not.toContain('REVIEW_STATE_UNVERIFIABLE');
       expect(done.r.ok).toBe(same.r.ok);
@@ -5391,8 +5392,20 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
       // The same files are written; their random temp suffixes and request ids are not compared.
       const shape = (ws: readonly string[]) => ws.map((w) => w.replace(/\.[0-9a-f]{12}\.tmp$/, '.tmp').replace(/\.[0-9a-f]{32}\.json$/, '.json').replace(/GKREQ-[0-9a-f]+/, 'GKREQ'));
       expect(shape(done.written)).toEqual(shape(same.written));
-      // The planted kept rejection is honoured, as the override always honoured it.
+      // The planted kept rejection is honoured, as the override always honoured it: other sections are asked for, files-1 is not.
+      expect(done.asked.length).toBeGreaterThan(0);
       expect(done.asked.map(sectionOf)).not.toContain('files-1');
+    });
+  });
+
+  it('[OS-1a, P3] inside the same mismatch, a live limit mark in the folder the caller names is honoured: no reviewer is asked (OS1A-R3)', () => {
+    withRedirectedFolder((local, envFolder) => {
+      const named = preserved();
+      plantReviewState(named, envFolder);
+      const done = withLocalAppData(local, () => pass(named, { options: { contextStateDir: envFolder, platformStopStateDir: '/stop-elsewhere' } }));
+      expect(done.text).not.toContain('REVIEW_STATE_UNVERIFIABLE');
+      expect(done.asked).toEqual([]);
+      expect(done.text).toContain('is limited until');
     });
   });
 
