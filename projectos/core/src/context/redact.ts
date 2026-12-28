@@ -80,9 +80,26 @@ export function redactPrivateKeyBlocks(text: string): string {
 }
 
 /**
- * CONFIGURED, as a scan. Keyword occurrences are visited in order. The tail that follows a keyword ends
- * at the end of its class run, and that end is the same for every keyword in the run, so it is found
- * once. A keyword whose separator fails is passed over, as the pattern passes over it.
+ * CONFIGURED, as a scan. Keyword occurrences are visited in order. A keyword's tail ends at the end of
+ * its class run, so the run is scanned once and the keywords in it share that end. The separator check
+ * (`\s*:\s*VALUE`) is made at one position, the keyword's end or its run's end, and its result is kept
+ * per position for the whole call, so no later check can displace it. A keyword whose separator fails is
+ * passed over, as the pattern passes over it.
+ *
+ * LINEAR BY CONSTRUCTION. Let n be the length of the text.
+ * - Keyword search: each search starts where the last one left off (`pos`), so the scanned spans overlap
+ *   by at most one keyword length. Keywords never start inside one another (every keyword begins with a
+ *   letter that a lookbehind forbids after a letter), so afterKeyword strictly increases.
+ * - Run scan: a run is scanned only when a keyword ends outside the cached run. Each new scan starts after
+ *   the previous run's end, so run scans are disjoint.
+ * - Separator check at position e: computed once per distinct e. Every such e is a keyword end or a run
+ *   end, and the character before it is not whitespace (a letter or a class character). So the whitespace
+ *   scanned from e is a maximal whitespace run, and distinct e give distinct runs. The colon after such a
+ *   run is also unique to one e, so the whitespace after colons is disjoint too.
+ * - Value scan after a colon: a successful value is consumed, and the search resumes after it. A quoted
+ *   alternative that fails (no closing quote before the line ends) has no quote of its kind after its
+ *   opener on that line, so at most one failing scan of each kind covers any character.
+ * Each character is therefore examined by a bounded number of scans, and the total is O(n).
  */
 export function redactConfigured(text: string): string {
   const keyword = new RegExp(CONFIGURED_KEYWORD.source, 'gi');
@@ -91,8 +108,14 @@ export function redactConfigured(text: string): string {
   let pos = 0;
   let runStart = -1;
   let runEnd = -1;
-  let checkedEnd = -1;
-  let checked: RegExpExecArray | null = null;
+  const separatorAt = new Map<number, RegExpExecArray | null>();
+  const checkAt = (end: number): RegExpExecArray | null => {
+    if (separatorAt.has(end)) return separatorAt.get(end) ?? null;
+    CONFIGURED_SEPARATOR_VALUE.lastIndex = end;
+    const found = CONFIGURED_SEPARATOR_VALUE.exec(text);
+    separatorAt.set(end, found);
+    return found;
+  };
   for (;;) {
     keyword.lastIndex = pos;
     const m = keyword.exec(text);
@@ -112,16 +135,11 @@ export function redactConfigured(text: string): string {
         runEnd = end;
       }
     }
-    if (end !== checkedEnd) {
-      CONFIGURED_SEPARATOR_VALUE.lastIndex = end;
-      checked = CONFIGURED_SEPARATOR_VALUE.exec(text);
-      checkedEnd = end;
-    }
+    const checked = checkAt(end);
     if (checked !== null) {
       out += text.slice(last, start) + text.slice(start, end) + checked[1] + REDACTED;
       last = end + checked[0].length;
       pos = last;
-      checkedEnd = -1;
     }
   }
   return out + text.slice(last);
