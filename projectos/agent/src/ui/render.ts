@@ -76,15 +76,6 @@ export function waitingText(since: string, asOf: string): string {
   return plural(Math.floor(hours / 24), 'day');
 }
 
-/**
- * The decision count's time, in minutes: the same rule the inbox core uses for a batch (batch.ts: about forty seconds a card,
- * rounded up, never below one minute). The hero takes the core's estimate, so it is the core's figure; a test pins it to the
- * core's own header line.
- */
-export function minutesForDecisions(count: number): number {
-  return Math.max(1, Math.ceil((count * 40) / 60));
-}
-
 const PROJECT_LABEL: Readonly<Record<ProjectStatusKey, string>> = {
   done: 'Done',
   'in-flight': 'In flight',
@@ -515,7 +506,7 @@ export function renderPage(view: PageView): string {
   } else {
     const n = batch.cards.length;
     const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
-    hero = `<h2>${plural(n, 'decision')}. About ${plural(minutesForDecisions(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
+    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
   }
 
   let decisions: string;

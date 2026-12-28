@@ -14,7 +14,6 @@ import {
   friendlyTime,
   greetingOf,
   MOBILE_MAIN_BOTTOM_PX,
-  minutesForDecisions,
   PAGE_CSS,
   renderPage,
   statusPillOf,
@@ -247,9 +246,9 @@ describe('the hero, the badge and the decision count (UI-1d G2, D5)', () => {
   it('the minutes are the inbox core\'s own estimate for the batch', () => {
     for (const n of [1, 2, 3, 7, 50, 51]) {
       const batch = core.assembleBatch(waitingCards(n), TENANT, NOW);
-      expect(batch.header, `n=${String(n)}`).toContain(`About ${String(minutesForDecisions(n))} minute`);
+      expect(batch.header, `n=${String(n)}`).toContain(`About ${String(core.minutesForCards(n))} minute`);
       const html = renderPage(view({ cards: waitingCards(n) }));
-      expect(hero(html), `n=${String(n)}`).toContain(`About ${String(minutesForDecisions(n))} minute`);
+      expect(hero(html), `n=${String(n)}`).toContain(`About ${String(core.minutesForCards(n))} minute`);
     }
   });
 

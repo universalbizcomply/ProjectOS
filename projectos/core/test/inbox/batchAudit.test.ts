@@ -125,6 +125,12 @@ describe('assembleBatch', () => {
     expect(batchHeader(seven)).toBe('7 decisions. About 5 minutes.');
   });
 
+  it('minutesForCards is the one estimate: forty seconds a card, rounded up, never below one minute', () => {
+    expect([0, 1, 2, 3, 7, 50, 51].map((n) => inbox.minutesForCards(n))).toEqual([1, 1, 2, 2, 5, 34, 34]);
+    const three = Array.from({ length: 3 }, () => card({ category: 'internal' }));
+    expect(batchHeader(three)).toContain(`About ${String(inbox.minutesForCards(3))} minutes.`);
+  });
+
   it('treats a waiting card at its expiry time as not decidable', () => {
     const c = card({ category: 'internal', expiresAt: at(60) });
     expect(isDecidable(c, at(59))).toBe(true);

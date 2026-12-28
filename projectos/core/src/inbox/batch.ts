@@ -80,12 +80,20 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/**
+ * The minutes a batch of this many cards is estimated to take: about forty seconds a card, rounded up, never below one minute.
+ * The one rule for the estimate: the batch header and the agent's page both use it.
+ */
+export function minutesForCards(count: number): number {
+  return Math.max(1, Math.ceil((count * SECONDS_PER_CARD) / 60));
+}
+
 /** The one plain header line (design §5). */
 export function batchHeader(cards: readonly DecisionCard[]): string {
   if (cards.length === 0) return 'Nothing needs you today.';
   const money = cards.filter((c) => c.category === 'money');
   const total = money.reduce((sum, c) => sum + c.cost.amountPence, 0);
-  const minutes = Math.max(1, Math.ceil((cards.length * SECONDS_PER_CARD) / 60));
+  const minutes = minutesForCards(cards.length);
   const parts = [`${plural(cards.length, 'decision', 'decisions')}.`];
   if (money.length > 0) parts.push(`${plural(money.length, 'payment', 'payments')} totalling ${formatPounds(total)}.`);
   parts.push(`About ${plural(minutes, 'minute', 'minutes')}.`);
