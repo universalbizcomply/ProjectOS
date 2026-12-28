@@ -52,12 +52,12 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F28 | Contract 11: narrow reply filter (a digest the loop computed is replaced by a token), delta review with dispositions and follow-ups, baselines in trusted state, owner attestation of an earlier review (Cards 98, 99, 101, 102). Residual C11-R1 accepted with one recorded dissent | Claude | done (PR #77) |
 | F29 | Trusted-state reads: a positive finding of absence (`nothingAt`) in every read, and a failed folder listing treated as unreadable; closes C11-R1. Plus the contract 11 follow-ups listed in the findings register | Claude proposes | planned |
 | F30 | UI-1 slice 1: read-only decision inbox and status page on this computer only, `projectos ui serve` (Cards 104, 105). Residuals UI1-R1 to UI1-R5 accepted with one recorded dissent | Claude | done (PR #78) |
-| F31 | UI-1 follow-ups: close UI1-R1 and UI1-R2 and the items listed in the findings register; status from execution records | Claude proposes | planned |
+| F31 | UI-1 follow-ups: close UI1-R2 (UI1-R1 closed by F32) and the items listed in the findings register; status from execution records | Claude proposes | planned |
 | F32 | UI-1c: the current run on the page from the work record; closes UI1-R1 | Claude | done (PR #80) |
 | F33 | UI-1d: the approved look (fonts served locally, no scripts), honest headline and status pill | Claude | done (PR #81) |
 | F34 | UI-2a: chat note to the lead in the owner desk, behind a sign-in key (Cards 108 to 110). Held: the owner desk cannot be registered (REG-R1) | Claude | held (PR #83) |
 | F35 | Owner steps on the page: confirm a registry change and vouch for a review with a presence proof a worker cannot give; registry confirmation no longer tied to one project root (REG-R1, OWN-R1, UI2-R1) | Claude proposes | groundwork |
-| F36 | F20 as narrow checks, slice 0: string-aware comment stripping in the 14 validators that name the stripper; inventory of the other 48 files | Claude; both seats read | in progress |
+| F36 | F20 as narrow checks, slice 0: string-aware comment stripping in the 14 validators that name the stripper; inventory of the other 48 files | Claude; both seats read | in flight |
 | F37 | F20 slice 1: core-purity (PP-5) as a narrow syntax-tree check with the seats' corrections C3 to C8 | Claude proposes | planned |
-| F38 | ISO-1: worker isolation. Read probe done; separate-account test approved (Card 114) | Claude | in progress |
+| F38 | ISO-1: worker isolation. Read probe done; separate-account test approved (Card 114) | Claude | in flight |
 | F39 | Review bars in three tiers (Card 113), from the measured pace | Murad | decided |
