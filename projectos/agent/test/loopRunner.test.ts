@@ -5351,7 +5351,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
         : lastSectionDenied(i)),
     });
     const { pins, limits } = seatStateFolders(folder);
-    const now = Date.now();
+    const now = Date.parse(p.sys.now()); // the test world's clock, so the mark is live for the loop (OS1A-R3)
     expect(writeLimitMark(p.sys, ROOT, limits, { schemaVersion: '1', workerId: REVIEWER_ID, markedAt: new Date(now).toISOString(), expiresAt: new Date(now + 60 * 60 * 1000).toISOString(), reason: 'planted by the OS-1a test' })).toBe(true);
     const planted = [seatPinPath(pins, SESSION) as string, limitMarkPath(limits, REVIEWER_ID) as string, ...keptFiles(p).filter((f) => f.startsWith(`${folder}/`) && f.includes('/files-1.'))];
     expect(planted).toHaveLength(3);
