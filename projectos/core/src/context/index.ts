@@ -6,7 +6,8 @@ export * from './accounting.js';
 export * from './window.js';
 export * from './turn.js';
 export * from './fence.js';
-export * from './redact.js';
+// Only the three public names. The helpers the equivalence test reads stay on redact.ts itself.
+export { cleanForSummariser, holdsSecretShape, redactSecrets } from './redact.js';
 export * from './draftScreen.js';
 export * from './provenance.js';
 export * from './thread.js';
