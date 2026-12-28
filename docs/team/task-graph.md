@@ -51,3 +51,5 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F27 | Seat follow-ups from contract 10A (list in the findings register), including refusing a host with no state folder | Claude proposes | planned |
 | F28 | Contract 11: narrow reply filter (a digest the loop computed is replaced by a token), delta review with dispositions and follow-ups, baselines in trusted state, owner attestation of an earlier review (Cards 98, 99, 101, 102). Residual C11-R1 accepted with one recorded dissent | Claude | done (PR #77) |
 | F29 | Trusted-state reads: a positive finding of absence (`nothingAt`) in every read, and a failed folder listing treated as unreadable; closes C11-R1. Plus the contract 11 follow-ups listed in the findings register | Claude proposes | planned |
+| F30 | UI-1 slice 1: read-only decision inbox and status page on this computer only, `projectos ui serve` (Cards 104, 105). Residuals UI1-R1 to UI1-R5 accepted with one recorded dissent | Claude | done (PR #78) |
+| F31 | UI-1 follow-ups: close UI1-R1 and UI1-R2 and the items listed in the findings register; status from execution records | Claude proposes | planned |

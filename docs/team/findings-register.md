@@ -303,3 +303,27 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 **Checks on `d9f64603`.** Typecheck exit 0; build exit 0; agent suite 6,176 passed, 11 skipped, one test file that cannot load (same on main); 187 validator scripts (114 `val-*`, 73 `validate-*`) all with the same result as main; 48 clause-deletion runs across the two batches, two redundant parser clauses not caught, one race not testable in-process.
 
 **Cost of disagreement.** 8 seat sessions (root-cause discussion, first read, delta read and verification across both seats), 2 critic sessions, 3 writer sessions, 2 failed reads and one split verification, about 16 hours elapsed of which about 12 were an idle wait on an owner question that should not have blocked work.
+
+## UI-1 slice 1: read-only decision inbox and status page (PR #78)
+
+**What it is.** `projectos ui serve [--port N]`: one server-rendered page on this computer only (127.0.0.1), `GET /` and `HEAD /` only, no client script, no write route. It shows cards awaiting decision with the exact terminal commands, status, the owner's own projects and the emergency-stop state. Deciding stays in the terminal.
+
+**Reviews.** First read: both seats BLOCK (identity through the unprotected path, no owner-receipt check, stop record uncontained, empty inbox on a failed listing, unbounded work, misleading status). Delta read after one corrective batch: both seats BLOCK, mainly on defences against a writer inside `.git`. Coding stopped under the loop-breaker rule.
+
+**Decisions.** Card 104: one final named repair (R1 to R8), one verification read, anything further inside `.git` is a residual owned by worker hardening (ISO-1). Verification split: Gemini APPROVE WITH FINDINGS; ChatGPT chat BLOCK on one point (UI1-R1). Card 105: merged with the residuals below accepted and ChatGPT chat's dissent recorded.
+
+**Residuals accepted by the owner.**
+- **UI1-R1.** The elapsed-time allowance is checked before each read, not after. If the final inbox read is the one that passes the allowance, the inbox is shown instead of refused. What is shown is genuine and complete.
+- **UI1-R2.** On a clone made with `core.autocrlf=true` the page reports the tenant registry as changed and shows the inbox as unavailable, because its git runs ignore the user's global configuration. It fails closed.
+- **UI1-R3.** Defences against a process that controls the inside of `.git` stop at: worktree configuration refused, `.git` a real folder with a single-link config, a failed scan is a refusal. Anything further is owned by ISO-1. The same exposure exists in every other command, which runs git unprotected.
+- **UI1-R4.** The real entry has no installation override, so the entry test in a temporary checkout reaches only the identity banner; the gather with live canaries is tested through the command handler.
+- **UI1-R5.** The page refuses to run from a linked worktree (its `.git` is a pointer). Intended; run it from a real clone.
+- Not defended in this slice: another process on the same Windows account reading the loopback page; a file swapped between check and read.
+
+**Follow-ups logged (one contract).** Close UI1-R1 (check the clock when a section completes) and UI1-R2 (line endings); a signal-killed git child must not read as "no matches"; a spent allowance should stop the whole gather; direct tests for the bounded listing and the not-started scan; the shape check on the config path; preserve a sibling's own refusal reason; budget verdicts keyed by one folder spelling; stop and identity checks on every path segment; the static test to follow re-exports and dynamic imports; the inbox store's own history check reads every committed record; status from execution records (most projects show "not recorded" today).
+
+**Lesson.** Making git safe by flags against someone who controls `.git` is an open-ended surface; the cure is that workers cannot write there. And a trial on the real installation must go through the real entry from a real clone: it found the worktree refusal and the line-ending limit that tests in a work folder did not.
+
+**Checks on `f37abf1f`.** Typecheck exit 0; build exit 0; agent suite 6,335 passed, 11 skipped, one test file that cannot load (same on main); 187 validator scripts same as main (15 re-run after the first comparison was starved of memory by an unrelated job on the machine).
+
+**Cost of disagreement.** 6 seat sessions (first read, delta read, verification across both seats), 3 writer sessions, 2 failed reads and one split verification, two owner cards.
