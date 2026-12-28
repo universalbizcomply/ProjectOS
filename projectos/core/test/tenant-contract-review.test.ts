@@ -653,7 +653,7 @@ describe('final round', () => {
     });
 
     it('a crossing for another project in the SAME tenant is refused for project alone', () => {
-      const other = binding({ projectId: 'projectos', repository: 'github.com/universalbizcomply/ProjectOS', root: 'C:/dev/ProjectOS', worktrees: null });
+      const other = binding({ projectId: 'projectos', repository: 'github.com/universalbizcomply/ProjectOS', root: 'E:/ProjectOS', worktrees: null });
       const result = mintCrossing(crossingContext({ binding: other }), { ...CROSSING, action: 'push' }, openRun(), NOW);
       expect(result.ok ? [] : result.reasons).toHaveLength(1);
       expect((result.ok ? [] : result.reasons)[0]).toContain('project');
