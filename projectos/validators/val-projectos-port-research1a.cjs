@@ -85,6 +85,8 @@ const LISTING = "@listing";
 const TRACKED = "@tracked";
 /** A pseudo-file: every tracked source file that imports the module or names what it exports, outside it. */
 const IMPORTERS = "@importers";
+/** A pseudo-file: the kernel files the module reaches, one path a line (kernelClosure). */
+const KERNEL_LIST = "@kernel-closure";
 
 const OPENCLAW = "c5b56f2505c4f6a5803125d2923e2934c5f750af";
 const HERMES = "d3e586881eacb132595edcbe4c170be8381e40c5";
@@ -2078,7 +2080,8 @@ const MUTATIONS = [
   M("the-pin-is-another-commit", "PR-2", EXTERNAL, `// Source-Commit: ${OPENCLAW}`, `// Source-Commit: ${HERMES}`, ["PR-4"]),
   M("the-pi-credit-goes", "PR-2", BRAVE, "// Also-Credits: pi-mono (Copyright (c) 2025 Mario Zechner, MIT)\n", "", ["PR-4"]),
   M("the-change-statement-goes", "PR-2", POLICY, "modified for ProjectOS. CHANGED: translated", "modified. translated", ["PR-4"]),
-  M("the-change-statement-goes-after-a-glob-string", "PR-2", POLICY, "modified for ProjectOS. CHANGED: translated", "const GLOB_HINT = 'packages/*';\nmodified. translated", ["PR-4"]),
+  // K1 (contract F20B S0-7), re-aimed to PR-5 CORE_FORBIDDEN, which reads comment-stripped code. PR-2 reads the raw header and never strips.
+  M("reaches-the-environment-after-a-glob-string", "PR-5", POLICY, "import { sha256Hex } from '../execution/evidence.js';", "const GLOB_HINT = 'packages/*';\nconst leaked = process.env.HOME;\n/* K1 */\nimport { sha256Hex } from '../execution/evidence.js';", ["PR-27"]),
   M("the-origin-mark-goes", "PR-3", EVIDENCE, `${ORIGIN_LINE}\n`, "", ["PR-4"]),
   M("a-notices-entry-goes", "PR-4", NOTICES_REL, "ENTRY: projectos/core/src/research/hostNames.ts\n", "ENTRY: projectos/core/src/research/hostNamesGone.ts\n"),
   M("core-reads-the-clock", "PR-5", FETCH, "const fetchedAtMs = clock.now();", "const fetchedAtMs = Date.now();"),
@@ -2470,28 +2473,40 @@ function writeCopy(dir, rel, text) {
   fs.writeFileSync(abs, runnable(text));
 }
 
-/** The kernel files the module imports, followed through their own imports. They are read from the repository. */
+/**
+ * The kernel files the module imports, followed through their own imports, read from the repository. Returns the files and
+ * their texts. A file the scanner refuses has no import list to follow, so it is kept in `texts` and the SRC rule reports it
+ * (R2): it is never treated as importing nothing. Only strippedOf(...).ok is read here, never a bare scanCode.
+ */
 function kernelClosure() {
   const seen = new Set();
+  const texts = {};
   const visit = (rel) => {
     if (seen.has(rel) || rel.startsWith(`${CORE_DIR}/`)) return;
     const abs = path.join(ROOT, ...rel.split("/"));
     if (!fs.existsSync(abs)) return;
     seen.add(rel);
     const text = fs.readFileSync(abs, "utf8");
-    for (const spec of importsOf(withoutComments(text))) {
+    texts[rel] = text;
+    const scanned = strippedOf(text);
+    if (!scanned.ok) return;
+    for (const spec of importsOf(scanned.text)) {
       if (spec.startsWith(".")) visit(path.posix.join(path.posix.dirname(rel), spec).replace(/\.js$/, ".ts"));
     }
   };
-  for (const root of [...KERNEL_ROOTS, ...coreFilesImports()]) visit(root);
-  return [...seen];
+  for (const root of [...KERNEL_ROOTS, ...coreFilesImports(texts)]) visit(root);
+  return { files: [...seen], texts };
 }
-/** The kernel files the module's own files import, one step. */
-function coreFilesImports() {
+/** The kernel files the module's own files import, one step. A module file the scanner refuses imports nothing readable, so it is kept in `texts` for the SRC rule. */
+function coreFilesImports(texts) {
   return FILES.filter((rel) => rel.startsWith(CORE_DIR)).flatMap((rel) => {
     const abs = path.join(ROOT, ...rel.split("/"));
     if (!fs.existsSync(abs)) return [];
-    return importsOf(withoutComments(fs.readFileSync(abs, "utf8"))).filter((spec) => spec.startsWith("../")).map((spec) => path.posix.join(CORE_DIR, spec).replace(/\.js$/, ".ts"));
+    const text = fs.readFileSync(abs, "utf8");
+    texts[rel] = text;
+    const scanned = strippedOf(text);
+    if (!scanned.ok) return [];
+    return importsOf(scanned.text).filter((spec) => spec.startsWith("../")).map((spec) => path.posix.join(CORE_DIR, spec).replace(/\.js$/, ".ts"));
   });
 }
 
@@ -2510,7 +2525,7 @@ function probed(dir) {
 /** The phase's own code, run. The unmutated copy must pass every probe; each mutation must fail its rule's alone. */
 function behaviour(raw) {
   return scratch.withScratch("port-research", (dir) => {
-    for (const rel of [...FILES, ...kernelClosure()]) writeCopy(dir, rel, raw[rel] ?? fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
+    for (const rel of [...FILES, ...raw[KERNEL_LIST].split("\n").filter(Boolean)]) writeCopy(dir, rel, raw[rel] ?? fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
     fs.writeFileSync(path.join(dir, "core", "src", "shim.ts"), "export * from './research/index.ts';\n");
     fs.writeFileSync(path.join(dir, "probe.mjs"), PROBE);
 
@@ -2548,11 +2563,38 @@ function behaviour(raw) {
   });
 }
 
+/**
+ * A source file the lexer cannot read, made from a real file. Each is killed by the SRC rule alone: the mutated check must fire
+ * exactly PR-SRC (R4). With the PR-SRC clause deleted, nothing fires and selfTest reports the mutation as surviving.
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  // A kernel-closure file, unlexable. Its imports cannot be followed, so it is a refusal, not an empty import list (R2).
+  { name: "kernel-closure-file-unlexable", rel: KERNEL_ROOTS[0], transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the SRC rule alone, and each mutation must still apply to its file. */
+function srcMutationProblems(raw) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null || mutated === text) {
+      errors.push(`PR-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(check({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "PR-SRC") errors.push(`PR-M: source mutation '${m.name}' should be killed by PR-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 /** Every named mutation must fire its own rule, and only rules it declares. */
 function selfTest(raw) {
   const errors = [];
   // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
   errors.push(...routingProblems().map((problem) => `PR-M: ${problem}`));
+  errors.push(...srcMutationProblems(raw));
   for (const m of MUTATIONS) {
     const text = raw[m.rel];
     if (text === null || text === undefined || !text.includes(m.from)) {
@@ -2585,18 +2627,29 @@ function read(rel) {
   return fs.existsSync(abs) ? normalise(fs.readFileSync(abs, "utf8")) : null;
 }
 
-/** Tracked source outside the module that imports it, or names what it exports. The core barrel's one line is the only one allowed. */
+/**
+ * Tracked source outside the module that imports it, or names what it exports. The core barrel's one line is the only one
+ * allowed. Returns { members, refused }: `members` are the importers, and `refused` maps each file the scanner cannot read
+ * to its text. A refused file is never a member (R1): it is kept in `refused` so the SRC rule reports it with the lexer's
+ * reason (R3).
+ */
 function importersOf() {
   const tracked = spawnSync("git", ["-C", ROOT, "ls-files", "-z", "--", "projectos"], { encoding: "utf8", maxBuffer: 1 << 28 });
   if (tracked.status !== 0) return null;
   const inModule = (rel) => rel.startsWith(`${CORE_DIR}/`) || rel.startsWith(`${AGENT_DIR}/`) || /\/test\/research(?:[-.A-Z])/.test(rel);
-  return tracked.stdout.split("\0").filter((rel) => /\.(?:[cm]?[jt]sx?)$/.test(rel) && !/(?:^|\/)(?:node_modules|dist)\//.test(rel) && !inModule(rel) && rel !== THIS_REL && fs.existsSync(path.join(ROOT, ...rel.split("/"))))
-    .filter((rel) => {
-      const text = normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
-      if (isSourceFile(rel) && !strippedOf(text).ok) return true; // listed, so the IMPORTERS rule reports it
-      const code = stripFor(rel, text);
-      return IMPORT_OF_MODULE.test(code) || (EXPORTED_NAMES.test(code) && !/^projectos\/validators\//.test(rel));
-    });
+  const members = [];
+  const refused = {};
+  const candidates = tracked.stdout.split("\0").filter((rel) => /\.(?:[cm]?[jt]sx?)$/.test(rel) && !/(?:^|\/)(?:node_modules|dist)\//.test(rel) && !inModule(rel) && rel !== THIS_REL && fs.existsSync(path.join(ROOT, ...rel.split("/"))));
+  for (const rel of candidates) {
+    const text = normalise(fs.readFileSync(path.join(ROOT, ...rel.split("/")), "utf8"));
+    if (isSourceFile(rel) && !strippedOf(text).ok) {
+      refused[rel] = text;
+      continue;
+    }
+    const code = stripFor(rel, text);
+    if (IMPORT_OF_MODULE.test(code) || (EXPORTED_NAMES.test(code) && !/^projectos\/validators\//.test(rel))) members.push(rel);
+  }
+  return { members, refused };
 }
 
 function readAll() {
@@ -2609,7 +2662,13 @@ function readAll() {
   const tracked = spawnSync("git", ["-C", ROOT, "ls-files", "--", CORE_DIR, AGENT_DIR], { encoding: "utf8" });
   raw[TRACKED] = tracked.status === 0 ? tracked.stdout.replace(/\r/g, "") : "";
   const importers = importersOf();
-  raw[IMPORTERS] = importers === null ? "@git-unavailable\n" : importers.join("\n").concat("\n");
+  raw[IMPORTERS] = importers === null ? "@git-unavailable\n" : importers.members.join("\n").concat("\n");
+  // Every file the importer scan could not read is in raw, so sourceRefusals(raw) reports it with the lexer's reason (R1, R3).
+  if (importers !== null) for (const [rel, text] of Object.entries(importers.refused)) raw[rel] = text;
+  // R2: the kernel files the module reaches are in raw too; a refused one is reported, never read as importing nothing.
+  const kernel = kernelClosure();
+  raw[KERNEL_LIST] = kernel.files.join("\n").concat("\n");
+  for (const [rel, text] of Object.entries(kernel.texts)) if (raw[rel] === undefined) raw[rel] = text;
   return raw;
 }
 

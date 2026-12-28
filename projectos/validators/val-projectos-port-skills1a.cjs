@@ -1364,7 +1364,8 @@ const INDEPENDENT = "const independent = independenceProblem(reviewer, proposal.
 const MUTATIONS = [
   // PK-1
   M("file-count-raised", "PK-1", PACKAGE, "MAX_SKILL_FILES = 50", "MAX_SKILL_FILES = 51"),
-  M("file-count-raised-after-a-glob-string", "PK-1", PACKAGE, "export const MAX_SKILL_FILES = 50", "const GLOB_HINT = 'packages/*';\nexport const MAX_SKILL_FILES = 51"),
+  // K1 (contract F20B S0-7), re-aimed to PK-17 IMPURE, which reads comment-stripped code (see the PX note).
+  M("reaches-the-environment-after-a-glob-string", "PK-17", PACKAGE, "export const MAX_SKILL_FILES = 50", "const GLOB_HINT = 'packages/*';\nconst leaked = process.env.HOME;\n/* K1 */\nexport const MAX_SKILL_FILES = 50"),
   M("skill-md-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_MD_CHARS = 100_000", "MAX_SKILL_MD_CHARS = 200_000"),
   M("file-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_FILE_CHARS = 262_144", "MAX_SKILL_FILE_CHARS = 524_288"),
   M("total-cap-raised", "PK-1", PACKAGE, "MAX_SKILL_TOTAL_CHARS = 1_048_576", "MAX_SKILL_TOTAL_CHARS = 5_242_880"),
@@ -1706,8 +1707,35 @@ const apply = (text, m) => [[m.from, m.to], ...m.more].reduce((changed, [from, t
 const holds = (text, from) => (from instanceof RegExp ? from.test(text) : text.includes(from));
 const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.map(([from]) => from)].every((from) => holds(text, from));
 
+/**
+ * PK-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly PK-SRC and nothing else. With the PK-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "pk-scanned-file-unlexable", rel: "projectos/core/src/skills/guard.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the PK-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`PK-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "PK-SRC") errors.push(`PK-M: source mutation '${m.name}' should be killed by PK-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw, dir) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => textProblems(r)));
   // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
   errors.push(...routingProblems().map((problem) => `PK-M: ${problem}`));
   for (const m of MUTATIONS) {

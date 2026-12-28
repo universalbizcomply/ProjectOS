@@ -948,7 +948,8 @@ const MUTATIONS = [
   // SA-1
   M("a-string-origin-is-accepted", "SA-1", PROMOTION, "  if (!isSkillOriginMark(offered)) return skillRefused('SKILL_ORIGIN_NOT_KERNEL', 'The origin of a skill is set by the kernel, not by the caller. Nothing was proposed.');\n  const { origin, author, authorRole, session } = offered;", "  const { origin, author, authorRole, session } = offered as never;"),
   M("a-copy-of-a-mark-is-a-mark", "SA-1", SKILL_ORIGIN, "  return typeof value === 'object' && value !== null && MINTED.has(value);", "  return typeof value === 'object' && value !== null;"),
-  M("a-copy-of-a-mark-is-a-mark-after-a-glob-string", "SA-1", SKILL_ORIGIN, "  return typeof value === 'object' && value !== null && MINTED.has(value);", "const GLOB_HINT = 'packages/*';\n  return typeof value === 'object' && value !== null;"),
+  // K1 (contract F20B S0-7), re-aimed to SA-22 (the record loader named outside its two files, comment-stripped text). SA-1 is a presence pin and never strips.
+  M("the-record-loader-named-after-a-glob-string", "SA-22", SKILL_ORIGIN, "import type { Role } from '../types.js';", "const GLOB_HINT = 'packages/*';\nconst leaked = typeof loadPromotedSkill;\n/* K1 */\nimport type { Role } from '../types.js';"),
   M("a-mark-is-not-registered", "SA-1", SKILL_ORIGIN, "  MINTED.add(mark);\n", GONE),
   M("anyone-imports", "SA-1", SKILL_ORIGIN, "  if (actor.role !== 'owner') return skillRefused('SKILL_NOT_OWNER', 'Only the owner brings a skill in from outside.');\n", GONE),
   M("the-proposal-door-mints-an-import", "SA-1", SKILL_ORIGIN, "  return skillOk(mint('proposed', actor));", "  return skillOk(mint('imported', actor));"),
@@ -1213,8 +1214,35 @@ const edit = (text, from, to) => text.replace(from, () => to);
 const apply = (text, m) => [[m.from, m.to], ...m.more].reduce((changed, [from, to]) => edit(changed, from, to), text);
 const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.map(([from]) => from)].every((from) => text.includes(from));
 
+/**
+ * SA-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly SA-SRC and nothing else. With the SA-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "sa-scanned-file-unlexable", rel: "projectos/core/src/skills/guard.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the SA-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`SA-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "SA-SRC") errors.push(`SA-M: source mutation '${m.name}' should be killed by SA-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw, base, dir) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => textProblems(r, base)));
   // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
   errors.push(...routingProblems().map((problem) => `SA-M: ${problem}`));
   for (const m of MUTATIONS) {

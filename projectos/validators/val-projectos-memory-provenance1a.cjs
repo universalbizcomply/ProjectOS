@@ -434,7 +434,8 @@ const TRACKED_LINE = (rel) => `${rel}\n`;
 const TEXT_MUTATIONS = [
   // MP-2: nothing outside a committed read mints a proof, and the barrel offers the question, not the minting.
   T("MP-2", "the-agent-mints-a-proof", A_COMMITTED, "    committed: read.proof,", "    committed: mintCommittedProof({ commit: read.commit, blob: read.blob, path: read.path, kind: read.kind }),"),
-  T("MP-2", "the-agent-mints-a-proof-after-a-glob-string", A_COMMITTED, "    committed: read.proof,", "const GLOB_HINT = 'packages/*';\n    committed: mintCommittedProof({ commit: read.commit, blob: read.blob, path: read.path, kind: read.kind }),"),
+  // K1 (contract F20B S0-7), re-aimed to MP-8 IMPURE over the new core files (comment-stripped code). MP-2 reads committedBytes raw in its own text rule.
+  T("MP-8", "reaches-the-environment-after-a-glob-string", CBYTES, "import { mintCommittedProof, type CommittedProof } from './committedProof.js';", "const GLOB_HINT = 'packages/*';\nconst leaked = process.env.HOME;\n/* K1 */\nimport { mintCommittedProof, type CommittedProof } from './committedProof.js';"),
   T("MP-2", "the-barrel-exports-the-minting", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", "export * from './memory/committedProof.js';"),
   T("MP-2", "the-barrel-forgets-the-proof-question", CORE_BARREL, "export { isCommittedProof, type CommittedProof, type CommittedProofKind } from './memory/committedProof.js';", ""),
   T("MP-2", "the-ranking-mints-a-proof", PROV, "const MAX_CONTRADICTS = 20;", "const MAX_CONTRADICTS = 20;\nconst minted = (p: string) => mintCommittedProof({ commit: p, blob: p, path: p, kind: 'plan-memory' });"),
@@ -1119,8 +1120,35 @@ function behaviour(raw) {
 // ---------------------------------------------------------------------------------------------------------
 
 /** Every named text mutation must fire its own rule, and only rules it declares. */
+/**
+ * MP-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly MP-SRC and nothing else. With the MP-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "mp-scanned-file-unlexable", rel: "projectos/core/src/memory/admission.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the MP-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`MP-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "MP-SRC") errors.push(`MP-M: source mutation '${m.name}' should be killed by MP-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => check(r)));
   const all = [...PINS.map(({ rule, name, rel, pin, to, also, once }) => ({ rule, name, rel, from: pin, to, also, once })), ...TEXT_MUTATIONS];
   for (const m of all) {
     const text = raw[m.rel];

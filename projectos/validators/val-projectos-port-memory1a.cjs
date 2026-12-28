@@ -957,7 +957,8 @@ const RESEALING = ["PM-1"];
 const MUTATIONS = [
   // PM-1
   M("cap-raised", "PM-1", STORE, "MEMORY_CHAR_LIMIT = 2200", "MEMORY_CHAR_LIMIT = 2400"),
-  M("cap-raised-after-a-glob-string", "PM-1", STORE, "export const MEMORY_CHAR_LIMIT = 2200", "const GLOB_HINT = 'packages/*';\nexport const MEMORY_CHAR_LIMIT = 2400"),
+  // K1 (contract F20B S0-7), re-aimed to PM-17 IMPURE, which reads comment-stripped code (see the PX note).
+  M("reaches-the-environment-after-a-glob-string", "PM-17", STORE, "export const MEMORY_CHAR_LIMIT = 2200", "const GLOB_HINT = 'packages/*';\nconst leaked = process.env.HOME;\n/* K1 */\nexport const MEMORY_CHAR_LIMIT = 2200"),
   M("user-cap-raised", "PM-1", STORE, "USER_CHAR_LIMIT = 1375", "USER_CHAR_LIMIT = 2200", ["PM-11"]),
   M("cap-not-checked", "PM-1", PROPOSAL, "if (proposal.op !== 'remove' && total > limit) {", "if (false) {"),
   M("cap-counts-utf-16", "PM-1", STORE, "return [...text].length;", "return text.length;"),
@@ -1156,8 +1157,35 @@ const apply = (text, m) => [[m.from, m.to], ...m.more].reduce((changed, [from, t
 const holds = (text, from) => (from instanceof RegExp ? from.test(text) : text.includes(from));
 const appliesTo = (text, m) => typeof text === "string" && [m.from, ...m.more.map(([from]) => from)].every((from) => holds(text, from));
 
+/**
+ * PM-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly PM-SRC and nothing else. With the PM-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "pm-scanned-file-unlexable", rel: "projectos/core/src/memory/admission.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the PM-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`PM-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "PM-SRC") errors.push(`PM-M: source mutation '${m.name}' should be killed by PM-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw, dir) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => textProblems(r)));
   // Routing (F20B amendment 2): a .tsx input goes to the old stripper, and a refused .ts input is a refusal.
   errors.push(...routingProblems().map((problem) => `PM-M: ${problem}`));
   for (const m of MUTATIONS) {

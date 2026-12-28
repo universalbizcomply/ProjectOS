@@ -1385,8 +1385,35 @@ function behaviour(raw) {
 // ---------------------------------------------------------------------------------------------------------
 
 /** Every named text mutation must fire its own rule, and only rules it declares. */
+/**
+ * MS-SRC, proved (contract F20B repair R4): a source file the lexer cannot read, made from a real file. The mutated text must
+ * fire exactly MS-SRC and nothing else. With the MS-SRC clause deleted nothing fires, and selfTest reports the mutation as
+ * surviving. `if (false) {}` then `/x/.test('x')` is valid TypeScript that the scanner refuses (a slash after a closing brace).
+ */
+const UNLEXABLE_TAIL = "\nif (false) {}\n/x/.test('x');\n";
+const SRC_MUTATIONS = [
+  { name: "ms-scanned-file-unlexable", rel: "projectos/core/src/memory/admission.ts", transform: (text) => text + UNLEXABLE_TAIL },
+];
+
+/** Every SRC mutation must be killed by the MS-SRC rule alone, and must still apply to its file. */
+function srcMutationProblems(raw, judge) {
+  const errors = [];
+  for (const m of SRC_MUTATIONS) {
+    const text = raw[m.rel];
+    const mutated = typeof text === "string" ? m.transform(text) : null;
+    if (mutated === null) {
+      errors.push(`MS-M: source mutation '${m.name}' no longer applies to ${m.rel}`);
+      continue;
+    }
+    const fired = [...new Set(judge({ ...raw, [m.rel]: mutated }).map(([rule]) => rule))].sort();
+    if (fired.join(", ") !== "MS-SRC") errors.push(`MS-M: source mutation '${m.name}' should be killed by MS-SRC alone and fired ${fired.join(", ") || "nothing"}`);
+  }
+  return errors;
+}
+
 function selfTest(raw) {
   const errors = [];
+  errors.push(...srcMutationProblems(raw, (r) => check(r)));
   const all = [
     ...PINS.map(({ rule, name, rel, pin, to, also }) => ({ rule, name, rel, from: pin, to, also })),
     ...TEXT_MUTATIONS,
