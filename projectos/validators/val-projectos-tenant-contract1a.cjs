@@ -266,7 +266,7 @@ const RULINGS = {
 
 /** The three bindings the owner decided (D2), and nothing about any other line. */
 const BINDINGS = [
-  { projectId: "projectos", repository: "github.com/universalbizcomply/ProjectOS", governedRoot: "C:/dev/ProjectOS", tenant: "owner-personal", domain: "develop" },
+  { projectId: "projectos", repository: "github.com/universalbizcomply/ProjectOS", governedRoot: "E:/ProjectOS", tenant: "owner-personal", domain: "develop" },
   { projectId: "polygo", repository: "github.com/polygonia-apres/polygo", governedRoot: "C:/dev/Polygo/polygo", tenant: "owner-personal", domain: "develop" },
   { projectId: "seo-agency", repository: "127.0.0.1:47900/SEOAgency-remote/seo-agency", governedRoot: "C:/dev/SEOAgency", tenant: "agency-business", domain: "business" },
 ];
@@ -723,14 +723,14 @@ const MUTATIONS = [
   { name: "registry-loses-polygo", rule: "TC-6", rel: TREG_REL, from: "\"projectId\": \"polygo\",", to: "\"projectId\": \"polygo-renamed\"," },
   // TC-7
   { name: "registry-duplicate-repository", rule: "TC-7", rel: TREG_REL, from: "\"repository\": \"github.com/polygonia-apres/polygo\",", to: "\"repository\": \"GitHub.com/universalbizcomply/ProjectOS\"," },
-  { name: "registry-duplicate-root", rule: "TC-7", rel: TREG_REL, from: "\"governedRoot\": \"C:/dev/Polygo/polygo\",", to: "\"governedRoot\": \"c:/dev/PROJECTOS\"," },
+  { name: "registry-duplicate-root", rule: "TC-7", rel: TREG_REL, from: "\"governedRoot\": \"C:/dev/Polygo/polygo\",", to: "\"governedRoot\": \"e:/PROJECTOS\"," },
   { name: "registry-duplicate-project", rule: "TC-7", rel: TREG_REL, from: "\"projectId\": \"polygo\",", to: "\"projectId\": \"ProjectOS\"," },
   { name: "registry-wildcard-root", rule: "TC-7", rel: TREG_REL, from: "\"governedRoot\": \"C:/dev/Polygo/polygo\",", to: "\"governedRoot\": \"C:/dev/*\"," },
   { name: "registry-wildcard-repository", rule: "TC-7", rel: TREG_REL, from: "\"repository\": \"github.com/polygonia-apres/polygo\",", to: "\"repository\": \"github.com/polygonia-apres/*\"," },
   { name: "registry-reserved-project-id", rule: "TC-7", rel: TREG_REL, from: "\"projectId\": \"seo-agency\",", to: "\"projectId\": \"Tenant.seo-agency\"," },
   { name: "registry-undeclared-tenant", rule: "TC-7", rel: TREG_REL, from: "\"tenantId\": \"agency-business\",", to: "\"tenantId\": \"agency\"," },
   { name: "registry-unknown-domain", rule: "TC-7", rel: TREG_REL, from: "\"domain\": \"business\",", to: "\"domain\": \"marketing\"," },
-  { name: "registry-nested-root", rule: "TC-7", rel: TREG_REL, from: "\"governedRoot\": \"C:/dev/Polygo/polygo\",", to: "\"governedRoot\": \"C:/dev/ProjectOS/polygo\"," },
+  { name: "registry-nested-root", rule: "TC-7", rel: TREG_REL, from: "\"governedRoot\": \"C:/dev/Polygo/polygo\",", to: "\"governedRoot\": \"E:/ProjectOS/polygo\"," },
   // TC-8
   { name: "schema-tolerates-extra-project-fields", rule: "TC-8", rel: SCHEMA_REL, from: "\"additionalProperties\": false,\n        \"required\": [\n          \"projectId\",", to: "\"additionalProperties\": true,\n        \"required\": [\n          \"projectId\"," },
   { name: "schema-domain-enum-drifts", rule: "TC-8", rel: SCHEMA_REL, from: "\"personal\",\n              \"phone\"", to: "\"personal\"" },

@@ -80,10 +80,15 @@ describe('the committed tenant registry', () => {
   });
 
   it('lists eight more in owner-personal under D2, and their domain is the implementer\'s reading of each project, not an owner decision', () => {
-    const bindings = registry().projects.slice(3).map(({ projectId, tenant, domain }) => [projectId, tenant, domain]);
+    const bindings = registry().projects.slice(3, 11).map(({ projectId, tenant, domain }) => [projectId, tenant, domain]);
     expect(bindings).toEqual(
       ['dead-aisle', 'jd-testing', 'criclocal', 'coverdrive', 'boithok-khana', 'brik', 'trading-bot', 'bizcomply-v2'].map((id) => [id, 'owner-personal', 'develop']),
     );
+  });
+
+  it('lists the owner desk last, in owner-personal and the personal domain (owner\'s Card 109), and nothing after it', () => {
+    const bindings = registry().projects.slice(11).map(({ projectId, tenant, domain }) => [projectId, tenant, domain]);
+    expect(bindings).toEqual([['owner-desk', 'owner-personal', 'personal']]);
   });
 
   it('canonicalises each repository with the rule the allowlist uses, parseRemoteUrl', () => {
@@ -99,6 +104,7 @@ describe('the committed tenant registry', () => {
       brik: 'https://github.com/universalbizcomply/brik.git',
       'trading-bot': 'https://github.com/universalbizcomply/tbot.git',
       'bizcomply-v2': 'https://github.com/universalbizcomply/opsoft-ios-lab.git',
+      'owner-desk': 'https://github.com/universalbizcomply/owner-desk.git',
     };
     for (const entry of registry().projects) {
       const ref = parseRemoteUrl(origins[entry.projectId] as string);

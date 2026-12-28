@@ -378,7 +378,7 @@ function worldOf(loaded, jsons) {
   const w = {
     core, agent, registry, resolverOf, req,
     polygo: bind("polygo", "github.com/polygonia-apres/polygo", "C:/dev/Polygo/polygo"),
-    projectos: bind("projectos", "github.com/universalbizcomply/ProjectOS", "C:/dev/ProjectOS"),
+    projectos: bind("projectos", "github.com/universalbizcomply/ProjectOS", "E:/ProjectOS"),
     committed: core.parseActionRegistry(jsons.actions).registry,
     unattended: registry({ "exec-command": "P3" }),
   };

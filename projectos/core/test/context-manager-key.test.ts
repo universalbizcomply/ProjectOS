@@ -41,7 +41,7 @@ describe('retrieval is keyed on the admitted run envelope and on nothing else', 
 
   it('gives another project of the same install another key', () => {
     const a = contextRetrievalKeyOf(admittedRun(), NEVER_PROXY, NOW);
-    const b = contextRetrievalKeyOf(admittedRun('projectos', 'github.com/universalbizcomply/ProjectOS', 'C:/dev/ProjectOS'), NEVER_PROXY, NOW);
+    const b = contextRetrievalKeyOf(admittedRun('projectos', 'github.com/universalbizcomply/ProjectOS', 'E:/ProjectOS'), NEVER_PROXY, NOW);
     if (!a.ok || !b.ok) throw new Error('both keys should have been made');
     expect(a.key.project).not.toBe(b.key.project);
     expect(`${a.key.tenant}/${a.key.project}`).not.toBe(`${b.key.tenant}/${b.key.project}`);
