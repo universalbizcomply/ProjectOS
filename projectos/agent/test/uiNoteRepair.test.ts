@@ -3,12 +3,13 @@
  * that sees its newest note removed, HEAD never taking the one-time notice, a form body that is not UTF-8, the recorded line
  * only beside a listed note, and the refused-request counter counting every refusal.
  */
-import { rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_RECORDED_LINE } from '../src/notes/noteStore.js';
-import { getPage, noteWorld, post, request, tokenOf, type NoteWorld, type Reply } from './support/noteWorld.js';
-import { cleanupScratch } from './support/uiWorld.js';
+import { TENANT_REGISTRY_REL } from '../src/installation/tenantRegistry.js';
+import { DESK_FIXTURE, getPage, noteWorld, post, request, tokenOf, treeBytes, type NoteWorld, type Reply } from './support/noteWorld.js';
+import { cleanupScratch, confirmInstallation, git, scratch, writeProjectConfig, type Installation } from './support/uiWorld.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 afterAll(cleanupScratch);
@@ -125,5 +126,72 @@ describe('M10: the refused-request counter counts every refusal', () => {
     } finally {
       await handle.close();
     }
+  });
+});
+
+describe('M4: a torn note file is named on the page, by its closed name only', () => {
+  it('a torn 000001.json is named on the page, and the note text is not shown', async () => {
+    const w = await world();
+    expect((await sendNote(w, 'first note')).status).toBe(303);
+    writeFileSync(join(notesFolder(w), '000001.json'), '{"schemaVersion": 1, "tenantId"');
+    const page = (await getPage(w)).body;
+    expect(page).toContain('the file 000001.json in the notes folder is not a valid note');
+    expect(page).not.toContain('first note');
+  });
+});
+
+describe('M4: a note file that is a hard link to a file outside the checkout is never read or written past', () => {
+  it('the send is refused as unreadable, writes nothing, and the outside file is unchanged', async () => {
+    const w = await world();
+    expect((await sendNote(w, 'first note')).status).toBe(303);
+    const original = join(notesFolder(w), '000001.json');
+    const outside = join(scratch('hardlink-outside'), 'note-copy.json');
+    const body = readFileSync(original);
+    writeFileSync(outside, body);
+    rmSync(original);
+    linkSync(outside, original);
+    w.clock.t += 120_000;
+    const reviewed = await post(w, '/note/review', { words: 'second note' });
+    const sent = await post(w, '/note/send', { token: tokenOf(reviewed.body) ?? '' });
+    expect(sent.status).toBe(200);
+    expect(sent.body).toContain('could not be read');
+    expect(existsSync(join(notesFolder(w), '000002.json'))).toBe(false);
+    expect(readFileSync(outside).equals(body)).toBe(true);
+  });
+});
+
+/**
+ * Rebind the fixture checkout to another confirmed project: the installation's committed registry names the same root as
+ * `projectos`, the new registry blob gets its own owner receipt, and the checkout's own config and state name `projectos`.
+ */
+function rebindToProjectos(w: NoteWorld): Installation {
+  const reg = join(w.inst.root, TENANT_REGISTRY_REL);
+  const registry = JSON.parse(readFileSync(reg, 'utf8')) as { projects: { projectId: string }[] };
+  for (const entry of registry.projects) if (entry.projectId === DESK_FIXTURE) entry.projectId = 'projectos';
+  writeFileSync(reg, `${JSON.stringify(registry, null, 2)}\n`);
+  git(w.inst.root, ['add', '-A']);
+  git(w.inst.root, ['-c', 'user.name=test', '-c', 'user.email=test@test.invalid', 'commit', '-q', '-m', 'rebind to projectos']);
+  const blob = git(w.inst.root, ['rev-parse', `HEAD:./${TENANT_REGISTRY_REL}`]).trim();
+  const inst: Installation = { ...w.inst, blob };
+  confirmInstallation(inst);
+  writeProjectConfig(w.root, 'projectos', { currentStatePath: '.projectops/current-state.json' });
+  const statePath = join(w.root, '.projectops', 'current-state.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8')) as { projectId: string };
+  state.projectId = 'projectos';
+  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  return inst;
+}
+
+describe('M2: a token from the owner desk is refused after the checkout is rebound to another project', () => {
+  it('the send answers 403 and writes nothing, even though the token is still good', async () => {
+    const w = await world();
+    const reviewed = await post(w, '/note/review', { words: 'a note kept for later' });
+    const token = tokenOf(reviewed.body);
+    expect(token).not.toBeNull();
+    rebindToProjectos(w);
+    const before = treeBytes(w.notesDir);
+    const sent = await post(w, '/note/send', { token: token ?? '' });
+    expect(sent.status).toBe(403);
+    expect(treeBytes(w.notesDir)).toBe(before);
   });
 });

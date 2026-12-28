@@ -127,7 +127,7 @@ describe('N3: a forged or unexpected POST is refused with 403, writes nothing, a
   });
 });
 
-describe('N1 and the key: a wrong key is refused, and a refused key attempt is not counted as a refused request', () => {
+describe('N1 and the key: a wrong key is refused, and the refusal is counted as a refused request', () => {
   it('a wrong key is refused with 401, and the page shows it as one refused request', async () => {
     const w = await world();
     const r = await request(w.port, 'GET', '/', null, { key: 'not-the-key' });
@@ -424,9 +424,9 @@ describe('one write at a time (UI-2a N11)', () => {
     // The store's create runs inside the first send, while its write is in progress: a second send is made from inside it.
     const sys: System = {
       ...nodeSystem,
-      createExclusive: (path: string, content: string) => {
+      createExclusiveChecked: (path: string, content: string) => {
         if (inner === null && flow !== null) inner = flow.send(tokenB);
-        return nodeSystem.createExclusive(path, content);
+        return (nodeSystem.createExclusiveChecked as NonNullable<System['createExclusiveChecked']>)(path, content);
       },
     };
     flow = new NoteFlow({ sys, root: w.root, source, clock: () => w.clock.t, tail: new NoteTail() });

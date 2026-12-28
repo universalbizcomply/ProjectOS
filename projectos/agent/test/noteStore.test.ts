@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { basename, join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
-import { nodeSystem, type System } from '../src/system.js';
+import { nodeSystem, type ExclusiveCreate, type System } from '../src/system.js';
 import {
   checkWords,
   NOTE_RECORDED_LINE,
@@ -25,6 +25,8 @@ import {
 import { cleanupScratch, scratch, TENANT } from './support/uiWorld.js';
 
 const at = (ms: number): string => new Date(Date.parse(AT) + ms).toISOString();
+/** The real checked create, for the wrappers that count or interfere before it. */
+const realChecked = (p: string, c: string): ExclusiveCreate => (nodeSystem.createExclusiveChecked as NonNullable<System['createExclusiveChecked']>)(p, c);
 
 afterAll(cleanupScratch);
 
@@ -144,7 +146,9 @@ describe('the chain: a changed, removed, reordered, foreign or unreadable record
     writeFileSync(join(root, '.projectops', 'notes', TENANT, 'readme.txt'), 'x');
     const read = readNotes(nodeSystem, root, TENANT);
     expect(read.ok).toBe(false);
-    if (!read.ok) expect(read.reason).toContain('readme.txt');
+    // A stray name is never echoed: the reason is the plain line, with no file name in it.
+    if (!read.ok) expect(read.reason).toBe(NOTES_UNREADABLE);
+    if (!read.ok) expect(read.reason).not.toContain('readme.txt');
   });
 
   it('a read that throws is "could not be read", never an empty list', () => {
@@ -177,7 +181,7 @@ describe('the write hand: one note file, created once, inside the tenant notes f
 
   it('a create that says no and leaves no file is "not saved"', () => {
     const root = freshRoot('notes-nosave');
-    const refusing = { ...nodeSystem, createExclusive: () => false } as unknown as System;
+    const refusing = { ...nodeSystem, createExclusiveChecked: () => 'failed' } as unknown as System;
     const out = recordNote(refusing, noteWriterOf(refusing, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
     expect(out.kind).toBe('not-saved');
     expect(NOTE_RECORDED_LINE).toContain('recorded');
@@ -185,7 +189,7 @@ describe('the write hand: one note file, created once, inside the tenant notes f
 
   it('a create that says no and leaves a file that cannot be removed is "uncertain": the file is named as left, not hidden', () => {
     const root = freshRoot('notes-uncertain');
-    const half = { ...nodeSystem, createExclusive: (p: string, c: string) => { nodeSystem.createExclusive(p, c); return false; }, removeFile: () => false } as unknown as System;
+    const half = { ...nodeSystem, createExclusiveChecked: (p: string, c: string) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, c); return 'partial' as const; }, removeFile: () => false } as unknown as System;
     const out = recordNote(half, noteWriterOf(half, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
     expect(out.kind).toBe('uncertain');
   });
@@ -194,7 +198,7 @@ describe('the write hand: one note file, created once, inside the tenant notes f
     const root = freshRoot('notes-broken-write');
     putNote(root, recordFor(1, 'one', 'sha256:' + '1'.repeat(64)));
     let created = 0;
-    const counting = { ...nodeSystem, createExclusive: (p: string, c: string) => { created += 1; return nodeSystem.createExclusive(p, c); } } as unknown as System;
+    const counting = { ...nodeSystem, createExclusiveChecked: (p: string, c: string) => { created += 1; return realChecked(p, c); } } as unknown as System;
     const out = recordNote(counting, noteWriterOf(counting, root, TENANT), root, TENANT, 'two', AT, newNoteRef());
     expect(out.kind).toBe('unreadable');
     expect(created).toBe(0);
@@ -204,7 +208,7 @@ describe('the write hand: one note file, created once, inside the tenant notes f
 describe('M4: a failed create leaves nothing behind, and removes only the file that same call made', () => {
   it('a create that writes part of the file and then fails leaves no file, and the outcome is not saved', () => {
     const root = freshRoot('notes-partial');
-    const partial = { ...nodeSystem, createExclusive: (p: string, c: string) => { writeFileSync(p, c.slice(0, 20)); return false; } } as unknown as System;
+    const partial = { ...nodeSystem, createExclusiveChecked: (p: string, c: string) => { writeFileSync(p, c.slice(0, 20)); return 'partial' as const; } } as unknown as System;
     const out = recordNote(partial, noteWriterOf(partial, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
     expect(out.kind).toBe('not-saved');
     expect(existsSync(join(root, '.projectops', 'notes', TENANT, '000001.json'))).toBe(false);
@@ -218,12 +222,32 @@ describe('M4: a failed create leaves nothing behind, and removes only the file t
     const removed: string[] = [];
     const sys = {
       ...nodeSystem,
-      createExclusive: (p: string, c: string) => { writeFileSync(p, c.slice(0, 5)); return false; },
+      createExclusiveChecked: (p: string, c: string) => { writeFileSync(p, c.slice(0, 5)); return 'partial' as const; },
       removeFile: (p: string) => { removed.push(p); return nodeSystem.removeFile(p); },
     } as unknown as System;
     expect(noteWriterOf(sys, root, TENANT).create(1, 'a whole note')).toBe('failed');
     expect(removed).toEqual([join(folder, '000001.json')]);
     expect(readFileSync(join(folder, 'keep.txt'), 'utf8')).toBe('mine');
+  });
+
+  it('a name taken between the check and the create is left exactly as it is, is not removed, and the outcome is not saved (UI-2a M4)', () => {
+    const root = freshRoot('notes-race');
+    const folder = join(root, '.projectops', 'notes', TENANT);
+    mkdirSync(folder, { recursive: true });
+    const removed: string[] = [];
+    const sys = {
+      ...nodeSystem,
+      createExclusiveChecked: (p: string, c: string) => {
+        // Another writer takes the name after the check and before this create.
+        writeFileSync(p, 'OTHER');
+        return realChecked(p, c);
+      },
+      removeFile: (p: string) => { removed.push(p); return nodeSystem.removeFile(p); },
+    } as unknown as System;
+    const out = recordNote(sys, noteWriterOf(sys, root, TENANT), root, TENANT, 'x', AT, newNoteRef());
+    expect(out.kind).toBe('not-saved');
+    expect(readFileSync(join(folder, '000001.json'), 'utf8')).toBe('OTHER');
+    expect(removed).toEqual([]);
   });
 
   it('a file already at the number is never removed or written over', () => {
@@ -290,7 +314,7 @@ describe('M5: note 2,001 is refused, and a full store is never written past what
       ...nodeSystem,
       listDir: () => names,
       readText: (p: string) => files.get(basename(p)) ?? null,
-      createExclusive: () => { created += 1; return true; },
+      createExclusiveChecked: () => { created += 1; return 'created' as const; },
     } as unknown as System;
     const out = recordNote(sys, noteWriterOf(sys, root, TENANT), root, TENANT, 'one more', at(9_999_999), newNoteRef());
     expect(out.kind).toBe('store-full');

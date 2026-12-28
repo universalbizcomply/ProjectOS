@@ -306,7 +306,8 @@ function notesSection(nar: NarrowedSystem, root: string, tenant: string, budget:
   }
   budget.checkTime();
   if (budget.spentReason() !== null) return unread;
-  return read.ok ? { ok: true, newest: newestNotes(read.notes), total: read.notes.length } : unread;
+  // The refusal's own line: a fixed phrase, or a broken file's name in the closed NNNNNN.json shape (UI-2a M4).
+  return read.ok ? { ok: true, newest: newestNotes(read.notes), total: read.notes.length } : { ok: false, reason: read.reason };
 }
 
 /**

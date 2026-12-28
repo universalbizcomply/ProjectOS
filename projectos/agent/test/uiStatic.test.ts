@@ -27,7 +27,7 @@ const WRITE_API = [
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'mkdir', 'mkdirSync', 'rm', 'rmSync', 'rmdir', 'unlink', 'unlinkSync',
   'rename', 'renameSync', 'copyFile', 'copyFileSync', 'truncate', 'createWriteStream', 'openSync', 'writeSync', 'symlink', 'symlinkSync', 'chmod', 'chmodSync',
 ];
-const SYSTEM_WRITERS = ['writeText', 'createExclusive', 'renameFile', 'removeFile', 'appendText', 'syncFile'];
+const SYSTEM_WRITERS = ['writeText', 'createExclusive', 'createExclusiveChecked', 'renameFile', 'removeFile', 'appendText', 'syncFile'];
 const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork', 'exec'];
 const SPAWN_CALLS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork'];
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'];
@@ -170,9 +170,9 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
     expect(start).toBeGreaterThan(0);
     const end = narrow.indexOf('\n}\n', start) + 3;
     const outside = narrow.slice(0, start) + narrow.slice(end);
-    expect(/\.(writeText|createExclusive|renameFile|removeFile|appendText|syncFile)\(/.test(outside), 'a writer is called outside the note write primitive').toBe(false);
+    expect(/\.(writeText|createExclusive|createExclusiveChecked|renameFile|removeFile|appendText|syncFile)\(/.test(outside), 'a writer is called outside the note write primitive').toBe(false);
     const inside = narrow.slice(start, end);
-    expect(inside).toContain('sys.createExclusive(file, content)');
+    expect(inside).toContain('sys.createExclusiveChecked(file, content)');
     expect(inside).toContain('sys.removeFile(file)');
   });
 

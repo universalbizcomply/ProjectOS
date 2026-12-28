@@ -112,7 +112,7 @@ export class NoteTail {
   }
 }
 
-/** The one line a broken store says, naming the file that broke it (only its name is ever shown, never its text). */
+/** The one line a broken store says, naming the file that broke it. Only a name in the closed NNNNNN.json shape is ever named. */
 const brokenAt = (name: string): NotesRead => ({ ok: false, reason: `${NOTES_UNREADABLE}: the file ${name} in the notes folder is not a valid note` });
 const unreadable: NotesRead = { ok: false, reason: NOTES_UNREADABLE };
 
@@ -159,8 +159,8 @@ export function readNotes(sys: System, root: string, tenant: string, tail?: Note
     return unreadable;
   }
   if (names.length > NOTE_FILES_MAX) return unreadable;
-  const stray = names.find((n) => !FILE.test(n));
-  if (stray !== undefined) return brokenAt(stray);
+  // A name outside the closed NNNNNN.json shape is refused WITHOUT being echoed: a stray name is never shown on the page.
+  if (names.some((n) => !FILE.test(n))) return unreadable;
   names.sort();
   const notes: NoteRecord[] = [];
   let prevHash: string | null = null;
@@ -238,6 +238,7 @@ export function recordNote(
     case 'created':
       tail?.remember(notesFolder(root, tenant), note);
       return { kind: 'saved', note };
+    case 'taken':
     case 'failed':
       return { kind: 'not-saved' };
     case 'kept':

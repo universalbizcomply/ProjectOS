@@ -1,7 +1,8 @@
 /**
  * The page, as a PURE function of a view: data in, one HTML string out. No I/O, no clock read (the time is the view's
- * `asOf`, and the greeting's hour is the view's `hour`), no script, no form, no button, no input, no textarea, no link to
- * anything but an in-page anchor, and no external asset (UI-1 invariant 8; UI-1d D8, D10). The page's fonts are served by
+ * `asOf`, and the greeting's hour is the view's `hour`), no script, and no link to anything but an in-page anchor, and no
+ * external asset (UI-1 invariant 8; UI-1d D8, D10). The note box is the one form on the page, and only on the owner desk (UI-2a
+ * N4); any other checkout gets the switched-off preview, which has no form, field or button. The page's fonts are served by
  * this page's own server, from fixed paths (server.ts).
  *
  * Every value that came from a card, a project file or the registry goes through `shown()` (made visible, then escaped).
@@ -570,7 +571,7 @@ function notesBlock(notes: NotesOutcome): string {
 
 /**
  * The note box (UI-2a N4, M2). On the owner desk it is the real form, and the only thing on the page that writes. On any other
- * checkout it is the switched-off preview: no form, no field, nothing to post.
+ * checkout it is the switched-off preview: a box with the words, no form, no field, nothing to post.
  */
 function noteBoxOf(view: PageView): string {
   if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {

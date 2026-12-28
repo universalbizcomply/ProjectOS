@@ -43,14 +43,12 @@ function failedSnapshot(reason: string): UiSnapshot {
 }
 
 /** The outcome of a send, as the page words it. A token refusal is never a page: it is a 403 with no detail. */
-const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token' | 'desk'>, OutcomeKind>> = {
+const OUTCOME_KIND: Readonly<Record<Exclude<SendOutcome['kind'], 'saved' | 'token' | 'desk' | 'identity' | 'unreadable'>, OutcomeKind>> = {
   busy: 'busy',
-  identity: 'identity',
   stop: 'stop',
   limit: 'limit',
   duplicate: 'duplicate',
   'store-full': 'store-full',
-  unreadable: 'unreadable',
   'not-saved': 'not-saved',
   uncertain: 'uncertain',
 };
@@ -119,6 +117,7 @@ export function createPage(opts: PageOptions): Page {
       // A token refusal and a send from another project are 403s with no detail; the server counts every 403 (UI-2a M10).
       if (outcome.kind === 'token' || outcome.kind === 'desk') return { status: 403 };
       if (outcome.kind === 'identity') return refusedWith({ kind: 'identity', reason: outcome.reason });
+      if (outcome.kind === 'unreadable') return refusedWith({ kind: 'unreadable', reason: outcome.reason });
       return refusedWith({ kind: OUTCOME_KIND[outcome.kind] });
     },
 

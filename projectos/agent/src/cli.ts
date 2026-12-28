@@ -107,7 +107,7 @@ export const HELP: readonly string[] = [
   '  research --job <id> --prompt-file <path> --cwd <dir> --out <path>  Route one research job to the researcher worker (spends quota)',
   '  usage summary [--phase <ID>] [--since <DATE>] [--format md|json]  Tokens, turns and cost per phase and role, against the Card 8 targets (read-only)',
   '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
-  '  ui serve [--port N]          The decision inbox and status, read-only, on this computer only (http://127.0.0.1:N/)',
+  '  ui serve [--port N] [--status <project>]   The decision inbox, status and notes, on this computer only (http://127.0.0.1:N/)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];

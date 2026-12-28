@@ -10,7 +10,7 @@
  *     (`statWithin`), and no bigger than `MAX_READ_BYTES` (the size is checked from the entry before any byte is read).
  *     A folder is listed only if it is a real folder reached through real folders (`statWithin`, then `listDirStrict`),
  *     and a folder that cannot be listed THROWS. "Nothing there" is `[]` only when every folder above it was checked.
- *   * NO WRITES. `writeText`, `createExclusive`, `renameFile`, `removeFile`, `appendText` and `syncFile` are refused.
+ *   * NO WRITES. `writeText`, `createExclusive`, `createExclusiveChecked`, `renameFile`, `removeFile`, `appendText` and `syncFile` are refused.
  *   * GIT, NARROWED. Only read subcommands run, each with the hardened environment of `isolatedGit` (no system or global
  *     configuration, no hooks, no replacement objects, no lazy fetch, no prompt), `--no-pager`, `core.pager=cat`,
  *     `core.fsmonitor` off, no credential helper, no signature checks (`log.showSignature` off, `gpg.*.program` blank,
@@ -25,7 +25,7 @@
  * The store (`inboxStore`) is NOT modified: it reads through this wrapper exactly as it reads the real System.
  */
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import type { ExecResult, System, WithinStat } from '../system.js';
+import type { ExclusiveCreate, ExecResult, System, WithinStat } from '../system.js';
 import { pathKey } from '../installation/tenantRegistry.js';
 
 export const GIT_TIMEOUT_MS = 8000;
@@ -527,6 +527,10 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
     },
     writeText: refuseWrite('the page writes nothing (writeText)'),
     createExclusive: refuseWriteFlag('the page writes nothing (createExclusive)'),
+    createExclusiveChecked: (): ExclusiveCreate => {
+      refusals.push('the page writes nothing (createExclusiveChecked)');
+      return 'failed';
+    },
     renameFile: refuseWriteFlag('the page writes nothing (renameFile)'),
     removeFile: refuseWriteFlag('the page writes nothing (removeFile)'),
     appendText: refuseWriteFlag('the page writes nothing (appendText)'),
@@ -548,8 +552,11 @@ const NOTE_FILE_NAME = /^\d{6}\.json$/;
 /** One folder name on the way to a note: no separator, no `..`, no empty part (`.projectops` and a tenant id both pass). */
 const SAFE_STEP = /^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-/** How a note file create ended. `kept`: a file is left that this call could not remove (the caller says so). */
-export type NoteFileCreate = 'created' | 'failed' | 'kept' | 'unsafe';
+/**
+ * How a note file create ended. `taken`: the name was held by something else before this call, and it was not touched.
+ * `kept`: a file this call made is left, and this call could not remove it (the caller says so).
+ */
+export type NoteFileCreate = 'created' | 'taken' | 'failed' | 'kept' | 'unsafe';
 
 /**
  * THE ONE NOTE WRITE (UI-2a M1, M4). The only capability in the agent that creates a note file, and the only code that
@@ -564,7 +571,7 @@ export type NoteFileCreate = 'created' | 'failed' | 'kept' | 'unsafe';
  */
 export function createNoteFileWithin(sys: System, root: string, segments: readonly string[], fileName: string, content: string): NoteFileCreate {
   if (!NOTE_FILE_NAME.test(fileName) || segments.some((s) => !SAFE_STEP.test(s))) return 'unsafe';
-  if (sys.statWithin === undefined || sys.createExclusive === undefined || sys.removeFile === undefined) return 'unsafe';
+  if (sys.statWithin === undefined || sys.createExclusiveChecked === undefined || sys.removeFile === undefined) return 'unsafe';
   if (folderState(sys, root).kind !== 'dir') return 'unsafe';
   let at = root;
   for (const step of segments) {
@@ -574,10 +581,14 @@ export function createNoteFileWithin(sys: System, root: string, segments: readon
   }
   const file = join(at, fileName);
   if (sys.statWithin(root, file).kind !== 'nothing') return 'unsafe';
-  if (sys.createExclusive(file, content)) return 'created';
+  const made = sys.createExclusiveChecked(file, content);
+  // A name that something else took between the check above and this create is NOT ours: nothing at it is touched.
+  if (made === 'created') return 'created';
+  if (made === 'exists') return 'taken';
+  if (made === 'failed') return 'failed';
+  // 'partial': this call made the file and failed to finish it. Only that file is removed, and only as a plain single-name file.
   const left = sys.statWithin(root, file);
   if (left.kind === 'nothing') return 'failed';
-  // Only a plain, single-name file that this call left behind is removed. Anything else is not ours to remove.
   if (left.kind !== 'file' || left.links !== 1) return 'kept';
   if (!sys.removeFile(file)) return 'kept';
   return sys.statWithin(root, file).kind === 'nothing' ? 'failed' : 'kept';

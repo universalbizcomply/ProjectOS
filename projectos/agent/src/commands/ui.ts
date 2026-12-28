@@ -1,7 +1,7 @@
 /**
  * `projectos ui serve` — the decision inbox and status page, read-only, on this computer only (UI-1 slice 1).
  *
- *   projectos ui serve [--port N]     serve http://127.0.0.1:N/ (default 4317; 0 takes any free port)
+ *   projectos ui serve [--port N] [--status <project>]   serve http://127.0.0.1:N/ (default 4317; 0 takes any free port)
  *
  * It is a SERVER, so it is started by the command-line entrypoint (bin/projectos.js), not by the synchronous command
  * table in cli.ts. The options are --port and --status <project>: any other flag, and any word after `serve`, is refused.
