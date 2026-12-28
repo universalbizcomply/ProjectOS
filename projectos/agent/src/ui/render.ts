@@ -13,7 +13,7 @@ import { inbox as core } from '@projectos/core';
 import type { PlatformStopRead } from '../loop/platformStop.js';
 import { CARD_ID, payloadShowProblem } from '../inboxStore.js';
 import { DEFAULT_LIMITS } from './narrow.js';
-import type { ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
+import type { OwnProject, ProjectStatus, ProjectStatusKey, PendingApproval, UiSnapshot } from './snapshot.js';
 import { OWNER_NEEDED, RUN_PROVENANCE, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 
@@ -119,7 +119,7 @@ ul{padding-left:1.2rem;margin:.3rem 0}
 .side{background:var(--surface);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column}
 .brand{font-weight:800;font-size:18px;letter-spacing:-.02em;padding:0 10px}
 .nav{list-style:none;margin:22px 0 0;padding:0}
-.nav li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;min-height:40px;padding:0 10px;border-radius:10px;font-weight:600;font-size:14.5px;color:var(--muted)}
+.nav li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;min-height:44px;padding:0 10px;border-radius:10px;font-weight:600;font-size:14.5px;color:var(--muted)}
 .nav li.on{background:var(--green-soft);color:var(--green)}
 .nav li.live{color:var(--ink)}
 .nav a{text-decoration:none}
@@ -245,6 +245,15 @@ export function exactShowProblem(p: core.ExactPayload): string | null {
 }
 
 /**
+ * A `<pre>` block. The line break written straight after the opening tag is the one the HTML parser drops (it drops exactly
+ * one leading line break in `pre`), so the text that follows is shown exactly as stored, even when it starts with a line
+ * break (UI-1d G6). Every `<pre>` on the page is made here.
+ */
+function preBlock(cls: string, text: string, multiline = false): string {
+  return `<pre class="${cls}">\n${shown(text, multiline)}</pre>`;
+}
+
+/**
  * A recorded instant, at full visible precision: the exact UTC instant as it is written, in a machine-readable `<time>`
  * (UI-1d G8). Text that is not a valid instant is shown as it is, escaped, and never as a time.
  */
@@ -263,7 +272,8 @@ export function friendlyTime(value: string, asOf: string): string {
   const now = Date.parse(asOf);
   const year = Number.isNaN(now) || new Date(now).getUTCFullYear() === d.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`;
   const clock = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-  return `<time datetime="${shown(value)}">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${clock} UTC</time>`;
+  // The exact UTC instant is also the hover title, so the friendly words never hide the instant (UI-1d G8, L7).
+  return `<time datetime="${shown(value)}" title="${shown(value)}">${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}, ${clock} UTC</time>`;
 }
 
 /** The payload, written out in full, or the refusal to decide it here. */
@@ -283,8 +293,8 @@ function payloadBlock(card: core.DecisionCard): { readonly html: string; readonl
   if (p.recipientDisplay !== undefined) rows.push(`<p>to: <span class="exact">${shown(p.recipientDisplay)}</span></p>`);
   if (p.payeeDisplay !== undefined) rows.push(`<p>paid to: <span class="exact">${shown(p.payeeDisplay)}</span></p>`);
   if (p.amountPence !== undefined) rows.push(`<p>amount: <span class="exact">${shown(core.formatPounds(p.amountPence))}</span></p>`);
-  if (p.body !== undefined) rows.push(`<pre class="exact">${shown(p.body, true)}</pre>`);
-  if (p.summary !== undefined) rows.push(`<pre class="exact">${shown(p.summary, true)}</pre>`);
+  if (p.body !== undefined) rows.push(preBlock('exact', p.body, true));
+  if (p.summary !== undefined) rows.push(preBlock('exact', p.summary, true));
   for (const [k, v] of Object.entries(p.details ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
     const kind = typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : 'yes/no';
     rows.push(`<p><span class="exact">${shown(k)}</span> (${kind}): <span class="exact">${shown(String(v))}</span></p>`);
@@ -304,9 +314,9 @@ function decisionPreview(id: string): string {
     '<h4>Decide it in a terminal</h4>',
     '<p class="preview-note">Preview. Not switched on yet. Copy one of these lines into PowerShell or Windows Terminal.</p>',
     '<div class="do" aria-hidden="true"><span>Approve</span><span>Not approve</span><span>Feedback</span></div>',
-    `<pre class="cmd">${shown(`${base} --action approve`)}</pre>`,
-    `<pre class="cmd">${shown(`${base} --action not-approve`)}</pre>`,
-    `<pre class="cmd">${shown(`${base} --action feedback --feedback "<write your feedback here>"`)}</pre>`,
+    preBlock('cmd', `${base} --action approve`),
+    preBlock('cmd', `${base} --action not-approve`),
+    preBlock('cmd', `${base} --action feedback --feedback "<write your feedback here>"`),
     '</div>',
   ].join('');
 }
@@ -424,14 +434,17 @@ export interface AttentionInput {
   /** Project approvals waiting for the owner. */
   readonly approvals: number;
   readonly runKey: RunKey | null;
+  /** True when the run record says the owner is needed, whatever its state (UI-1d G4). */
+  readonly ownerNeeded: boolean;
   /** True when a source could not be read in full. */
   readonly incomplete: boolean;
 }
 
 /**
  * The status pill, from the facts the page has (UI-1d G4). Red over everything for a stop that is engaged or unknown; amber
- * when anything waits for the owner, a run is recorded as blocked or waiting, or a source was not read in full; otherwise
- * green, and the words are exactly "Emergency stop is off". The page never says that everything is normal.
+ * when anything waits for the owner, a run is recorded as blocked or waiting or says the owner is needed, or a source was
+ * not read in full; otherwise green, and the words are exactly "Emergency stop is off". The page never says that everything
+ * is normal.
  */
 export function statusPillOf(i: AttentionInput): { readonly tone: 'red' | 'amber' | 'green'; readonly text: string } {
   if (i.stop === 'engaged') return { tone: 'red', text: 'Emergency stop is engaged' };
@@ -440,17 +453,49 @@ export function statusPillOf(i: AttentionInput): { readonly tone: 'red' | 'amber
   if (i.approvals > 0) return { tone: 'amber', text: `${plural(i.approvals, 'approval')} waiting for you` };
   if (i.runKey === 'blocked') return { tone: 'amber', text: 'Run blocked (last recorded)' };
   if (i.runKey === 'waiting') return { tone: 'amber', text: 'Run waiting (last recorded)' };
+  if (i.ownerNeeded) return { tone: 'amber', text: 'Owner needed for the run (last recorded)' };
   if (i.incomplete || i.decisions === null) return { tone: 'amber', text: 'Not everything could be read' };
   return { tone: 'green', text: 'Emergency stop is off' };
+}
+
+/** The note snapshot.ts gives when it reads that a folder does not exist (its exact wording). */
+const NOT_ON_THIS_COMPUTER = 'the folder is not on this computer';
+
+/**
+ * What the page may say of a registered folder (UI-1d G5, L3): absent ("not found"), read (its git head was read), or not
+ * read (refused, a link, not its own checkout, or git did not answer). A folder that is not read is never counted as present.
+ */
+export type FolderJudgement = 'absent' | 'read' | 'not-read';
+
+export function folderJudgementOf(p: OwnProject): FolderJudgement {
+  if (!p.rootPresent) return p.headNote === NOT_ON_THIS_COMPUTER ? 'absent' : 'not-read';
+  return p.head === null ? 'not-read' : 'read';
+}
+
+/**
+ * The notes snapshot.ts gives a project whose state or configuration could not be read, and which carry no problem entry
+ * (its exact wording; a test reads snapshot.ts to keep these in step). A budget that ran out is the other kind.
+ */
+const PROJECT_READ_FAILURE_NOTES: readonly string[] = [
+  'not recorded: the project configuration could not be read',
+  'not recorded: the declared current-state path is not a path inside the project',
+  'not recorded: the declared current-state file names another project',
+  'not recorded: the project state could not be read',
+];
+const PAGE_RAN_OUT_NOTE = 'not recorded: the page ran out of ';
+
+export function projectNoteIsReadFailure(note: string): boolean {
+  return PROJECT_READ_FAILURE_NOTES.includes(note) || note.startsWith(PAGE_RAN_OUT_NOTE);
 }
 
 function projectsTile(view: PageView): string {
   const own = view.ownProjects;
   if (!own.ok) return '<div class="tile"><strong class="word">Unavailable</strong><span>projects on this computer: the list could not be read</span></div>';
   const list = own.projects;
-  const present = list.filter((p) => p.rootPresent).length;
-  const notFound = list.filter((p) => !p.rootPresent && p.headNote === 'the folder is not on this computer').length;
-  const notRead = list.length - present - notFound;
+  const judged = list.map(folderJudgementOf);
+  const present = judged.filter((j) => j === 'read').length;
+  const notFound = judged.filter((j) => j === 'absent').length;
+  const notRead = judged.filter((j) => j === 'not-read').length;
   const notChecked = own.total - list.length;
   // "not found" only for folders judged absent; "not read" for folders the page refused to read (UI-1d G5).
   const parts = [`${notFound} not found here`, `${notRead} not read`];
@@ -485,24 +530,34 @@ export function renderPage(view: PageView): string {
   const cap = DEFAULT_LIMITS.cardsShown;
   const approvals = view.projects.reduce((n, p) => n + p.waitingTotal, 0);
   const runKey: RunKey | null = view.run.kind === 'recorded' ? view.run.run.key : null;
+  // The owner is needed when the run record says so, in any state (UI-1d G4). Stated as "last recorded" wherever it is shown.
+  const runNeedsOwner = view.run.kind === 'recorded' && view.run.run.ownerNeeded;
+  // Anything not read in full makes the pill amber, never green (UI-1d G4, G5): the run, a refused or unread folder, a
+  // truncated list, and a project whose state or configuration could not be read.
+  const ownNotRead = view.ownProjects.ok && view.ownProjects.projects.some((p) => folderJudgementOf(p) === 'not-read');
+  const truncated = view.ownProjects.ok && view.ownProjects.total > view.ownProjects.projects.length;
   const incomplete =
     !view.checkout.ok ||
     !view.integrity.ok ||
     !view.ownProjects.ok ||
-    (view.ownProjects.ok && view.ownProjects.total > view.ownProjects.projects.length) ||
-    view.projects.some((p) => p.problems.length > 0);
-  const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, incomplete });
+    truncated ||
+    ownNotRead ||
+    view.run.kind === 'unavailable' ||
+    view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note));
+  const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
   if (batch === null) {
     hero = '<h2>The inbox could not be read.</h2><p>No decision count is shown, because the count cannot be trusted right now.</p>';
   } else if (batch.cards.length === 0) {
-    // "Nothing needs you" is only said when the run record does not say the opposite further down the page.
-    const runNeedsOwner = view.run.kind === 'recorded' && view.run.run.ownerNeeded;
-    const zeroLine = runNeedsOwner
-      ? '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p><p>The current run is stopped and its record says the owner is needed. See Current run under Status.</p>'
-      : '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
-    hero = `${zeroLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
+    // "Nothing needs you." is said only when the status pill is green: nothing waits, nothing was left unread, the run record is
+    // readable and does not say the owner is needed (UI-1d L1). Otherwise the headline states only the count.
+    const calm = pill.tone === 'green' && approvals === 0 && view.run.kind !== 'unavailable' && !runNeedsOwner;
+    const headline = calm
+      ? '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
+      : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
+    const runLine = runNeedsOwner ? '<p>The work record says the owner is needed (last recorded). See Current run under Status.</p>' : '';
+    hero = `${headline}${runLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
   } else {
     const n = batch.cards.length;
     const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
@@ -531,8 +586,15 @@ export function renderPage(view: PageView): string {
   else {
     const list = view.ownProjects.projects
       .map(
-        (p) =>
-          `<article class="card"><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${p.rootPresent ? 'Present on this computer.' : 'Not found on this computer.'}</p><p>Git: ${p.head === null ? shown(p.headNote) : `${shown(p.head)} (${shown(p.headNote)})`}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`,
+        (p) => {
+          // The folder line and the tile use the same judgement (UI-1d L3): absent is "Not found", a refused or unread folder
+          // is "Not read" with the recorded reason.
+          const judgement = folderJudgementOf(p);
+          const folder =
+            judgement === 'absent' ? 'Not found on this computer.' : judgement === 'read' ? 'Present on this computer.' : `Not read: ${shown(p.headNote)}.`;
+          const git = p.head === null ? 'not read' : `${shown(p.head)} (${shown(p.headNote)})`;
+          return `<article class="card"><h3>${shown(p.projectId)}</h3><p>Domain: ${shown(p.domain)}</p><p>Folder: ${shown(p.governedRoot)}. ${folder}</p><p>Git: ${git}</p><p class="muted">Status: not recorded. The status page shows the project this checkout is.</p></article>`;
+        },
       )
       .join('');
     const total = view.ownProjects.total;
