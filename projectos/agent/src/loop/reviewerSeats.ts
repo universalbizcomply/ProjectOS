@@ -18,6 +18,7 @@
 import { randomBytes } from 'node:crypto';
 import type { System } from '../system.js';
 import { nodeInstallationStateDir } from '../nodeRuntimeRoot.js';
+import { defaultPlatformStopStateDir } from './platformStop.js';
 import type { GovernedContext } from '../governedContext.js';
 import { readCommittedJson } from '../planApproval.js';
 import { outsideCheckout } from './reviewCheckpoints.js';
@@ -565,9 +566,25 @@ function attestationText(a: { readonly schemaVersion: '1'; readonly sessionId: s
 /**
  * The folder the trusted state of the review is kept in: the installation's own folder, unless the caller names one. The loop and the
  * owner's command both resolve it here, so the command can never write where the loop does not read.
+ *
+ * CROSS-CHECKED WHEN NOT NAMED (OS-1a). The installation folder comes from the environment (LOCALAPPDATA and friends), which any parent
+ * process can redirect. The folder returned is the one the emergency stop's check verified against the account profile folder
+ * (`defaultPlatformStopStateDir`). When they disagree, or the profile is unavailable, this returns null (see `reviewStateUnverifiable`),
+ * and it never falls back to the unchecked folder. A name the caller gives (a test's override, or an explicit null) is returned as given.
  */
 export function reviewStateDirOf(named: string | null | undefined): string | null {
-  return named === undefined ? nodeInstallationStateDir() : named;
+  if (named !== undefined) return named;
+  return defaultPlatformStopStateDir();
+}
+
+/**
+ * UNVERIFIABLE, NOT ABSENT (OS-1a, P1). True when this host does name a state folder (the environment gives one) but the account profile
+ * folder disagrees with it or cannot be read, so the folder cannot be verified. That is the case that must stop a run. It is NOT the case
+ * "this host gives no state folder at all" (null from `nodeInstallationStateDir`), which keeps its accepted legacy behaviour (C10A-RA).
+ * A folder the caller names is never unverifiable.
+ */
+export function reviewStateUnverifiable(named: string | null | undefined): boolean {
+  return named === undefined && nodeInstallationStateDir() !== null && defaultPlatformStopStateDir() === null;
 }
 
 /**

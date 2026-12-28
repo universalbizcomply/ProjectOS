@@ -90,7 +90,7 @@ export const HELP: readonly string[] = [
   '  report [--phase <ID>]        List reports, or write an evidence skeleton',
   '  phase <new|advance|show|list>  Run/persist a phase through its lifecycle',
   '  approve <request|decide|show|list>  Request/decide approvals (owner-gated)',
-  '  review attest-earlier --session <id> --record-sha256 <hex>  The owner’s one-time attestation of an earlier review (a person, in a terminal)',
+  '  review attest-earlier --session <id> --record-sha256 <hex>  The owner’s one-time attestation of an earlier review (the owner’s statement, entered by whoever runs it; no terminal check)',
   '  plan [draft|drafts|show]     Execution plan; or submit an objective and generate a DRAFT',
   '  run [--worker <id>] [--dry-run]  Advance the approved plan by one phase with the governed worker',
   '  continue --execute|--dry-run  Carry the programme from where it stands: run, closure request or closure resume',

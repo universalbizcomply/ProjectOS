@@ -36,7 +36,7 @@ function binding(projectId: string, repository: string, root: string): TenantBin
 }
 
 const polygo = (): TenantBinding => binding('polygo', 'github.com/polygonia-apres/polygo', 'C:/dev/Polygo/polygo');
-const projectos = (): TenantBinding => binding('projectos', 'github.com/universalbizcomply/ProjectOS', 'C:/dev/ProjectOS');
+const projectos = (): TenantBinding => binding('projectos', 'github.com/universalbizcomply/ProjectOS', 'E:/ProjectOS');
 const agency = (): TenantBinding => binding('seo-agency', '127.0.0.1:47900/SEOAgency-remote/seo-agency', 'C:/dev/SEOAgency');
 
 const NOW = '2026-11-01T12:00:00.000Z';

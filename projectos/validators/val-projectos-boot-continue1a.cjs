@@ -845,7 +845,7 @@ function check() {
   try {
     const allow = JSON.parse(read(ALLOWLIST_REL) || "{}");
     const ids = (allow.projects || []).map((p) => `${p.projectId}@${p.repository}@${p.governedRoot}`).sort();
-    const want = ["projectos@github.com/universalbizcomply/ProjectOS@C:/dev/ProjectOS"];
+    const want = ["projectos@github.com/universalbizcomply/ProjectOS@E:/ProjectOS"];
     if (JSON.stringify(ids) !== JSON.stringify(want)) E(`AG-5: the installation allowlist is not exactly ProjectOS (${ids.join(", ")})`);
   } catch {
     E("AG-5: the installation allowlist is not readable JSON");

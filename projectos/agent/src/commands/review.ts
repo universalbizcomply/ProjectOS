@@ -6,9 +6,14 @@
  * trusted state folder, and a later review-only pass of the same record may then run as a delta review. It names no changed paths,
  * and the review it allows is held to the completeness rule like any other.
  *
- * WHAT THE OWNER SUPPLIES, AND NOTHING ELSE. The record's digest is typed by the owner. The command never reads the checkout to decide
- * it, and it refuses a malformed digest, a state folder that is not usable, an existing baseline and an existing attestation. Only this
- * command writes the attestation: the loop and the workers never call it (a test checks that).
+ * WHAT THE OWNER SUPPLIES, AND NOTHING ELSE. The record's digest is supplied on the command line by whoever runs it, as the owner's
+ * statement. The command never reads the checkout to decide it, and it refuses a malformed digest, a state folder that is not usable,
+ * an existing baseline and an existing attestation. Only this command writes the attestation: the loop and the workers never call it
+ * (a test checks that).
+ *
+ * WHAT IT CHECKS, AND WHAT IT DOES NOT. It records the owner's statement, entered by whoever runs the command. It does NOT check that a
+ * person is at a terminal: there is no TTY check here, and the help text says so. The state folder is the one the loop reads, cross-checked
+ * against the operating system's profile folder (`reviewStateDirOf`); a disagreement refuses and writes nothing.
  *
  * ARGUMENTS ARE READ AS TYPED. Unknown flags, a flag given twice, a flag with no value and any extra word are usage errors (exit 1),
  * so a repeated `--session` can never silently name the second session.
@@ -16,7 +21,7 @@
 import type { CommandContext, CommandResult } from '../context.js';
 import { ok, fail } from '../context.js';
 import { platformStopDirOf, platformStopRefusal } from '../loop/platformStop.js';
-import { reviewStateDirOf, writeReviewAttestation } from '../loop/reviewerSeats.js';
+import { reviewStateDirOf, reviewStateUnverifiable, writeReviewAttestation } from '../loop/reviewerSeats.js';
 
 const USAGE = 'usage: projectos review attest-earlier --session <id> --record-sha256 <64 lowercase hex>';
 const FLAGS: readonly string[] = ['session', 'record-sha256'];
@@ -54,7 +59,12 @@ export function review(ctx: CommandContext, raw: readonly string[], options: { r
   const args = readAttestArgs(raw);
   if (!args.ok) return fail(1, [`${args.problem}.`, USAGE]);
   const dir = reviewStateDirOf(options.stateDir);
-  if (dir === null) return fail(2, ['REFUSED: the installation state folder is not available.', 'Nothing was written.']);
+  if (dir === null) {
+    const why = reviewStateUnverifiable(options.stateDir)
+      ? 'REFUSED: the installation state folder cannot be verified: the account profile folder and the folder the environment names (LOCALAPPDATA on Windows; XDG_STATE_HOME or HOME elsewhere) disagree, or the profile folder is not available.'
+      : 'REFUSED: no installation state folder is available on this host.';
+    return fail(2, [why, 'Nothing was written.']);
+  }
   const written = writeReviewAttestation(ctx.sys, ctx.root, dir, args.sessionId, args.digest, ctx.sys.now());
   if (!written.ok) return fail(2, [`REFUSED: ${written.problem}.`, 'Nothing was written.']);
   return ok([
