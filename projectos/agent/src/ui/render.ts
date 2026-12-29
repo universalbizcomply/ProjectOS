@@ -32,6 +32,8 @@ export interface PageView extends Omit<UiSnapshot, 'notes'> {
   readonly refused?: number;
   /** The notes, when the view carries them. Absent reads as "could not be read": no partial list is ever shown. */
   readonly notes?: NotesOutcome;
+  /** UI-4: set only in a read-only instance, to the tailnet name it answers to. Absent: the ordinary page, unchanged. */
+  readonly readOnlyName?: string | undefined;
 }
 
 /** Why a note was not saved, or not kept, in the owner's words. Each is one plain sentence. */
@@ -577,6 +579,10 @@ function notesBlock(notes: NotesOutcome): string {
  * checkout it is the switched-off preview: a box with the words, no form, no field, nothing to post.
  */
 function noteBoxOf(view: PageView): string {
+  // UI-4: a read-only instance shows no note form. Its refusal of every note POST is in the server, not here.
+  if (view.readOnlyName !== undefined) {
+    return '<div class="notebox preview"><p class="muted">You can read this page from your phone. To add a note, use the page on your computer.</p></div>';
+  }
   if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
     return [
       '<form class="notebox" method="post" action="/note/review">',
@@ -637,6 +643,12 @@ export function renderNoteOutcome(outcome: Outcome, refused: number): string {
     '<p><a class="linkbtn" href="/">Go back</a></p>',
   ].join('');
   return shellOf('ProjectOS: note', body, refused);
+}
+
+/** The footer's first sentence. The ordinary page keeps its wording; a read-only instance says what is true for it (UI-4). */
+function footerSentenceOf(view: PageView): string {
+  if (view.readOnlyName === undefined) return 'Only this computer can open this page.';
+  return `Served on this computer only. It can be read through the owner's private network proxy at ${shown(view.readOnlyName)}.`;
 }
 
 /** The whole page. `view.asOf` is the only clock. */
@@ -826,7 +838,7 @@ export function renderPage(view: PageView): string {
     '<section id="history"><h2>Recent decisions</h2>',
     historyBlock,
     '</section>',
-    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. Only this computer can open this page.</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
+    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. ${footerSentenceOf(view)}</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
     '</main>',
     '</div>',
     '<nav class="bottom" aria-label="Main">',

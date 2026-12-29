@@ -17,6 +17,8 @@ export const DEFAULT_REFRESH_MS = 2000;
 export interface PageOptions extends GatherInput {
   /** The reuse window for the gathered data; 0 gathers on every request (tests use it). */
   readonly refreshMs?: number;
+  /** UI-4: set only in a read-only instance, to the tailnet name it answers to. Absent: the ordinary page, unchanged. */
+  readonly readOnlyName?: string | undefined;
 }
 
 const processClock = (): number => Date.now();
@@ -94,6 +96,7 @@ export function createPage(opts: PageOptions): Page {
         // The one-time confirmation is taken by a page the owner is shown, never by a HEAD request (UI-2a M7).
         notice: takeNotice ? flow.takeNotice() : null,
         refused: refusedCount,
+        readOnlyName: opts.readOnlyName,
       });
     },
 

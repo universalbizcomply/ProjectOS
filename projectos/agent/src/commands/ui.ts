@@ -1,48 +1,66 @@
 /**
  * `projectos ui serve` — the decision inbox and status page, read-only, on this computer only (UI-1 slice 1).
  *
- *   projectos ui serve [--port N] [--status <project>]   serve http://127.0.0.1:N/ (default 4317; 0 takes any free port)
+ *   projectos ui serve [--port N] [--status <project>]                       the ordinary page (default 4317; 0 takes any free port)
+ *   projectos ui serve --port N --tailnet-name <name> [--status <project>]   a READ-ONLY instance for the owner's phone (UI-4)
  *
  * It is a SERVER, so it is started by the command-line entrypoint (bin/projectos.js), not by the synchronous command
- * table in cli.ts. The options are --port and --status <project>: any other flag, and any word after `serve`, is refused.
- * There is no host option: the page is reachable from this computer only.
+ * table in cli.ts. The options are --port, --status <project> and --tailnet-name <name>: any other flag, and any word after
+ * `serve`, is refused. There is no host option: every instance listens on this computer only.
+ *
+ * UI-4: --tailnet-name starts a read-only instance. It is a separate process on its own port, so --port must be given with it.
+ * It answers to that one Tailscale name in the Host header, so that `tailscale serve`, set up by the owner, can proxy to it. It
+ * takes no note at all (ui/server.ts refuses every note POST) and its page shows no note form. The ordinary page never accepts
+ * a tailnet name, and refuses any request that carries a proxy header.
  *
  * UI-2a: every request needs the key this process prints ONCE, on its own line, never inside the address (ui/auth.ts). The
- * page writes only a note, through the note flow (ui/notes.ts); the command itself writes nothing.
+ * ordinary page writes only a note, through the note flow (ui/notes.ts); the command itself writes nothing.
  *
  * WHAT THIS COMMAND DOES NOT DO: it does not derive the checkout's identity itself. That is derived inside the page's own
  * gather (ui/identity.ts), through the page's narrowed Systems, so the identity path and the inbox path read the same
- * way. Serving writes nothing (see ui/narrow.ts for every read it makes).
+ * way. Serving writes nothing (see ui/narrow.ts for every read it makes). It does not start, set up or check Tailscale.
  */
 import type { CommandContext } from '../context.js';
 import { tenantSourceOf } from '../governedContext.js';
 import { platformStopDirOf } from '../loop/platformStop.js';
 import { isProjectId } from '@projectos/core';
 import { createPage } from '../ui/page.js';
-import { startUiServer, type UiHandle } from '../ui/server.js';
+import { startUiServer, TAILNET_NAME_PATTERN, type UiHandle } from '../ui/server.js';
 
 export const UI_DEFAULT_PORT = 4317;
 
 export const UI_USAGE: readonly string[] = [
   'Usage:',
   '  projectos ui serve [--port N] [--status <project>]   the decision inbox, status and notes, on this computer only (http://127.0.0.1:N/)',
+  '  projectos ui serve --port N --tailnet-name <name> [--status <project>]   read-only, for your phone through Tailscale serve: no notes, no note form',
 ];
 
-export type UiServeOptions = { readonly ok: true; readonly port: number; readonly status: readonly string[] } | { readonly ok: false; readonly lines: readonly string[] };
+export type UiServeOptions =
+  | { readonly ok: true; readonly port: number; readonly status: readonly string[]; readonly tailnetName?: string | undefined }
+  | { readonly ok: false; readonly lines: readonly string[] };
 
 const refusedOptions = (reason: string): UiServeOptions => ({ ok: false, lines: [`REFUSED: ${reason}`, ...UI_USAGE] });
 
 /**
- * The flags and words `ui serve` accepts: exactly `serve`, and the flag `--port` with a number. Anything else is refused,
- * never ignored: a `--host` or `--bind` is not a way to reach the page from another computer, so it is named and refused.
+ * The flags and words `ui serve` accepts: exactly `serve`, the flag `--port` with a number, `--status` with a project, and
+ * the opt-in `--tailnet-name` with one Tailscale name, which needs `--port` too (UI-4). Anything else is refused, never ignored:
+ * a `--host` or `--bind` is not a way to reach the page from another computer, so it is named and refused.
  */
 export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>, positionals: readonly string[] = ['serve']): UiServeOptions {
-  const extra = Object.keys(flags).filter((k) => k !== 'port' && k !== 'status');
+  const extra = Object.keys(flags).filter((k) => k !== 'port' && k !== 'status' && k !== 'tailnet-name');
   if (extra.length > 0) {
-    return refusedOptions(`${extra.map((k) => `--${k}`).join(', ')} is not offered: the page is served on 127.0.0.1 from this computer only, and --port and --status are the only options`);
+    return refusedOptions(`${extra.map((k) => `--${k}`).join(', ')} is not offered: the page is served on 127.0.0.1 from this computer only, and --port, --status and --tailnet-name are the only options`);
   }
   if (positionals.length !== 1 || positionals[0] !== 'serve') {
     return refusedOptions(`unexpected words after serve: ${positionals.slice(1).map((p) => `"${p}"`).join(' ') || '(none expected)'}`);
+  }
+  const tailnet = flags['tailnet-name'];
+  if (tailnet !== undefined) {
+    if (typeof tailnet !== 'string') return refusedOptions('--tailnet-name needs a name, for example desk-pc.your-tailnet.ts.net');
+    if (!TAILNET_NAME_PATTERN.test(tailnet)) {
+      return refusedOptions('--tailnet-name must be a Tailscale machine name in lower case, of the form <device>.<tailnet>.ts.net (two labels, each 1 to 63 letters, digits or inner hyphens)');
+    }
+    if (flags['port'] === undefined) return refusedOptions('--tailnet-name needs --port too: the read-only instance has its own port, given explicitly');
   }
   const raw = flags['port'];
   let port = UI_DEFAULT_PORT;
@@ -53,9 +71,13 @@ export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>
     port = Number(raw);
   }
   const status = flags['status'];
-  if (status === undefined) return { ok: true, port, status: [] };
-  if (typeof status !== 'string' || !isProjectId(status)) return refusedOptions('--status must name one project (a project id)');
-  return { ok: true, port, status: [status] };
+  let statusIds: string[] = [];
+  if (status !== undefined) {
+    if (typeof status !== 'string' || !isProjectId(status)) return refusedOptions('--status must name one project (a project id)');
+    statusIds = [status];
+  }
+  if (typeof tailnet !== 'string') return { ok: true, port, status: statusIds };
+  return { ok: true, port, status: statusIds, tailnetName: tailnet };
 }
 
 export interface ServeResult {
@@ -66,11 +88,7 @@ export interface ServeResult {
 }
 
 /** Start the page for this checkout. The caller keeps the process alive while `handle` is present. */
-export async function serveUi(
-  ctx: CommandContext,
-  flags: Readonly<Record<string, string | boolean>>,
-  positionals: readonly string[] = ['serve'],
-): Promise<ServeResult> {
+export async function serveUi(ctx: CommandContext, flags: Readonly<Record<string, string | boolean>>, positionals: readonly string[] = ['serve']): Promise<ServeResult> {
   const parsed = uiServeOptions(flags, positionals);
   if (!parsed.ok) return { code: 1, lines: parsed.lines };
   const page = createPage({
@@ -78,9 +96,18 @@ export async function serveUi(
     root: ctx.root,
     source: { installRoot: tenantSourceOf(ctx).installRoot, stateDir: platformStopDirOf(ctx) },
     statusFor: parsed.status,
+    readOnlyName: parsed.tailnetName,
   });
   try {
-    const handle = await startUiServer({ port: parsed.port, app: page });
+    const handle = await startUiServer({ port: parsed.port, app: page, tailnetName: parsed.tailnetName });
+    const readOnlyLines: readonly string[] =
+      parsed.tailnetName === undefined
+        ? []
+        : [
+            `This read-only instance answers to ${parsed.tailnetName}, and it listens on this computer only.`,
+            `It does not start, set up or check Tailscale. The Tailscale serve rule must point at port ${handle.port} and no other, and Funnel must stay off.`,
+            'You can read this page from your phone. Notes cannot be sent from it.',
+          ];
     return {
       code: 0,
       handle,
@@ -88,6 +115,7 @@ export async function serveUi(
         `ProjectOS decision inbox: ${handle.url}`,
         `Sign in with user name owner and this password: ${handle.key}`,
         'The password is shown once. It is not saved, and it ends when this window closes. Press Ctrl+C to stop.',
+        ...readOnlyLines,
       ],
     };
   } catch (error) {
