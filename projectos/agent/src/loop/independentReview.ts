@@ -20,7 +20,12 @@ import type { CandidateEntry } from '@projectos/core';
 import {
   EARLIER_FINDINGS_SHOWN,
   EARLIER_SUMMARY_SHOWN,
+  EARLIER_TOTAL_MAX,
+  REVIEW_COMMAND_MAX,
   REVIEW_PATHS_SHOWN,
+  REVIEW_SUMMARY_MAX,
+  deltaEarlierFits,
+  windowsCommandLineLength,
   SECTION_INSTRUCTION_MAX,
   aggregateVerdict,
   completeEarlierReview,
@@ -83,7 +88,13 @@ import {
 } from './reviewerSeats.js';
 
 /** Refused in a single-session delta review whose earlier findings do not fit whole (GC11-03). Fixed words; nothing is asked. */
-export const DELTA_EARLIER_NOT_WHOLE = 'the earlier findings do not fit whole in one session (at most 12, each summary within 300 characters), so this correction is not reviewed as a delta review; nothing is asked and no finding is cut';
+export const DELTA_EARLIER_NOT_WHOLE = `the earlier findings do not fit whole in one session (at most ${EARLIER_FINDINGS_SHOWN}, each summary within ${REVIEW_SUMMARY_MAX} characters, and ${EARLIER_TOTAL_MAX} characters in all), so this correction is not reviewed as a delta review; nothing is asked and no finding is cut`;
+/**
+ * Refused before any reviewer is asked when the whole review command would be too long for the operating system to start (LOOP-R1
+ * repair): the candidate and changed path lists, the earlier findings and the wording all count, and the instruction is not cut.
+ * Fixed words; the numbers are in `REVIEW_COMMAND_MAX` and `reviewCommandLength`, which measures the seat's own adapter's arguments.
+ */
+export const REVIEW_COMMAND_NOT_FIT = 'the review command for this candidate would be too long for the operating system to start, so the review is refused whole: nothing is asked and no path or finding is cut';
 /** Refused when a kept answer of this candidate and section exists under another binding (GC11-06). For the owner. */
 export const STALE_KEPT_ANSWER = 'an earlier answer for this candidate exists under a different review instruction, so this section is not asked for again; the owner must review or remove that kept record. Nothing is credited';
 /** A log line when a complete review's baseline cannot be written (GC11-05). Non-fatal. */
@@ -211,6 +222,25 @@ export interface IndependentReviewInput {
   readonly earlierRecordSha256?: string | null;
   /** How the owner's attestation anchors this delta review (contract 11, C). Set by the loop, for a review-only pass only. */
   readonly deltaAnchor?: 'owner-attestation';
+}
+
+/**
+ * The command this seat's adapter would start for this instruction, in command-line characters, the terminating null excluded:
+ * the adapter's own `reviewArgv` (the function its `review` starts the process with), the executable and the Windows quoting.
+ * Null when there is nothing to measure here: the adapter says it would refuse these arguments itself (its `review` then makes
+ * that refusal, from the same function), or the adapter has no `reviewArgv` (allowed only outside the built-in adapters, for one
+ * that starts no process; `loopDeltaLimit.test.ts` requires it of every built-in adapter that can review).
+ */
+export function reviewCommandLength(adapter: WorkerAdapter, worker: AuthorisedWorker, root: string, instruction: string): number | null {
+  if (adapter.reviewArgv === undefined) return null;
+  const built = adapter.reviewArgv(worker, root, instruction);
+  return built.ok ? windowsCommandLineLength([worker.command, ...built.argv]) : null;
+}
+
+/** Does the whole review command fit (see `reviewCommandLength`)? */
+export function reviewCommandFits(adapter: WorkerAdapter, worker: AuthorisedWorker, root: string, instruction: string): boolean {
+  const length = reviewCommandLength(adapter, worker, root, instruction);
+  return length === null || length <= REVIEW_COMMAND_MAX;
 }
 
 export type IndependentReviewResult =
@@ -773,6 +803,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   }
   const reviewOf = (s: ReviewerSeat): ReviewFn => (s.adapter.review as ReviewFn).bind(s.adapter);
   let worker: AuthorisedWorker = choice.seat.worker;
+  let seatAdapter: WorkerAdapter = choice.seat.adapter;
   let review: ReviewFn = reviewOf(choice.seat);
   const multi = seats.length > 1;
   let pinState: SeatPin | null = choice.pin?.state ?? null;
@@ -1238,6 +1269,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       activeRound = pinWrite.round;
       needsCommit = false;
       worker = successor.worker;
+      seatAdapter = successor.adapter;
       review = reviewOf(successor);
       answeredSeat = false;
       seatLog.push(`  reviewer seat moved from '${limited.workerId}' to '${successor.worker.workerId}' for this candidate; the move is recorded`);
@@ -1264,14 +1296,16 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       }
     }
     // A DELTA REVIEW OF ONE SESSION IS SHOWN THE EARLIER FINDINGS WHOLE, OR NOT AT ALL (GC11-03): a delta that would judge truncated findings is refused.
-    if (delta && (earlier.length > EARLIER_FINDINGS_SHOWN || earlier.some((f) => f.summary.length > EARLIER_SUMMARY_SHOWN))) {
+    if (delta && !deltaEarlierFits(earlier)) {
       return { ok: false, problems: [DELTA_EARLIER_NOT_WHOLE] };
     }
     const dispatchSingle = (): IndependentReviewResult => {
       const nonce = input.nonce ?? randomBytes(16).toString('hex');
+      const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);
+      // NOTHING IS ASKED FOR A COMMAND THE OPERATING SYSTEM WILL NOT START (LOOP-R1 repair): refused before the dispatch begins.
+      if (!reviewCommandFits(seatAdapter, worker, input.brief.repository.root, singleInstruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT] };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun] };
-      const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);
       const one = session(singleInstruction, nonce);
       if (one.ok) {
         // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
@@ -1412,6 +1446,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       if (instruction.length > SECTION_INSTRUCTION_MAX) {
         return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
       }
+      // The same check as a single session's, on the command line it becomes (LOOP-R1 repair): an additional refusal, before the dispatch.
+      if (!reviewCommandFits(seatAdapter, worker, input.brief.repository.root, instruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT], log };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun], log };
       const one = session(instruction, nonce);

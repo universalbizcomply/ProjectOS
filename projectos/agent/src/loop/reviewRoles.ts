@@ -28,6 +28,10 @@
 import type { ReviewFinding, Severity } from './outcome.js';
 import type { AuthorisedWorker } from './workers.js';
 import { ambiguousGrants, argvGrants } from './workers.js';
+import { EXECUTION_DIR_REL } from './session.js';
+import { GATEKEEPER_DECISIONS_REL, GATEKEEPER_LEDGER_LOCK_REL, GATEKEEPER_LEDGER_REL, GATEKEEPER_THREAD_REL } from './gatekeeperConfig.js';
+import { GATEKEEPER_INTERACTIVE_REL } from './gatekeeperHandoff.js';
+import { WORK_RECORD_REL } from './workRecord.js';
 
 /** R1. How a self-review is named in a plan: "Claude self-review", "worker self review", "self-review". */
 export const SELF_REVIEW = /^(\S+\s+)?self[- ]?review$/i;
@@ -548,7 +552,42 @@ const RECORD_CITATION_RULE =
 
 /** How many earlier findings the instruction names, and how much of each. The argv is bounded. */
 export const EARLIER_FINDINGS_SHOWN = 12;
+/** The display cut of a NON-delta review's earlier findings (contract 11). A delta review does not cut: see `deltaEarlierFits`. */
 export const EARLIER_SUMMARY_SHOWN = 300;
+/**
+ * The most command-line characters the earlier findings of a DELTA review may take, whole (LOOP-R1; see `earlierArgvLength`).
+ * It is a bound on this list alone, so that a list can be refused for its own reason. The whole command is checked separately
+ * against `REVIEW_COMMAND_MAX`, which counts the candidate and changed path lists too (LOOP-R1 repair).
+ * Where 16,000 comes from: with the rest of a delta review as small as it can be (one empty earlier finding and no paths) the whole
+ * command is 7,914 characters with the real builders and worker.command (`loopDeltaLimit.test.ts`, S3), so the list could take up
+ * to 32,766 - 7,914 = 24,852. 16,000 is a round bound below that, chosen for the list's own reasons: it admits the reviewer's own
+ * largest plain-text list (12 findings of 1,200 characters take 15,391), refuses a list made of quote marks, which Windows doubles,
+ * and leaves room for the path lists, which `REVIEW_COMMAND_MAX` checks together with it.
+ */
+export const EARLIER_TOTAL_MAX = 16_000;
+
+/**
+ * The characters a text takes INSIDE an argument that is already quoted on a Windows command line, as the C runtime reads it back
+ * (the rule Node applies to a spawned process's arguments): a quote mark becomes \" and each backslash before one is doubled, and
+ * a run of backslashes at the end is doubled too, because the closing quote follows it. It is exact for a block inside a quoted
+ * argument (the instruction inside the prompt inside the command), not a standalone argument length: a standalone argument
+ * also takes its two outer quote marks, which `windowsCommandLineLength` adds.
+ */
+export function windowsArgvLength(text: string): number {
+  let n = 0;
+  let backslashes = 0;
+  // By UTF-16 unit, as the operating system counts the command line: a character outside the basic plane takes two.
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      backslashes += 1;
+      continue;
+    }
+    n += ch === '"' ? backslashes * 2 + 2 : backslashes + 1;
+    backslashes = 0;
+  }
+  return n + backslashes * 2;
+}
 
 /**
  * THE DELTA BAR (contract 11, B), in fixed words. A review handed a complete earlier reviewer record is held to this: it verifies
@@ -591,6 +630,81 @@ function deltaSentences(delta: DeltaReview): string {
   );
 }
 
+/**
+ * The characters a whole command takes on a Windows command line: each argument, quoted if it is empty or holds a space, a tab or
+ * a quote mark (the rule Node applies), with its quote marks and escapes; one space between arguments. The terminating null
+ * character is not counted here; `REVIEW_COMMAND_MAX` allows for it.
+ */
+export function windowsCommandLineLength(args: readonly string[]): number {
+  let n = args.length > 0 ? args.length - 1 : 0;
+  for (const a of args) {
+    n += a === '' || /[ \t"]/.test(a) ? windowsArgvLength(a) + 2 : a.length;
+  }
+  return n;
+}
+
+/**
+ * The longest review command the loop will start (LOOP-R1 repair), in command-line characters, the terminating null excluded.
+ * The operating system starts a process whose command line is 32,767 characters INCLUDING the terminating null, so 32,766 at most.
+ * Less 1,024 of headroom for anything the spawn adds that the measure does not count. The command itself is measured, not
+ * assumed: `reviewCommandLength` (independentReview.ts) counts the executable and the arguments the seat's own adapter reports
+ * through `reviewArgv`, which is the function that adapter's `review` starts its process with (Codex: the wrapper, the sandbox
+ * arguments and the checkout path; Claude: the seat's arguments, the denied tools and the output arguments). For the Codex seat
+ * and the reference checkout (114 characters) the part around the instruction is 1,623 characters, which
+ * `loopDeltaLimit.test.ts` pins. 32,766 less 1,024 is 31,742.
+ */
+export const REVIEW_COMMAND_HEADROOM = 1_024;
+export const REVIEW_COMMAND_MAX = 32_766 - REVIEW_COMMAND_HEADROOM;
+
+/**
+ * The earlier findings as a delta review is shown them: whole, each named by its handle (LOOP-R1). The instruction carries
+ * exactly this list, so the gate below measures exactly what the reviewer is given.
+ */
+export function earlierWholeOf(earlier: readonly ReviewFinding[]): readonly { readonly handle: string; readonly was: string; readonly severity: string; readonly summary: string }[] {
+  return earlier.map((f, i) => ({ handle: earlierHandle(i), was: f.id, severity: f.severity, summary: f.summary }));
+}
+
+/**
+ * Can a delta review be given these earlier findings WHOLE? (LOOP-R1, contract 2.) Three bounds, all of them the reviewer's own
+ * or measured: at most `EARLIER_FINDINGS_SHOWN` findings; each summary within `REVIEW_SUMMARY_MAX`, the limit the reviewer was
+ * told to keep (a longer one is refused by the parser, so this holds for a record the loop wrote); and the list's command-line
+ * characters within `EARLIER_TOTAL_MAX`, so the command stays inside the operating system's limit. A list that fails any of them is
+ * not shown cut: the delta review is refused.
+ */
+export function deltaEarlierFits(earlier: readonly ReviewFinding[]): boolean {
+  if (earlier.length > EARLIER_FINDINGS_SHOWN) return false;
+  if (earlier.some((f) => f.summary.length > REVIEW_SUMMARY_MAX)) return false;
+  return earlierArgvLength(earlier) <= EARLIER_TOTAL_MAX;
+}
+
+/** The command-line characters the earlier findings take, as the instruction carries them (see `EARLIER_TOTAL_MAX`). */
+export function earlierArgvLength(earlier: readonly ReviewFinding[]): number {
+  return windowsArgvLength(JSON.stringify(earlierWholeOf(earlier)));
+}
+
+/**
+ * The records the loop itself writes during a run, stated as plain information in every review instruction (LOOP-R1, item 3).
+ * The paths come from the modules that own them (`EXECUTION_DIR_REL`, `WORK_RECORD_REL`, the gatekeeper constants). The phase
+ * record and the plan's current-state file have no constant: the phase record is the loop's `.projectops/phases/<id>.json`
+ * (runner.ts), and the current-state file is the one the project configuration declares (`planMemory.currentStatePath`, governedContext.ts).
+ * Which of them are part of the candidate's identity is taken from `candidateIdentity.ts` (ASKING_RECORD_PATHS and isAskingRecord):
+ * the gatekeeper's own record files are left out, and nothing else under those folders is.
+ * Read at call time, not at import: this function is called only while an instruction is built. An ESM import cycle (session.ts
+ * and outcome.ts already form one) can make a read fail only when it happens during module evaluation, as a ReferenceError (the
+ * temporal dead zone), never as undefined; so no read here can run before its module has finished loading.
+ */
+export function loopRecordsNote(): string {
+  return (
+    'Loop bookkeeping, for information: these are records the loop itself writes during a run, as they apply: ' +
+    `the execution records under ${EXECUTION_DIR_REL}/; the phase record under .projectops/phases/; the plan's current-state file, ` +
+    'at the path the project configuration declares for the plan (planMemory.currentStatePath); the work record ' +
+    `${WORK_RECORD_REL}; and the gatekeeper's records, when it is consulted: ${GATEKEEPER_LEDGER_REL} (with ${GATEKEEPER_LEDGER_LOCK_REL}), ` +
+    `${GATEKEEPER_THREAD_REL}, and the gatekeeper's own record files under ${GATEKEEPER_DECISIONS_REL}/ and ${GATEKEEPER_INTERACTIVE_REL}/. ` +
+    'The execution records, the phase record and the current-state file are part of the candidate on purpose; the work record and the gatekeeper\'s own record files are not part of its identity, because they record the asking itself. ' +
+    "The phase's write paths govern the worker's own files; judge the loop's records as the loop's bookkeeping. "
+  );
+}
+
 /** The fixed sentence the reviewer is started with. It points at governed records and names no task. */
 export function reviewInstruction(
   briefPath: string,
@@ -608,7 +722,7 @@ export function reviewInstruction(
   const earlierShown = earlier.slice(0, EARLIER_FINDINGS_SHOWN).map((f) => `${f.severity} ${f.id}: ${f.summary.slice(0, EARLIER_SUMMARY_SHOWN)}`);
   const earlierMore = earlier.length - earlierShown.length;
   // In a delta review the earlier findings are named by handle, whole (the caller refuses a delta review whose findings do not fit), and each gets a disposition.
-  const earlierWhole = earlier.map((f, i) => ({ handle: earlierHandle(i), was: f.id, severity: f.severity, summary: f.summary }));
+  const earlierWhole = earlierWholeOf(earlier);
   return (
     `You are the independent REVIEWER, not the implementer. Read the ProjectOS worker brief at ${briefPath} ` +
     `and review the uncommitted change in this repository on base commit ${subject.baseHead} ` +
@@ -656,6 +770,7 @@ export function reviewInstruction(
     // The example is a changed path, which the implementer controls: quoted, as the list above is (ECC SECURITY F3).
     `In each summary, cite every file by its repository-relative path${shown[0] === undefined ? '' : ` (for example ${JSON.stringify(shown[0])})`}, not its bare name. ` +
     RECORD_CITATION_RULE +
+    loopRecordsNote() +
     'End your reply with exactly one line: ' +
     `${verdictMarker(nonce)}{"verdict": "APPROVE"|"CONCERNS"|"REJECT", "reviews": [the reviews you performed], ` +
     '"findings": [{"id", "severity" of CRITICAL|HIGH|MEDIUM|LOW, "category", "summary"}]' +
@@ -997,7 +1112,7 @@ export function sectionReviewInstruction(
   // into the name is itself a legal file name: a deleted `src/report` and a present `src/report (DELETED)` would read alike.
   const assigned = section.paths.map((p) => (p.state === 'deleted' ? { path: p.path, state: p.state } : { path: p.path, state: p.state, lines: p.lines, bytes: p.bytes }));
   const everything = allPaths.map(({ path, state }) => ({ path, state }));
-  const earlierWhole = earlier.map((f, i) => ({ handle: earlierHandle(i), was: f.id, severity: f.severity, summary: f.summary }));
+  const earlierWhole = earlierWholeOf(earlier);
   const example = section.paths[0]?.path ?? allPaths[0]?.path;
   const duty =
     section.kind === 'integration'
@@ -1050,6 +1165,7 @@ export function sectionReviewInstruction(
     'Write that line once only, when the section is finished: a reply with more than one such line is refused, and so is any change of answer after it. ' +
     `In each summary, cite every file by its repository-relative path${example === undefined ? '' : ` (for example ${JSON.stringify(example)})`}, not its bare name. ` +
     RECORD_CITATION_RULE +
+    loopRecordsNote() +
     'End your reply with exactly one line: ' +
     `${verdictMarker(nonce)}{"verdict": "APPROVE"|"CONCERNS"|"REJECT", "reviews": [the reviews you performed], ` +
     '"findings": [{"id", "severity" of CRITICAL|HIGH|MEDIUM|LOW, "category", "summary"}]' +

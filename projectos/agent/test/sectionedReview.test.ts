@@ -2251,7 +2251,7 @@ describe('contract 11 C: the corrective batch (GC11-01 to GC11-06, and the owner
 
   it.each([
     ['thirteen findings', EARLIER13],
-    ['a summary of 301 characters', [{ ...finding('E1', 'HIGH'), summary: 'x'.repeat(301) }]],
+    ['a summary of 1201 characters, over the reviewer limit', [{ ...finding('E1', 'HIGH'), summary: 'x'.repeat(1201) }]],
   ])('GC11-03: a single-session delta with %s is refused whole, with the fixed sentence, and nothing is asked', (_name, earlier) => {
     const w = world({ 'src/a.ts': 2000 }, { earlier, delta: true, reply: (i) => say(i, resolved) });
     const r = w.run();

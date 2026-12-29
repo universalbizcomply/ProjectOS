@@ -1068,6 +1068,18 @@ export const CODEX_NOT_AN_IMPLEMENTER =
   `a '${CODEX_CLI}' worker is a reviewer only: it runs in a read-only sandbox and is never started or ` +
   'resumed as the implementer; configure it as `execution.reviewerWorkerId`';
 
+/**
+ * The prompt and arguments a Codex reviewer is started with for the loop's shared instruction: the one place they are built, for
+ * `review` and for `reviewArgv` (LOOP-R1), so the command the loop measures is the command that is started.
+ */
+function codexReviewCommand(worker: AuthorisedWorker, root: string, shared: string): { readonly instruction: string; readonly built: ReturnType<typeof codexReviewArgv> } {
+  // An empty or flag-like shared instruction is passed through unprefixed, so `codexReviewArgv` still
+  // refuses it: the prefix must not turn a refusable instruction into a valid-looking prompt.
+  const refusable = shared.trim() === '' || shared.startsWith('-');
+  const instruction = refusable ? shared : codexReviewPrompt(root, shared);
+  return { instruction, built: codexReviewArgv(worker, root, instruction) };
+}
+
 export const codexCliAdapter: WorkerAdapter = {
   kind: CODEX_CLI,
 
@@ -1079,14 +1091,15 @@ export const codexCliAdapter: WorkerAdapter = {
     return { kind: 'refused', detail: CODEX_NOT_AN_IMPLEMENTER };
   },
 
+  reviewArgv(worker: AuthorisedWorker, root: string, shared: string) {
+    const { built } = codexReviewCommand(worker, root, shared);
+    return built.ok ? { ok: true as const, argv: built.argv } : { ok: false as const, problem: built.problem };
+  },
+
   review(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, shared: string, dispatch?: { readonly nonce: string; readonly vouchedDigests?: readonly string[] }): WorkerOutcome {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
-    // An empty or flag-like shared instruction is passed through unprefixed, so `codexReviewArgv` still
-    // refuses it: the prefix must not turn a refusable instruction into a valid-looking prompt.
-    const refusable = shared.trim() === '' || shared.startsWith('-');
-    const instruction = refusable ? shared : codexReviewPrompt(brief.repository.root, shared);
-    const built = codexReviewArgv(worker, brief.repository.root, instruction);
+    const { instruction, built } = codexReviewCommand(worker, brief.repository.root, shared);
     if (!built.ok) return { kind: 'refused', detail: built.problem };
     return reviewOutcomeFrom(
       recordedExec(sys, briefCallMeta(brief, worker, 'reviewer', 'codex-stream'), () => sys.exec(worker.command, built.argv, {

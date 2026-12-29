@@ -13,7 +13,7 @@
  * Created in PROJECTOS-RECOVERY-AUTONOMOUS-LOOP1A.
  */
 import type { System } from '../system.js';
-import { join, projectopsDir } from '../context.js';
+import { join } from '../context.js';
 import type { WorkerBrief } from './brief.js';
 import type { WorkerSession } from './workers.js';
 import { attestationProblems, type EffectsRecord, type ReviewFinding, type Severity } from './outcome.js';
@@ -23,8 +23,11 @@ import type { ReviewerRecord } from './reviewRoles.js';
 const SAFE_SESSION_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 const SEVERITIES: ReadonlySet<string> = new Set<Severity>(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']);
 
+/** Where the loop writes a session's records (brief, session, attempts, evidence, reviewer record). */
+export const EXECUTION_DIR_REL = '.projectops/execution';
+
 export function executionDir(root: string): string {
-  return join(projectopsDir(root), 'execution');
+  return join(root, EXECUTION_DIR_REL);
 }
 
 /**
