@@ -45,7 +45,7 @@
   "threadBinding": {
     "schemaVersion": "1.0.0",
     "projectId": "projectos",
-    "repositoryRoot": "c:/dev/ProjectOS",
+    "repositoryRoot": "E:/ProjectOS",
     "providerThreadId": "projectos-gk-thread-0001",
     "transportId": "openai-primary",
     "createdAt": "2026-08-18T02:41:00+01:00"
