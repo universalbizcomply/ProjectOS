@@ -410,3 +410,29 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - A report was posted from the same script as the step it reported, and the step had failed. Reports are written from checked results only.
 - Two page slices were blocked on first read for wording that claimed more than the code knows, some of it suggested by the lead. Contract notes for page slices now list, per sentence, the state in which it must stay true.
 - Speed claims need an adversarial search for other slow shapes, not only timings on the shape that prompted the work.
+
+## Redactor speed finished for the loop, the gatekeeper folder line, and Run 14 preparation (28 to 29 December)
+
+**Redactor speed.**
+- **F43b (PR #96). Merged (Card 124).** After the repair the configured-value scanner keeps its separator results per position, so the shape both seats found is linear. The lead's own comparison of old and new builds found no differing output in 800,000 strings. One seat kept a LOW coverage item open (F43B-F1) and passed with follow-ups.
+- **F44 (PR #98). Merged (Card 125).** The loop's second redactor was cubic on a keyword run (6.3 seconds at 4,000 characters on main). It is now a linear scanner with the same output: 500,000 strings compared, none different. Both seats passed on first read. Follow-ups F44-F1 to F3.
+- **F48 (PR #99). Merged on the owner's word.** The authoring-evidence redactor's JWT-shape pattern was quadratic. It is applied by a linear scanner between the patterns before and after it, with the same output in both functions over 600,000 strings. The writer had also rewritten the F44 file a second time; that duplicate was dropped before review. Follow-ups F48-F1, F48-F2, and **F48-F3 (MEDIUM):** the key-shapes validator has no JWT fixture.
+- **F49 (open; both seats rate it HIGH for the daemon and indexing paths).** The same quadratic JWT-shape pattern is still present in the bridge daemon's redactor, the control-centre daemon's redactor, the search sensitive-content check, the shared credential-shapes module and about 25 validator and script copies. The bridge's key-value pattern is also quadratic on whitespace.
+- **F47 (open).** Nothing bounds input length before three redactor calls: the turn text, a refusal detail, and a structured candidate that is turned into text before its 16,000-character cap. Check output is redacted before its 4,000-character cap.
+
+**Gatekeeper folder line (GK-ROOT-1, PR #100). Merged on the owner's instruction, with a correction.**
+- One line changed: the thread binding's folder now names the installation.
+- **Correction recorded.** The lead told the owner, and wrote in the paper, that a governed run from the installation would be refused without this change. That was wrong. The lead had called the binding check directly; both seats showed that the interactive gatekeeper mode in use never calls it. The change aligns a record. It unblocks nothing.
+- **GK-F1 (open):** the thread binding and transport are read from the working file and are not compared with the committed copy. GK-F2 to GK-F4 are small notes from the same read. ROOT-R1-01's gatekeeper part is closed by this change.
+
+**Run 14 preparation (read-only research; no run started).**
+- A fresh governed run cannot start from the installation as it stands: the main branch is protected, and the installation holds no approved plan with an open phase. The plan that contains the demo phase exists only as local records in the parked run 13 folder.
+- Re-running the old demo task is the wrong proof: a new worker rewrites all of it and run 13's fixes are not inherited.
+- **Decided by the owner (Card 126a):** Run 14 is one tiny new phase taken through the whole chain. **Card 126b:** the owner makes each judgment on its own card and Claude enters it as scribe, for Run 14 only. The owner also allowed Claude to carry the gatekeeper request and decision for Run 14 only, word for word, on the terms used for run 13.
+- No step on that path is forced to a typed terminal by code; the owner steps are owner steps by policy. Everything after the plan step is unverified until rehearsed.
+
+**Tailscale** is installed and signed in on the PC (owner's instruction). The page is still reachable from this PC only. Reading it from the phone is a separate slice (UI-4) under the full review bar.
+
+**Lessons recorded.**
+- A claim that something "would be refused" was made from calling one function, not from tracing who calls it. Claims about what a run will do are made from the call path, or stated as unverified.
+- A writer that branches before a sibling change merges can redo that change. Writers are told what is in flight, and the lead checks the file list before review.
