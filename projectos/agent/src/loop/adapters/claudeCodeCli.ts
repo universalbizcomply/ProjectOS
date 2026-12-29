@@ -282,6 +282,11 @@ const REVIEWER_DENIED: readonly string[] = [
 /** Structured output is requested so the run reports a handle that a rejoin can name. */
 const OUTPUT_ARGS: readonly string[] = ['--output-format', 'json'];
 
+/** The arguments a Claude reviewer is started with: the one place they are built, for `review` and for `reviewArgv` (LOOP-R1). */
+function claudeReviewArgv(worker: AuthorisedWorker, instruction: string): readonly string[] {
+  return [...worker.args, ...REVIEWER_DENIED, ...OUTPUT_ARGS, '-p', instruction];
+}
+
 export const claudeCodeCliAdapter: WorkerAdapter = {
   kind: CLAUDE_CODE_CLI,
 
@@ -319,12 +324,16 @@ export const claudeCodeCliAdapter: WorkerAdapter = {
     const unbounded = boundProblem(worker);
     if (unbounded !== null) return { kind: 'refused', detail: unbounded };
     return outcomeFrom(
-      recordedExec(sys, briefCallMeta(brief, worker, 'reviewer', 'claude-json'), () => sys.exec(worker.command, [...worker.args, ...REVIEWER_DENIED, ...OUTPUT_ARGS, '-p', instruction], {
+      recordedExec(sys, briefCallMeta(brief, worker, 'reviewer', 'claude-json'), () => sys.exec(worker.command, claudeReviewArgv(worker, instruction), {
         scrubCredentials: true, ensureSystemPath: true, cwd: brief.repository.root,
         timeoutMs: worker.timeoutMs, maxOutputBytes: WORKER_MAX_OUTPUT_BYTES,
       })),
       worker.timeoutMs,
     );
+  },
+
+  reviewArgv(worker: AuthorisedWorker, _root: string, instruction: string) {
+    return { ok: true as const, argv: claudeReviewArgv(worker, instruction) };
   },
 
   rejoin(sys: System, worker: AuthorisedWorker, session: WorkerSession, brief: WorkerBrief): WorkerOutcome {

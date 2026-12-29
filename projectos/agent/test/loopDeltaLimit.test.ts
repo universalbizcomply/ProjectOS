@@ -32,14 +32,22 @@ import { EXECUTION_DIR_REL } from '../src/loop/session.js';
 import { WORK_RECORD_REL } from '../src/loop/workRecord.js';
 import { GATEKEEPER_DECISIONS_REL, GATEKEEPER_LEDGER_LOCK_REL, GATEKEEPER_LEDGER_REL, GATEKEEPER_THREAD_REL } from '../src/loop/gatekeeperConfig.js';
 import { GATEKEEPER_INTERACTIVE_REL } from '../src/loop/gatekeeperHandoff.js';
-import { CODEX_CLI } from '../src/loop/adapters/codexCli.js';
+import { CODEX_CLI, codexCliAdapter } from '../src/loop/adapters/codexCli.js';
+import { BUILT_IN_ADAPTERS, CLAUDE_CODE_CLI, claudeCodeCliAdapter } from '../src/loop/adapters/claudeCodeCli.js';
 import type { ReviewFinding } from '../src/loop/outcome.js';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import type { ExecResult, System } from '../src/system.js';
 
 const ROOT = 'C:/dev/candidate';
-/** The reference checkout for the pinned command lengths: long on purpose (170 characters), as the measurements were taken. */
+/** The Codex reviewer seat, and the Claude reviewer seat with the arguments this repository's committed configuration gives it. */
+const S3_WORKER: AuthorisedWorker = { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 };
+const CLAUDE_WORKER: AuthorisedWorker = { workerId: 'rev', kind: CLAUDE_CODE_CLI, command: 'C:/Users/someone/.local/bin/claude.exe', args: ['--allowedTools', 'Read,Grep,Glob', '--setting-sources', 'project', '--model', 'sonnet'], timeoutMs: 1000 };
+const CODEX_SEAT = { adapter: codexCliAdapter, worker: S3_WORKER };
+const CLAUDE_SEAT = { adapter: claudeCodeCliAdapter, worker: CLAUDE_WORKER };
+/** A seat that starts no process: no `reviewArgv`, so nothing is measured for it. */
+const DOUBLE_SEAT = { adapter: { kind: 'k' } as unknown as WorkerAdapter, worker: { workerId: 'rev', kind: 'k', command: '/bin/w', args: [], timeoutMs: 1000 } as AuthorisedWorker };
+/** The reference checkout for the pinned command lengths: long on purpose (114 characters), as the measurements were taken. */
 const LONG_ROOT = `D:/worktrees/${'d'.repeat(60)}/${'e'.repeat(40)}`;
 const HEAD = 'a'.repeat(40);
 const SESSION = 'PROJECTOS-DEMO-PHASE1A-3e057cd17b03-ae26b4a8';
@@ -116,7 +124,8 @@ const answerBoth = (instruction: string): WorkerOutcome =>
  * A single-session review world, as the sectioned-review tests build one: a candidate with one changed file, the real
  * `runIndependentReview`, and an adapter that records every instruction it is given.
  */
-function world(earlier: readonly ReviewFinding[], delta: boolean, candidate: readonly string[] = ['src/a.ts']) {
+type Seat = { readonly adapter: WorkerAdapter; readonly worker: AuthorisedWorker };
+function world(earlier: readonly ReviewFinding[], delta: boolean, candidate: readonly string[] = ['src/a.ts'], seat: Seat = CODEX_SEAT, bytesOf: (name: string) => number = (name) => (name === 'src/a.ts' ? 2000 : 100)) {
   const brief = {
     repository: { root: ROOT, head: HEAD },
     phase: { phaseId: 'PROJECTOS-DEMO-PHASE1A' },
@@ -124,7 +133,7 @@ function world(earlier: readonly ReviewFinding[], delta: boolean, candidate: rea
   } as unknown as WorkerBrief;
   const files: Record<string, string> = {
     [brief.records.briefPath]: `${JSON.stringify(brief, null, 2)}\n`,
-    ...Object.fromEntries(candidate.map((name) => [`${ROOT}/${name}`, body(name === 'src/a.ts' ? 2000 : 100)])),
+    ...Object.fromEntries(candidate.map((name) => [`${ROOT}/${name}`, body(bytesOf(name))])),
   };
   const instructions: string[] = [];
   const git = (args: readonly string[]): ExecResult => {
@@ -151,14 +160,16 @@ function world(earlier: readonly ReviewFinding[], delta: boolean, candidate: rea
     removeFile: () => true,
     exec: (cmd, args) => (cmd === 'git' ? git(args) : { code: 1, stdout: '', stderr: 'not git' }),
   };
+  // The seat's REAL adapter measures the command (`reviewArgv` is its own); only the start of the process is replaced, by a
+  // recorder. A seat whose adapter has no `reviewArgv` (DOUBLE_SEAT) starts no process and is not measured.
   const adapter = {
-    kind: 'k',
+    ...seat.adapter,
     review: (_s: System, _w: AuthorisedWorker, _b: WorkerBrief, instruction: string) => {
       instructions.push(instruction);
       return answerBoth(instruction);
     },
   } as unknown as WorkerAdapter;
-  const w = (workerId: string): AuthorisedWorker => ({ workerId, kind: 'k', command: '/bin/w', args: [], timeoutMs: 1000 });
+  const w = (workerId: string): AuthorisedWorker => (workerId === 'rev' ? seat.worker : { workerId, kind: 'k', command: '/bin/w', args: [], timeoutMs: 1000 });
   const run = (): IndependentReviewResult => runIndependentReview(sys, ROOT, {
     sessionId: SESSION, brief, implementer: w('impl'), reviewer: { worker: w('rev'), adapter }, outstanding: [REVIEW], now: clock, nonce: NONCE,
     earlierFindings: earlier,
@@ -236,28 +247,27 @@ describe('S2: over the per-summary limit, the count, or the total-size bound is 
 });
 
 /** The Windows command line the real Codex seat would start for this instruction: the executable, the real builders' argv, quoted. */
-const S3_WORKER: AuthorisedWorker = { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 };
 function codexCommandLine(instruction: string, root: string, worker: AuthorisedWorker = S3_WORKER): number {
-  const length = reviewCommandLength(worker, root, instruction);
+  const length = reviewCommandLength(codexCliAdapter, worker, root, instruction);
   if (length === null) throw new Error('the real builder refused the instruction');
   return length;
 }
 
 describe('S3: the reviewer command at the worst case the gate allows is under the derived bound', () => {
   // The derivation is in reviewRoles.ts (REVIEW_COMMAND_MAX, EARLIER_TOTAL_MAX). Measured here, through the real builders and the
-  // real Codex argv with the executable included, on a long checkout path (170 characters).
+  // real Codex argv with the executable included, on a long checkout path (114 characters).
   const S3_ROOT = LONG_ROOT;
   const s3Brief = `${S3_ROOT}/${DIR}/${'S'.repeat(64)}.brief.json`;
   const subject = { sessionId: SESSION, phaseId: 'PROJECTOS-DEMO-PHASE1A', baseHead: 'a'.repeat(40), candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' };
   const reviews = ['ECC SECURITY review', 'ECC CODE review', 'Claude self-review'];
   const S3_NONCE = 'c'.repeat(32);
 
-  it('the bound is 32,766 less 1,024 of headroom, and the fixed cost of one empty earlier finding is 7,884', () => {
+  it('the bound is 32,766 less 1,024 of headroom, and the fixed cost of one empty earlier finding is 7,914', () => {
     expect(PLATFORM_LIMIT - 1).toBe(32_766);
     expect(REVIEW_COMMAND_MAX).toBe(31_742);
     const oneEmpty = [finding('E', 'LOW', '')];
     const fixed = codexCommandLine(reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, oneEmpty, { changed: [] }), S3_ROOT);
-    expect(fixed).toBe(7_884);
+    expect(fixed).toBe(7_914);
     expect(fixed - earlierArgvLength(oneEmpty) + EARLIER_TOTAL_MAX).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
   });
 
@@ -270,7 +280,7 @@ describe('S3: the reviewer command at the worst case the gate allows is under th
     const worst = withTotal(EARLIER_TOTAL_MAX);
     expect(deltaEarlierFits(worst)).toBe(true);
     const length = codexCommandLine(reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, worst, { changed: [] }), S3_ROOT);
-    expect(length).toBe(23_802);
+    expect(length).toBe(23_832);
     expect(length).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
   });
 
@@ -315,8 +325,8 @@ describe('LOOP-R1 repair: the whole review command is measured before a reviewer
 
   it('the reproduction (40 changed paths of 140 characters in both lists, twelve findings of 1,200) is over the bound, measured', () => {
     const text = reviewInstruction(`${LONG_ROOT}/${DIR}/${SESSION}.brief.json`, subject, names(40, 140), ['ECC SECURITY review', 'ECC CODE review', 'Claude self-review'], NONCE, twelveLong, { changed: names(40, 140) });
-    expect(codexCommandLine(text, LONG_ROOT)).toBe(34_942);
-    expect(reviewCommandFits(S3_WORKER, LONG_ROOT, text)).toBe(false);
+    expect(codexCommandLine(text, LONG_ROOT)).toBe(34_972);
+    expect(reviewCommandFits(codexCliAdapter, S3_WORKER, LONG_ROOT, text)).toBe(false);
   });
 
   it('a review of that size is refused with zero reviewer calls, nothing cut, and the stop text is the fixed one', () => {
@@ -347,23 +357,23 @@ describe('LOOP-R1 repair: the whole review command is measured before a reviewer
     const quotes = Array.from({ length: 5 }, (_v, i) => finding(`Q${i + 1}`, 'HIGH', '"'.repeat(REVIEW_SUMMARY_MAX)));
     const text = sectionReviewInstruction(`${ROOT}/${DIR}/${SESSION}.brief.json`, { sessionId: SESSION, phaseId: 'P', baseHead: HEAD, candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' }, section, { index: 1, total: 2 }, section.paths, ['ECC SECURITY review'], NONCE, quotes, { changed: [] });
     expect(text.length).toBeLessThanOrEqual(SECTION_INSTRUCTION_MAX);
-    expect(reviewCommandFits(S3_WORKER, ROOT, text)).toBe(false);
+    expect(reviewCommandFits(codexCliAdapter, S3_WORKER, ROOT, text)).toBe(false);
   });
 
   it('the bound is exact through the real builders and real Codex argv: a command of exactly REVIEW_COMMAND_MAX is admitted, one more is refused', () => {
     const atBound = commandOfTarget(REVIEW_COMMAND_MAX, (n, pad) => paddedDelta(n, pad), S3_WORKER, ROOT);
     expect(codexCommandLine(atBound, ROOT)).toBe(REVIEW_COMMAND_MAX);
-    expect(reviewCommandFits(S3_WORKER, ROOT, atBound)).toBe(true);
+    expect(reviewCommandFits(codexCliAdapter, S3_WORKER, ROOT, atBound)).toBe(true);
     const over = commandOfTarget(REVIEW_COMMAND_MAX + 1, (n, pad) => paddedDelta(n, pad), S3_WORKER, ROOT);
     expect(codexCommandLine(over, ROOT)).toBe(REVIEW_COMMAND_MAX + 1);
-    expect(reviewCommandFits(S3_WORKER, ROOT, over)).toBe(false);
+    expect(reviewCommandFits(codexCliAdapter, S3_WORKER, ROOT, over)).toBe(false);
   });
 
   it('the worst command the two gates together admit is under the platform limit', () => {
     const worstEarlier = withTotal(EARLIER_TOTAL_MAX);
     const worst = commandOfTarget(REVIEW_COMMAND_MAX, (n, pad) => paddedDelta(n, pad, worstEarlier, 0), S3_WORKER, ROOT);
     expect(deltaEarlierFits(worstEarlier)).toBe(true);
-    expect(reviewCommandFits(S3_WORKER, ROOT, worst)).toBe(true);
+    expect(reviewCommandFits(codexCliAdapter, S3_WORKER, ROOT, worst)).toBe(true);
     expect(codexCommandLine(worst, ROOT)).toBeLessThan(PLATFORM_LIMIT);
   });
 });
@@ -514,4 +524,78 @@ describe('LOOP-R1: the command-line measure counts what the operating system cou
     expect(windowsArgvLength('a\\b')).toBe(3);
     expect(windowsArgvLength('a\\')).toBe(3);
   });
+});
+
+describe('LOOP-R1 design change: the command that is measured is the command each built-in reviewer adapter starts', () => {
+  const subject = { sessionId: SESSION, phaseId: 'PROJECTOS-DEMO-PHASE1A', baseHead: HEAD, candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' };
+  const twelveLong = Array.from({ length: EARLIER_FINDINGS_SHOWN }, (_v, i) => finding(`L${i + 1}`, 'HIGH', 'x'.repeat(REVIEW_SUMMARY_MAX)));
+  const names = (n: number, len: number): string[] => Array.from({ length: n }, (_v, i) => (`src/${String(i).padStart(3, '0')}/`).padEnd(len, 'n'));
+  const brief = { repository: { root: ROOT, head: HEAD }, phase: { phaseId: 'PROJECTOS-DEMO-PHASE1A' }, records: { briefPath: `${ROOT}/${DIR}/${SESSION}.brief.json` } } as unknown as WorkerBrief;
+
+  it('every built-in adapter that can review says what it starts', () => {
+    const reviewers = Object.values(BUILT_IN_ADAPTERS).filter((a) => a.review !== undefined);
+    expect(reviewers.map((a) => a.kind).sort()).toEqual([CLAUDE_CODE_CLI, CODEX_CLI].sort());
+    expect(reviewers.every((a) => a.reviewArgv !== undefined)).toBe(true);
+  });
+
+  for (const [name, seat] of [['Codex', CODEX_SEAT], ['Claude', CLAUDE_SEAT]] as const) {
+    it(`the ${name} adapter starts its process with exactly the arguments it reports`, () => {
+      const started: { cmd: string; args: readonly string[] }[] = [];
+      const files: Record<string, string> = {};
+      const sys: System = {
+        cwd: () => ROOT, now: () => '2026-12-24T01:00:00Z', readText: (path) => files[path] ?? null, writeText: (path, text) => { files[path] = text; },
+        exists: () => true, listDir: () => [], renameFile: () => false, createExclusive: () => true, removeFile: () => true,
+        exec: (cmd, args) => {
+          if (cmd === seat.worker.command) started.push({ cmd, args: [...args] });
+          return { code: 1, stdout: '', stderr: 'not started in a test' };
+        },
+      };
+      const instruction = reviewInstruction(brief.records.briefPath, subject, ['src/a.ts'], ['ECC SECURITY review'], NONCE, [], undefined);
+      seat.adapter.review?.(sys, seat.worker, brief, instruction, { nonce: NONCE });
+      const reported = seat.adapter.reviewArgv?.(seat.worker, ROOT, instruction);
+      expect(reported?.ok).toBe(true);
+      expect(started).toHaveLength(1);
+      expect(started[0]?.args).toEqual(reported?.ok === true ? reported.argv : null);
+      expect(started[0]?.args.some((a) => a.includes(instruction))).toBe(true);
+    });
+  }
+
+  it('the Claude seat with the committed arguments is measured, not waved through: the reproduction is over the bound and refused with no reviewer started', () => {
+    const text = reviewInstruction(`${LONG_ROOT}/${DIR}/${SESSION}.brief.json`, subject, names(40, 140), ['ECC SECURITY review', 'ECC CODE review', 'Claude self-review'], NONCE, twelveLong, { changed: names(40, 140) });
+    const length = reviewCommandLength(claudeCodeCliAdapter, CLAUDE_WORKER, LONG_ROOT, text);
+    expect(length).not.toBeNull();
+    expect(length ?? 0).toBeGreaterThan(PLATFORM_LIMIT);
+    expect(reviewCommandFits(claudeCodeCliAdapter, CLAUDE_WORKER, LONG_ROOT, text)).toBe(false);
+    const w = world(twelveLong, true, names(100, 140), CLAUDE_SEAT);
+    expect(w.run()).toEqual({ ok: false, problems: [REVIEW_COMMAND_NOT_FIT] });
+    expect(w.instructions).toHaveLength(0);
+  });
+
+  it('a Claude seat review that fits is dispatched', () => {
+    const w = world([], false, names(100, 200), CLAUDE_SEAT);
+    expect(w.run().ok).toBe(true);
+    expect(w.instructions).toHaveLength(1);
+    expect(reviewCommandLength(claudeCodeCliAdapter, CLAUDE_WORKER, ROOT, w.instructions[0] ?? '')).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
+  });
+
+  it('an adapter that reports no arguments starts no process here and is not measured (a test double only)', () => {
+    expect(reviewCommandLength(DOUBLE_SEAT.adapter, DOUBLE_SEAT.worker, ROOT, 'x'.repeat(40_000))).toBeNull();
+  });
+
+  it('a Codex seat whose own builder refuses the arguments is left to the adapter, which refuses from the same function', () => {
+    const bad: AuthorisedWorker = { ...S3_WORKER, args: ['--allowedTools', 'Read'] };
+    expect(codexCliAdapter.reviewArgv?.(bad, ROOT, 'review this').ok).toBe(false);
+    expect(reviewCommandLength(codexCliAdapter, bad, ROOT, 'review this')).toBeNull();
+  });
+
+  for (const [name, seat] of [['Codex', CODEX_SEAT], ['Claude', CLAUDE_SEAT]] as const) {
+    it(`a sectioned review whose section command is too long is refused at the dispatch, with no reviewer started (${name} seat)`, () => {
+      const quotes = Array.from({ length: 5 }, (_v, i) => finding(`Q${i + 1}`, 'HIGH', '"'.repeat(REVIEW_SUMMARY_MAX)));
+      const w = world(quotes, true, ['src/a.ts', 'src/b.ts'], seat, () => 90 * 1024);
+      const result = w.run();
+      expect(result.ok).toBe(false);
+      expect(result.ok === false ? result.problems : []).toEqual([REVIEW_COMMAND_NOT_FIT]);
+      expect(w.instructions).toHaveLength(0);
+    });
+  }
 });

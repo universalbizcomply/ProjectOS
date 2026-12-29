@@ -179,6 +179,14 @@ export interface WorkerAdapter {
    */
   review?(sys: System, worker: AuthorisedWorker, brief: WorkerBrief, instruction: string, dispatch?: { readonly nonce: string; readonly vouchedDigests?: readonly string[] }): WorkerOutcome;
   /**
+   * THE ARGUMENTS `review` STARTS ITS PROCESS WITH, for this worker, checkout root and instruction (LOOP-R1): the loop measures
+   * `[worker.command, ...argv]` before it asks, so a command the operating system cannot start is refused and not attempted.
+   * An adapter's `review` must start its process with this function's own result, so what is measured is what is started.
+   * `ok: false` when `review` would refuse these arguments itself without starting anything; the loop then leaves the refusal to
+   * `review`. Absent only on an adapter that starts no process of its own (a test double): every built-in adapter that can review has it.
+   */
+  reviewArgv?(worker: AuthorisedWorker, root: string, instruction: string): { readonly ok: true; readonly argv: readonly string[] } | { readonly ok: false; readonly problem: string };
+  /**
    * Answer one research job (PROJECTOS-ANTIGRAVITY-ADAPTER1A). Absent on a kind that cannot research. The reply
    * is data for the caller to record: it is never read as an instruction, a verdict or a change to the repository.
    */

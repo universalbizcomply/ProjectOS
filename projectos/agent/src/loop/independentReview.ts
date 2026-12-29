@@ -57,7 +57,7 @@ import {
   type SectionRecord,
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
-import { CHECKOUT_LEAVE_RULES, codexReviewArgv, codexReviewPrompt, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
+import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
@@ -92,7 +92,7 @@ export const DELTA_EARLIER_NOT_WHOLE = `the earlier findings do not fit whole in
 /**
  * Refused before any reviewer is asked when the whole review command would be too long for the operating system to start (LOOP-R1
  * repair): the candidate and changed path lists, the earlier findings and the wording all count, and the instruction is not cut.
- * Fixed words; the numbers are in `REVIEW_COMMAND_MAX` and `reviewCommandLength`.
+ * Fixed words; the numbers are in `REVIEW_COMMAND_MAX` and `reviewCommandLength`, which measures the seat's own adapter's arguments.
  */
 export const REVIEW_COMMAND_NOT_FIT = 'the review command for this candidate would be too long for the operating system to start, so the review is refused whole: nothing is asked and no path or finding is cut';
 /** Refused when a kept answer of this candidate and section exists under another binding (GC11-06). For the owner. */
@@ -225,20 +225,21 @@ export interface IndependentReviewInput {
 }
 
 /**
- * The command the Codex seat would start for this instruction, in command-line characters, the terminating null excluded: the
- * real builders (`codexReviewPrompt`, `codexReviewArgv`), the seat's own arguments, the executable and the Windows quoting. It is
- * the check for every seat, a Claude seat included, whose argument shape is not measured and is covered by the headroom. Null when
- * the builder refuses the instruction: the adapter then refuses it with its own words, so nothing here decides for it.
+ * The command this seat's adapter would start for this instruction, in command-line characters, the terminating null excluded:
+ * the adapter's own `reviewArgv` (the function its `review` starts the process with), the executable and the Windows quoting.
+ * Null when there is nothing to measure here: the adapter says it would refuse these arguments itself (its `review` then makes
+ * that refusal, from the same function), or the adapter has no `reviewArgv` (allowed only outside the built-in adapters, for one
+ * that starts no process; `loopDeltaLimit.test.ts` requires it of every built-in adapter that can review).
  */
-export function reviewCommandLength(worker: AuthorisedWorker, root: string, instruction: string): number | null {
-  const refusable = instruction.trim() === '' || instruction.startsWith('-');
-  const built = codexReviewArgv(worker, root, refusable ? instruction : codexReviewPrompt(root, instruction));
+export function reviewCommandLength(adapter: WorkerAdapter, worker: AuthorisedWorker, root: string, instruction: string): number | null {
+  if (adapter.reviewArgv === undefined) return null;
+  const built = adapter.reviewArgv(worker, root, instruction);
   return built.ok ? windowsCommandLineLength([worker.command, ...built.argv]) : null;
 }
 
 /** Does the whole review command fit (see `reviewCommandLength`)? */
-export function reviewCommandFits(worker: AuthorisedWorker, root: string, instruction: string): boolean {
-  const length = reviewCommandLength(worker, root, instruction);
+export function reviewCommandFits(adapter: WorkerAdapter, worker: AuthorisedWorker, root: string, instruction: string): boolean {
+  const length = reviewCommandLength(adapter, worker, root, instruction);
   return length === null || length <= REVIEW_COMMAND_MAX;
 }
 
@@ -802,6 +803,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   }
   const reviewOf = (s: ReviewerSeat): ReviewFn => (s.adapter.review as ReviewFn).bind(s.adapter);
   let worker: AuthorisedWorker = choice.seat.worker;
+  let seatAdapter: WorkerAdapter = choice.seat.adapter;
   let review: ReviewFn = reviewOf(choice.seat);
   const multi = seats.length > 1;
   let pinState: SeatPin | null = choice.pin?.state ?? null;
@@ -1267,6 +1269,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       activeRound = pinWrite.round;
       needsCommit = false;
       worker = successor.worker;
+      seatAdapter = successor.adapter;
       review = reviewOf(successor);
       answeredSeat = false;
       seatLog.push(`  reviewer seat moved from '${limited.workerId}' to '${successor.worker.workerId}' for this candidate; the move is recorded`);
@@ -1300,7 +1303,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       const nonce = input.nonce ?? randomBytes(16).toString('hex');
       const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);
       // NOTHING IS ASKED FOR A COMMAND THE OPERATING SYSTEM WILL NOT START (LOOP-R1 repair): refused before the dispatch begins.
-      if (!reviewCommandFits(worker, input.brief.repository.root, singleInstruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT] };
+      if (!reviewCommandFits(seatAdapter, worker, input.brief.repository.root, singleInstruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT] };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun] };
       const one = session(singleInstruction, nonce);
@@ -1444,7 +1447,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
       }
       // The same check as a single session's, on the command line it becomes (LOOP-R1 repair): an additional refusal, before the dispatch.
-      if (!reviewCommandFits(worker, input.brief.repository.root, instruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT], log };
+      if (!reviewCommandFits(seatAdapter, worker, input.brief.repository.root, instruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT], log };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun], log };
       const one = session(instruction, nonce);

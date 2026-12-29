@@ -559,8 +559,8 @@ export const EARLIER_SUMMARY_SHOWN = 300;
  * It is a bound on this list alone, so that a list can be refused for its own reason. The whole command is checked separately
  * against `REVIEW_COMMAND_MAX`, which counts the candidate and changed path lists too (LOOP-R1 repair).
  * Where 16,000 comes from: with the rest of a delta review as small as it can be (one empty earlier finding and no paths) the whole
- * command is 7,884 characters with the real builders and worker.command (`loopDeltaLimit.test.ts`, S3), so the list could take up
- * to 32,766 - 7,884 = 24,882. 16,000 is a round bound below that, chosen for the list's own reasons: it admits the reviewer's own
+ * command is 7,914 characters with the real builders and worker.command (`loopDeltaLimit.test.ts`, S3), so the list could take up
+ * to 32,766 - 7,914 = 24,852. 16,000 is a round bound below that, chosen for the list's own reasons: it admits the reviewer's own
  * largest plain-text list (12 findings of 1,200 characters take 15,391), refuses a list made of quote marks, which Windows doubles,
  * and leaves room for the path lists, which `REVIEW_COMMAND_MAX` checks together with it.
  */
@@ -646,12 +646,12 @@ export function windowsCommandLineLength(args: readonly string[]): number {
 /**
  * The longest review command the loop will start (LOOP-R1 repair), in command-line characters, the terminating null excluded.
  * The operating system starts a process whose command line is 32,767 characters INCLUDING the terminating null, so 32,766 at most.
- * Less 1,024 of headroom for what this measure does not count: the arguments of a seat whose command is not the Codex shape the
- * measure is taken from (a Claude seat's argument list is not measured), and anything the spawn adds. The arguments of the Codex
- * seat itself are measured, not assumed: `reviewCommandLength` (independentReview.ts) counts the real builders' output with
- * the seat's own arguments, the wrapper, the sandbox and the checkout path. The part that surrounds the instruction is therefore
- * measured per review, not a constant; for the reference checkout (170 characters) it is the command minus the instruction's
- * own `windowsArgvLength`: 1,623 characters for the reference checkout, which `loopDeltaLimit.test.ts` pins. 32,766 less 1,024 is 31,742.
+ * Less 1,024 of headroom for anything the spawn adds that the measure does not count. The command itself is measured, not
+ * assumed: `reviewCommandLength` (independentReview.ts) counts the executable and the arguments the seat's own adapter reports
+ * through `reviewArgv`, which is the function that adapter's `review` starts its process with (Codex: the wrapper, the sandbox
+ * arguments and the checkout path; Claude: the seat's arguments, the denied tools and the output arguments). For the Codex seat
+ * and the reference checkout (114 characters) the part around the instruction is 1,623 characters, which
+ * `loopDeltaLimit.test.ts` pins. 32,766 less 1,024 is 31,742.
  */
 export const REVIEW_COMMAND_HEADROOM = 1_024;
 export const REVIEW_COMMAND_MAX = 32_766 - REVIEW_COMMAND_HEADROOM;
@@ -686,7 +686,7 @@ export function earlierArgvLength(earlier: readonly ReviewFinding[]): number {
  * The records the loop itself writes during a run, stated as plain information in every review instruction (LOOP-R1, item 3).
  * The paths come from the modules that own them (`EXECUTION_DIR_REL`, `WORK_RECORD_REL`, the gatekeeper constants). The phase
  * record and the plan's current-state file have no constant: the phase record is the loop's `.projectops/phases/<id>.json`
- * (runner.ts), and the current-state file is the one the plan declares (`planMemory.currentStatePath`, governedContext.ts).
+ * (runner.ts), and the current-state file is the one the project configuration declares (`planMemory.currentStatePath`, governedContext.ts).
  * Which of them are part of the candidate's identity is taken from `candidateIdentity.ts` (ASKING_RECORD_PATHS and isAskingRecord):
  * the gatekeeper's own record files are left out, and nothing else under those folders is.
  * Read at call time, not at import: this function is called only while an instruction is built. An ESM import cycle (session.ts
@@ -697,7 +697,7 @@ export function loopRecordsNote(): string {
   return (
     'Loop bookkeeping, for information: these are records the loop itself writes during a run, as they apply: ' +
     `the execution records under ${EXECUTION_DIR_REL}/; the phase record under .projectops/phases/; the plan's current-state file, ` +
-    'at the path the plan declares (planMemory.currentStatePath); the work record ' +
+    'at the path the project configuration declares for the plan (planMemory.currentStatePath); the work record ' +
     `${WORK_RECORD_REL}; and the gatekeeper's records, when it is consulted: ${GATEKEEPER_LEDGER_REL} (with ${GATEKEEPER_LEDGER_LOCK_REL}), ` +
     `${GATEKEEPER_THREAD_REL}, and the gatekeeper's own record files under ${GATEKEEPER_DECISIONS_REL}/ and ${GATEKEEPER_INTERACTIVE_REL}/. ` +
     'The execution records, the phase record and the current-state file are part of the candidate on purpose; the work record and the gatekeeper\'s own record files are not part of its identity, because they record the asking itself. ' +
