@@ -17,6 +17,8 @@ export const DEFAULT_REFRESH_MS = 2000;
 export interface PageOptions extends GatherInput {
   /** The reuse window for the gathered data; 0 gathers on every request (tests use it). */
   readonly refreshMs?: number;
+  /** UI-4: set only in a read-only instance, to the tailnet name it answers to. Absent: the ordinary page, unchanged. */
+  readonly readOnlyName?: string | undefined;
 }
 
 const processClock = (): number => Date.now();
@@ -94,10 +96,13 @@ export function createPage(opts: PageOptions): Page {
         // The one-time confirmation is taken by a page the owner is shown, never by a HEAD request (UI-2a M7).
         notice: takeNotice ? flow.takeNotice() : null,
         refused: refusedCount,
+        readOnlyName: opts.readOnlyName,
       });
     },
 
     async review(words: string): Promise<AppReply> {
+      // R8: a read-only instance takes no note. Refused before the note flow is touched (the server refuses it first as well).
+      if (opts.readOnlyName !== undefined) return { status: 403 };
       const r = flow.review(words);
       // Not the owner desk: refused with 403 (the server counts it), and nothing is kept.
       if (!r.ok && r.kind === 'desk') return { status: 403 };
@@ -108,6 +113,8 @@ export function createPage(opts: PageOptions): Page {
     },
 
     async send(token: string): Promise<AppReply> {
+      // R8: as review(): a read-only instance writes nothing, whatever the token.
+      if (opts.readOnlyName !== undefined) return { status: 403 };
       const outcome = flow.send(token);
       if (outcome.kind === 'saved') {
         cached = null;

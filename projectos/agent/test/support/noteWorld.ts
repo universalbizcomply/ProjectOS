@@ -37,7 +37,7 @@ export const DESK_FIXTURE = 'owner-desk';
 /**
  * `overrides` replace members of the page's System (the real one otherwise). Used only by tests that inject a failing write.
  */
-export async function noteWorld(project: string = DESK_FIXTURE, overrides: Partial<System> = {}): Promise<NoteWorld> {
+export async function noteWorld(project: string = DESK_FIXTURE, overrides: Partial<System> = {}, tailnetName?: string): Promise<NoteWorld> {
   const root = makeProjectCheckout(project, { currentStatePath: '.projectops/current-state.json' });
   writeFileSync(join(root, '.projectops', 'current-state.json'), `${JSON.stringify({ projectId: project, currentStatus: 'IN EXECUTION', activePhase: 'p1', lastUpdated: NOW }, null, 2)}\n`);
   for (const spec of STANDARD_CARDS) seedCard(root, spec);
@@ -52,8 +52,9 @@ export async function noteWorld(project: string = DESK_FIXTURE, overrides: Parti
     source: { installRoot: inst.root, stateDir: inst.stateDir },
     refreshMs: 0,
     clock: () => clock.t,
+    readOnlyName: tailnetName,
   });
-  const handle = await startUiServer({ port: 0, app: page, clock: () => clock.t });
+  const handle = await startUiServer({ port: 0, app: page, clock: () => clock.t, tailnetName });
   return {
     root,
     inst,
