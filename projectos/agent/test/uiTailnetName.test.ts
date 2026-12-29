@@ -165,7 +165,7 @@ describe('sentence 2: the read-only instance answers to <name> and <name>:443 wi
     expect(byName.body).toContain('Pay the supplier invoice');
     expect(byName.body).toContain('You can read this page from your phone. To add a note, use the page on your computer.');
     expect(byName.body).not.toContain('action="/note/review"');
-    expect(byName.body).toContain(`Served on this computer only. It can be read through the owner's private network proxy at ${NAME}.`);
+    expect(byName.body).toContain(`Served on this computer only. This copy is read-only and also answers to the name ${NAME}.`);
     expect((await get(h.port, h.key, `${NAME}:443`)).status).toBe(200);
     expect((await get(h.port, h.key, `127.0.0.1:${h.port}`)).status).toBe(200);
   });

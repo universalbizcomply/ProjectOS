@@ -648,7 +648,7 @@ export function renderNoteOutcome(outcome: Outcome, refused: number): string {
 /** The footer's first sentence. The ordinary page keeps its wording; a read-only instance says what is true for it (UI-4). */
 function footerSentenceOf(view: PageView): string {
   if (view.readOnlyName === undefined) return 'Only this computer can open this page.';
-  return `Served on this computer only. It can be read through the owner's private network proxy at ${shown(view.readOnlyName)}.`;
+  return `Served on this computer only. This copy is read-only and also answers to the name ${shown(view.readOnlyName)}.`;
 }
 
 /** The whole page. `view.asOf` is the only clock. */
