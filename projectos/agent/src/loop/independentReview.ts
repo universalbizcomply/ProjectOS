@@ -20,7 +20,10 @@ import type { CandidateEntry } from '@projectos/core';
 import {
   EARLIER_FINDINGS_SHOWN,
   EARLIER_SUMMARY_SHOWN,
+  EARLIER_TOTAL_MAX,
   REVIEW_PATHS_SHOWN,
+  REVIEW_SUMMARY_MAX,
+  deltaEarlierFits,
   SECTION_INSTRUCTION_MAX,
   aggregateVerdict,
   completeEarlierReview,
@@ -83,7 +86,7 @@ import {
 } from './reviewerSeats.js';
 
 /** Refused in a single-session delta review whose earlier findings do not fit whole (GC11-03). Fixed words; nothing is asked. */
-export const DELTA_EARLIER_NOT_WHOLE = 'the earlier findings do not fit whole in one session (at most 12, each summary within 300 characters), so this correction is not reviewed as a delta review; nothing is asked and no finding is cut';
+export const DELTA_EARLIER_NOT_WHOLE = `the earlier findings do not fit whole in one session (at most ${EARLIER_FINDINGS_SHOWN}, each summary within ${REVIEW_SUMMARY_MAX} characters, and ${EARLIER_TOTAL_MAX} characters in all), so this correction is not reviewed as a delta review; nothing is asked and no finding is cut`;
 /** Refused when a kept answer of this candidate and section exists under another binding (GC11-06). For the owner. */
 export const STALE_KEPT_ANSWER = 'an earlier answer for this candidate exists under a different review instruction, so this section is not asked for again; the owner must review or remove that kept record. Nothing is credited';
 /** A log line when a complete review's baseline cannot be written (GC11-05). Non-fatal. */
@@ -1264,7 +1267,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       }
     }
     // A DELTA REVIEW OF ONE SESSION IS SHOWN THE EARLIER FINDINGS WHOLE, OR NOT AT ALL (GC11-03): a delta that would judge truncated findings is refused.
-    if (delta && (earlier.length > EARLIER_FINDINGS_SHOWN || earlier.some((f) => f.summary.length > EARLIER_SUMMARY_SHOWN))) {
+    if (delta && !deltaEarlierFits(earlier)) {
       return { ok: false, problems: [DELTA_EARLIER_NOT_WHOLE] };
     }
     const dispatchSingle = (): IndependentReviewResult => {
