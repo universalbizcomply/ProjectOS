@@ -21,6 +21,7 @@ import {
   reviewInstruction,
   sectionReviewInstruction,
   verdictMarker,
+  windowsArgvLength,
   type ReviewSection,
   type SectionPath,
 } from '../src/loop/reviewRoles.js';
@@ -384,5 +385,16 @@ describe('S6: nothing else changes; each variant is main\'s output with the para
     expect(DELTA_EARLIER_NOT_WHOLE).toContain(`at most ${EARLIER_FINDINGS_SHOWN}`);
     expect(DELTA_EARLIER_NOT_WHOLE).toContain(`each summary within ${REVIEW_SUMMARY_MAX} characters`);
     expect(DELTA_EARLIER_NOT_WHOLE).toContain(`${EARLIER_TOTAL_MAX} characters in all`);
+  });
+});
+
+describe('LOOP-R1: the command-line measure counts what the operating system counts', () => {
+  it('counts a character outside the basic plane as two, a quote mark as two, and doubles the backslashes before a quote mark', () => {
+    expect(windowsArgvLength('abc')).toBe(3);
+    expect(windowsArgvLength('\u{1F600}')).toBe(2);
+    expect(windowsArgvLength('"')).toBe(2);
+    expect(windowsArgvLength('\\"')).toBe(4);
+    expect(windowsArgvLength('a\\b')).toBe(3);
+    expect(windowsArgvLength('a\\')).toBe(3);
   });
 });

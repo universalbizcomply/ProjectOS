@@ -572,7 +572,9 @@ export const EARLIER_TOTAL_MAX = 16_000;
 export function windowsArgvLength(text: string): number {
   let n = 0;
   let backslashes = 0;
-  for (const ch of text) {
+  // By UTF-16 unit, as the operating system counts the command line: a character outside the basic plane takes two.
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
     if (ch === '\\') {
       backslashes += 1;
       continue;
