@@ -62,7 +62,7 @@ export const MAX_EVIDENCE_BYTES = 64_000;
  * A provider reply is untrusted text about to be written into a governed repository, so it is
  * scanned with the same vocabulary as every other untrusted text in this system.
  */
-const PATTERNS: readonly RegExp[] = [
+const PATTERNS_BEFORE_JWT: readonly RegExp[] = [
 /\bsbp_[A-Za-z0-9]{20,}\b/g,
 /\bsb_secret_[A-Za-z0-9_-]{15,}\b/g,
 /\bsb_publishable_[A-Za-z0-9_-]{15,}\b/g,
@@ -77,11 +77,102 @@ const PATTERNS: readonly RegExp[] = [
 /\bsk-svcacct-[A-Za-z0-9_-]{20,}\b/g,
 /\bsk-admin-[A-Za-z0-9_-]{20,}\b/g,
 /\bsk-[A-Za-z0-9]{40,}\b/g,
-/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g,
+];
+
+/**
+ * The JWT shape is NOT in the list above. It is `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b`,
+ * and as a regular expression it is quadratic: the hyphen is inside its class and is not a word character, so
+ * `\b` holds before every `eyJ` in `eyJ-eyJ-eyJ-…`, and each of those starts scans to the end of the dot-free run
+ * before it fails. It is applied by `redactJwtShapes` below, at the same point in the order, so the output is
+ * unchanged. Reported in review on `'eyJ-'.repeat(k)`: 2,000 characters 17 ms, 4,000 characters 62 ms.
+ */
+const PATTERNS_AFTER_JWT: readonly RegExp[] = [
 /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
 ];
 
 const REDACTED = '[REDACTED]';
+
+const isWordCode = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+/** `[A-Za-z0-9_-]`: a word character or a hyphen. */
+const isJwtClassCode = (c: number): boolean => isWordCode(c) || c === 45;
+const DOT_CODE = 46;
+
+/**
+ * Every match of the JWT shape, as `[start, end)` spans, leftmost first and non-overlapping: the same spans
+ * `text.replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, …)` visits.
+ *
+ * LINEAR BY CONSTRUCTION. A match can only start at an `eyJ` whose `e` is not preceded by a word character,
+ * which is what `\b` requires. For such a start the regular expression has no choice to make in its first two
+ * segments: the segment must end exactly where its character class ends, because the next character must be
+ * a dot and a dot is not in the class. So the first two segments are decided by one precomputed `classEnd`
+ * table. The third segment is greedy and backtracks to its longest end that is a word boundary, which is the
+ * largest boundary at or before the end of its class run, read from a precomputed table. Each start is then
+ * decided in constant time, and each start is visited once, so the scan is O(n). The class of a hyphen is not
+ * a word character, so `x-eyJ…` is a candidate exactly as the expression finds it; it is not an anchor on
+ * "not preceded by a class character", which would miss that case.
+ */
+export function jwtShapeSpans(text: string): Array<readonly [number, number]> {
+  const n = text.length;
+  // classEnd[p]: the first index at or after p holding a character outside [A-Za-z0-9_-], or n.
+  const classEnd = new Int32Array(n + 1);
+  classEnd[n] = n;
+  for (let p = n - 1; p >= 0; p -= 1) {
+    classEnd[p] = isJwtClassCode(text.charCodeAt(p)) ? (classEnd[p + 1] as number) : p;
+  }
+  // lastBoundary[x]: the largest p <= x at which `\b` holds, or -1.
+  const lastBoundary = new Int32Array(n + 1);
+  let boundary = -1;
+  for (let x = 0; x <= n; x += 1) {
+    const before = x > 0 && isWordCode(text.charCodeAt(x - 1));
+    const after = x < n && isWordCode(text.charCodeAt(x));
+    if (before !== after) boundary = x;
+    lastBoundary[x] = boundary;
+  }
+  /** The end of the match that starts at `s`, or -1 when none does. */
+  const matchEndAt = (s: number): number => {
+    if (s > 0 && isWordCode(text.charCodeAt(s - 1))) return -1;
+    const afterPrefix = s + 3;
+    const firstEnd = classEnd[afterPrefix] as number;
+    if (firstEnd >= n || text.charCodeAt(firstEnd) !== DOT_CODE || firstEnd - afterPrefix < 10) return -1;
+    const secondStart = firstEnd + 1;
+    const secondEnd = classEnd[secondStart] as number;
+    if (secondEnd >= n || text.charCodeAt(secondEnd) !== DOT_CODE || secondEnd - secondStart < 10) return -1;
+    const thirdStart = secondEnd + 1;
+    const end = lastBoundary[classEnd[thirdStart] as number] as number;
+    return end >= thirdStart + 5 ? end : -1;
+  };
+  const spans: Array<readonly [number, number]> = [];
+  let i = text.indexOf('eyJ');
+  while (i !== -1) {
+    const end = matchEndAt(i);
+    if (end >= 0) {
+      spans.push([i, end]);
+      i = text.indexOf('eyJ', end);
+    } else {
+      i = text.indexOf('eyJ', i + 1);
+    }
+  }
+  return spans;
+}
+
+/** The JWT shape replaced, as `redactSecrets` applies it. */
+export function redactJwtShapes(text: string): string {
+  const spans = jwtShapeSpans(text);
+  if (spans.length === 0) return text;
+  let out = '';
+  let last = 0;
+  for (const [start, end] of spans) {
+    out += text.slice(last, start) + REDACTED;
+    last = end;
+  }
+  return out + text.slice(last);
+}
+
+/** True if the JWT shape occurs in `text`. */
+export function hasJwtShape(text: string): boolean {
+  return jwtShapeSpans(text).length > 0;
+}
 
 /** How many times an escaped-escape may be unwrapped before the text is treated as settled. */
 const MAX_UNESCAPE_PASSES = 3;
@@ -125,7 +216,9 @@ export function redactSecrets(input: string): string {
   // NORMALISED FIRST. A secret spelled in `\uXXXX` escapes is the same secret, and scanning the
   // un-normalised text is how one got written into a governed repository during review.
   let out = redactNamedValues(normaliseEscapes(input));
-  for (const pattern of PATTERNS) out = out.replace(pattern, REDACTED);
+  for (const pattern of PATTERNS_BEFORE_JWT) out = out.replace(pattern, REDACTED);
+  out = redactJwtShapes(out);
+  for (const pattern of PATTERNS_AFTER_JWT) out = out.replace(pattern, REDACTED);
   return out;
 }
 
@@ -134,7 +227,8 @@ export function containsSecret(input: string): boolean {
   // BOTH FORMS ARE ASKED. The literal text catches a plain key; the normalised text catches one the
   // reply escaped. A backstop that can be stepped around by an encoding is not a backstop.
   const normalised = normaliseEscapes(input);
-  return PATTERNS.some((pattern) => {
+  if (hasJwtShape(input) || hasJwtShape(normalised)) return true;
+  return [...PATTERNS_BEFORE_JWT, ...PATTERNS_AFTER_JWT].some((pattern) => {
     pattern.lastIndex = 0;
     if (pattern.test(input)) return true;
     pattern.lastIndex = 0;
