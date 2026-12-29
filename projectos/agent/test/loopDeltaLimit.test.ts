@@ -10,11 +10,14 @@
  */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { runIndependentReview, DELTA_EARLIER_NOT_WHOLE, type IndependentReviewResult } from '../src/loop/independentReview.js';
+import { REVIEW_COMMAND_NOT_FIT, reviewCommandFits, reviewCommandLength, runIndependentReview, DELTA_EARLIER_NOT_WHOLE, type IndependentReviewResult } from '../src/loop/independentReview.js';
 import {
   EARLIER_FINDINGS_SHOWN,
   EARLIER_TOTAL_MAX,
+  REVIEW_COMMAND_MAX,
   REVIEW_SUMMARY_MAX,
+  SECTION_INSTRUCTION_MAX,
+  windowsCommandLineLength,
   deltaEarlierFits,
   earlierArgvLength,
   loopRecordsNote,
@@ -29,23 +32,23 @@ import { EXECUTION_DIR_REL } from '../src/loop/session.js';
 import { WORK_RECORD_REL } from '../src/loop/workRecord.js';
 import { GATEKEEPER_DECISIONS_REL, GATEKEEPER_LEDGER_LOCK_REL, GATEKEEPER_LEDGER_REL, GATEKEEPER_THREAD_REL } from '../src/loop/gatekeeperConfig.js';
 import { GATEKEEPER_INTERACTIVE_REL } from '../src/loop/gatekeeperHandoff.js';
-import { CODEX_CLI, codexReviewArgv, codexReviewPrompt } from '../src/loop/adapters/codexCli.js';
+import { CODEX_CLI } from '../src/loop/adapters/codexCli.js';
 import type { ReviewFinding } from '../src/loop/outcome.js';
 import type { WorkerBrief } from '../src/loop/brief.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from '../src/loop/workers.js';
 import type { ExecResult, System } from '../src/system.js';
 
 const ROOT = 'C:/dev/candidate';
+/** The reference checkout for the pinned command lengths: long on purpose (170 characters), as the measurements were taken. */
+const LONG_ROOT = `D:/worktrees/${'d'.repeat(60)}/${'e'.repeat(40)}`;
 const HEAD = 'a'.repeat(40);
 const SESSION = 'PROJECTOS-DEMO-PHASE1A-3e057cd17b03-ae26b4a8';
 const NONCE = 'ab'.repeat(16);
 const REVIEW = 'ECC SECURITY review';
 const DIR = EXECUTION_DIR_REL;
 
-/** Platform limit for a Windows process command line (CreateProcess lpCommandLine). */
+/** Platform limit for a Windows process command line (CreateProcess lpCommandLine), the terminating null included. */
 const PLATFORM_LIMIT = 32_767;
-/** Headroom left for the adapter's own text, the seat's arguments and quoting: the repository's existing reviewer-instruction budget. */
-const BUDGET = 24_000;
 
 /**
  * Run 14's two real finding summaries, copied verbatim from `reviewer.json` (`findings[0].summary`, `findings[1].summary`) in
@@ -93,7 +96,6 @@ function winQuote(arg: string): string {
   }
   return out + '\\'.repeat(backslashes * 2) + '"';
 }
-const commandLineLength = (argv: readonly string[]): number => argv.map(winQuote).join(' ').length;
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const body = (bytes: number): string => `${'x'.repeat(63)}\n`.repeat(Math.floor(bytes / 64)) + 'y'.repeat(bytes % 64);
@@ -114,7 +116,7 @@ const answerBoth = (instruction: string): WorkerOutcome =>
  * A single-session review world, as the sectioned-review tests build one: a candidate with one changed file, the real
  * `runIndependentReview`, and an adapter that records every instruction it is given.
  */
-function world(earlier: readonly ReviewFinding[], delta: boolean) {
+function world(earlier: readonly ReviewFinding[], delta: boolean, candidate: readonly string[] = ['src/a.ts']) {
   const brief = {
     repository: { root: ROOT, head: HEAD },
     phase: { phaseId: 'PROJECTOS-DEMO-PHASE1A' },
@@ -122,13 +124,13 @@ function world(earlier: readonly ReviewFinding[], delta: boolean) {
   } as unknown as WorkerBrief;
   const files: Record<string, string> = {
     [brief.records.briefPath]: `${JSON.stringify(brief, null, 2)}\n`,
-    [`${ROOT}/src/a.ts`]: body(2000),
+    ...Object.fromEntries(candidate.map((name) => [`${ROOT}/${name}`, body(name === 'src/a.ts' ? 2000 : 100)])),
   };
   const instructions: string[] = [];
   const git = (args: readonly string[]): ExecResult => {
     const key = args.join(' ');
     if (key.includes('rev-parse HEAD')) return { code: 0, stdout: `${HEAD}\n`, stderr: '' };
-    if (key.includes('status --porcelain')) return { code: 0, stdout: ' M src/a.ts\0', stderr: '' };
+    if (key.includes('status --porcelain')) return { code: 0, stdout: candidate.map((name) => ` M ${name}\0`).join(''), stderr: '' };
     if (key.includes('hash-object')) {
       const paths = args.slice(args.indexOf('--') + 1);
       return { code: 0, stdout: paths.map((_p, i) => i.toString(16).padStart(40, '0')).join('\n'), stderr: '' };
@@ -233,45 +235,155 @@ describe('S2: over the per-summary limit, the count, or the total-size bound is 
   });
 });
 
-/** The Windows command line the real Codex adapter would start for this instruction (its prompt, its sandbox and its fixed arguments). */
-function codexCommandLine(instruction: string, root: string): number {
-  const worker: AuthorisedWorker = { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 };
-  const built = codexReviewArgv(worker, root, codexReviewPrompt(root, instruction));
-  if (!built.ok) throw new Error(built.problem);
-  return commandLineLength(built.argv);
+/** The Windows command line the real Codex seat would start for this instruction: the executable, the real builders' argv, quoted. */
+const S3_WORKER: AuthorisedWorker = { workerId: 'rev', kind: CODEX_CLI, command: 'C:/tools/codex/codex.exe', args: [], timeoutMs: 1000 };
+function codexCommandLine(instruction: string, root: string, worker: AuthorisedWorker = S3_WORKER): number {
+  const length = reviewCommandLength(worker, root, instruction);
+  if (length === null) throw new Error('the real builder refused the instruction');
+  return length;
 }
 
-describe('S3: the reviewer command at the worst case the gate allows is under the derived budget', () => {
-  // The derivation (LOOP-R1): 32,767 - 8,767 headroom = 24,000 budget. The fixed cost of a delta review with no changed paths and
-  // one (empty) earlier finding, so that the earlier-findings wording is in, through the real builders and a long checkout path
-  // (170 characters), is 7,784; so the list may take up to 16,216; the bound is 16,000.
-  const S3_ROOT = `D:/worktrees/${'d'.repeat(60)}/${'e'.repeat(40)}`;
+describe('S3: the reviewer command at the worst case the gate allows is under the derived bound', () => {
+  // The derivation is in reviewRoles.ts (REVIEW_COMMAND_MAX, EARLIER_TOTAL_MAX). Measured here, through the real builders and the
+  // real Codex argv with the executable included, on a long checkout path (170 characters).
+  const S3_ROOT = LONG_ROOT;
   const s3Brief = `${S3_ROOT}/${DIR}/${'S'.repeat(64)}.brief.json`;
   const subject = { sessionId: SESSION, phaseId: 'PROJECTOS-DEMO-PHASE1A', baseHead: 'a'.repeat(40), candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' };
   const reviews = ['ECC SECURITY review', 'ECC CODE review', 'Claude self-review'];
   const S3_NONCE = 'c'.repeat(32);
 
-  it('the platform limit leaves the budget its headroom, and the fixed cost fits the budget with room for the bound', () => {
-    expect(PLATFORM_LIMIT - BUDGET).toBe(8_767);
+  it('the bound is 32,766 less 1,024 of headroom, and the fixed cost of one empty earlier finding is 7,884', () => {
+    expect(PLATFORM_LIMIT - 1).toBe(32_766);
+    expect(REVIEW_COMMAND_MAX).toBe(31_742);
     const oneEmpty = [finding('E', 'LOW', '')];
     const fixed = codexCommandLine(reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, oneEmpty, { changed: [] }), S3_ROOT);
-    expect(fixed).toBe(7_784);
-    expect(fixed - earlierArgvLength(oneEmpty) + EARLIER_TOTAL_MAX).toBeLessThanOrEqual(BUDGET);
+    expect(fixed).toBe(7_884);
+    expect(fixed - earlierArgvLength(oneEmpty) + EARLIER_TOTAL_MAX).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
   });
 
-  it('the worst delta review the gate allows (twelve findings, the list at the bound, no changed paths) is under the budget, measured', () => {
+  it('the surround of the instruction, for the reference checkout, is 1,623 characters (measured)', () => {
+    const instruction = reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, [finding('E', 'LOW', '')], { changed: [] });
+    expect(codexCommandLine(instruction, S3_ROOT) - windowsArgvLength(instruction)).toBe(1_623);
+  });
+
+  it('the worst delta review the earlier bound allows (twelve findings, the list at the bound, no changed paths) is under the bound, measured', () => {
     const worst = withTotal(EARLIER_TOTAL_MAX);
     expect(deltaEarlierFits(worst)).toBe(true);
     const length = codexCommandLine(reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, worst, { changed: [] }), S3_ROOT);
-    expect(length).toBeLessThanOrEqual(BUDGET);
-    expect(length).toBeLessThan(PLATFORM_LIMIT);
+    expect(length).toBe(23_802);
+    expect(length).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
   });
 
-  it('the reviewer\'s own plain-text maximum (twelve findings of 1,200 characters) is under the budget too', () => {
+  it('the reviewer\'s own plain-text maximum (twelve findings of 1,200 characters) is under the bound too', () => {
     const plain = twelve(REVIEW_SUMMARY_MAX);
     expect(earlierArgvLength(plain)).toBe(15_391);
     const length = codexCommandLine(reviewInstruction(s3Brief, subject, [], reviews, S3_NONCE, plain, { changed: [] }), S3_ROOT);
-    expect(length).toBeLessThanOrEqual(BUDGET);
+    expect(length).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
+  });
+});
+
+/**
+ * A delta-review instruction: the candidate's 100 paths of 200 plain characters, and `n` changed paths (1 to 40) whose LAST one is
+ * `pad`; the others are 200 plain characters. A plain character costs one command-line character and a quote mark four (its escape,
+ * with the backslash doubled), so any total is reachable with a pad of at most 200.
+ */
+const paddedDelta = (n: number, pad: string, earlier: readonly ReviewFinding[] = [], candidates = 100): string => {
+  const candidate = Array.from({ length: candidates }, () => 'q'.repeat(200));
+  const changed = Array.from({ length: n }, (_v, i) => (i === n - 1 ? pad : 'q'.repeat(200)));
+  return reviewInstruction(`${ROOT}/${DIR}/${SESSION}.brief.json`, { sessionId: SESSION, phaseId: 'P', baseHead: HEAD, candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' }, candidate, ['ECC SECURITY review'], NONCE, earlier, { changed });
+};
+/** An instruction whose command is exactly `target` characters: `make(n, pad)` with n changed paths, the last one padded to fit. */
+function commandOfTarget(target: number, make: (n: number, pad: string) => string, worker: AuthorisedWorker, root: string): string {
+  for (let n = 40; n >= 1; n -= 1) {
+    const base = codexCommandLine(make(n, ''), root, worker);
+    const d = target - base;
+    if (d < 0) continue;
+    const pad = 'p'.repeat(d % 4) + '"'.repeat(Math.floor(d / 4));
+    if (pad.length > 200) continue;
+    const text = make(n, pad);
+    if (codexCommandLine(text, root, worker) === target) return text;
+  }
+  throw new Error(`no instruction whose command is ${target} characters`);
+}
+
+describe('LOOP-R1 repair: the whole review command is measured before a reviewer is asked', () => {
+  const brief = `${ROOT}/${DIR}/${SESSION}.brief.json`;
+  const subject = { sessionId: SESSION, phaseId: 'PROJECTOS-DEMO-PHASE1A', baseHead: HEAD, candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' };
+  const reviews = ['ECC SECURITY review'];
+  const twelveLong = Array.from({ length: EARLIER_FINDINGS_SHOWN }, (_v, i) => finding(`L${i + 1}`, 'HIGH', 'x'.repeat(REVIEW_SUMMARY_MAX)));
+  const names = (n: number, len: number): string[] => Array.from({ length: n }, (_v, i) => (`src/${String(i).padStart(3, '0')}/`).padEnd(len, 'n'));
+
+  it('the reproduction (40 changed paths of 140 characters in both lists, twelve findings of 1,200) is over the bound, measured', () => {
+    const text = reviewInstruction(`${LONG_ROOT}/${DIR}/${SESSION}.brief.json`, subject, names(40, 140), ['ECC SECURITY review', 'ECC CODE review', 'Claude self-review'], NONCE, twelveLong, { changed: names(40, 140) });
+    expect(codexCommandLine(text, LONG_ROOT)).toBe(34_942);
+    expect(reviewCommandFits(S3_WORKER, LONG_ROOT, text)).toBe(false);
+  });
+
+  it('a review of that size is refused with zero reviewer calls, nothing cut, and the stop text is the fixed one', () => {
+    const w = world(twelveLong, true, names(100, 140));
+    const result = w.run();
+    expect(result).toEqual({ ok: false, problems: [REVIEW_COMMAND_NOT_FIT] });
+    expect(w.instructions).toHaveLength(0);
+    expect(twelveLong.every((f) => f.summary.length === REVIEW_SUMMARY_MAX)).toBe(true);
+  });
+
+  it('a full review at today\'s path caps (100 paths of 200 characters) fits and is dispatched', () => {
+    const w = world([], false, names(100, 200));
+    const result = w.run();
+    expect(result.ok).toBe(true);
+    expect(w.instructions).toHaveLength(1);
+    expect(codexCommandLine(w.instructions[0] ?? '', ROOT)).toBeLessThanOrEqual(REVIEW_COMMAND_MAX);
+  });
+
+  it('a full review at the caps with twelve earlier findings (display cut, not a delta) also fits and is dispatched', () => {
+    const earlier = Array.from({ length: EARLIER_FINDINGS_SHOWN }, (_v, i) => finding(`D${i + 1}`, 'MEDIUM', 'y'.repeat(585)));
+    const w = world(earlier, false, names(100, 200));
+    expect(w.run().ok).toBe(true);
+    expect(w.instructions).toHaveLength(1);
+  });
+
+  it('a sectioned instruction under the raw 24,000 check can still be too long on the command line (five findings of 1,200 quote marks: 19,554 raw, 32,843 on the command line), and is refused', () => {
+    const section = { key: 'files-1', kind: 'files' as const, paths: [{ path: 'src/a.ts', state: 'present' as const, bytes: 1, lines: 1 }] };
+    const quotes = Array.from({ length: 5 }, (_v, i) => finding(`Q${i + 1}`, 'HIGH', '"'.repeat(REVIEW_SUMMARY_MAX)));
+    const text = sectionReviewInstruction(`${ROOT}/${DIR}/${SESSION}.brief.json`, { sessionId: SESSION, phaseId: 'P', baseHead: HEAD, candidateDigest: 'b'.repeat(64), implementerWorkerId: 'impl' }, section, { index: 1, total: 2 }, section.paths, ['ECC SECURITY review'], NONCE, quotes, { changed: [] });
+    expect(text.length).toBeLessThanOrEqual(SECTION_INSTRUCTION_MAX);
+    expect(reviewCommandFits(S3_WORKER, ROOT, text)).toBe(false);
+  });
+
+  it('the bound is exact through the real builders and real Codex argv: a command of exactly REVIEW_COMMAND_MAX is admitted, one more is refused', () => {
+    const atBound = commandOfTarget(REVIEW_COMMAND_MAX, (n, pad) => paddedDelta(n, pad), S3_WORKER, ROOT);
+    expect(codexCommandLine(atBound, ROOT)).toBe(REVIEW_COMMAND_MAX);
+    expect(reviewCommandFits(S3_WORKER, ROOT, atBound)).toBe(true);
+    const over = commandOfTarget(REVIEW_COMMAND_MAX + 1, (n, pad) => paddedDelta(n, pad), S3_WORKER, ROOT);
+    expect(codexCommandLine(over, ROOT)).toBe(REVIEW_COMMAND_MAX + 1);
+    expect(reviewCommandFits(S3_WORKER, ROOT, over)).toBe(false);
+  });
+
+  it('the worst command the two gates together admit is under the platform limit', () => {
+    const worstEarlier = withTotal(EARLIER_TOTAL_MAX);
+    const worst = commandOfTarget(REVIEW_COMMAND_MAX, (n, pad) => paddedDelta(n, pad, worstEarlier, 0), S3_WORKER, ROOT);
+    expect(deltaEarlierFits(worstEarlier)).toBe(true);
+    expect(reviewCommandFits(S3_WORKER, ROOT, worst)).toBe(true);
+    expect(codexCommandLine(worst, ROOT)).toBeLessThan(PLATFORM_LIMIT);
+  });
+});
+
+describe('LOOP-R3: the command-line measures are exact for what they count', () => {
+  it('two backslashes before a quote mark take six, and two trailing backslashes take five (inside a quoted argument)', () => {
+    expect(windowsArgvLength('\\\\"')).toBe(6);
+    expect(windowsArgvLength('a\\\\')).toBe(5);
+    expect(windowsArgvLength('a\\')).toBe(3);
+  });
+
+  it('a whole command: a standalone argument takes its two outer quotes when it holds a space, a quote or is empty', () => {
+    expect(windowsCommandLineLength(['abc'])).toBe(3);
+    expect(windowsCommandLineLength(['a b'])).toBe(5);
+    expect(windowsCommandLineLength([''])).toBe(2);
+    expect(windowsCommandLineLength(['a', 'b'])).toBe(3);
+    const oracle = (args: readonly string[]): number => args.map(winQuote).join(' ').length;
+    for (const args of [['C:/x y/codex.exe', 'exec', 'a "b" \\c\\', 'd\\"e'], ['one', 'two three'], ['\\\\']]) {
+      expect(windowsCommandLineLength(args)).toBe(oracle(args));
+    }
   });
 });
 
@@ -317,6 +429,11 @@ describe('S5: the bookkeeping paragraph is in every instruction variant and name
     for (const value of [EXECUTION_DIR_REL, '.projectops/phases/', WORK_RECORD_REL, GATEKEEPER_LEDGER_REL, GATEKEEPER_LEDGER_LOCK_REL, GATEKEEPER_THREAD_REL, GATEKEEPER_DECISIONS_REL, GATEKEEPER_INTERACTIVE_REL]) {
       expect(note).toContain(value);
     }
+    // R2: the current-state file is the one the plan declares, never a fixed name; the gatekeeper's own records are named as such.
+    expect(note).toContain('planMemory.currentStatePath');
+    expect(note).not.toContain('current-state-<id>');
+    expect(note).toContain("the gatekeeper's own record files under");
+    expect(note).toContain('as they apply');
     expect(note).toContain('part of the candidate on purpose');
     expect(note).toContain("judge the loop's records as the loop's bookkeeping");
   });

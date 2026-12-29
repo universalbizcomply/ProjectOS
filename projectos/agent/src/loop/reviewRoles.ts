@@ -556,18 +556,22 @@ export const EARLIER_FINDINGS_SHOWN = 12;
 export const EARLIER_SUMMARY_SHOWN = 300;
 /**
  * The most command-line characters the earlier findings of a DELTA review may take, whole (LOOP-R1; see `earlierArgvLength`).
- * Derived from the Windows command-line limit of 32,767 characters (CreateProcess; the reviewer's prompt is its last argument):
- * 32,767 less 8,767 of headroom for the adapter's own text, the seat's arguments and quoting (= 24,000, `SECTION_INSTRUCTION_MAX`).
- * A delta review with earlier findings but no changed paths measures 7,784 characters with the real builders
- * (`loopDeltaLimit.test.ts`, S3), so the list may take up to 16,216; 16,000 is the bound below that. It admits the reviewer's own
- * largest plain-text list (12 findings of 1,200 characters take 15,391) and refuses a list made of quote marks, which Windows doubles.
+ * It is a bound on this list alone, so that a list can be refused for its own reason. The whole command is checked separately
+ * against `REVIEW_COMMAND_MAX`, which counts the candidate and changed path lists too (LOOP-R1 repair).
+ * Where 16,000 comes from: with the rest of a delta review as small as it can be (one empty earlier finding and no paths) the whole
+ * command is 7,884 characters with the real builders and worker.command (`loopDeltaLimit.test.ts`, S3), so the list could take up
+ * to 32,766 - 7,884 = 24,882. 16,000 is a round bound below that, chosen for the list's own reasons: it admits the reviewer's own
+ * largest plain-text list (12 findings of 1,200 characters take 15,391), refuses a list made of quote marks, which Windows doubles,
+ * and leaves room for the path lists, which `REVIEW_COMMAND_MAX` checks together with it.
  */
 export const EARLIER_TOTAL_MAX = 16_000;
 
 /**
- * The characters a text takes on a Windows command line, as the C runtime reads it back (the rule Node applies to a spawned
- * process's arguments): a quote mark becomes \" and each backslash before one is doubled. Measured for a block that starts and
- * ends with a bracket, so no run of backslashes crosses its edge.
+ * The characters a text takes INSIDE an argument that is already quoted on a Windows command line, as the C runtime reads it back
+ * (the rule Node applies to a spawned process's arguments): a quote mark becomes \" and each backslash before one is doubled, and
+ * a run of backslashes at the end is doubled too, because the closing quote follows it. It is exact for a block inside a quoted
+ * argument (the instruction inside the prompt inside the command), not a standalone argument length: a standalone argument
+ * also takes its two outer quote marks, which `windowsCommandLineLength` adds.
  */
 export function windowsArgvLength(text: string): number {
   let n = 0;
@@ -627,6 +631,32 @@ function deltaSentences(delta: DeltaReview): string {
 }
 
 /**
+ * The characters a whole command takes on a Windows command line: each argument, quoted if it is empty or holds a space, a tab or
+ * a quote mark (the rule Node applies), with its quote marks and escapes; one space between arguments. The terminating null
+ * character is not counted here; `REVIEW_COMMAND_MAX` allows for it.
+ */
+export function windowsCommandLineLength(args: readonly string[]): number {
+  let n = args.length > 0 ? args.length - 1 : 0;
+  for (const a of args) {
+    n += a === '' || /[ \t"]/.test(a) ? windowsArgvLength(a) + 2 : a.length;
+  }
+  return n;
+}
+
+/**
+ * The longest review command the loop will start (LOOP-R1 repair), in command-line characters, the terminating null excluded.
+ * The operating system starts a process whose command line is 32,767 characters INCLUDING the terminating null, so 32,766 at most.
+ * Less 1,024 of headroom for what this measure does not count: the arguments of a seat whose command is not the Codex shape the
+ * measure is taken from (a Claude seat's argument list is not measured), and anything the spawn adds. The arguments of the Codex
+ * seat itself are measured, not assumed: `reviewCommandLength` (independentReview.ts) counts the real builders' output with
+ * the seat's own arguments, the wrapper, the sandbox and the checkout path. The part that surrounds the instruction is therefore
+ * measured per review, not a constant; for the reference checkout (170 characters) it is the command minus the instruction's
+ * own `windowsArgvLength`: 1,623 characters for the reference checkout, which `loopDeltaLimit.test.ts` pins. 32,766 less 1,024 is 31,742.
+ */
+export const REVIEW_COMMAND_HEADROOM = 1_024;
+export const REVIEW_COMMAND_MAX = 32_766 - REVIEW_COMMAND_HEADROOM;
+
+/**
  * The earlier findings as a delta review is shown them: whole, each named by its handle (LOOP-R1). The instruction carries
  * exactly this list, so the gate below measures exactly what the reviewer is given.
  */
@@ -654,21 +684,23 @@ export function earlierArgvLength(earlier: readonly ReviewFinding[]): number {
 
 /**
  * The records the loop itself writes during a run, stated as plain information in every review instruction (LOOP-R1, item 3).
- * The paths come from the modules that own them (`EXECUTION_DIR_REL`, `WORK_RECORD_REL`, the gatekeeper constants); the phase
- * record and the plan's current-state file have no constant, and are named by the pattern the loop writes them under
- * (`runner.ts` writes `.projectops/phases/<id>.json`; `plan.ts` declares `.projectops/current-state-<id>.json`).
- * The candidate's identity keeps the execution records, the phase record and the current-state file, and leaves out the work
- * record and the gatekeeper records (`candidateIdentity.ts`, ASKING_RECORD_PATHS); the text says so, and does not say otherwise.
- * A function, not a constant: the gatekeeper modules are read at call time, so no import cycle can make this undefined.
+ * The paths come from the modules that own them (`EXECUTION_DIR_REL`, `WORK_RECORD_REL`, the gatekeeper constants). The phase
+ * record and the plan's current-state file have no constant: the phase record is the loop's `.projectops/phases/<id>.json`
+ * (runner.ts), and the current-state file is the one the plan declares (`planMemory.currentStatePath`, governedContext.ts).
+ * Which of them are part of the candidate's identity is taken from `candidateIdentity.ts` (ASKING_RECORD_PATHS and isAskingRecord):
+ * the gatekeeper's own record files are left out, and nothing else under those folders is.
+ * Read at call time, not at import: this function is called only while an instruction is built. An ESM import cycle (session.ts
+ * and outcome.ts already form one) can make a read fail only when it happens during module evaluation, as a ReferenceError (the
+ * temporal dead zone), never as undefined; so no read here can run before its module has finished loading.
  */
 export function loopRecordsNote(): string {
   return (
-    'Loop bookkeeping, for information: these are records the loop itself writes during every run: ' +
-    `the execution records under ${EXECUTION_DIR_REL}/, the phase record under .projectops/phases/, the plan's current-state file ` +
-    `(.projectops/current-state-<id>.json), and the work record ${WORK_RECORD_REL}. ` +
-    `Gatekeeper records, written when the gatekeeper is consulted: ${GATEKEEPER_LEDGER_REL} (with ${GATEKEEPER_LEDGER_LOCK_REL}), ` +
-    `${GATEKEEPER_THREAD_REL}, ${GATEKEEPER_DECISIONS_REL}/ and ${GATEKEEPER_INTERACTIVE_REL}/. ` +
-    'The execution records, the phase record and the current-state file are part of the candidate on purpose; the work record and the gatekeeper records are not part of its identity, because they record the asking itself. ' +
+    'Loop bookkeeping, for information: these are records the loop itself writes during a run, as they apply: ' +
+    `the execution records under ${EXECUTION_DIR_REL}/; the phase record under .projectops/phases/; the plan's current-state file, ` +
+    'at the path the plan declares (planMemory.currentStatePath); the work record ' +
+    `${WORK_RECORD_REL}; and the gatekeeper's records, when it is consulted: ${GATEKEEPER_LEDGER_REL} (with ${GATEKEEPER_LEDGER_LOCK_REL}), ` +
+    `${GATEKEEPER_THREAD_REL}, and the gatekeeper's own record files under ${GATEKEEPER_DECISIONS_REL}/ and ${GATEKEEPER_INTERACTIVE_REL}/. ` +
+    'The execution records, the phase record and the current-state file are part of the candidate on purpose; the work record and the gatekeeper\'s own record files are not part of its identity, because they record the asking itself. ' +
     "The phase's write paths govern the worker's own files; judge the loop's records as the loop's bookkeeping. "
   );
 }

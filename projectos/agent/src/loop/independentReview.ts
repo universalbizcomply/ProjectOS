@@ -21,9 +21,11 @@ import {
   EARLIER_FINDINGS_SHOWN,
   EARLIER_SUMMARY_SHOWN,
   EARLIER_TOTAL_MAX,
+  REVIEW_COMMAND_MAX,
   REVIEW_PATHS_SHOWN,
   REVIEW_SUMMARY_MAX,
   deltaEarlierFits,
+  windowsCommandLineLength,
   SECTION_INSTRUCTION_MAX,
   aggregateVerdict,
   completeEarlierReview,
@@ -55,7 +57,7 @@ import {
   type SectionRecord,
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
-import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
+import { CHECKOUT_LEAVE_RULES, codexReviewArgv, codexReviewPrompt, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
@@ -87,6 +89,12 @@ import {
 
 /** Refused in a single-session delta review whose earlier findings do not fit whole (GC11-03). Fixed words; nothing is asked. */
 export const DELTA_EARLIER_NOT_WHOLE = `the earlier findings do not fit whole in one session (at most ${EARLIER_FINDINGS_SHOWN}, each summary within ${REVIEW_SUMMARY_MAX} characters, and ${EARLIER_TOTAL_MAX} characters in all), so this correction is not reviewed as a delta review; nothing is asked and no finding is cut`;
+/**
+ * Refused before any reviewer is asked when the whole review command would be too long for the operating system to start (LOOP-R1
+ * repair): the candidate and changed path lists, the earlier findings and the wording all count, and the instruction is not cut.
+ * Fixed words; the numbers are in `REVIEW_COMMAND_MAX` and `reviewCommandLength`.
+ */
+export const REVIEW_COMMAND_NOT_FIT = 'the review command for this candidate would be too long for the operating system to start, so the review is refused whole: nothing is asked and no path or finding is cut';
 /** Refused when a kept answer of this candidate and section exists under another binding (GC11-06). For the owner. */
 export const STALE_KEPT_ANSWER = 'an earlier answer for this candidate exists under a different review instruction, so this section is not asked for again; the owner must review or remove that kept record. Nothing is credited';
 /** A log line when a complete review's baseline cannot be written (GC11-05). Non-fatal. */
@@ -214,6 +222,24 @@ export interface IndependentReviewInput {
   readonly earlierRecordSha256?: string | null;
   /** How the owner's attestation anchors this delta review (contract 11, C). Set by the loop, for a review-only pass only. */
   readonly deltaAnchor?: 'owner-attestation';
+}
+
+/**
+ * The command the Codex seat would start for this instruction, in command-line characters, the terminating null excluded: the
+ * real builders (`codexReviewPrompt`, `codexReviewArgv`), the seat's own arguments, the executable and the Windows quoting. It is
+ * the check for every seat, a Claude seat included, whose argument shape is not measured and is covered by the headroom. Null when
+ * the builder refuses the instruction: the adapter then refuses it with its own words, so nothing here decides for it.
+ */
+export function reviewCommandLength(worker: AuthorisedWorker, root: string, instruction: string): number | null {
+  const refusable = instruction.trim() === '' || instruction.startsWith('-');
+  const built = codexReviewArgv(worker, root, refusable ? instruction : codexReviewPrompt(root, instruction));
+  return built.ok ? windowsCommandLineLength([worker.command, ...built.argv]) : null;
+}
+
+/** Does the whole review command fit (see `reviewCommandLength`)? */
+export function reviewCommandFits(worker: AuthorisedWorker, root: string, instruction: string): boolean {
+  const length = reviewCommandLength(worker, root, instruction);
+  return length === null || length <= REVIEW_COMMAND_MAX;
 }
 
 export type IndependentReviewResult =
@@ -1272,9 +1298,11 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
     }
     const dispatchSingle = (): IndependentReviewResult => {
       const nonce = input.nonce ?? randomBytes(16).toString('hex');
+      const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);
+      // NOTHING IS ASKED FOR A COMMAND THE OPERATING SYSTEM WILL NOT START (LOOP-R1 repair): refused before the dispatch begins.
+      if (!reviewCommandFits(worker, input.brief.repository.root, singleInstruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT] };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun] };
-      const singleInstruction = reviewInstruction(input.brief.records.briefPath, subject, paths, requested, nonce, earlier, deltaInstruction);
       const one = session(singleInstruction, nonce);
       if (one.ok) {
         // AN ANSWER IS ACCEPTED ONLY ABOUT WHAT WAS MEASURED (round 4): the session's own check is of the sealed digest; this one
@@ -1415,6 +1443,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       if (instruction.length > SECTION_INSTRUCTION_MAX) {
         return { ok: false, problems: [`the instruction for ${named} is ${instruction.length} characters, over the ${SECTION_INSTRUCTION_MAX} one may be; it is refused, not cut short`], log };
       }
+      // The same check as a single session's, on the command line it becomes (LOOP-R1 repair): an additional refusal, before the dispatch.
+      if (!reviewCommandFits(worker, input.brief.repository.root, instruction)) return { ok: false, problems: [REVIEW_COMMAND_NOT_FIT], log };
       const begun = beginDispatch();
       if (begun !== null) return { ok: false, problems: [begun], log };
       const one = session(instruction, nonce);
