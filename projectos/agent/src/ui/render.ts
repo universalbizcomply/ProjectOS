@@ -581,7 +581,7 @@ function notesBlock(notes: NotesOutcome): string {
 function noteBoxOf(view: PageView): string {
   // UI-4: a read-only instance shows no note form. Its refusal of every note POST is in the server, not here.
   if (view.readOnlyName !== undefined) {
-    return '<div class="notebox preview"><p class="muted">You can read this page from your phone. To add a note, use the page on your computer.</p></div>';
+    return '<div class="notebox preview"><p class="muted">To read this page from your phone, first set up Tailscale Serve. To add a note, use the ordinary page on your computer.</p></div>';
   }
   if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
     return [
@@ -815,7 +815,7 @@ export function renderPage(view: PageView): string {
     `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
     '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
-    `<p class="muted read-line">Read-only, except the note box. <a href="/">Refresh</a></p>`,
+    `<p class="muted read-line">${view.readOnlyName === undefined ? 'Read-only, except the note box.' : 'Read-only. Notes cannot be sent from this copy.'} <a href="/">Refresh</a></p>`,
     view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,

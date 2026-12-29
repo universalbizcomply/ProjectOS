@@ -11,8 +11,9 @@ import { existsSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { serveUi, uiServeOptions, UI_DEFAULT_PORT } from '../src/commands/ui.js';
-import { startUiServer, type UiApp, type UiHandle } from '../src/ui/server.js';
+import { HELP } from '../src/cli.js';
+import { serveUi, uiServeOptions, UI_DEFAULT_PORT, UI_USAGE } from '../src/commands/ui.js';
+import { countHostHeaders, isProxyHeaderName, startUiServer, type UiApp, type UiHandle } from '../src/ui/server.js';
 import { cleanupScratch, ctxFor } from './support/uiWorld.js';
 import { DESK_FIXTURE, getPage, noteWorld, tokenOf, writableBytes, type NoteWorld } from './support/noteWorld.js';
 
@@ -163,19 +164,23 @@ describe('sentence 2: the read-only instance answers to <name> and <name>:443 wi
     const byName = await get(h.port, h.key, NAME);
     expect(byName.status).toBe(200);
     expect(byName.body).toContain('Pay the supplier invoice');
-    expect(byName.body).toContain('You can read this page from your phone. To add a note, use the page on your computer.');
+    expect(byName.body).toContain('To read this page from your phone, first set up Tailscale Serve. To add a note, use the ordinary page on your computer.');
+    expect(byName.body).toContain('Read-only. Notes cannot be sent from this copy.');
+    expect(byName.body).not.toContain('Read-only, except the note box.');
     expect(byName.body).not.toContain('action="/note/review"');
     expect(byName.body).toContain(`Served on this computer only. This copy is read-only and also answers to the name ${NAME}.`);
     expect((await get(h.port, h.key, `${NAME}:443`)).status).toBe(200);
     expect((await get(h.port, h.key, `127.0.0.1:${h.port}`)).status).toBe(200);
   });
 
-  it('the ordinary page keeps its note form and its footer sentence, and never the read-only text', async () => {
+  it('the ordinary page still contains its original three strings, and never the read-only text', async () => {
     const w = await world();
     const page = (await getPage(w)).body;
+    expect(page).toContain('Read-only, except the note box.');
     expect(page).toContain('action="/note/review"');
     expect(page).toContain('Only this computer can open this page.');
-    expect(page).not.toContain('read this page from your phone');
+    expect(page).not.toContain('To read this page from your phone');
+    expect(page).not.toContain('Notes cannot be sent from this copy');
   });
 });
 
@@ -210,6 +215,24 @@ describe('sentence 3: the read-only instance refuses every other Host (403), bef
     const { h, c } = await start({ tailnetName: NAME });
     expect((await get(h.port, h.key, null)).status).toBe(403);
     expect(c.html).toBe(0);
+  });
+
+  it('the exactly-one-Host rule is counted from the raw header list, case-insensitively (no parser involved)', () => {
+    expect(countHostHeaders([])).toBe(0);
+    expect(countHostHeaders(['Content-Type', 'x'])).toBe(0);
+    expect(countHostHeaders(['Host', 'a'])).toBe(1);
+    expect(countHostHeaders(['HOST', 'a', 'X-A', 'b'])).toBe(1);
+    expect(countHostHeaders(['host', 'a', 'HOST', 'b'])).toBe(2);
+    expect(countHostHeaders(['hOsT', 'a', 'X-A', 'b', 'Host', 'c'])).toBe(2);
+  });
+
+  it('the proxy-header names: every x-forwarded-*, forwarded, via, and every tailscale-*; nothing else', () => {
+    for (const name of ['X-Forwarded-For', 'x-forwarded-host', 'X-Forwarded-Proto', 'x-forwarded-port', 'Forwarded', 'Via', 'Tailscale-User-Login', 'tailscale-anything']) {
+      expect(isProxyHeaderName(name), name).toBe(true);
+    }
+    for (const name of ['X-Forwarded', 'Forwarded-Host-Foo', 'Viaduct', 'Host', 'Content-Type', 'X-Tailscale-Nope']) {
+      expect(isProxyHeaderName(name), name).toBe(false);
+    }
   });
 
   it('two Host headers, in either order, are never the page (a parser 400 or a 403)', async () => {
@@ -262,7 +285,9 @@ describe('sentence 5: the read-only instance refuses every note POST before the 
     const { h, c } = await start({ tailnetName: NAME });
     const origin = `Origin: http://127.0.0.1:${h.port}`;
     for (const host of [NAME, `127.0.0.1:${h.port}`]) {
-      expect((await postForm(h.port, h.key, host, '/note/review', { words: WORDS }, [origin])).status, `review via ${host}`).toBe(403);
+      const review = await postForm(h.port, h.key, host, '/note/review', { words: WORDS }, [origin]);
+      expect(review.status, `review via ${host}`).toBe(403);
+      expect(tokenOf(review.body), `no token in the refused review via ${host}`).toBeNull();
       expect((await postForm(h.port, h.key, host, '/note/send', { token: 'x'.repeat(43) }, [origin])).status, `send via ${host}`).toBe(403);
     }
     expect(c.review).toBe(0);
@@ -285,7 +310,6 @@ describe('sentence 5: the read-only instance refuses every note POST before the 
     expect((await postForm(w.port, w.key, NAME, '/note/review', { words: WORDS }, [origin])).status).toBe(403);
     expect((await postForm(w.port, w.key, `127.0.0.1:${w.port}`, '/note/review', { words: WORDS }, [origin])).status).toBe(403);
     expect((await postForm(w.port, w.key, NAME, '/note/send', { token: 'x'.repeat(43) }, [origin])).status).toBe(403);
-    expect(tokenOf((await getPage(w)).body)).toBeNull();
     expect(writableBytes(w)).toBe(before);
     expect(existsSync(w.notesDir)).toBe(false);
   });
@@ -310,6 +334,11 @@ describe('sentence 6: the flag refuses every bad name, and the flag without --po
     `${'a'.repeat(64)}.example-net.ts.net`,
     `${NAME}.`,
     'a_b.example-net.ts.net',
+    'a.-b.ts.net',
+    'a.b-.ts.net',
+    'a.B.ts.net',
+    `a.${'b'.repeat(64)}.ts.net`,
+    'a.b_c.ts.net',
   ])('refuses the name %j', (value) => {
     const r = withPort(value);
     expect(r.ok).toBe(false);
@@ -374,6 +403,8 @@ describe('sentence 8: both instances are bound to 127.0.0.1 only (read from the 
     const readOnly = await start({ tailnetName: NAME });
     expect(ordinary.h.host).toBe('127.0.0.1');
     expect(readOnly.h.host).toBe('127.0.0.1');
+    expect(ordinary.h.url).toBe(`http://127.0.0.1:${ordinary.h.port}/`);
+    expect(readOnly.h.url).toBe(`http://127.0.0.1:${readOnly.h.port}/`);
     // A machine with no non-loopback IPv4 address proves nothing here; the check then passes trivially.
     expect(await nonLoopbackRefused(ordinary.h.port)).toBe(true);
     expect(await nonLoopbackRefused(readOnly.h.port)).toBe(true);
@@ -403,25 +434,30 @@ describe('sentence 9: no response carries Access-Control-Allow-Origin, on either
   });
 });
 
-describe('sentence 10: application refusals (401, 403, 404, 405, 429) are counted', () => {
-  it('every refused answer is counted once, on both instances, and the 200 is not', async () => {
+describe('sentence 10: application refusals (401, 403, 404, 405, 429) are counted, each exactly once', () => {
+  it('on both instances: 401, 403, 404, 405 and, after 11 wrong keys, 429 are each counted once; a 200 is not', async () => {
     for (const tailnetName of [undefined, NAME]) {
-      const { h, c } = await start(tailnetName === undefined ? {} : { tailnetName, clock: () => 5 });
-      let refused = 0;
-      const seen = async (p: Promise<Raw>): Promise<number> => {
-        const r = await p;
-        if ([401, 403, 404, 405, 429].includes(r.status)) refused += 1;
-        return r.status;
-      };
+      let now = 1_000_000;
+      const { h, c } = await start(tailnetName === undefined ? { clock: () => now } : { tailnetName, clock: () => now });
       const loop = `127.0.0.1:${h.port}`;
-      expect(await seen(get(h.port, h.key, loop))).toBe(200);
-      await seen(get(h.port, null, loop));
-      await seen(get(h.port, h.key, 'evil.example'));
-      await seen(get(h.port, h.key, loop, [], '/nope'));
-      await seen(raw(h.port, 'PUT / HTTP/1.1', headersFor(h.key, loop)));
-      await seen(postForm(h.port, h.key, loop, '/note/review', { words: 'x' }));
-      expect(c.refusals, `name ${tailnetName}`).toBe(refused);
-      expect(refused).toBeGreaterThan(0);
+      const statuses: number[] = [];
+      const record = async (p: Promise<Raw>): Promise<number> => {
+        const { status } = await p;
+        statuses.push(status);
+        return status;
+      };
+      expect(await record(get(h.port, h.key, loop)), `200 on ${tailnetName}`).toBe(200);
+      expect(c.refusals).toBe(0);
+      expect(await record(get(h.port, null, loop)), 'no key').toBe(401);
+      expect(await record(get(h.port, h.key, 'evil.example')), 'foreign Host').toBe(403);
+      expect(await record(get(h.port, h.key, loop, [], '/nope')), 'unknown path').toBe(404);
+      expect(await record(raw(h.port, 'PUT / HTTP/1.1', headersFor(h.key, loop))), 'PUT').toBe(405);
+      for (let i = 0; i < 11; i += 1) await record(get(h.port, 'wrong', loop));
+      expect(await record(get(h.port, h.key, loop)), 'locked, right key').toBe(429);
+      const refusedSeen = statuses.filter((st) => [401, 403, 404, 405, 429].includes(st));
+      expect(refusedSeen, `statuses seen on ${tailnetName}`).toEqual(expect.arrayContaining([401, 403, 404, 405, 429]));
+      expect(c.refusals, `refusals on ${tailnetName}`).toBe(refusedSeen.length);
+      now += 61_000;
     }
   });
 });
@@ -444,18 +480,71 @@ describe('sentence 11: the ordinary instance refuses any proxy header with 403, 
     expect(c.html).toBe(0);
   });
 
-  it('a POST with a proxy header is 403 and writes nothing, on a real checkout', async () => {
+  it('a REAL review token, sent with each prohibited header category, is 403 and writes nothing; the same token sent locally still works', async () => {
     const w = await world();
-    const before = writableBytes(w);
     const loop = `127.0.0.1:${w.port}`;
     const origin = `Origin: http://127.0.0.1:${w.port}`;
-    const review = await postForm(w.port, w.key, loop, '/note/review', { words: WORDS }, [origin, 'X-Forwarded-For: 192.0.2.1']);
-    expect(review.status).toBe(403);
-    const token = tokenOf((await getPage(w)).body);
-    const send = await postForm(w.port, w.key, loop, '/note/send', { token: token ?? 'x'.repeat(43) }, [origin, 'Via: 1.1 proxy.example']);
-    expect(send.status).toBe(403);
+    // The token comes from an ordinary local review, with no proxy header.
+    const reviewed = await postForm(w.port, w.key, loop, '/note/review', { words: WORDS }, [origin]);
+    expect(reviewed.status).toBe(200);
+    const token = tokenOf(reviewed.body);
+    expect(token).not.toBeNull();
+    const before = writableBytes(w);
+    const categories = [
+      'X-Forwarded-For: 192.0.2.1',
+      `X-Forwarded-Host: ${NAME}`,
+      'X-Forwarded-Proto: https',
+      'Forwarded: for=192.0.2.1;host=example.invalid',
+      'Via: 1.1 proxy.example',
+      'Tailscale-User-Login: someone',
+      'X-Forwarded-Port: 443',
+    ];
+    for (const header of categories) {
+      const r = await postForm(w.port, w.key, loop, '/note/send', { token: token ?? '' }, [origin, header]);
+      expect(r.status, header).toBe(403);
+      expect(writableBytes(w), `bytes after ${header}`).toBe(before);
+    }
+    // The refused requests did not consume the token: the same token, sent locally with no header, is saved.
+    const sent = await postForm(w.port, w.key, loop, '/note/send', { token: token ?? '' }, [origin]);
+    expect(sent.status).toBe(303);
+    expect(writableBytes(w)).not.toBe(before);
+    expect(existsSync(w.notesDir)).toBe(true);
+  });
+});
+
+describe('defence in depth (R8): the read-only page refuses review and send when called directly', () => {
+  it('the app methods, called directly in read-only mode, return 403: nothing kept, nothing written', async () => {
+    const w = await world(NAME);
+    const before = writableBytes(w);
+    expect(await w.page.review(WORDS)).toEqual({ status: 403 });
+    expect(await w.page.send('x'.repeat(43))).toEqual({ status: 403 });
     expect(writableBytes(w)).toBe(before);
     expect(existsSync(w.notesDir)).toBe(false);
+  });
+
+  it('the same methods on the ordinary page do review (a token is shown), so the refusal is the read-only mode', async () => {
+    const w = await world();
+    const reviewed = await w.page.review(WORDS);
+    expect(reviewed.status).toBe(200);
+    expect(tokenOf(reviewed.html ?? '')).not.toBeNull();
+  });
+});
+
+describe('start-up and help wording (R9)', () => {
+  it('the read-only start-up lines say what is true, and drop the old phone line', async () => {
+    const w = await world();
+    const served = await serveUi(ctxFor(w.root, w.inst), { port: '0', 'tailnet-name': NAME });
+    if (served.handle !== undefined) open.push(served.handle);
+    const text = served.lines.join('\n');
+    expect(text).toContain('Notes cannot be sent from it.');
+    expect(text).toContain("A forwarding rule pointed at the ordinary page's port would expose the writable page. Point it at this port only.");
+    expect(text).toContain('It does not start, set up or check Tailscale.');
+    expect(text).not.toContain('You can read this page from your phone');
+  });
+
+  it('HELP and UI_USAGE both list --tailnet-name', () => {
+    expect(HELP.some((line) => line.includes('--tailnet-name <name> --port N'))).toBe(true);
+    expect(UI_USAGE.some((line) => line.includes('--tailnet-name'))).toBe(true);
   });
 });
 

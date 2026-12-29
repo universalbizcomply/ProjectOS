@@ -106,7 +106,8 @@ export async function serveUi(ctx: CommandContext, flags: Readonly<Record<string
         : [
             `This read-only instance answers to ${parsed.tailnetName}, and it listens on this computer only.`,
             `It does not start, set up or check Tailscale. The Tailscale serve rule must point at port ${handle.port} and no other, and Funnel must stay off.`,
-            'You can read this page from your phone. Notes cannot be sent from it.',
+            'Notes cannot be sent from it.',
+            'A forwarding rule pointed at the ordinary page\'s port would expose the writable page. Point it at this port only.',
           ];
     return {
       code: 0,

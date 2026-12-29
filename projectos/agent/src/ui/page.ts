@@ -101,6 +101,8 @@ export function createPage(opts: PageOptions): Page {
     },
 
     async review(words: string): Promise<AppReply> {
+      // R8: a read-only instance takes no note. Refused before the note flow is touched (the server refuses it first as well).
+      if (opts.readOnlyName !== undefined) return { status: 403 };
       const r = flow.review(words);
       // Not the owner desk: refused with 403 (the server counts it), and nothing is kept.
       if (!r.ok && r.kind === 'desk') return { status: 403 };
@@ -111,6 +113,8 @@ export function createPage(opts: PageOptions): Page {
     },
 
     async send(token: string): Promise<AppReply> {
+      // R8: as review(): a read-only instance writes nothing, whatever the token.
+      if (opts.readOnlyName !== undefined) return { status: 403 };
       const outcome = flow.send(token);
       if (outcome.kind === 'saved') {
         cached = null;

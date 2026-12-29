@@ -126,15 +126,33 @@ function rawNames(req: IncomingMessage): string[] {
   return names;
 }
 
-/** UI-4: exactly one Host header as received. Zero, or two or more, is refused. */
-function hostHeaderCount(req: IncomingMessage): number {
-  return rawNames(req).filter((n) => n === 'host').length;
+/**
+ * UI-4 (R5): how many Host headers a request carries, counted from the raw header list (name, value, name, value, ...). The
+ * name is compared without regard to case, so `host`, `HOST` and `hOsT` all count. The gate needs exactly one.
+ */
+export function countHostHeaders(rawHeaders: readonly string[]): number {
+  let count = 0;
+  for (let i = 0; i < rawHeaders.length; i += 2) {
+    if ((rawHeaders[i] ?? '').toLowerCase() === 'host') count += 1;
+  }
+  return count;
 }
 
-/** UI-4: headers a proxy or a Tailscale client adds. The ordinary instance refuses any request that carries one (item 6). */
-const PROXY_HEADER_NAMES: ReadonlySet<string> = new Set(['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'via']);
+function hostHeaderCount(req: IncomingMessage): number {
+  return countHostHeaders(req.rawHeaders);
+}
+
+/**
+ * UI-4 (R6): headers a proxy or a Tailscale client adds. The ordinary instance refuses any request that carries one. The
+ * rule is fail-closed: every `x-forwarded-*` name (not only the three best known), `forwarded`, `via`, and every `tailscale-*`.
+ */
+const PROXY_HEADER_NAMES: ReadonlySet<string> = new Set(['forwarded', 'via']);
+export function isProxyHeaderName(name: string): boolean {
+  const n = name.toLowerCase();
+  return PROXY_HEADER_NAMES.has(n) || n.startsWith('x-forwarded-') || n.startsWith('tailscale-');
+}
 function carriesProxyHeader(req: IncomingMessage): boolean {
-  return rawNames(req).some((n) => PROXY_HEADER_NAMES.has(n) || n.startsWith('tailscale-'));
+  return rawNames(req).some((n) => isProxyHeaderName(n));
 }
 
 function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
@@ -326,7 +344,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
     }
     // UI-4: a read-only instance takes no note at all. Refused here, before the note flow is reached, whatever the headers.
     if (ctx.tailnetName !== undefined) {
-      return reply(res, 403, TEXT, 'Forbidden', false);
+      return reply(res, 403, TEXT, 'Forbidden', false, { Connection: 'close' });
     }
     // 4. THE POST GUARD, inside postNote.
     return postNote(req, res, path, port, ctx);
@@ -372,16 +390,17 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
     server.listen({ host: UI_HOST, port: opts.port, exclusive: true }, () => {
       server.removeListener('error', reject);
       const address = server.address();
-      if (address === null || typeof address === 'string') {
+      // R1: the bound address is read from the socket. Anything other than the loopback address is refused, and the server closed.
+      if (address === null || typeof address === 'string' || address.address !== UI_HOST) {
         void server.close();
-        reject(new Error('the page could not read the address it was bound to'));
+        reject(new Error('the page did not bind 127.0.0.1 only, so it will not serve'));
         return;
       }
       const port = address.port;
       resolve({
-        host: UI_HOST,
+        host: address.address,
         port,
-        url: `http://${UI_HOST}:${port}/`,
+        url: `http://${address.address}:${port}/`,
         key,
         close: () =>
           new Promise<void>((done) => {
