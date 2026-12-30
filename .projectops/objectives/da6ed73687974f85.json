@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "objectiveId": "da6ed73687974f85",
+  "objective": "Governed proof run 17: one small pure test and one note, on the delegated commit and push route",
+  "authoritative": false,
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/run17-proof",
+  "baseHead": "01bb20814eeed13b714010069e81e604e84a3313",
+  "submittedAt": "2026-12-30T15:01:10.708Z",
+  "submittedBy": "owner",
+  "instructionShaped": false
+}
