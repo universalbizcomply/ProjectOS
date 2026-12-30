@@ -804,6 +804,19 @@ After its first pass, the worker held no write grant on the loop's ordinary retr
 
 v1.47 had not yet been decided, so this wording fix goes into the same plan version. The first exclusion of PROJECTOS-RBT-BACKUP-CHECK1A said "no fetch, pull, push, clone or remote change in any checkout". The plan importer reads `remote <word>` as a claim about the repository's remote. So it took this phrase to mean a remote named "change", and the v1.47 draft came out PLAN CONFLICT against the remote recorded in the activated v1.46 plan. The exclusion now reads "no fetch, pull, push or clone, and no change to any remote, in any checkout". The meaning is the same, and no other field changes.
 
+
+## Owner gates of PROJECTOS-RBT-BACKUP-CHECK1A (owner Card 147, issue #14 comment 8229729670, 2026-12-30)
+
+**Why.** The phase reserved `commit` and `push` to the owner. With that list the loop stops at the owner's gate and cannot finish the phase, and the receipt route for those gates is the one a parked change (PR #107) leaves unrepaired. Governed Run 18 completed on a phase that reserves only the standing protections. The owner chose the same gates for this phase.
+
+**MODIFIED.** In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes:
+- **requiredOwnerGates.** `commit` and `push` are removed. `secrets-handling` and `payment-or-live-charge` stay.
+- **Description.** One sentence is added, the one Run 18's phase carries: an ordinary commit and push of the run branch are technical continuations the loop performs when the gatekeeper approves them. It also says that the first exclusion is about the two tools and the checkouts they scan.
+
+**PROTECTED, unchanged.** Every other field of this phase, including its write paths, exclusions, acceptance criteria, required checks and reviews, and every other phase. Main changes only by a reviewed pull request. Closure needs the owner's own commit. The owner's approval of the actual backup copy is unchanged.
+
+**Not in force until.** The activated plan still carries the old list. The edit takes effect only in a new plan version that the owner approves on its own card. Both review seats read the edit (PASS WITH FOLLOW-UPS, twice).
+
 ## Loop correction path — owner Cards 20a, 20b and 23 (22 Dec 2026)
 
 **Why.** Live governed runs on 22 Dec 2026 showed that an ordinary correction retry carried no write grant, so the implementer could not fix its own files (Card 20a, part 1, now done). The gatekeeper could not direct a correction, because no maximum was supplied (Card 20a, part 2). An unresolved LOW finding blocked closure for ever (Card 20b). The first design for part 2 derived the correctable files by parsing the amendment's free text and the phase scope. Eleven review rounds each found a spelling the parser missed, or an exclusion it failed to read. Card 23 replaces that with a structured design, approved by the owner: (1) ChatGPT's fix request carries an exact list of file paths as data, and any bad entry refuses the whole fix, with the instruction text granting nothing; (2) the "never touch" list is explicit, a fixed list of ProjectOS machinery plus an optional per-phase list the owner approves in the plan, and nothing is read from phase descriptions; (3) a phase with no approved per-phase list still runs, but ChatGPT cannot order fixes there until the owner approves its list. Card 20a part 1 (retries keep their write permission) and Card 20b (LOW-only leftovers may close) are unchanged.
