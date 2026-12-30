@@ -118,6 +118,7 @@ import {
   type ReviewerRecord,
 } from './reviewRoles.js';
 import { candidateStillReviewed, reviewAnchorKind, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { reconcileCandidate } from './candidateReconciliation.js';
 import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
@@ -1593,6 +1594,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       readonly effects: EvidencePart<EffectsRecord | null>;
       /** D11: the loop-written reviewer record, when one was obtained for this stop. */
       readonly independentReview?: EvidencePart<ReturnType<typeof reviewerSummary>>;
+      /** RUN17-R1: the digest that review recorded, so the question can show how the candidate relates to it. */
+      readonly reviewedCandidateDigest?: string | null;
     },
   ): string => {
     // EVERY WRITE THAT BELONGS TO THE CANDIDATE HAPPENS BEFORE THE CANDIDATE IS FROZEN.
@@ -1714,6 +1717,12 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         ...(gateClaimsPassing && checkedWork !== null ? { checkedCandidate: { digest: checkedWork.digest, pathCount: checkedWork.pathCount, attempt: checkedWork.attempt } } : {}),
         // A review-only pass establishes nothing of its own: it carries the binding it was grounded on, unchanged, or none.
         ...(reviewOnlyOn !== null && reviewOnlyOn.checkedCandidate !== null ? { checkedCandidate: reviewOnlyOn.checkedCandidate } : {}),
+        // RUN17-R1: THE RELATION BETWEEN THE TWO, SHOWN RATHER THAN LEFT TO TRUST. Only where this run established the checked
+        // candidate itself and the candidate above is the uncommitted work it was established on (not the unattended route,
+        // where the candidate was committed before the question, and not a review-only pass, which carries another run's binding).
+        ...(gateClaimsPassing && checkedWork !== null && reviewOnlyOn === null && reviewedCandidate !== null && !unattendedHostRoute()
+          ? { candidateReconciliation: reconcileCandidate({ entries: reviewedCandidate.entries, lifecyclePaths, checkedDigest: checkedWork.digest, sessionId, reviewedCandidateDigest: parts.reviewedCandidateDigest ?? null }) }
+          : {}),
         // Present on the unattended route only, so the interactive evidence text is unchanged byte for byte.
         ...(localCandidate === null ? {} : { localCandidateCommit: localCandidate }),
         // THE ONLY WORDS THAT AUTHORISE ANYTHING, STATED WHERE THE DECISION IS BOUND TO THEM.
@@ -3017,6 +3026,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         independentReview: reviewerRecord !== null
           ? { available: true, value: reviewerSummary(reviewerRecord) }
           : unavailable(reviewerProblems.length > 0 ? reviewerProblems.join('; ') : 'no independent review was run for this stop'),
+        reviewedCandidateDigest: reviewerRecord !== null ? reviewerRecord.candidateDigest : null,
       }));
       if (answered === 'continue') continue;
       // THE ONE PLACE AN APPROVED SUCCESS STOP BECOMES AN ACT.

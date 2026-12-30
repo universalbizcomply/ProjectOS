@@ -5646,6 +5646,31 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(evidence.candidate.digest).not.toBe(evidence.checkedCandidate?.digest);
   });
 
+  it('[RUN17-R1] the question itself shows how its candidate relates to the checked and the reviewed candidate, from the entries it lists', () => {
+    const sys = liveWorld([]);
+    const done = ordinary(sys);
+    expect(done.published).toHaveLength(1);
+    const handoff = done.published[0] as InteractiveHandoff;
+    const evidence = evidenceOf(handoff);
+    const rec = (JSON.parse(handoff.evidenceText) as { candidateReconciliation?: { checked: { leftOut: string[]; remainingPathCount: number; remainingDigest: string; matchesCheckedCandidate: boolean }; reviewed?: { leftOut: string[]; remainingPathCount: number; remainingDigest: string; reviewedCandidateDigest: string; matchesReviewedCandidate: boolean } } }).candidateReconciliation;
+    expect(rec).toBeDefined();
+    if (rec === undefined) return;
+    // A reader can redo it from the question alone: the listed entries, less the paths named as left out, give the checked digest.
+    const redone = evidence.candidate.entries.filter((e) => !rec.checked.leftOut.includes(e.path));
+    expect(rec.checked.leftOut.length).toBeGreaterThan(0);
+    expect(evidence.candidate.entries.map((e) => e.path)).toEqual(expect.arrayContaining(rec.checked.leftOut));
+    expect(rec.checked.leftOut).toEqual(expect.arrayContaining(LIFECYCLE));
+    expect(candidateDigest(redone as never)).toBe(evidence.checkedCandidate?.digest);
+    expect(rec.checked).toMatchObject({ remainingPathCount: redone.length, remainingDigest: evidence.checkedCandidate?.digest, matchesCheckedCandidate: true });
+    expect(evidence.candidate.pathCount - rec.checked.leftOut.length).toBe(evidence.checkedCandidate?.pathCount);
+    // And the same for the review: the reviewer's own recorded digest, set beside the digest of what the question lists.
+    const reviewerRecord = JSON.parse(sys.read(sessionFile('reviewer')) ?? '{}') as { candidateDigest?: string };
+    expect(rec.reviewed).toBeDefined();
+    expect(rec.reviewed?.leftOut.slice().sort()).toEqual(LIFECYCLE.slice().sort());
+    const reviewedRedone = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path));
+    expect(rec.reviewed).toMatchObject({ remainingPathCount: reviewedRedone.length, remainingDigest: candidateDigest(reviewedRedone as never), reviewedCandidateDigest: reviewerRecord.candidateDigest, matchesReviewedCandidate: true });
+  });
+
   it('[contract 3, I2] an attempt never inherits another\'s: after a correction the checked candidate is the second attempt\'s own', () => {
     const p = preserved();
     const evidence = evidenceOf(JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as InteractiveHandoff);

@@ -343,7 +343,7 @@ export function reviewedDigest(entries: readonly CandidateEntry[], sessionId: st
 }
 
 /** The two records of this session the loop writes after a review: they are not part of the reviewed candidate. */
-function ownRecordPaths(sessionId: string): ReadonlySet<string> {
+export function ownRecordPaths(sessionId: string): ReadonlySet<string> {
   return new Set([`.projectops/execution/${sessionId}.evidence.json`, `.projectops/execution/${sessionId}.reviewer.json`]);
 }
 
