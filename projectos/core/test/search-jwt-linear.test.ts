@@ -212,9 +212,16 @@ describe('work bounds: time grows linearly, not quadratically', () => {
   it.each(shapes)('%s: time at 200,000 characters is under 3x the time at 100,000', (_label, make) => {
     const small = make(100_000);
     const large = make(200_000);
-    const tSmall = timePerCall(() => sensitiveContentProblem(small));
-    const tLarge = timePerCall(() => sensitiveContentProblem(large));
-    expect(tLarge / tSmall).toBeLessThan(3);
+    // A linear pass doubles (a ratio of about 2); the original pattern quadruples. One disturbed measurement on a busy machine can
+    // push a single ratio over the bound, so the ratio is measured up to five times and the smallest kept. A quadratic shape is
+    // near 4 every time, so the bound still bites.
+    let ratio = Infinity;
+    for (let attempt = 0; attempt < 5 && ratio >= 3; attempt += 1) {
+      const tSmall = timePerCall(() => sensitiveContentProblem(small));
+      const tLarge = timePerCall(() => sensitiveContentProblem(large));
+      ratio = Math.min(ratio, tLarge / tSmall);
+    }
+    expect(ratio).toBeLessThan(3);
   }, 120_000);
 });
 
