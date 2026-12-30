@@ -59,7 +59,7 @@ import {
   type OwnRecordsOutcome,
 } from '../loop/technicalContinuation.js';
 import { findingsPath, parseFindingsText, parseReviewerRecord, reviewerPath, type FindingsRecord } from '../loop/session.js';
-import { creditedReviews, independentReviews, type ReviewerRecord } from '../loop/reviewRoles.js';
+import { creditedReviews, independentReviews, isSelfReview, type ReviewerRecord } from '../loop/reviewRoles.js';
 import { createHash } from 'node:crypto';
 import { blockingFindings } from '../loop/outcome.js';
 import { isClosureTailPath } from '@projectos/core';
@@ -841,7 +841,7 @@ function writePreparedRecords(
   // D11: the same credit rule the loop applies — the implementer's claims satisfy only its self-reviews,
   // and an independent review only the bound reviewer record that passed it.
   const credited = creditedReviews(required, recorded.reviews, reviewer);
-  const reviews = credited.map(inert);
+  const { selfReviews, independentReviews: independentCredited } = splitCreditedReviews(credited);
   const unresolved = blockingFindings(recorded.findings);
   // CARD 20b. Every unresolved LOW is listed on the closure card one by one, never only counted. LOW does not
   // block closure (the closure gate refuses CRITICAL and HIGH only), so this is disclosure, not a gate.
@@ -872,7 +872,7 @@ function writePreparedRecords(
   sys.writeText(validationRecordPath(root, subject), `${JSON.stringify(validation, null, 2)}\n`);
   sys.writeText(closureEvidencePath(root, id), `${JSON.stringify(evidence, null, 2)}\n`);
   const reportRel = closureReportRelPath(id);
-  sys.writeText(join(root, ...reportRel.split('/')), closureReportText(id, subject, evidence, results, required, reviews));
+  sys.writeText(join(root, ...reportRel.split('/')), closureReportText(id, subject, evidence, results, required, selfReviews.map(inert), independentCredited.map(inert)));
   // SAID NOW, NOT AT THE REQUEST: a run that did not verifiably attest makes G4-11 refuse this phase on
   // the delegated route, and the owner route is then the way to close it.
   const unattested = unattestedRuns(sys, root, id);
@@ -905,14 +905,27 @@ function writePreparedRecords(
   ]);
 }
 
+/**
+ * The credited reviews, split by who gave them (PR109-01): a self-review is the worker's own claim from the bound findings record,
+ * and an independent review was credited only from the bound reviewer record. The split names the source for the report; it changes
+ * nothing that is credited.
+ */
+export function splitCreditedReviews(credited: readonly string[]): { readonly selfReviews: readonly string[]; readonly independentReviews: readonly string[] } {
+  return {
+    selfReviews: credited.filter((r) => isSelfReview(r)),
+    independentReviews: credited.filter((r) => !isSelfReview(r)),
+  };
+}
+
 /** The report row, rendered from the records just written. Deterministic apart from the run facts. */
-function closureReportText(
+export function closureReportText(
   phaseId: string,
   subject: string,
   evidence: Record<string, unknown>,
   results: readonly CheckResult[],
   required: readonly string[],
-  recorded: readonly string[],
+  selfReviews: readonly string[],
+  independentCredited: readonly string[],
 ): string {
   return [
     `# ${phaseId} — closure evidence`,
@@ -923,7 +936,9 @@ function closureReportText(
     `- Subject: \`${subject}\``,
     `- Validators pass: ${String(evidence['validatorsPass'])}`,
     `- Checks pass: ${String(evidence['checksPass'])}`,
-    `- Reviews required: ${required.length === 0 ? 'none' : required.join(', ')}; recorded by the worker (worker-attested): ${recorded.length === 0 ? 'none' : recorded.join(', ')}`,
+    `- Reviews required: ${required.length === 0 ? 'none' : required.join(', ')}`,
+    `- Self-reviews recorded by the worker (worker-attested, from the findings record): ${selfReviews.length === 0 ? 'none' : selfReviews.join(', ')}`,
+    `- Independent reviews credited from the independent reviewer's record (bound by reviewerSha256): ${independentCredited.length === 0 ? 'none' : independentCredited.join(', ')}`,
     `- Unresolved CRITICAL/HIGH: ${String(evidence['unresolvedCriticalOrHigh'])}`,
     ...lowFindingLines(evidence['unresolvedLowFindings']),
     '',
