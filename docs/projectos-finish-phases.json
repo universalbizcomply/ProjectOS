@@ -3070,8 +3070,6 @@
       "autonomyLevel": "gated-execution",
       "requiredBrowserProof": false,
       "requiredOwnerGates": [
-        "commit",
-        "push",
         "secrets-handling",
         "payment-or-live-charge"
       ],
