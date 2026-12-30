@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import {
   attemptEffectsPath,
+  attemptEffectsRel,
   attemptOwnerPath,
   attemptRecordPath,
   beginAttempt,
@@ -424,5 +425,87 @@ describe('the closure gate reads the ledger (Card 28a)', () => {
     expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(false);
     legacy.writeText(`${EXEC}/old-s.effects.json`, DIRTY);
     expect(protectedEffectOccurred(legacy, ROOT, PHASE)).toBe(true);
+  });
+});
+
+describe('the effects path a runner record names (RUN18-R3)', () => {
+  // The record as the ledger judges it, with a clean account of the attempt, naming its account by `effectsPath`.
+  const judgedText = (effectsPath: string, sessionId = SID, attempt = 1): string =>
+    `${JSON.stringify(
+      { kind: 'projectos-attempt-record', phaseId: PHASE, sessionId, attempt, effectsPath, judged: { effectsSha256: sha(CLEAN), attested: true, protectedEffects: [], recovered: false } },
+      null,
+      2,
+    )}\n`;
+  const unjudgedText = (effectsPath: string, sessionId = SID, attempt = 1): string =>
+    JSON.stringify({ kind: 'projectos-attempt-record', phaseId: PHASE, sessionId, attempt, effectsPath, judged: null });
+  const CLEAN_LEDGER = { attempts: 1, protected: [], unattested: [], integrity: [] };
+  const NOT_THIS = 'does not name this session, this attempt and its own account';
+
+  it('a record written in one checkout is read from another, with no integrity failure (RUN18-R3)', () => {
+    const a = memory();
+    expect(beginAttempt(a, '/A', PHASE, SID, 1).ok).toBe(true);
+    a.writeText(attemptEffectsPath('/A', SID, 1), CLEAN);
+    expect(judgeAttempt(a, '/A', SID, 1, CLEAN, false).ok).toBe(true);
+    // The same two files, copied to another checkout folder.
+    const b = memory({
+      [attemptRecordPath('/B', SID, 1)]: a.readText(attemptRecordPath('/A', SID, 1)) as string,
+      [attemptEffectsPath('/B', SID, 1)]: CLEAN,
+    });
+    expect(reconcileAttempts(b, '/B', SID)).toEqual(CLEAN_LEDGER);
+  });
+
+  it('a new record names its account by a repository-relative path with forward slashes', () => {
+    const sys = memory();
+    expect(beginAttempt(sys, ROOT, PHASE, SID, 1)).toEqual({ ok: true, effectsPath: attemptEffectsPath(ROOT, SID, 1) });
+    const written = JSON.parse(sys.readText(attemptRecordPath(ROOT, SID, 1)) as string) as { effectsPath: string };
+    expect(written.effectsPath).toBe(`.projectops/execution/${SID}.attempt-001.effects.json`);
+    expect(attemptEffectsRel(SID, 1)).toBe(written.effectsPath);
+  });
+
+  it('accepts the repository-relative path, and a legacy absolute path whose tail is that same file under some checkout root', () => {
+    const root = '/d/worktrees/r18f';
+    const rel = `.projectops/execution/${SID}.attempt-001.effects.json`;
+    for (const stored of [rel, `D:\\worktrees\\run18/.projectops/execution/${SID}.attempt-001.effects.json`, `E:/ProjectOS/.projectops/execution/${SID}.attempt-001.effects.json`, `/home/someone/repo/.projectops/execution/${SID}.attempt-001.effects.json`]) {
+      const sys = memory({ [attemptRecordPath(root, SID, 1)]: judgedText(stored), [attemptEffectsPath(root, SID, 1)]: CLEAN });
+      expect(reconcileAttempts(sys, root, SID), stored).toEqual(CLEAN_LEDGER);
+    }
+  });
+
+  it('reads a record in the shape of the committed Run 18 record (a fixture, not the committed file) from another root (RUN18-R3)', () => {
+    const root = '/d/worktrees/r18f';
+    const runRecord = {
+      kind: 'projectos-attempt-record',
+      phaseId: 'PROJECTOS-GOVERNED-PROOF-RUN18',
+      sessionId: 'PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd',
+      attempt: 1,
+      effectsPath: 'D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.attempt-001.effects.json',
+      judged: { effectsSha256: sha(CLEAN), attested: true, protectedEffects: [], recovered: false },
+    };
+    const sid = runRecord.sessionId;
+    const sys = memory({
+      [attemptRecordPath(root, sid, 1)]: `${JSON.stringify(runRecord, null, 2)}\n`,
+      [attemptEffectsPath(root, sid, 1)]: CLEAN,
+    });
+    expect(reconcileAttempts(sys, root, sid)).toEqual(CLEAN_LEDGER);
+  });
+
+  it.each([
+    ['another session, absolute', `/A/.projectops/execution/OTHER.attempt-001.effects.json`],
+    ['another attempt, absolute', `/A/.projectops/execution/${SID}.attempt-002.effects.json`],
+    ['an escape with .., absolute', `/A/../.projectops/execution/${SID}.attempt-001.effects.json`],
+    ['an escape with .., backslashes', `D:\\x\\..\\.projectops\\execution\\${SID}.attempt-001.effects.json`],
+    ['a relative path that is another session', `.projectops/execution/OTHER.attempt-001.effects.json`],
+    ['a relative path that is another attempt', `.projectops/execution/${SID}.attempt-002.effects.json`],
+    ['a relative path with backslashes', `.projectops\\execution\\${SID}.attempt-001.effects.json`],
+    ['a relative path with a ./ prefix', `./.projectops/execution/${SID}.attempt-001.effects.json`],
+    ['an empty string', ''],
+    ['a tail with no absolute root before it', `notaroot/.projectops/execution/${SID}.attempt-001.effects.json`],
+    ['the same file name with no directory', `${SID}.attempt-001.effects.json`],
+    ['a drive-relative path, which is not an absolute root', `C:notaroot/.projectops/execution/${SID}.attempt-001.effects.json`],
+  ])('still refuses a stored effects path that is %s', (_label, stored) => {
+    const sys = memory({ [attemptRecordPath(ROOT, SID, 1)]: unjudgedText(stored), [attemptEffectsPath(ROOT, SID, 1)]: CLEAN });
+    const state = reconcileAttempts(sys, ROOT, SID);
+    expect(state.integrity).toHaveLength(1);
+    expect(state.integrity[0]).toContain(NOT_THIS);
   });
 });

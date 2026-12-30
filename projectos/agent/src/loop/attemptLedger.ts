@@ -132,7 +132,25 @@ function isAttestation(text: string | null): boolean {
   }
 }
 
-function parseRecord(text: string | null, sessionId: string, attempt: number, effectsPath: string): AttemptRecord | string {
+/**
+ * Whether a runner record's stored `effectsPath` names the account of this attempt. Exactly two forms are accepted (RUN18-R3):
+ *  (a) the repository-relative path, equal to `expectedRel`;
+ *  (b) a legacy absolute path, whose tail after backslashes are read as forward slashes is exactly `/<expectedRel>`, and whose leading
+ *      portion is an absolute root (a drive letter followed by a slash or nothing, or a leading slash; `C:name` is drive-relative and refused): the same file under some checkout root.
+ * A path with a `..` segment is refused whatever it names. Everything else (another session or attempt, an empty string, a relative
+ * path that is not the expected one) is refused.
+ */
+function namesThisAccount(stored: unknown, expectedRel: string): boolean {
+  if (typeof stored !== 'string') return false;
+  if (stored === expectedRel) return true;
+  const normal = stored.replace(/\\/g, '/');
+  if (normal.split('/').includes('..')) return false;
+  const tail = `/${expectedRel}`;
+  if (!normal.endsWith(tail)) return false;
+  return /^(?:[A-Za-z]:(?:\/|$)|\/)/.test(normal.slice(0, normal.length - tail.length));
+}
+
+function parseRecord(text: string | null, sessionId: string, attempt: number, effectsRel: string): AttemptRecord | string {
   if (text === null) return `attempt ${attempt} has no runner record`;
   let v: unknown;
   try {
@@ -141,7 +159,7 @@ function parseRecord(text: string | null, sessionId: string, attempt: number, ef
     return `the runner record for attempt ${attempt} is not valid JSON`;
   }
   const r = v as Record<string, unknown> | null;
-  if (r === null || typeof r !== 'object' || r['kind'] !== RECORD_KIND || typeof r['phaseId'] !== 'string' || r['sessionId'] !== sessionId || r['attempt'] !== attempt || r['effectsPath'] !== effectsPath) {
+  if (r === null || typeof r !== 'object' || r['kind'] !== RECORD_KIND || typeof r['phaseId'] !== 'string' || r['sessionId'] !== sessionId || r['attempt'] !== attempt || !namesThisAccount(r['effectsPath'], effectsRel)) {
     return `the runner record for attempt ${attempt} does not name this session, this attempt and its own account`;
   }
   const j = r['judged'];
@@ -237,7 +255,8 @@ export function beginAttempt(sys: System, root: string, phaseId: string, session
   if (sys.exists(effectsPath)) return { ok: false, problem: `an effects account for attempt ${attempt} exists before that attempt was dispatched` };
   // An owner's account written before the attempt ran would settle it with no review of what it did (structured review round 32).
   if (sys.exists(attemptOwnerPath(root, sessionId, attempt))) return { ok: false, problem: `an owner's account for attempt ${attempt} exists before that attempt was dispatched` };
-  const record: AttemptRecord = { kind: RECORD_KIND, phaseId, sessionId, attempt, effectsPath, judged: null };
+  // The runner record names its account relative to the checkout, so the same records read from another checkout folder agree.
+  const record: AttemptRecord = { kind: RECORD_KIND, phaseId, sessionId, attempt, effectsPath: attemptEffectsRel(sessionId, attempt), judged: null };
   if (!writeVerified(sys, path, record)) return { ok: false, problem: `the runner record for attempt ${attempt} could not be written, read back and made durable` };
   return { ok: true, effectsPath };
 }
@@ -256,8 +275,7 @@ export function judgeAttempt(
   attestable = true,
 ): { readonly ok: true; readonly judgement: AttemptJudgement } | { readonly ok: false; readonly problem: string } {
   const path = attemptRecordPath(root, sessionId, attempt);
-  const effectsPath = attemptEffectsPath(root, sessionId, attempt);
-  const current = parseRecord(sys.readText(path), sessionId, attempt, effectsPath);
+  const current = parseRecord(sys.readText(path), sessionId, attempt, attemptEffectsRel(sessionId, attempt));
   if (typeof current === 'string') return { ok: false, problem: current };
   const earlier = current.judged?.protectedEffects ?? [];
   const judgement: AttemptJudgement = {
@@ -296,7 +314,7 @@ export function reconcileAttempts(sys: System, root: string, sessionId: string):
   }
   for (const n of numbers) {
     const effectsPath = attemptEffectsPath(root, sessionId, n);
-    const record = parseRecord(sys.readText(attemptRecordPath(root, sessionId, n)), sessionId, n, effectsPath);
+    const record = parseRecord(sys.readText(attemptRecordPath(root, sessionId, n)), sessionId, n, attemptEffectsRel(sessionId, n));
     const text = sys.readText(effectsPath);
     const ownerText = sys.readText(attemptOwnerPath(root, sessionId, n));
     const nowNamed = [...new Set([...namedProtected(text), ...namedProtected(ownerText)])];
