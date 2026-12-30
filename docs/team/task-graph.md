@@ -2,7 +2,7 @@
 
 The durable list of work in flight, kept by the project leader (blueprint §5.2, point 5). One row per task. A task is not started until its contract is recorded on issue #14. Status is one of: `planned`, `in flight`, `in review`, `blocked`, `done`.
 
-Last reconciled: 30 Dec 2026, against main at `8dca0eaf` and issue #14 up to comment `8229107559`.
+Last reconciled: 30 Dec 2026, against main at `8dca0eaf` and issue #14 up to comment `8229729670`.
 
 ## Demo path (pilot-ready running slice)
 
@@ -82,4 +82,4 @@ These came out of triage and do not block a phase. Each is in [findings-register
 | F58 | Governed Run 17 (Cards 138, 139): a phase reserving only the standing protections; first run to reach `CONTINUATION_READY`; one attempt, four checks passed; Codex APPROVE; gatekeeper `DO_NOT_PROCEED` on an evidence question about 12 listed paths against 8 checked (#14 `8225394673`) | Claude; Murad decides | stopped, not completed. Nothing committed or pushed. RUN17-R1 (HIGH) closed by PR #108 |
 | F59 | GK-RECONCILE-1 (RUN17-R1, #14 `8225492543`): the gatekeeper question states how its candidate relates to the checked candidate and, when a review stands, to the reviewed candidate | Claude; both seats read | done: merged as PR #108 by the lead under Card 100 and Murad's 29 December instruction (#14 `8227128293`), after four review rounds; loop breaker applied once. GKREC-R1 to R3 open |
 | F60 | Governed Run 18 (Cards 140 to 143, 145, 146) and PR #109: one tiny phase, a note and a test, no product change; the gatekeeper approved commit and push; the loop committed and pushed its own work to the run's side branch (#14 `8227577053`); closure by ChatGPT's decision `close` (`CLDEC-39f8f01e51a9a91e75252448`), after one refused owner commit (#14 `8228272945`, `8228378597`); records merged to main as PR #109, merge `8dca0eaf` (#14 `8229107559`) | Claude; Murad decides closure and the owner commit | done: closed on the run branch; main has the records. Proves the chain once, on a deliberately tiny phase; does not prove it on real work. RUN18-R1 to R3 and PR109-01 to PR109-04 open |
-| F61 | PROJECTOS-RBT-BACKUP-CHECK1A: the one plan phase left after Run 18 (58 of 59 complete). It reserves `commit` and `push` to the owner, so the loop cannot perform them for it as written (#14 `8228378597`) | Murad decides its owner gates | planned; no run before a decision on its owner gates (#14 `8229107559`) |
+| F61 | PROJECTOS-RBT-BACKUP-CHECK1A: the one plan phase left after Run 18 (58 of 59 complete). It reserves `commit` and `push` to the owner, so the loop cannot perform them for it as written (#14 `8228378597`) | Murad decides its owner gates | planned. Card 147 (#14 `8229729670`): Murad chose the same gates as Run 18, reserving only secrets and payments, so the gatekeeper decides commit and push to the run branch. No run started; the plan change, the run and the gatekeeper relay each still need their own card |
