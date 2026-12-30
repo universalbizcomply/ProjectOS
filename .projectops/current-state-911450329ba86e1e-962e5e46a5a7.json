@@ -75,13 +75,13 @@
   "deferredPhases": [],
   "acceptedCarryForward": [],
   "currentBranch": "a9g/run18-proof",
-  "currentHead": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "currentHead": "d8d7fd1d946f4454c142b4783d198ff1f3a0ad66",
   "currentRemoteHead": null,
   "workingTreeStatus": "dirty",
   "currentRisks": [],
   "currentBlockers": [],
   "lastEvidenceReference": "plan-approval decision PLANDEC-a8eb7e820438575f79358e5c",
   "nextRecommendedPhase": "PROJECTOS-GOVERNED-PROOF-RUN18",
-  "lastUpdated": "2026-12-30T16:30:08.894Z",
+  "lastUpdated": "2026-12-30T16:35:20.014Z",
   "updatedByRole": "implementer"
 }
