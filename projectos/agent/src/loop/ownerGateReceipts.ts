@@ -26,6 +26,7 @@
  *
  * Created in PROJECTOS-AUTONOMOUS-GATEKEEPER-LOOP1A under the owner's bridge ruling of 2026-08-17.
  */
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { ownerGateState, type OwnerGateReceipt } from '@projectos/core';
 import type { System } from '../system.js';
@@ -103,6 +104,51 @@ export function readCommittedReceipt(
   } catch {
     return null;
   }
+}
+
+/**
+ * Is this candidate entry a receipt the loop has just spent, changed by the spend mark and nothing else?
+ *
+ * WHY THIS EXISTS (governed run 16, RUN16-R3). The independent review names the candidate it read. A receipt that is committed
+ * and unmodified is not part of that candidate. Spending it writes `consumedAt` into the file, which makes it a changed path,
+ * and the seal then saw a candidate the review had not covered: every resume with a reviewer configured stopped
+ * `REVIEW_OUTSTANDING` on the loop's own bookkeeping, after the owner's approval had been used up.
+ *
+ * WHAT IS ALLOWED IS ONE EXACT FILE CONTENT, not "a receipt path". The expected bytes are rebuilt from the COMMITTED receipt
+ * (the one that was validated) with `consumedAt` added, serialised exactly as the spender serialises it, and the entry must
+ * carry the git blob id of those bytes as a regular file. The working file is read only to learn the timestamp; the comparison
+ * is against the blob id the candidate was named with, so what is compared and what would be sealed are the same bytes. Any
+ * other difference (another field, another value, another mode, a deletion, a receipt already spent when committed) is still a
+ * change after the review.
+ */
+export function entryIsOnlyTheSpendMark(
+  sys: System,
+  root: string,
+  phaseId: string,
+  gateName: string,
+  entry: { readonly path: string; readonly state: string; readonly blob: string | null; readonly mode: string },
+): boolean {
+  const rel = ownerGateReceiptRelPath(phaseId, gateName);
+  if (rel === null || entry.path !== rel) return false;
+  if (entry.state !== 'present' || entry.mode !== '100644' || entry.blob === null) return false;
+  const committed = readCommittedReceipt(sys, root, phaseId, gateName);
+  if (committed === null) return false;
+  if (committed['consumedAt'] !== undefined && committed['consumedAt'] !== null) return false;
+  const path = ownerGateReceiptPath(root, phaseId, gateName);
+  const raw = path === null ? null : sys.readText(path);
+  if (raw === null) return false;
+  let stamp: unknown;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    stamp = (parsed as Record<string, unknown>)['consumedAt'];
+  } catch {
+    return false;
+  }
+  if (typeof stamp !== 'string' || stamp.trim() === '') return false;
+  const expected = Buffer.from(`${JSON.stringify({ ...committed, consumedAt: stamp }, null, 2)}\n`, 'utf8');
+  const blob = createHash('sha1').update(`blob ${expected.length}\0`).update(expected).digest('hex');
+  return blob === entry.blob;
 }
 
 /**

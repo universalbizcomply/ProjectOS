@@ -3002,7 +3002,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // D11: THE BYTES SEALED FOR THE GATEKEEPER MUST BE THE BYTES REVIEWED. Checked here, immediately
       // before `evidenceFor` seals the candidate, so a change after the review is caught (ECC CODE M1).
       // A review-only pass also holds HEAD to the brief's base here: it has no dispatch of its own that would have noticed.
-      if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {
+      if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord, [...paidOwnerGates.keys()]) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {
         reviewerProblems = ['the candidate changed after the independent review, so the review does not cover what would be sealed'];
         reviewerRecord = null;
         creditedAtLastDecision = creditedReviews(required, findings.value.reviews, null);
