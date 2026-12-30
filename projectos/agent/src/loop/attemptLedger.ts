@@ -136,7 +136,7 @@ function isAttestation(text: string | null): boolean {
  * Whether a runner record's stored `effectsPath` names the account of this attempt. Exactly two forms are accepted (RUN18-R3):
  *  (a) the repository-relative path, equal to `expectedRel`;
  *  (b) a legacy absolute path, whose tail after backslashes are read as forward slashes is exactly `/<expectedRel>`, and whose leading
- *      portion is an absolute root (a drive letter or a leading slash): the same file under some checkout root.
+ *      portion is an absolute root (a drive letter followed by a slash or nothing, or a leading slash; `C:name` is drive-relative and refused): the same file under some checkout root.
  * A path with a `..` segment is refused whatever it names. Everything else (another session or attempt, an empty string, a relative
  * path that is not the expected one) is refused.
  */
@@ -147,7 +147,7 @@ function namesThisAccount(stored: unknown, expectedRel: string): boolean {
   if (normal.split('/').includes('..')) return false;
   const tail = `/${expectedRel}`;
   if (!normal.endsWith(tail)) return false;
-  return /^(?:[A-Za-z]:|\/)/.test(normal.slice(0, normal.length - tail.length));
+  return /^(?:[A-Za-z]:(?:\/|$)|\/)/.test(normal.slice(0, normal.length - tail.length));
 }
 
 function parseRecord(text: string | null, sessionId: string, attempt: number, effectsRel: string): AttemptRecord | string {

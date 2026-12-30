@@ -471,7 +471,7 @@ describe('the effects path a runner record names (RUN18-R3)', () => {
     }
   });
 
-  it('reads the committed Run 18 record, in its own shape, from the worktree root (RUN18-R3)', () => {
+  it('reads a record in the shape of the committed Run 18 record (a fixture, not the committed file) from another root (RUN18-R3)', () => {
     const root = '/d/worktrees/r18f';
     const runRecord = {
       kind: 'projectos-attempt-record',
@@ -501,6 +501,7 @@ describe('the effects path a runner record names (RUN18-R3)', () => {
     ['an empty string', ''],
     ['a tail with no absolute root before it', `notaroot/.projectops/execution/${SID}.attempt-001.effects.json`],
     ['the same file name with no directory', `${SID}.attempt-001.effects.json`],
+    ['a drive-relative path, which is not an absolute root', `C:notaroot/.projectops/execution/${SID}.attempt-001.effects.json`],
   ])('still refuses a stored effects path that is %s', (_label, stored) => {
     const sys = memory({ [attemptRecordPath(ROOT, SID, 1)]: unjudgedText(stored), [attemptEffectsPath(ROOT, SID, 1)]: CLEAN });
     const state = reconcileAttempts(sys, ROOT, SID);
