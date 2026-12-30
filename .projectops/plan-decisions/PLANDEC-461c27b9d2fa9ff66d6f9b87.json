@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1.0.0",
+  "decisionId": "PLANDEC-461c27b9d2fa9ff66d6f9b87",
+  "decision": "approve",
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/run19-rbt",
+  "baseHead": "81a0e304b12b99af1d6b9bef957e21b601007754",
+  "draftId": "1470b997bbc11c87",
+  "planDigest": "sha256:1c61e1349d8f9f03e280827921cb6579f5a51fafcaff0b2451d04510e1eb4104",
+  "decidedBy": "Murad",
+  "decidedAt": "2026-12-30T18:51:32.545Z",
+  "recordedBy": "projectos plan decide"
+}
