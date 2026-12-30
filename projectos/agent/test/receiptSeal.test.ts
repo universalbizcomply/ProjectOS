@@ -202,6 +202,16 @@ describe('RUN16-R3: what counts as "only the spend mark"', () => {
     expect(entryIsOnlyTheSpendMark(nodeSystem, root, PHASE, '../commit', entry(root, rel('commit')))).toBe(false);
   });
 
+  it('a COPY of the spent receipt at another path is not it: the bytes are right and the path is not', () => {
+    const root = world();
+    const record = reviewNow(root);
+    spend(root, 'commit');
+    spend(root, 'push');
+    writeFileSync(join(root, 'copy.json'), readFileSync(join(root, rel('commit'))));
+    expect(entryIsOnlyTheSpendMark(nodeSystem, root, PHASE, 'commit', entry(root, 'copy.json'))).toBe(false);
+    expect(candidateStillReviewed(nodeSystem, root, record, ['commit', 'push'])).toBe(false);
+  });
+
   it('a file that is not a receipt is never it', () => {
     const root = world();
     expect(entryIsOnlyTheSpendMark(nodeSystem, root, PHASE, 'commit', entry(root, 'product.txt'))).toBe(false);
