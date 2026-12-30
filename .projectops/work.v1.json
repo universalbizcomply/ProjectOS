@@ -1,17 +1,17 @@
 {
   "schemaVersion": "1.0.0",
   "projectId": "projectos",
-  "phaseId": "readiness-evidence",
-  "state": "BLOCKED",
-  "sessionId": "readiness-evidence-466cc2e6dede-c15efb5c",
-  "attempt": 1,
-  "subjectCommit": "466cc2e6dede105d3168b2ddca832cc99a8dc31a",
-  "lastCompletedStep": "checks ran for attempt 2",
-  "lastStopCode": "REVIEW_OUTSTANDING",
-  "lastStopDetail": "the approved plan requires Owner review of readiness evidence and READY/NOT READY verdict for this phase and no finding record exists for them in this run; a review that did not happen has not passed",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "state": "COMPLETE",
+  "sessionId": "PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd",
+  "attempt": 0,
+  "subjectCommit": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "lastCompletedStep": "technical-continuation:push",
+  "lastStopCode": null,
+  "lastStopDetail": null,
   "evidenceSessionId": null,
-  "gateDecisionId": null,
+  "gateDecisionId": "GKDEC-GKREQ-b7a531e5466c3bf090c7cb34",
   "nextCandidateAction": null,
-  "ownerRequired": true,
-  "updatedAt": "2026-09-05T05:33:19.734Z"
+  "ownerRequired": false,
+  "updatedAt": "2026-12-30T16:35:19.858Z"
 }

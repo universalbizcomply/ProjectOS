@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "1.1.0",
+  "subjectHead": "b3803b38a4a5e90bb66ef866bc21826102fb75b2",
+  "workingTreeCleanAtRunStart": true,
+  "generatedBy": "projectos closure prepare",
+  "generatedAt": "2026-12-30T16:48:55.454Z",
+  "registeredModuleCount": 4,
+  "results": [
+    {
+      "name": "validate-no-secrets",
+      "kind": "validator",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false
+    },
+    {
+      "name": "core-tests",
+      "kind": "test",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false
+    },
+    {
+      "name": "agent-tests",
+      "kind": "test",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false
+    },
+    {
+      "name": "agent-typecheck",
+      "kind": "typecheck",
+      "passed": true,
+      "exitCode": 0,
+      "timedOut": false
+    }
+  ],
+  "aggregate": {
+    "name": "projectos-closure-prepare-checks",
+    "passed": true
+  },
+  "aggregatePassed": true
+}

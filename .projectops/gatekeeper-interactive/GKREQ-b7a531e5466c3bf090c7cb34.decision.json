@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "decisionId": "GKDEC-GKREQ-b7a531e5466c3bf090c7cb34",
+  "projectId": "projectos",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "subjectCommit": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "requestDigest": "sha256:4efcfa59471ff62954fee673f3a7053a85b6fdb41e54cd3c311c4025ef9c6c48",
+  "decidedBy": "ChatGPT",
+  "decision": "APPROVED_TO_PROCEED",
+  "reason": "All four required checks passed. The provider-distinct independent reviewer returned APPROVE with no findings. There are no unresolved critical or high findings and no prohibited effects reported. Independent recalculation confirms the evidence digest, complete 12-path candidate digest and reconciled 8-path digest. The reconciled digest matches both the checked candidate and the reported sealed reviewed candidate. The four excluded runtime paths are not independently verified for provenance. The requestDigest encoding is unspecified and its validation remains subject to runtime enforcement. Approval is limited to the declared technical continuation.",
+  "nextClaudeInstruction": "Permit ProjectOS to perform only the commit and push continuation for the identified Run 18 candidate, subject to all runtime integrity, scope, request-binding and approval checks. Stop immediately if any prerequisite fails or the candidate changes. Do not close the phase, undertake additional implementation, or commence another run under this decision.",
+  "correctionPaths": [],
+  "allowedActions": [
+    "commit",
+    "push"
+  ],
+  "forbiddenActions": [
+    "phase-closure",
+    "secrets-handling",
+    "payment-or-live-charge"
+  ],
+  "ownerApprovalRequired": false,
+  "decidedAt": "2026-12-30T16:31:37.942Z"
+}

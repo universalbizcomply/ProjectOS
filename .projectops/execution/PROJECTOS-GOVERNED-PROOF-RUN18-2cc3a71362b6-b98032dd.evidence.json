@@ -1,0 +1,133 @@
+{
+  "schemaVersion": "1.0.0",
+  "sessionId": "PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "briefId": "PROJECTOS-GOVERNED-PROOF-RUN18@2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "collectedAt": "2026-12-30T16:29:15.042Z",
+  "baseHead": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "currentHead": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "changedFiles": [
+    ".projectops/current-state-911450329ba86e1e-962e5e46a5a7.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.attempt-001.effects.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.attempt-001.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.brief.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.findings.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.invocation.json",
+    ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.session.json",
+    ".projectops/phases/PROJECTOS-GOVERNED-PROOF-RUN18.json",
+    ".projectops/work.v1.json",
+    "docs/finish/PROJECTOS-GOVERNED-PROOF-RUN18.md",
+    "projectos/agent/test/governedProofRun18.test.ts"
+  ],
+  "diffStat": "...urrent-state-911450329ba86e1e-962e5e46a5a7.json | 24 +++++++++++-----------\n .projectops/work.v1.json                           | 18 ++++++++--------\n 2 files changed, 21 insertions(+), 21 deletions(-)",
+  "checks": [
+    {
+      "id": "validate-no-secrets",
+      "kind": "validator",
+      "passed": true,
+      "exitCode": 0,
+      "output": "validate-no-secrets: <redacted>",
+      "at": "2026-12-30T16:21:51.194Z",
+      "timeoutMs": 5400000
+    },
+    {
+      "id": "core-tests",
+      "kind": "test",
+      "passed": true,
+      "exitCode": 0,
+      "output": "> @projectos/core@0.1.0 test\n> vitest run\n\n\n RUN  v2.1.9 D:/worktrees/run18/projectos/core\n\n ✓ test/closure-eligibility.test.ts (76 tests) 16ms\n ✓ test/closure-decision.test.ts (39 tests) 12ms\n ✓ test/memory-provenance.test.ts (88 tests) 20ms\n ✓ test/memory-proposal.test.ts (110 tests) 28ms\n ✓ test/approvals-taint.test.ts (65 tests) 21ms\n ✓ test/task-envelope.test.ts (98 tests) 141ms\n ✓ test/host-review-path-vectors.test.ts (33 tests) 25ms\n ✓ test/tenant-contract-review.test.ts (157 tests) 230ms\n ✓ test/approvals-tool-binding.test.ts (76 tests) 141ms\n ✓ test/modelBroker-roles.test.ts (90 tests) 39ms\n ✓ test/gatekeeper-decision.test.ts (51 tests) 15ms\n ✓ test/modelBroker-call.test.ts (53 tests) 120ms\n ✓ test/context-trust.test.ts (68 tests) 120ms\n ✓ test/skills-promotion.test.ts (47 tests) 124ms\n ✓ test/memory-retention.test.ts (66 tests) 28ms\n ✓ test/context-resume.test.ts (64 tests) 69ms\n ✓ test/context-hardening.test.ts (105 tests) 230ms\n ✓ test/computer-policy.test.ts (30 tests) 49m\n… output truncated: 4972 characters omitted here, the end follows …\nt.ts (3 tests) 8ms\n ✓ test/skills-source-audit.test.ts (10 tests) 295ms\n ✓ test/modelBroker-pricing.test.ts (10 tests) 7ms\n ✓ test/search-index-key.test.ts (20 tests) 6ms\n ✓ test/skills-guard.test.ts (266 tests) 4906ms\n   ✓ hostile input, one pattern at a time > no pattern is slow on its own sample, cut short and repeated 1353ms\n   ✓ hostile input > every repeat is bounded, so a scan at the cap ends 2325ms\n ✓ test/context-boundary.test.ts (51 tests) 903ms\n   ✓ the rules the validator reads from the text > finds nothing wrong with the real tree: the positive control 477ms\n ✓ test/search-jwt-linear.test.ts (57 tests) 7374ms\n   ✓ seeded random differential against the original function > 200,000 strings: uniform from the alphabet (100,000) and token-built (100,000) 3605ms\n   ✓ work bounds: time grows linearly, not quadratically > 'eyJ-' repeated: time at 200,000 characters is under 3x the time at 100,000 550ms\n   ✓ work bounds: time grows linearly, not quadratically > 'eyJ' then a long word run, no dot: time at 200,000 characters is under 3x the time at 100,000 548ms\n   ✓ work bounds: time grows linearly, not quadratically > 'eyJa.' repeated: time at 200,000 characters is under 3x the time at 100,000 555ms\n   ✓ work bounds: time grows linearly, not quadratically > 'eyJa.b' repeated, no third segment: time at 200,000 characters is under 3x the time at 100,000 554ms\n   ✓ work bounds: time grows linearly, not quadratically > long dot runs: time at 200,000 characters is under 3x the time at 100,000 551ms\n   ✓ work bounds: time grows linearly, not quadratically > 'eyJ-' repeated, then a valid tail: time at 200,000 characters is under 3x the time at 100,000 547ms\n   ✓ adversarial shape search: every short unit repeated to 50,000 characters > no unit takes more than the bound, and each short repeat agrees with the original 447ms\n ✓ test/context-redact-bounds.test.ts (62 tests) 12477ms\n   ✓ pattern-level differential against the original patterns > CONFIGURED: redactConfigured equals the original pattern 3953ms\n   ✓ pattern-level differential against the original patterns > CONFIGURED on the adversarial atoms: redactConfigured equals the original pattern 1455ms\n   ✓ pattern-level differential against the original patterns > JSON_FIELD: the new pattern equals the original pattern 1689ms\n   ✓ pattern-level differential against the original patterns > PRIVATE_KEY: <redacted> equals the original pattern 1575ms\n   ✓ composed differential: the whole redactor against the original and against main > against the original redactor (pre-F43): 125,000+ strings and 20,000 cleanForSummariser 1914ms\n   ✓ composed differential: the whole redactor against the original and against main > against origin/main's current redactor: 125,000+ strings and 20,000 cleanForSummariser 1829ms\n\n Test Files  122 passed (122)\n      Tests  5315 passed (5315)\n   Start at  16:21:51\n   Duration  13.94s (transform 14.91s, setup 0ms, collect 56.93s, tests 36.91s, environment 31ms, prepare 15.72s)",
+      "at": "2026-12-30T16:22:05.734Z",
+      "timeoutMs": 5400000
+    },
+    {
+      "id": "agent-tests",
+      "kind": "test",
+      "passed": true,
+      "exitCode": 0,
+      "output": "> @projectos/agent@0.1.0 test\n> vitest run\n\n\n RUN  v2.1.9 D:/worktrees/run18/projectos/agent\n\n ✓ test/codexCliAdapter.test.ts (288 tests) 154ms\n ✓ test/codexImplementerAdapter.test.ts (124 tests) 136ms\n ✓ test/reviewerSeats.test.ts (133 tests) 259ms\n ✓ test/mcpConnector.test.ts (73 tests) 933ms\n ✓ test/planAuthoring.test.ts (68 tests) 1094ms\n ✓ test/uiLook.test.ts (133 tests) 279ms\n ✓ test/commands.test.ts (67 tests) 463ms\n ✓ test/resumeState.test.ts (86 tests) 569ms\n ✓ test/inboxCommand.test.ts (74 tests) 588ms\n ✓ test/loopDeltaLimit.test.ts (45 tests) 109ms\n ✓ test/memoryOwnerCommands.test.ts (150 tests) 862ms\n ✓ test/gatekeeperTurn.test.ts (51 tests) 35ms\n ✓ test/loopCorrectionPath.test.ts (75 tests) 107ms\n ✓ test/closureOwnerCommit.test.ts (54 tests) 45ms\n ✓ test/gatekeeperDelegationAuthority.test.ts (38 tests) 1232ms\n ✓ test/loopOutcome.test.ts (55 tests) 175ms\n ✓ test/searchIndex.test.ts (69 tests) 2317ms\n ✓ test/gatekeeperSpendRelease.test.ts (25 tests) 414ms\n ✓ test/planApprova\n… output truncated: 388781 characters omitted here, the end follows …\nt time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of '.projectops/project-config.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of '.projectops/project-config.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of '.projectops/project-config.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/gatekeeper-transport-broker.cjs', LF will be replaced by CRLF the next time Git touches it\nwarning: in the working copy of 'projectos/security/tenant-registry.json', LF will be replaced by CRLF the next time Git touches it",
+      "at": "2026-12-30T16:28:56.878Z",
+      "timeoutMs": 5400000
+    },
+    {
+      "id": "agent-typecheck",
+      "kind": "typecheck",
+      "passed": true,
+      "exitCode": 0,
+      "output": "> @projectos/agent@0.1.0 typecheck:all\n> npm run typecheck && npm run typecheck:tests\n\n\n> @projectos/agent@0.1.0 typecheck\n> tsc -p tsconfig.json --noEmit\n\n\n> @projectos/agent@0.1.0 typecheck:tests\n> tsc -p tsconfig.test.json",
+      "at": "2026-12-30T16:29:14.373Z",
+      "timeoutMs": 5400000
+    }
+  ],
+  "requiredReviews": [
+    "Claude self-review",
+    "ECC CODE review"
+  ],
+  "effectsSha256": "395ccc50ae59801088461594d8b4ea31dbf0464630a785ce657d194558f2571f",
+  "findingsSha256": "cfa0af9adee9c8086511c27421fa9c469c9d9b07f83f1d52ee43492aaffa43d5",
+  "invocationId": "b98032ddd6f5d2c9",
+  "checkedCandidate": {
+    "digest": "sha256:62cc28caf717db890a59a0b575f44fed72eee9a0826c247f0f6b6147334b0882",
+    "pathCount": 8,
+    "attempt": 1
+  },
+  "storedContext": {
+    "schema": "projectos.stored-context/1",
+    "contextPath": ".projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.context.md",
+    "tenant": "owner-personal",
+    "domain": "develop",
+    "project": "projectos",
+    "envelopeId": "ENV-9f8b60851c70bf5a1f9ee29a",
+    "headCommit": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+    "ledger": {
+      "seq": 75,
+      "entryHash": "sha256:10868ed4e10eda176d679314edf6792b26ac39c1836f8618175080690483f13b"
+    },
+    "ledgerNewest": {
+      "seq": 76,
+      "entryHash": "sha256:9cf15ec188b06a26130c46f5a8b7db04785c319b00861cf3eb98911ecbabc2e8"
+    },
+    "fileHash": "sha256:071b91a1c7c5326b228449868ecc16a8af05e2ca2b28573419ac184a7f758a66",
+    "shown": [
+      {
+        "id": ".projectops/current-state-911450329ba86e1e-962e5e46a5a7.json",
+        "kind": "plan-memory",
+        "effectiveKind": "plan-memory",
+        "rank": 1,
+        "tier": 1,
+        "contentHash": "sha256:9d0a73576d5477f7dd504aca4dfdce0b5453a1d6c9d4082632c51219043464db",
+        "bytes": 3034,
+        "truncated": false,
+        "source": "committed",
+        "freshness": null,
+        "unverifiedClaim": false,
+        "overruledBy": []
+      },
+      {
+        "id": ".projectops/plan-911450329ba86e1e-962e5e46a5a7.json",
+        "kind": "plan-memory",
+        "effectiveKind": "plan-memory",
+        "rank": 2,
+        "tier": 1,
+        "contentHash": "sha256:9247f3a6238398bdf48ad25b4ac0033bd2c28d01e7e05f566518e3d0d01b5a8f",
+        "bytes": 6088,
+        "truncated": true,
+        "source": "committed",
+        "freshness": null,
+        "unverifiedClaim": false,
+        "overruledBy": []
+      }
+    ],
+    "withheld": [],
+    "omitted": [],
+    "decisions": [],
+    "skills": [],
+    "compactor": "none",
+    "compactionId": null,
+    "estimatedTokens": 2774,
+    "taintsRun": true,
+    "placedAttempts": [
+      1
+    ]
+  },
+  "reviewerSha256": "25fc8ac3fdfa1d95f243135d04606693828b1006ddc032d95c8c304f3a0c46af"
+}
