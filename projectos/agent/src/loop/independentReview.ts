@@ -421,8 +421,16 @@ export function reviewBaselineAnchors(sys: System, root: string, dir: string | n
 
 /** Are the bytes about to be sealed for the gatekeeper still the bytes the reviewer reviewed? */
 export function candidateStillReviewed(sys: System, root: string, record: ReviewerRecord): boolean {
+  return sealedReviewedEntries(sys, root, record) !== null;
+}
+
+/**
+ * The same question, answered with the entries it was answered on (RUN17-R1): the candidate as it stands, when it is still the
+ * one the reviewer read, or null. One look, so what is compared and what is returned are the same entries.
+ */
+export function sealedReviewedEntries(sys: System, root: string, record: ReviewerRecord): readonly CandidateEntry[] | null {
   const now = computeCandidateIdentity(sys, root);
-  return now.ok && reviewedDigest(now.identity.entries, record.sessionId) === record.candidateDigest;
+  return now.ok && reviewedDigest(now.identity.entries, record.sessionId) === record.candidateDigest ? now.identity.entries : null;
 }
 
 /**

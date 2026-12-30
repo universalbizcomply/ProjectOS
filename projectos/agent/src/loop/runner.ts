@@ -117,7 +117,8 @@ import {
   reviewerSummary,
   type ReviewerRecord,
 } from './reviewRoles.js';
-import { candidateStillReviewed, reviewAnchorKind, reviewedDigest, runIndependentReview } from './independentReview.js';
+import { reviewAnchorKind, reviewedDigest, runIndependentReview, sealedReviewedEntries } from './independentReview.js';
+import { reconcileCandidate, type ReviewSeal } from './candidateReconciliation.js';
 import { reviewOnlyGround, type ReviewOnlyGround, type ReviewOnlyRequest } from './reviewOnly.js';
 import { platformStopRefusal, STOP_AFTER_WORK, STOP_NOTHING_DONE } from './platformStop.js';
 import {
@@ -1101,6 +1102,13 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   /** Why that question may not be asked, found before the gate was announced; null when nothing was found. */
   let gateDrift: string | null = null;
   /**
+   * THE REVIEW SEAL (RUN17-R1). Taken at the one place the loop compares the checkout with the candidate the reviewer read,
+   * immediately before a question is assembled; null whenever no such comparison stands. It remembers the digest of that sealed
+   * candidate outside the lifecycle paths, so the entries captured INTO the question can be held to it: assembling a question
+   * writes lifecycle records, and until this existed nothing compared the reviewed candidate with what was then captured.
+   */
+  let reviewSeal: ReviewSeal | null = null;
+  /**
    * Is this candidate the one the attempt's checks ran on? `captured` is the entries that went into a question; without it
    * the checkout is named now, and HEAD is compared as well. The answer is the reason it is not, or null.
    */
@@ -1714,6 +1722,21 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         ...(gateClaimsPassing && checkedWork !== null ? { checkedCandidate: { digest: checkedWork.digest, pathCount: checkedWork.pathCount, attempt: checkedWork.attempt } } : {}),
         // A review-only pass establishes nothing of its own: it carries the binding it was grounded on, unchanged, or none.
         ...(reviewOnlyOn !== null && reviewOnlyOn.checkedCandidate !== null ? { checkedCandidate: reviewOnlyOn.checkedCandidate } : {}),
+        // RUN17-R1: THE RELATION BETWEEN THE TWO, SHOWN RATHER THAN LEFT TO TRUST. Only where this run established the checked
+        // candidate itself and the candidate above is the uncommitted work it was established on (not the unattended route,
+        // where the candidate was committed before the question, and not a review-only pass, which carries another run's binding).
+        ...(gateClaimsPassing && checkedWork !== null && reviewOnlyOn === null && reviewedCandidate !== null && !unattendedHostRoute()
+          ? {
+              candidateReconciliation: reconcileCandidate({
+                entries: reviewedCandidate.entries,
+                listed: Math.min(reviewedCandidate.entries.length, CANDIDATE_ENTRIES_SHOWN),
+                excludedPaths: lifecyclePaths,
+                checkedDigest: checkedWork.digest,
+                reviewInQuestion: parts.independentReview !== undefined && parts.independentReview.available,
+                reviewSeal,
+              }),
+            }
+          : {}),
         // Present on the unattended route only, so the interactive evidence text is unchanged byte for byte.
         ...(localCandidate === null ? {} : { localCandidateCommit: localCandidate }),
         // THE ONLY WORDS THAT AUTHORISE ANYTHING, STATED WHERE THE DECISION IS BOUND TO THEM.
@@ -2056,6 +2079,26 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
         return 'break';
       }
     }
+    // THE REVIEW IS OF THE CANDIDATE IN THIS QUESTION, OR THE QUESTION IS NOT ASKED (RUN17-R1; both seats' first reads of PR 107
+    // and PR 108). The seal compared the checkout with what the reviewer read; assembling the question then wrote lifecycle
+    // records and named the candidate again. The entries captured into this very question are held to the seal here, outside
+    // the lifecycle paths, exactly as the checked candidate is held just above. Not on the unattended route, where the
+    // candidate was committed between the two, nor on a review-only pass, which is held to its recorded digest further up.
+    // THE SEAL IS SPENT HERE, WHATEVER HAPPENS NEXT: it was taken for this question and is never held against a later one
+    // (an attempt the gatekeeper sends back, a degraded retry, the exhausted-budget question).
+    const sealForThisQuestion = reviewSeal;
+    reviewSeal = null;
+    if (sealForThisQuestion !== null && reviewOnlyOn === null && !unattendedHostRoute()) {
+      const captured: CandidateIdentity | null = reviewedCandidate;
+      if (captured === null || candidateDigest(workOf(captured.entries)) !== sealForThisQuestion.remainingDigest) {
+        lines.push('  no question is put to the gatekeeper: the candidate changed between the review seal and the question');
+        stop = {
+          code: 'REVIEW_OUTSTANDING',
+          detail: 'the candidate changed between the independent review\'s seal and the question, so the review does not cover what would be asked about and nothing was put to the gatekeeper. Run the phase again.',
+        };
+        return 'break';
+      }
+    }
     const answer = consultGatekeeper(reason, evidenceText);
     if (answer === 'proceed') return 'proceed';
     // A REVIEW-ONLY PASS ENDS AT THE ANSWER, WHATEVER IT IS. An amendment the gatekeeper asked for needs a worker, and this run
@@ -2269,6 +2312,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let approvedGrantOnRetry = false;
   for (;;) {
     creditedAtLastDecision = [];
+    // A seal is of one attempt's review and is for one question (see `applyReviewerAnswer`); no attempt begins with one.
+    reviewSeal = null;
     let recordSnapshot: { findingsText: string | null; effectsText: string | null };
     let checks: readonly CheckResult[];
     let precheckCandidate: ReturnType<typeof computeCandidateIdentity>;
@@ -2833,6 +2878,7 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // REVIEW_OUTSTANDING only after refusals, protected effects, blocking findings, failing checks and
     // the attestation have had their say, so the reviewer is never paid to look at broken work. Its
     // record exists before the gatekeeper is asked, because the gatekeeper is asked further down.
+    reviewSeal = null;
     let reviewerRecord: ReviewerRecord | null = null;
     let reviewerRecordSha256: string | null = null;
     let reviewerProblems: readonly string[] = [];
@@ -3002,7 +3048,10 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
       // D11: THE BYTES SEALED FOR THE GATEKEEPER MUST BE THE BYTES REVIEWED. Checked here, immediately
       // before `evidenceFor` seals the candidate, so a change after the review is caught (ECC CODE M1).
       // A review-only pass also holds HEAD to the brief's base here: it has no dispatch of its own that would have noticed.
-      if (reviewerRecord !== null && (!candidateStillReviewed(sys, root, reviewerRecord) || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {
+      const sealedEntries = reviewerRecord === null ? null : sealedReviewedEntries(sys, root, reviewerRecord);
+      reviewSeal = reviewerRecord === null || sealedEntries === null ? null : { reviewedCandidateDigest: reviewerRecord.candidateDigest, remainingDigest: candidateDigest(workOf(sealedEntries)) };
+      if (reviewerRecord !== null && (sealedEntries === null || (reviewOnly !== null && verifyExecutionContext(sys, root, context).observed.head !== brief.repository.head))) {
+        reviewSeal = null;
         reviewerProblems = ['the candidate changed after the independent review, so the review does not cover what would be sealed'];
         reviewerRecord = null;
         creditedAtLastDecision = creditedReviews(required, findings.value.reviews, null);
