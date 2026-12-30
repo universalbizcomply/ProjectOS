@@ -4185,7 +4185,7 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     const accounts = () => [1, 2, 3, 4, 5, 6].map((n) => attemptEffectsPath(ROOT, SESSION, n));
     const candidatePaths = () =>
       [...new Set([...present, ...accounts()])]
-        .filter((p) => base.exists(p) && (p.startsWith(`${ROOT}/.projectops/execution/`) || p.startsWith(`${ROOT}/src/`)))
+        .filter((p) => base.exists(p) && (p.startsWith(`${ROOT}/.projectops/execution/`) || p.startsWith(`${ROOT}/.projectops/phases/`) || p.startsWith(`${ROOT}/src/`)))
         .map((p) => p.slice(ROOT.length + 1))
         .sort();
     sys.exec = (cmd, args, options) => {
@@ -5646,29 +5646,127 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     expect(evidence.candidate.digest).not.toBe(evidence.checkedCandidate?.digest);
   });
 
-  it('[RUN17-R1] the question itself shows how its candidate relates to the checked and the reviewed candidate, from the entries it lists', () => {
+  type Reconciled = {
+    manifest: { complete: boolean; listed: number; total: number };
+    excluded: { paths: string[] };
+    remaining: { pathCount: number; digest: string };
+    checked: { digest: string; matches: boolean };
+    reviewed?: { established: boolean; reviewedCandidateDigest?: string; sealedRemainingDigest?: string; matches?: boolean; why?: string };
+  };
+  const reconciledOf = (h: InteractiveHandoff) => (JSON.parse(h.evidenceText) as { candidateReconciliation?: Reconciled }).candidateReconciliation;
+
+  it('[RUN17-R1] the question itself shows how its candidate relates to the checked and the sealed reviewed candidate, from the entries it lists', () => {
     const sys = liveWorld([]);
     const done = ordinary(sys);
     expect(done.published).toHaveLength(1);
     const handoff = done.published[0] as InteractiveHandoff;
     const evidence = evidenceOf(handoff);
-    const rec = (JSON.parse(handoff.evidenceText) as { candidateReconciliation?: { checked: { leftOut: string[]; remainingPathCount: number; remainingDigest: string; matchesCheckedCandidate: boolean }; reviewed?: { leftOut: string[]; remainingPathCount: number; remainingDigest: string; reviewedCandidateDigest: string; matchesReviewedCandidate: boolean } } }).candidateReconciliation;
+    const rec = reconciledOf(handoff);
     expect(rec).toBeDefined();
     if (rec === undefined) return;
-    // A reader can redo it from the question alone: the listed entries, less the paths named as left out, give the checked digest.
-    const redone = evidence.candidate.entries.filter((e) => !rec.checked.leftOut.includes(e.path));
-    expect(rec.checked.leftOut.length).toBeGreaterThan(0);
-    expect(evidence.candidate.entries.map((e) => e.path)).toEqual(expect.arrayContaining(rec.checked.leftOut));
-    expect(rec.checked.leftOut).toEqual(expect.arrayContaining(LIFECYCLE));
-    expect(candidateDigest(redone as never)).toBe(evidence.checkedCandidate?.digest);
-    expect(rec.checked).toMatchObject({ remainingPathCount: redone.length, remainingDigest: evidence.checkedCandidate?.digest, matchesCheckedCandidate: true });
-    expect(evidence.candidate.pathCount - rec.checked.leftOut.length).toBe(evidence.checkedCandidate?.pathCount);
-    // And the same for the review: the reviewer's own recorded digest, set beside the digest of what the question lists.
+    // A reader can redo it from the question alone: the listed entries, less the excluded paths, give the checked digest.
+    expect(rec.manifest).toEqual({ complete: true, listed: evidence.candidate.entries.length, total: evidence.candidate.pathCount });
+    const redone = evidence.candidate.entries.filter((e) => !rec.excluded.paths.includes(e.path));
+    expect(rec.excluded.paths.length).toBeGreaterThan(0);
+    expect(evidence.candidate.entries.map((e) => e.path)).toEqual(expect.arrayContaining(rec.excluded.paths));
+    expect(rec.excluded.paths).toEqual(expect.arrayContaining(LIFECYCLE));
+    expect(rec.remaining).toEqual({ pathCount: redone.length, digest: candidateDigest(redone as never) });
+    expect(rec.checked).toEqual({ digest: evidence.checkedCandidate?.digest, matches: true });
+    expect(rec.remaining.digest).toBe(evidence.checkedCandidate?.digest);
+    expect(evidence.candidate.pathCount - rec.excluded.paths.length).toBe(evidence.checkedCandidate?.pathCount);
+    // And the review: the digest the reviewer's record carries, and the sealed candidate's digest outside the excluded paths.
     const reviewerRecord = JSON.parse(sys.read(sessionFile('reviewer')) ?? '{}') as { candidateDigest?: string };
-    expect(rec.reviewed).toBeDefined();
-    expect(rec.reviewed?.leftOut.slice().sort()).toEqual(LIFECYCLE.slice().sort());
-    const reviewedRedone = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path));
-    expect(rec.reviewed).toMatchObject({ remainingPathCount: reviewedRedone.length, remainingDigest: candidateDigest(reviewedRedone as never), reviewedCandidateDigest: reviewerRecord.candidateDigest, matchesReviewedCandidate: true });
+    expect(rec.reviewed).toMatchObject({ established: true, reviewedCandidateDigest: reviewerRecord.candidateDigest, sealedRemainingDigest: rec.remaining.digest, matches: true });
+  });
+
+  it('[RUN17-R1] a lifecycle record the loop advances while the question is assembled is excluded, and the review still relates to the question', () => {
+    // What a real run does and the fixture run above does not: the caller's lifecycle recorder rewrites the phase record when the
+    // gate is announced, which is after the review seal and before the candidate is named for the question (governed run 17).
+    const sys = liveWorld([]);
+    const PHASE_RECORD = `.projectops/phases/${PHASE}.json`;
+    const done = ordinary(sys, { options: { onWorkState: (s) => { sys.writeText(`${ROOT}/${PHASE_RECORD}`, `${JSON.stringify({ status: s.state })}\n`); } } });
+    expect(done.published).toHaveLength(1);
+    const handoff = done.published[0] as InteractiveHandoff;
+    const rec = reconciledOf(handoff);
+    expect(evidenceOf(handoff).candidate.entries.map((e) => e.path)).toContain(PHASE_RECORD);
+    expect(rec?.excluded.paths).toContain(PHASE_RECORD);
+    expect(rec?.checked.matches).toBe(true);
+    expect(rec?.reviewed).toMatchObject({ established: true, matches: true });
+  });
+
+  it('[RUN17-R1] work changed and changed back at any two moments of a run is never asked about under a review of other bytes', () => {
+    // The work is changed after the Nth time the loop names the candidate and changed back after the Mth, for every N < M.
+    // Whatever the moments, a question that is published carries the bytes its reviewer's record is of. One pair of moments
+    // is the one only the seal-to-question hold catches: changed back after the review's seal and before the loop's look at
+    // the checked candidate, so the question's candidate IS the checked one and is NOT the reviewed one.
+    const namings = (() => {
+      const sys = liveWorld([]);
+      const before = sys.ran.length;
+      ordinary(sys);
+      return sys.ran.slice(before).filter((c) => c.includes('status --porcelain')).length;
+    })();
+    expect(namings).toBeGreaterThan(3);
+    const stops = new Map<string, number>();
+    let published = 0;
+    let unreviewed = 0;
+    let reviewedAsked = 0;
+    for (let n = 1; n < namings; n += 1) {
+      for (let m = n + 1; m <= namings + 1; m += 1) {
+        const sys = liveWorld([]);
+        const original = sys.read(SCOPED) as string;
+        const exec = sys.exec;
+        let named = 0;
+        sys.exec = (cmd, args, options) => {
+          const out = exec(cmd, args, options);
+          if (cmd === 'git' && args.join(' ').includes('status --porcelain')) {
+            named += 1;
+            if (named === n) sys.writeText(SCOPED, 'export const scoped = 77;\n');
+            if (named === m) sys.writeText(SCOPED, original);
+          }
+          return out;
+        };
+        const done = ordinary(sys);
+        expect(done.r.ok).toBe(true);
+        if (!done.r.ok) continue;
+        const key = done.published.length > 0 ? 'published' : `${done.r.stop?.code}: ${(done.r.stop?.detail ?? '').slice(0, 60)}`;
+        stops.set(key, (stops.get(key) ?? 0) + 1);
+        for (const h of done.published) {
+          published += 1;
+          const evidence = evidenceOf(h as InteractiveHandoff);
+          const rec = reconciledOf(h as InteractiveHandoff);
+          const reviewerRecord = JSON.parse(sys.read(sessionFile('reviewer')) ?? '{}') as { candidateDigest?: string };
+          const asked = evidence.candidate.entries.filter((e) => !LIFECYCLE.includes(e.path));
+          const claimsReview = ((JSON.parse(h.evidenceText) as { independentReview?: { available?: boolean } }).independentReview?.available ?? false) === true;
+          if (!claimsReview) {
+            // The question itself says no review covers its candidate; then it does not relate one to it either.
+            unreviewed += 1;
+            expect(rec?.reviewed?.established === true).toBe(false);
+            continue;
+          }
+          reviewedAsked += 1;
+          expect(`${n},${m}: ${reviewerRecord.candidateDigest}`).toBe(`${n},${m}: ${candidateDigest(asked as never)}`);
+          expect(rec?.checked.matches).toBe(true);
+          expect(rec?.reviewed).toMatchObject({ established: true, matches: true });
+        }
+      }
+    }
+    expect(unreviewed).toBeGreaterThan(0);
+    expect(reviewedAsked).toBeGreaterThan(0);
+    expect([...stops.keys()].some((k) => k.startsWith('REVIEW_OUTSTANDING: the candidate changed between the independent review'))).toBe(true);
+  });
+
+  it('[RUN17-R1] a question asked before any review seal is taken says the review is not related to its candidate, never that it matches', () => {
+    // The LOW-residual question (Card 54) is put before the seal. Whatever it carries, it does not claim a relation no seal established.
+    const sys = liveWorld([], false, true);
+    const done = ordinary(sys);
+    expect(done.published.length).toBeGreaterThan(0);
+    for (const h of done.published) {
+      const rec = reconciledOf(h as InteractiveHandoff);
+      const claimsReview = ((JSON.parse(h.evidenceText) as { independentReview?: { available?: boolean } }).independentReview?.available ?? false) === true;
+      expect(claimsReview).toBe(true);
+      expect(rec?.checked.matches).toBe(true);
+      expect(rec?.reviewed).toEqual({ established: false, why: expect.stringContaining('No review seal was taken') });
+    }
   });
 
   it('[contract 3, I2] an attempt never inherits another\'s: after a correction the checked candidate is the second attempt\'s own', () => {
