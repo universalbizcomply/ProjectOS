@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "objectiveId": "1470b997bbc11c87",
+  "objective": "Run the last plan phase, the RBT backup check, with the owner gates Murad chose on Card 147 (secrets and payments only)",
+  "authoritative": false,
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/run19-rbt",
+  "baseHead": "81a0e304b12b99af1d6b9bef957e21b601007754",
+  "submittedAt": "2026-12-30T18:50:04.352Z",
+  "submittedBy": "owner",
+  "instructionShaped": false
+}
