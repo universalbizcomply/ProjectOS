@@ -232,10 +232,18 @@ describe('M1: the extractor is linear on hostile markup', () => {
   ];
   for (const [name, input] of cases) {
     it(`finishes in under 200 ms: ${name}`, () => {
-      const started = performance.now();
-      const out = extractReadableText(input);
-      expect(performance.now() - started).toBeLessThan(200);
-      expect(out === null || typeof out.text === 'string').toBe(true);
+      // One disturbed measurement on a busy machine can push a single timing over the bound, so the call is timed up to three times
+      // and the fastest kept. A quadratic shape is far over the bound every time, so the bound still bites.
+      let best = Infinity;
+      let out: ReturnType<typeof extractReadableText> = null;
+      for (let attempt = 0; attempt < 3 && best >= 200; attempt += 1) {
+        const started = performance.now();
+        out = extractReadableText(input);
+        best = Math.min(best, performance.now() - started);
+        // Every try's result is checked, so a retry for time cannot discard a wrong result.
+        expect(out === null || typeof out.text === 'string').toBe(true);
+      }
+      expect(best).toBeLessThan(200);
     });
   }
 

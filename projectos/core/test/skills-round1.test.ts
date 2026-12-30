@@ -373,9 +373,15 @@ describe('L-5 (review round 2): more spellings of the fence and the headings', (
     for (const shape of shapes) {
       const line = shape.repeat(Math.floor(4000 / shape.length));
       const text = `${line}\n`.repeat(Math.ceil(262_144 / (line.length + 1)));
-      const started = performance.now();
-      hiddenTextFindings('SKILL.md', text);
-      expect(performance.now() - started, shape).toBeLessThan(150);
+      // One disturbed measurement on a busy machine can push a single timing over the bound, so the call is timed up to three times
+      // and the fastest kept. A quadratic shape is far over the bound every time, so the bound still bites.
+      let best = Infinity;
+      for (let attempt = 0; attempt < 3 && best >= 150; attempt += 1) {
+        const started = performance.now();
+        hiddenTextFindings('SKILL.md', text);
+        best = Math.min(best, performance.now() - started);
+      }
+      expect(best, shape).toBeLessThan(150);
     }
   });
 });

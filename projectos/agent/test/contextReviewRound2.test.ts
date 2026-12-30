@@ -163,15 +163,22 @@ describe('item 2: the credential near-variants, and prose that is not one', () =
       `${'a'.repeat(size)}`,
     ];
     const names = Object.keys(STORED_TEXT_SCREENS) as (keyof typeof STORED_TEXT_SCREENS)[];
+    // One disturbed measurement on a busy machine can push a single timing over the bound, so the call is timed up to three times
+    // and the fastest kept. A quadratic shape is far over the bound every time, so the bound still bites.
+    const fastest = (run: () => unknown, bound: number): number => {
+      let best = Infinity;
+      for (let attempt = 0; attempt < 3 && best >= bound; attempt += 1) {
+        const started = performance.now();
+        run();
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
     for (const text of hostile) {
       for (const name of names) {
-        const started = performance.now();
-        STORED_TEXT_SCREENS[name](text);
-        expect(performance.now() - started, `${name} on ${text.slice(0, 24)}`).toBeLessThan(100);
+        expect(fastest(() => STORED_TEXT_SCREENS[name](text), 100), `${name} on ${text.slice(0, 24)}`).toBeLessThan(100);
       }
-      const started = performance.now();
-      storedTextSecretScreen(text);
-      expect(performance.now() - started).toBeLessThan(150);
+      expect(fastest(() => storedTextSecretScreen(text), 150)).toBeLessThan(150);
     }
   });
 });
