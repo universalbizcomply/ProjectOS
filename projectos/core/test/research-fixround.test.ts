@@ -240,9 +240,10 @@ describe('M1: the extractor is linear on hostile markup', () => {
         const started = performance.now();
         out = extractReadableText(input);
         best = Math.min(best, performance.now() - started);
+        // Every try's result is checked, so a retry for time cannot discard a wrong result.
+        expect(out === null || typeof out.text === 'string').toBe(true);
       }
       expect(best).toBeLessThan(200);
-      expect(out === null || typeof out.text === 'string').toBe(true);
     });
   }
 
