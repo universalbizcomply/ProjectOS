@@ -10,5 +10,6 @@
   "decision": "close",
   "note": "Closure approved on the supplied evidence. All 17 G4 requirements are reported satisfied, required validators and checks passed, reviews are complete, and no unresolved findings are reported. The remote is reconciled, the working tree is clean, and no substantive changes have occurred since the evidence subject head. No protected effects occurred or residual HIGH findings require owner acceptance. This decision is based on the supplied evidence record rather than independently rerun validation. Final closure and commitment remain with the owner.",
   "ownerAcceptedFindings": [],
-  "requestDigest": "sha256:274fe599b2bdf9699d8d39ab2f177d88fa6d7bad6375ff5fb2259c31452b6058"
+  "requestDigest": "sha256:274fe599b2bdf9699d8d39ab2f177d88fa6d7bad6375ff5fb2259c31452b6058",
+  "consumedAt": "2026-12-30T17:04:41.194Z"
 }

@@ -2,7 +2,7 @@
   "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
   "project": "projectos",
   "objective": "Small proof of the governed chain, placed before the RBT phase so that it is the first incomplete phase. Adds one pure test that pins two existing constants of the plan intake (MIN_OBJECTIVE_CHARS and OBJECTIVES_REL) and one short note. No product behaviour changes. It repeats the work of runs 14 to 17. This phase reserves only the standing protections to the owner, so an ordinary commit and an ordinary push of the run branch are technical continuations the loop performs itself when the gatekeeper approves them under the committed delegation.",
-  "status": "awaiting_closure",
+  "status": "closed",
   "history": [
     {
       "from": "draft",
@@ -45,6 +45,13 @@
       "by": "advisor",
       "at": "2026-12-30T16:35:19.859Z",
       "note": "work complete; the loop recorded this and awaits the owner, after a recorded gate decision"
+    },
+    {
+      "from": "awaiting_closure",
+      "to": "closed",
+      "by": "advisor",
+      "at": "2026-12-30T17:04:41.193Z",
+      "note": "closed by the closure transport on the owner-committed record (InteractiveGatekeeperDecision) — closed by ChatGPT under the projectos-scoped phase-closure delegation, decision CLDEC-39f8f01e51a9a91e75252448"
     }
   ]
 }
