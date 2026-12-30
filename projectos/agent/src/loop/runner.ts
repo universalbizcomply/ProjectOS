@@ -2084,11 +2084,14 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
     // records and named the candidate again. The entries captured into this very question are held to the seal here, outside
     // the lifecycle paths, exactly as the checked candidate is held just above. Not on the unattended route, where the
     // candidate was committed between the two, nor on a review-only pass, which is held to its recorded digest further up.
-    if (reviewSeal !== null && reviewOnlyOn === null && !unattendedHostRoute()) {
+    // THE SEAL IS SPENT HERE, WHATEVER HAPPENS NEXT: it was taken for this question and is never held against a later one
+    // (an attempt the gatekeeper sends back, a degraded retry, the exhausted-budget question).
+    const sealForThisQuestion = reviewSeal;
+    reviewSeal = null;
+    if (sealForThisQuestion !== null && reviewOnlyOn === null && !unattendedHostRoute()) {
       const captured: CandidateIdentity | null = reviewedCandidate;
-      if (captured === null || candidateDigest(workOf(captured.entries)) !== reviewSeal.remainingDigest) {
+      if (captured === null || candidateDigest(workOf(captured.entries)) !== sealForThisQuestion.remainingDigest) {
         lines.push('  no question is put to the gatekeeper: the candidate changed between the review seal and the question');
-        reviewSeal = null;
         stop = {
           code: 'REVIEW_OUTSTANDING',
           detail: 'the candidate changed between the independent review\'s seal and the question, so the review does not cover what would be asked about and nothing was put to the gatekeeper. Run the phase again.',
@@ -2309,6 +2312,8 @@ export function runLoop(sys: System, root: string, options: RunOptions = {}): Ru
   let approvedGrantOnRetry = false;
   for (;;) {
     creditedAtLastDecision = [];
+    // A seal is of one attempt's review and is for one question (see `applyReviewerAnswer`); no attempt begins with one.
+    reviewSeal = null;
     let recordSnapshot: { findingsText: string | null; effectsText: string | null };
     let checks: readonly CheckResult[];
     let precheckCandidate: ReturnType<typeof computeCandidateIdentity>;

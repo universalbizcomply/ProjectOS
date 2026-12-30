@@ -5769,6 +5769,76 @@ describe('REVIEW-ONLY-ENTRY: an outstanding review is run again without the work
     }
   });
 
+  it('[RUN17-R1] an excluded record present at the seal and gone from the question is not named in it, and the statement says which list the seal used', () => {
+    // The phase record is among the changed entries when the review is sealed and is removed while the question is assembled.
+    // The seal left it out by the runtime's list; the question's excluded.paths names only what the question lists (ChatGPT, GKREC2-02).
+    const sys = liveWorld([]);
+    const PHASE_RECORD = `.projectops/phases/${PHASE}.json`;
+    const done = ordinary(sys, { options: { onWorkState: (s) => {
+      if (s.state === 'AWAITING_GATE') sys.removeFile(`${ROOT}/${PHASE_RECORD}`);
+      else sys.writeText(`${ROOT}/${PHASE_RECORD}`, `${JSON.stringify({ status: s.state })}\n`);
+    } } });
+    expect(done.published).toHaveLength(1);
+    const handoff = done.published[0] as InteractiveHandoff;
+    const rec = reconciledOf(handoff) as (Reconciled & { reviewed?: { how?: string } }) | undefined;
+    expect(evidenceOf(handoff).candidate.entries.map((e) => e.path)).not.toContain(PHASE_RECORD);
+    expect(rec?.excluded.paths).not.toContain(PHASE_RECORD);
+    expect(rec?.checked.matches).toBe(true);
+    expect(rec?.reviewed).toMatchObject({ established: true, matches: true });
+    expect(rec?.reviewed?.how).toContain("outside the runtime's excluded-path list (see excluded.basis)");
+    expect(rec?.reviewed?.how).not.toContain('outside excluded.paths');
+  });
+
+  it('[RUN17-R1] a seal is for one question: an attempt the gatekeeper sends back is not held to the earlier attempt\'s review', () => {
+    // Attempt 1 is checked, reviewed, sealed and asked about; the gatekeeper asks for an amendment. Attempt 2 changes the file
+    // and its worker fails. That stop carries no review, and the first attempt's seal says nothing about it (Gemini, second read).
+    const sys = liveWorld([]);
+    const { registry } = fakeAdapter();
+    const base = registry[WORKER_KIND] as WorkerAdapter;
+    let dispatched = 0;
+    const second = (): WorkerOutcome => {
+      dispatched += 1;
+      if (dispatched < 2) return { kind: 'completed', exitCode: 0, stdout: '', stderr: '', providerRef: 'ref-1' };
+      sys.writeText(SCOPED, 'export const scoped = 2;\n');
+      return { kind: 'completed', exitCode: 1, stdout: '', stderr: '', providerRef: 'ref-1' };
+    };
+    const adapters: AdapterRegistry = { [WORKER_KIND]: { ...base, review: (_s, _w, _b, i) => line(i, { verdict: 'APPROVE' }), start: second, rejoin: second } };
+    const port = nodeInteractivePort(sys, ROOT, { waitMs: 0 });
+    const published: InteractiveHandoff[] = [];
+    const deps = {
+      mode: 'interactive' as const,
+      consumedDecisionIds: [] as string[],
+      interactive: {
+        ...port,
+        publishRequest: (question: InteractiveQuestion) => {
+          const out = port.publishRequest(question);
+          const h = question as InteractiveHandoff;
+          published.push(h);
+          if (out === 'written') {
+            const amend = published.length === 1;
+            sys.writeText(`${GATE_DIR}/${h.requestId}.decision.json`, `${JSON.stringify({
+              ...h.decisionTemplate, decision: amend ? 'AMENDMENT_REQUIRED' : 'DO_NOT_PROCEED', reason: 'reviewed', nextClaudeInstruction: amend ? 'tighten the scoped file' : 'stop',
+              ...(amend ? { correctionPaths: ['src/scoped.ts'] } : {}),
+              allowedActions: amend ? ['implement'] : [], forbiddenActions: ['commit', 'push', 'phase-closure'], ownerApprovalRequired: !amend, decidedAt: NOW,
+            }, null, 2)}\n`);
+          }
+          return out;
+        },
+      },
+    };
+    const r = runLoop(sys, ROOT, { adapters, expectedDecider: 'ChatGPT', gatekeeper: deps });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(dispatched).toBe(2);
+    expect(r.lines.join('\n')).toContain('correcting under gatekeeper direction');
+    expect(r.lines.join('\n')).not.toContain('the candidate changed between the review seal and the question');
+    expect(r.stop?.detail ?? '').not.toContain('between the independent review');
+    // The second attempt's own stop is what is asked about, and that question relates no review to its candidate.
+    expect(published).toHaveLength(2);
+    expect(reconciledOf(published[1] as InteractiveHandoff)?.reviewed?.established === true).toBe(false);
+    expect(r.stop?.code).toBe('WORKER_REFUSED');
+  });
+
   it('[contract 3, I2] an attempt never inherits another\'s: after a correction the checked candidate is the second attempt\'s own', () => {
     const p = preserved();
     const evidence = evidenceOf(JSON.parse(p.sys.read(`${GATE_DIR}/${p.requestId}.request.json`) ?? '{}') as InteractiveHandoff);

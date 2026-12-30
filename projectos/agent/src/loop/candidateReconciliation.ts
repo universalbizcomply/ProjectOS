@@ -20,7 +20,7 @@
 import type { CandidateEntry } from '@projectos/core';
 import { candidateDigest } from './candidateIdentity.js';
 
-/** What the runner recorded when the review seal was taken: see `reviewSealOf` in the runner. */
+/** What the runner recorded when the review seal was taken: see `reviewSeal` in the runner. */
 export interface ReviewSeal {
   /** The digest the independent review recorded for the candidate it read. */
   readonly reviewedCandidateDigest: string;
@@ -109,7 +109,7 @@ export function reconcileCandidate(input: {
       matches: remainingDigest === input.reviewSeal.remainingDigest,
       how:
         'Immediately before this question the whole candidate, less only this session\'s evidence and reviewer records, had ' +
-        'the digest the review recorded (reviewedCandidateDigest). The entries of that sealed candidate outside excluded.paths ' +
+        'the digest the review recorded (reviewedCandidateDigest). The entries of that sealed candidate outside the runtime\'s excluded-path list (see excluded.basis) ' +
         'had sealedRemainingDigest. matches says whether remaining.digest is that digest. The excluded paths may have changed ' +
         'since the seal and are not compared.',
     },
