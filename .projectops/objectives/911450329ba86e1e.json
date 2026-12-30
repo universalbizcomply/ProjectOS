@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "objectiveId": "911450329ba86e1e",
+  "objective": "Governed proof run 18: pin two plan intake constants with one pure test and one note, on the delegated continuation route",
+  "authoritative": false,
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/run18-proof",
+  "baseHead": "05eaf8cc492372cac7f10c4ea30f1b72cc9816c9",
+  "submittedAt": "2026-12-30T16:20:39.473Z",
+  "submittedBy": "owner",
+  "instructionShaped": false
+}
