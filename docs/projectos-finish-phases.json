@@ -3032,6 +3032,40 @@
       ]
     },
     {
+      "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN17",
+      "title": "Governed proof run 17: pin two plan intake constants with one pure test",
+      "description": "Small proof of the governed chain, placed before the RBT phase so that it is the first incomplete phase. Adds one pure test that pins two existing constants of the plan intake (MIN_OBJECTIVE_CHARS and OBJECTIVES_REL) and one short note. No product behaviour changes. It repeats the work of runs 14 to 16. This phase reserves only the standing protections to the owner, so an ordinary commit and an ordinary push of the run branch are technical continuations the loop performs itself when the gatekeeper approves them under the committed delegation.",
+      "scope": "The worker's product is exactly two files: the test projectos/agent/test/governedProofRun17.test.ts and the note docs/finish/PROJECTOS-GOVERNED-PROOF-RUN17.md. Besides them the worker writes only the reports the loop requires of the worker (.projectops/execution/<session>.findings.json and .projectops/execution/<session>.attempt-NNN.effects.json). The loop's and the owner's own records under .projectops/ change during a governed run and are not worker output: the other records under .projectops/execution/, the phase record under .projectops/phases/, the plan's current-state file at the path the project configuration declares, the work record .projectops/work.v1.json, and, when the gatekeeper or an owner gate is involved, the records under .projectops/gatekeeper-interactive/ and .projectops/gatekeeper-decisions/, the gatekeeper ledger and thread files, and the owner gate receipts under .projectops/gates/. A change to any other file is outside the scope.",
+      "writePaths": [
+        "projectos/agent/test/governedProofRun17.test.ts",
+        "docs/finish/PROJECTOS-GOVERNED-PROOF-RUN17.md"
+      ],
+      "exclusions": [
+        "The worker changes nothing under projectos/agent/src/, projectos/core/, projectos/validators/, .projectops/authority/, .projectops/project-config.json or docs/projectos-finish-phases.json, and no file other than its two product files and the reports the loop requires of the worker (.projectops/execution/<session>.findings.json and .projectops/execution/<session>.attempt-NNN.effects.json)."
+      ],
+      "dependsOn": [],
+      "acceptanceCriteria": [
+        "The new test file projectos/agent/test/governedProofRun17.test.ts imports MIN_OBJECTIVE_CHARS and OBJECTIVES_REL from planIntake (projectos/agent/src/planIntake.ts, via '../src/planIntake.js' under NodeNext ESM) and asserts they equal 20 and '.projectops/objectives'.",
+        "The note docs/finish/PROJECTOS-GOVERNED-PROOF-RUN17.md names the phase (PROJECTOS-GOVERNED-PROOF-RUN17) and its one test file (projectos/agent/test/governedProofRun17.test.ts).",
+        "Apart from its two product files (projectos/agent/test/governedProofRun17.test.ts and docs/finish/PROJECTOS-GOVERNED-PROOF-RUN17.md) and the reports the loop requires of the worker (.projectops/execution/<session>.findings.json and .projectops/execution/<session>.attempt-NNN.effects.json), the worker adds, changes or removes no repository file. The loop's and the owner's own records under .projectops/ change during a governed run and are not worker output: the other records under .projectops/execution/, the phase record under .projectops/phases/, the plan's current-state file at the path the project configuration declares, the work record .projectops/work.v1.json, and, when the gatekeeper or an owner gate is involved, the records under .projectops/gatekeeper-interactive/ and .projectops/gatekeeper-decisions/, the gatekeeper ledger and thread files, and the owner gate receipts under .projectops/gates/. A change to any other file is a scope failure.",
+        "validate-no-secrets and the configured checks (core-tests, agent-tests, agent-typecheck) pass."
+      ],
+      "riskLevel": "low",
+      "autonomyLevel": "gated-execution",
+      "requiredValidators": [
+        "validate-no-secrets"
+      ],
+      "requiredReviews": [
+        "Claude self-review",
+        "ECC CODE review"
+      ],
+      "requiredBrowserProof": false,
+      "requiredOwnerGates": [
+        "secrets-handling",
+        "payment-or-live-charge"
+      ]
+    },
+    {
       "riskLevel": "medium",
       "autonomyLevel": "gated-execution",
       "requiredBrowserProof": false,
