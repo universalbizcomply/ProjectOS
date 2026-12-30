@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "briefId": "PROJECTOS-GOVERNED-PROOF-RUN18@2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "generatedAt": "2026-12-30T16:21:18.627Z",
+  "projectId": "projectos",
+  "projectName": "ProjectOS",
+  "repository": {
+    "root": "D:\\worktrees\\run18",
+    "remote": "universalbizcomply/ProjectOS",
+    "branch": "a9g/run18-proof",
+    "head": "2cc3a71362b6e21d3376f450c22246e8c8e75f10"
+  },
+  "plan": {
+    "path": "D:\\worktrees\\run18/.projectops/plan-911450329ba86e1e-962e5e46a5a7.json",
+    "planId": "plan-911450329ba86e1e-962e5e46a5a7",
+    "planVersion": "1.46"
+  },
+  "phase": {
+    "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+    "description": "Small proof of the governed chain, placed before the RBT phase so that it is the first incomplete phase. Adds one pure test that pins two existing constants of the plan intake (MIN_OBJECTIVE_CHARS and OBJECTIVES_REL) and one short note. No product behaviour changes. It repeats the work of runs 14 to 17. This phase reserves only the standing protections to the owner, so an ordinary commit and an ordinary push of the run branch are technical continuations the loop performs itself when the gatekeeper approves them under the committed delegation.",
+    "dependsOn": [],
+    "acceptanceCriteria": [
+      "The new test file projectos/agent/test/governedProofRun18.test.ts imports MIN_OBJECTIVE_CHARS and OBJECTIVES_REL from planIntake (projectos/agent/src/planIntake.ts, via '../src/planIntake.js' under NodeNext ESM) and asserts they equal 20 and '.projectops/objectives'.",
+      "The note docs/finish/PROJECTOS-GOVERNED-PROOF-RUN18.md names the phase (PROJECTOS-GOVERNED-PROOF-RUN18) and its one test file (projectos/agent/test/governedProofRun18.test.ts).",
+      "Apart from its two product files (projectos/agent/test/governedProofRun18.test.ts and docs/finish/PROJECTOS-GOVERNED-PROOF-RUN18.md) and the reports the loop requires of the worker (.projectops/execution/<session>.findings.json and .projectops/execution/<session>.attempt-NNN.effects.json), the worker adds, changes or removes no repository file. The loop's and the owner's own records under .projectops/ change during a governed run and are not worker output: the other records under .projectops/execution/, the phase record under .projectops/phases/, the plan's current-state file at the path the project configuration declares, the work record .projectops/work.v1.json, and, when the gatekeeper or an owner gate is involved, the records under .projectops/gatekeeper-interactive/ and .projectops/gatekeeper-decisions/, the gatekeeper ledger and thread files, and the owner gate receipts under .projectops/gates/. A change to any other file is a scope failure.",
+      "validate-no-secrets and the configured checks (core-tests, agent-tests, agent-typecheck) pass."
+    ],
+    "riskLevel": "low",
+    "autonomyLevel": "gated-execution",
+    "requiredValidators": [
+      "validate-no-secrets"
+    ],
+    "requiredReviews": [
+      "Claude self-review",
+      "ECC CODE review"
+    ],
+    "requiredBrowserProof": false,
+    "requiredOwnerGates": [
+      "secrets-handling",
+      "payment-or-live-charge"
+    ]
+  },
+  "records": {
+    "briefPath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.brief.json",
+    "findingsPath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.findings.json",
+    "effectsPath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.attempt-001.effects.json",
+    "evidencePath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.evidence.json",
+    "contextPath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.context.md",
+    "effectsContract": {
+      "location": "top-level",
+      "valueType": "boolean",
+      "requiredFields": [
+        "productionTouched",
+        "deploymentOccurred",
+        "databaseMutationOccurred",
+        "externalSendOccurred",
+        "paymentOccurred",
+        "rawSecretStored"
+      ]
+    }
+  },
+  "verification": {
+    "runner": "projectos",
+    "checkIds": [
+      "core-tests",
+      "agent-tests",
+      "agent-typecheck"
+    ]
+  },
+  "boundaries": {
+    "forbiddenActions": [
+      "production-deploy",
+      "production-db-mutation",
+      "real-email-sms-whatsapp",
+      "payment-or-live-charge",
+      "force-push",
+      "use-anthropic-api",
+      "provider-credential-access",
+      "store-real-secret",
+      "modify-projectos-v2-core",
+      "modify-v2-closure-records",
+      "modify-polygo",
+      "use-openai-gatekeeper-api"
+    ],
+    "approvalGates": [
+      "commit",
+      "push",
+      "phase-closure",
+      "secrets-handling",
+      "production-deploy",
+      "production-db-mutation",
+      "real-email-sms-whatsapp",
+      "payment-or-live-charge"
+    ],
+    "protectedBranches": [
+      "main",
+      "projectos-v2-core"
+    ],
+    "productionFreeze": true
+  }
+}

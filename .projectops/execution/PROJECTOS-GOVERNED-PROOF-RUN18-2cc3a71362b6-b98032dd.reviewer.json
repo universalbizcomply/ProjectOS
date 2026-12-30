@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1",
+  "sessionId": "PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "implementerWorkerId": "claude-local",
+  "implementerKind": "claude-code-cli",
+  "reviewerWorkerId": "codex-reviewer",
+  "reviewerKind": "codex-cli",
+  "providerDistinct": true,
+  "reviewerProvider": "openai",
+  "implementerProvider": "anthropic",
+  "gatekeeperProviderOverlap": true,
+  "baseHead": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+  "candidateDigest": "sha256:a9e8ff5270b4991650ed7cc8dc09e0c846b5ff6f00f96c5b4be932e3818c8e10",
+  "nonce": "f6db5087a0124055ab85938990d6ccbc",
+  "reviewsRequested": [
+    "ECC CODE review"
+  ],
+  "reviewsPerformed": [
+    "ECC CODE review"
+  ],
+  "verdict": "APPROVE",
+  "findings": [],
+  "recordedAt": "2026-12-30T16:29:15.084Z"
+}

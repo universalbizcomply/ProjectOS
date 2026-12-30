@@ -1,0 +1,43 @@
+{
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "project": "projectos",
+  "objective": "Small proof of the governed chain, placed before the RBT phase so that it is the first incomplete phase. Adds one pure test that pins two existing constants of the plan intake (MIN_OBJECTIVE_CHARS and OBJECTIVES_REL) and one short note. No product behaviour changes. It repeats the work of runs 14 to 17. This phase reserves only the standing protections to the owner, so an ordinary commit and an ordinary push of the run branch are technical continuations the loop performs itself when the gatekeeper approves them under the committed delegation.",
+  "status": "awaiting_review",
+  "history": [
+    {
+      "from": "draft",
+      "to": "prompted",
+      "by": "implementer",
+      "at": "2026-12-30T16:21:19.059Z",
+      "note": "recorded by the autonomous loop (WAITING_AI)"
+    },
+    {
+      "from": "prompted",
+      "to": "implementing",
+      "by": "implementer",
+      "at": "2026-12-30T16:21:19.059Z",
+      "note": "recorded by the autonomous loop (WAITING_AI)"
+    },
+    {
+      "from": "implementing",
+      "to": "validating",
+      "by": "implementer",
+      "at": "2026-12-30T16:29:14.688Z",
+      "note": "recorded by the autonomous loop (VALIDATING)"
+    },
+    {
+      "from": "validating",
+      "to": "evidence",
+      "by": "implementer",
+      "at": "2026-12-30T16:30:08.755Z",
+      "note": "recorded by the autonomous loop (AWAITING_GATE)"
+    },
+    {
+      "from": "evidence",
+      "to": "awaiting_review",
+      "by": "implementer",
+      "at": "2026-12-30T16:30:08.756Z",
+      "note": "recorded by the autonomous loop (AWAITING_GATE)"
+    }
+  ]
+}

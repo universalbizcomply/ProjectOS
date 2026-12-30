@@ -3,14 +3,12 @@
   "projectId": "projectos",
   "activePlanId": "plan-911450329ba86e1e-962e5e46a5a7",
   "activePlanVersion": "1.46",
-  "currentStatus": "PLAN READY",
+  "currentStatus": "IN EXECUTION",
   "completionMethod": "phase-closure",
-  "acceptedPhaseCount": 0,
+  "acceptedPhaseCount": 57,
   "totalPhaseCount": 59,
-  "completionPercentage": 0,
-  "completedPhases": [],
-  "activePhase": null,
-  "pendingPhases": [
+  "completionPercentage": 96.6,
+  "completedPhases": [
     "PROJECTOS-FINISH-WRITEPATHS1A",
     "PROJECTOS-FINISH-MULTIPROJECT1A",
     "PROJECTOS-FINISH-API-GATEKEEPER1A",
@@ -67,21 +65,23 @@
     "PROJECTOS-HOST-SESSION-DIGEST-SEAL1A",
     "PROJECTOS-STAGE4-EXIT-PROOF1A",
     "PROJECTOS-WORKER-RECORDS-SCRATCH-COMMIT1A",
-    "PROJECTOS-HOST-REQUEST-STORE-SEAL1A",
-    "PROJECTOS-GOVERNED-PROOF-RUN18",
+    "PROJECTOS-HOST-REQUEST-STORE-SEAL1A"
+  ],
+  "activePhase": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "pendingPhases": [
     "PROJECTOS-RBT-BACKUP-CHECK1A"
   ],
   "blockedPhases": [],
   "deferredPhases": [],
   "acceptedCarryForward": [],
   "currentBranch": "a9g/run18-proof",
-  "currentHead": "a4f38ac9a9822285a01e3462a9f9548544cfbf61",
+  "currentHead": "2cc3a71362b6e21d3376f450c22246e8c8e75f10",
   "currentRemoteHead": null,
   "workingTreeStatus": "dirty",
   "currentRisks": [],
   "currentBlockers": [],
   "lastEvidenceReference": "plan-approval decision PLANDEC-a8eb7e820438575f79358e5c",
-  "nextRecommendedPhase": "PROJECTOS-FINISH-WRITEPATHS1A",
-  "lastUpdated": "2026-12-30T16:21:08.911Z",
-  "updatedByRole": "gatekeeper"
+  "nextRecommendedPhase": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "lastUpdated": "2026-12-30T16:30:08.894Z",
+  "updatedByRole": "implementer"
 }

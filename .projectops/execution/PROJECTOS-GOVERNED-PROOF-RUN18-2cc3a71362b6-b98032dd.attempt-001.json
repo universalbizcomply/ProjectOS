@@ -1,0 +1,13 @@
+{
+  "kind": "projectos-attempt-record",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "sessionId": "PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd",
+  "attempt": 1,
+  "effectsPath": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.attempt-001.effects.json",
+  "judged": {
+    "effectsSha256": "395ccc50ae59801088461594d8b4ea31dbf0464630a785ce657d194558f2571f",
+    "attested": true,
+    "protectedEffects": [],
+    "recovered": false
+  }
+}

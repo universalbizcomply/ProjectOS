@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1.0.0",
+  "invocationId": "b98032ddd6f5d2c9",
+  "createdAt": "2026-12-30T16:21:17.798Z",
+  "projectId": "projectos",
+  "phaseId": "PROJECTOS-GOVERNED-PROOF-RUN18",
+  "sessionId": "PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd",
+  "repository": {
+    "root": "D:\\worktrees\\run18",
+    "branch": "a9g/run18-proof",
+    "head": "2cc3a71362b6e21d3376f450c22246e8c8e75f10"
+  },
+  "executionMode": "live",
+  "process": {
+    "pid": 35336,
+    "ppid": 26640,
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "D:\\worktrees\\run18\\projectos\\agent\\bin\\projectos.js",
+      "run",
+      "--execute",
+      "--worker",
+      "claude-local"
+    ],
+    "cwd": "D:\\worktrees\\run18"
+  },
+  "workerId": "claude-local",
+  "workerKind": "claude-code-cli",
+  "brief": {
+    "path": "D:\\worktrees\\run18/.projectops/execution/PROJECTOS-GOVERNED-PROOF-RUN18-2cc3a71362b6-b98032dd.brief.json",
+    "briefId": "PROJECTOS-GOVERNED-PROOF-RUN18@2cc3a71362b6e21d3376f450c22246e8c8e75f10",
+    "digest": "sha256:fedab0f5ab67fa2f5a1b7381baae73afacde04957f355aa2a6fc28aefbd7ef0b"
+  }
+}
