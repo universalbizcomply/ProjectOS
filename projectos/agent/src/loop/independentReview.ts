@@ -57,6 +57,7 @@ import {
   type SectionRecord,
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
+import { entryIsOnlyTheSpendMark } from './ownerGateReceipts.js';
 import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
@@ -419,10 +420,28 @@ export function reviewBaselineAnchors(sys: System, root: string, dir: string | n
   return reviewAnchorKind(sys, root, dir, sessionId, recordSha256) !== null;
 }
 
-/** Are the bytes about to be sealed for the gatekeeper still the bytes the reviewer reviewed? */
-export function candidateStillReviewed(sys: System, root: string, record: ReviewerRecord): boolean {
+/**
+ * Are the bytes about to be sealed for the gatekeeper still the bytes the reviewer reviewed?
+ *
+ * `spentOwnerGates` names the owner gates THIS pass has just bought (RUN16-R3). The receipt of each is left out of the comparison
+ * only when its one change is the spend mark the loop itself wrote (`entryIsOnlyTheSpendMark`); a receipt changed in any other
+ * way, and the receipt of any gate not named here, counts as a change like any other file.
+ */
+export function candidateStillReviewed(
+  sys: System,
+  root: string,
+  record: ReviewerRecord,
+  spentOwnerGates: readonly string[] = [],
+): boolean {
   const now = computeCandidateIdentity(sys, root);
-  return now.ok && reviewedDigest(now.identity.entries, record.sessionId) === record.candidateDigest;
+  if (!now.ok) return false;
+  const all = now.identity.entries;
+  if (reviewedDigest(all, record.sessionId) === record.candidateDigest) return true;
+  // Only when the whole candidate does not match: a review obtained AFTER a spend already covers the spent receipt.
+  const entries = all.filter(
+    (e) => !spentOwnerGates.some((gate) => entryIsOnlyTheSpendMark(sys, root, record.phaseId, gate, e)),
+  );
+  return entries.length !== all.length && reviewedDigest(entries, record.sessionId) === record.candidateDigest;
 }
 
 /**

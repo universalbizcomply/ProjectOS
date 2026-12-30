@@ -911,6 +911,10 @@ describe('INTEGRATION — the owner wait resumes through the real loop', () => {
     expect(second.lines.join('\n')).toContain(`resuming the owner wait recorded at ${subjectA}`);
     // And the decision was spent exactly once, provably.
     expect(receiptOnDisk(w.root)['consumedAt']).toBe(NOW);
+    // RUN16-R3. "Not OWNER_GATE" was satisfied by a run that stopped somewhere worse: spending the receipt edits the receipt
+    // file, and the seal counted that edit as a change after the independent review. The review must still stand.
+    expect(second.stop).not.toBe('REVIEW_OUTSTANDING');
+    expect(second.lines.join('\n')).not.toContain('the candidate changed after the independent review');
   });
 
   // HIGH 2. A turn that is going to stop for something else must not spend the owner's decision.
