@@ -65,6 +65,37 @@ export interface CheckResult {
   readonly timeoutMs?: number;
   /** True when the check was stopped at its bound. A check that did not finish has not passed. */
   readonly timedOut?: boolean;
+  /** Free and total physical memory just before the check started, or null when it could not be read. Never decides pass or fail. */
+  readonly memoryBefore?: MemoryReading | null;
+  /** The same reading, taken just after the check ended. */
+  readonly memoryAfter?: MemoryReading | null;
+}
+
+/** Physical memory at one moment, in whole megabytes. */
+export interface MemoryReading {
+  readonly freeMB: number;
+  readonly totalMB: number;
+}
+
+const BYTES_PER_MB = 1024 * 1024;
+
+/**
+ * Read free and total physical memory, for the record of what a check ran against — PROJECTOS-CHECK-CAPACITY1A.
+ *
+ * Diagnosis of a memory-starved machine was slow because no record said how much memory was free when a check
+ * ran. This is INFORMATIONAL ONLY: nothing about whether a check passes depends on it, and a reading that cannot
+ * be taken (the seam is absent, or it throws) is recorded as null rather than failing the check.
+ */
+export function readMemory(sys: System): MemoryReading | null {
+  try {
+    const m = sys.physicalMemory?.();
+    if (m === undefined) return null;
+    const freeMB = Math.floor(m.freeBytes / BYTES_PER_MB);
+    const totalMB = Math.floor(m.totalBytes / BYTES_PER_MB);
+    return Number.isFinite(freeMB) && Number.isFinite(totalMB) && freeMB >= 0 && totalMB > 0 ? { freeMB, totalMB } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -459,12 +490,14 @@ export function runCheck(sys: System, root: string, spec: CheckSpec): CheckResul
   // checks pass. Same fixed, derived path the worker gets; ProjectOS still resolves every executable
   // it launches absolutely.
   const timeoutMs = spec.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+  const memoryBefore = readMemory(sys);
   const r = sys.exec(spec.command, [...spec.args], {
     scrubCredentials: true,
     cwd: root,
     ensureSystemPath: true,
     timeoutMs,
   });
+  const memoryAfter = readMemory(sys);
   const timedOut = r.failure === 'timeout';
   return {
     id: spec.id,
@@ -478,6 +511,8 @@ export function runCheck(sys: System, root: string, spec: CheckSpec): CheckResul
     at: sys.now(),
     timeoutMs,
     ...(timedOut ? { timedOut: true } : {}),
+    memoryBefore,
+    memoryAfter,
   };
 }
 
