@@ -665,6 +665,20 @@ describe('what happened to a Codex review', () => {
     expect(r).toEqual({ kind: 'refused', detail: "the Codex reviewer's turn failed: not logged in", answered: false, reviewDiagnostics: expect.objectContaining({ commands: 0, turnCompleted: false }) });
   });
 
+  it('[evidence, early paths] a refused command on a failed turn is carried beside the refusal, and the refusal is the same without it', () => {
+    const refusedCommand = { id: 'c1', type: 'command_execution', command: 'type \\\\server\\share\\x', exit_code: 0, status: 'completed' };
+    const failed = { type: 'turn.failed', error: { message: 'not logged in' } };
+    const carrying = fakeSystem(ok(jsonl({ type: 'thread.started', thread_id: 't' }, { type: 'item.completed', item: refusedCommand }, failed))).sys;
+    const bare = fakeSystem(ok(jsonl({ type: 'thread.started', thread_id: 't' }, failed))).sys;
+    const a = codexCliAdapter.review?.(carrying, worker(), BRIEF, INSTRUCTION);
+    const b = codexCliAdapter.review?.(bare, worker(), BRIEF, INSTRUCTION);
+    expect(a?.kind).toBe('refused');
+    expect(a?.kind === 'refused' && a.detail).toBe(b?.kind === 'refused' ? b.detail : 'x');
+    expect(a?.kind === 'refused' && a.answered).toBe(b?.kind === 'refused' ? b.answered : 'x');
+    expect(a?.kind === 'refused' && a.refusedCommands).toEqual([{ rule: 'unc-path', command: expect.any(String) }]);
+    expect(b?.kind === 'refused' && 'refusedCommands' in b).toBe(false);
+  });
+
   it('an exit 0 with no completed turn is refused', () => {
     const { sys } = fakeSystem(ok(jsonl({ type: 'thread.started', thread_id: 't' })));
     const r = codexCliAdapter.review?.(sys, worker(), BRIEF, INSTRUCTION);
@@ -1208,10 +1222,11 @@ describe('Card 62 — a review is not lost to the adapter\'s own false alarms', 
   it('C: every outcome built from a stream carries the counts the same way: a turn that never completed, and a timeout', () => {
     const partial = jsonl(...head, wrapStart('w1'), cmd('c1'), wrapDone('w1'), wrapStart('w2'));
     const unfinished = codexCliAdapter.review?.(fakeSystem(ok(partial)).sys, worker(), BRIEF, INSTRUCTION);
-    expect(unfinished).toEqual({ kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', answered: false, reviewDiagnostics: expect.objectContaining({ execStarted: 2, execCompleted: 1, commands: 1, reads: 1, emptyWrappers: 1, unmatchedWrappers: 1, turnCompleted: false }) });
+    // The screened denial names travel beside the outcome for the evidence record; the kind, detail and answer are unchanged by them.
+    expect(unfinished).toEqual({ kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', answered: false, permissionDenials: ['tool_call: exec with no reported command'], reviewDiagnostics: expect.objectContaining({ execStarted: 2, execCompleted: 1, commands: 1, reads: 1, emptyWrappers: 1, unmatchedWrappers: 1, turnCompleted: false }) });
     const timedOut = codexCliAdapter.review?.(fakeSystem({ code: 1, stdout: partial, stderr: '', failure: 'timeout' }).sys, worker(), BRIEF, INSTRUCTION);
     // What a command printed is not handed on with a timeout (REVIEWER-ANSWER-INTEGRITY, T2-C01); every other line is, as it came.
-    expect(timedOut).toEqual({ kind: 'timedOut', afterMs: 600_000, stdout: jsonl(...head, wrapStart('w1'), wrapDone('w1'), wrapStart('w2')), stderr: '', reviewDiagnostics: expect.objectContaining({ execStarted: 2, commands: 1, turnCompleted: false }) });
+    expect(timedOut).toEqual({ kind: 'timedOut', afterMs: 600_000, stdout: jsonl(...head, wrapStart('w1'), wrapDone('w1'), wrapStart('w2')), stderr: '', permissionDenials: ['tool_call: exec with no reported command'], reviewDiagnostics: expect.objectContaining({ execStarted: 2, commands: 1, turnCompleted: false }) });
     for (const r of [unfinished, timedOut]) expect(reviewDiagnosticsLine(r?.reviewDiagnostics)).toContain('exec wrappers 2 started, 1 completed');
     // An executable that never started, and output past the bound, were never read as a stream: no counts.
     const notStarted = codexCliAdapter.review?.(fakeSystem({ code: 1, stdout: '', stderr: 'ENOENT', failure: 'not-started' }).sys, worker(), BRIEF, INSTRUCTION);

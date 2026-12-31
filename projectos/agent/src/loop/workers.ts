@@ -104,6 +104,12 @@ export type WorkerOutcome =
       readonly stderr: string;
       /** As on a completed run: counts of what the stream held when it was ended. Nothing decides on them. */
       readonly reviewDiagnostics?: unknown;
+      /**
+       * What the adapter screened for a person's local record on this outcome (refused commands, and the denied tool names). Beside the
+       * outcome and in neither stream. Nothing decides on it: an outcome is the same with or without it.
+       */
+      readonly refusedCommands?: unknown;
+      readonly permissionDenials?: unknown;
     }
   | {
       readonly kind: 'completed';
@@ -116,6 +122,7 @@ export type WorkerOutcome =
        * it gives. Nothing decides on them.
        */
       readonly reviewDiagnostics?: unknown;
+      readonly permissionDenials?: unknown;
       /**
        * The first few commands a reviewer adapter refused, screened and inert, each with the rule that found it (contract 4).
        * Beside the outcome and in neither stream, so nothing that reads the reviewer's output ever reads them. For a
@@ -134,6 +141,12 @@ export type WorkerOutcome =
       readonly detail: string;
       /** As on a completed run, when the adapter refused after reading a stream. Nothing decides on them. */
       readonly reviewDiagnostics?: unknown;
+      /**
+       * What the adapter screened for a person's local record on this outcome (refused commands, and the denied tool names). Beside the
+       * outcome and in neither stream. Nothing decides on it: an outcome is the same with or without it.
+       */
+      readonly refusedCommands?: unknown;
+      readonly permissionDenials?: unknown;
       /**
        * True when the stream held an ANSWER to this dispatch, even one the adapter withholds or supersedes (R2). The content is not
        * carried. The review never moves to another seat on account of a refusal that answered, and the loop records the answer.
@@ -154,6 +167,12 @@ export type WorkerOutcome =
       readonly resetAt: string | null;
       /** As on a refusal, when the adapter read a stream. Nothing decides on them. */
       readonly reviewDiagnostics?: unknown;
+      /**
+       * What the adapter screened for a person's local record on this outcome (refused commands, and the denied tool names). Beside the
+       * outcome and in neither stream. Nothing decides on it: an outcome is the same with or without it.
+       */
+      readonly refusedCommands?: unknown;
+      readonly permissionDenials?: unknown;
     };
 
 /**
