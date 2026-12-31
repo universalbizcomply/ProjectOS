@@ -593,3 +593,40 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - **Usability, stated plainly (#14 `8186187526`).** Signing in from the phone means typing a 43-character key that changes each time the page starts. A better sign-in is a later slice.
 
 **Lessons recorded.** A sentence in a contract may promise only what the code checks. Anything that depends on configuration outside the code is written as an owner-side control with its own evidence step (#14 `8171637112`).
+
+## PR #113, the Run 19 set-up, Card 154 and the Run 20 preparation (31 December)
+
+**PR #113 (capacity, Card 152; merged as `454f00e8`; F65).**
+- **What changed.** Both vitest configurations (core and agent) name the fork pool and cap it at six forks, with a minimum of one. The loop records free and total physical memory before and after each check on the check result. The reading is informational and decides nothing.
+- **Checks on the PR.** Typecheck exit 0; build exit 0; core suite 5,316 passed; agent suite 6,986 passed, 1 skipped, 1 failed. The failure was a 5-second timeout in an OAuth test that passed alone on rerun (37 of 37). Validator comparison equal to main. After the seats' repair only the touched tests were rerun (67 of 67), not the full suites.
+- **Seats.** Both PASS WITH FOLLOW-UPS. CAP-F1 to CAP-F4 and CAP2-01 to CAP2-03 stay open; they are recorded on issue #14 comments `8242149261` and `8242607950` (F66).
+- **Correction of the lead's contract note.** The note said the gatekeeper evidence text was unchanged. The check summaries are unchanged. The evidence file, which is one listed candidate entry, changes fingerprint (#14 `8242607950`).
+- **Card 153 (owner).** Before a governed run, the lead may stop one large speech application's server process, about 13 GB of memory, which the lead did not start. Only that one process. The lead reports each stop and does not restart it.
+
+**Run 19 set-up (RUN19-R4, the lead's own reconciliation failure; #14 `8242637969`; F67).**
+- Run 19 was set up from main's thin v1.47 wording of phase PROJECTOS-RBT-BACKUP-CHECK1A. A parked run branch held the owner-approved v1.51 wording, two supporting documents and a candidate of about 7,700 lines. Run 19 therefore started from nothing and re-found old findings.
+- **Owner Card 154: reuse that earlier run's work.** This settles the starting-point question left open by RUN19-R3.
+
+**Fit check for Card 154 (#14 `8242655095` and `8243445897`).**
+- The earlier candidate was applied to today's main in a new run folder. It had one conflict, in the help list in `cli.ts`, where both sides were kept. Six new files are byte-identical to the earlier candidate.
+- With it applied: typecheck exit 0; build exit 0; agent suite 7,117 passed, 2 skipped, 0 failed (1,174 seconds); core suite 5,316 passed (32 seconds); the three required validators PASS; the 187-validator comparison equals main.
+- A fit check is not a governed run.
+- **The earlier run's eight findings (six MEDIUM, two LOW).** Seven have changes in the candidate that no reviewer has read. One is a stale record line. Until they are read, none is treated as closed.
+
+**Run 20 preparation (branch `a9g/run20-rbt`; not merged, not started; F68).**
+- Commit `2413da55` brings the v1.51 definition, the two supporting documents and the delta spec entries. Commit `118495af` adds the starting-material statement.
+- **Gemini's first read of the route: BLOCK.** The starting material was not disclosed to the worker, the reviewer or the gatekeeper. There was no pre-start check. The lead's review diff was generated in a dirty tree and wrongly included three candidate files. Gemini's read of the documents: PASS WITH FOLLOW-UPS.
+- **Repairs named for the route:** a one-sentence notice in the phase description; a full origin section in the candidate's finish document; the full statement in the delta spec; a recorded pre-start check; and, if the owner allows, the gatekeeper told in the hand-over cover note.
+
+**RUN20-R1 (measured worker brief size; open; F69).**
+- The worker brief is bounded at 16,000 characters (`MAX_BRIEF_CHARS` in `projectos/agent/src/loop/brief.ts`). The definition as first committed (`2413da55`) would have produced a brief of about 16,180 characters, so the run would have been refused at start.
+- The phase now measures about 15,950 characters, with 51 characters of margin. The Card 147 sentence about the delegated commit and push moved from the description to the first exclusion, which is not part of the brief.
+- The measurement puts the new phase entry into the last real brief of this phase. It is a simulation until the dry run confirms it.
+- **Follow-up.** A phase this close to the bound cannot carry further wording. A check at plan-draft time that reports brief size would have caught this earlier. It is not built.
+
+**Loop gaps read from the code (RUN20-R2 to RUN20-R5; open; F70).** Read during the fit check and Gemini's read.
+- **RUN20-R2.** Nothing compares candidate paths with the phase's write paths after the fact. Only the worker's tool grant constrains writes, and only during its session.
+- **RUN20-R3.** Files present before the run are outside the worker sandbox and the per-attempt effects record. The loop records no author for them.
+- **RUN20-R4.** The gatekeeper's question does not carry the phase description. The reviewer summary drops finding summaries.
+- **RUN20-R5.** A phase without a correction list cannot receive gatekeeper-ordered edits. Only the loop's own retries after a review rejection re-issue the grant.
+- **Recorded residual.** The reviewer adapter withholds a reply that quotes a long hex digest it has not been told about. This phase's description cites two such digests.
