@@ -804,6 +804,31 @@ After its first pass, the worker held no write grant on the loop's ordinary retr
 
 v1.47 had not yet been decided, so this wording fix goes into the same plan version. The first exclusion of PROJECTOS-RBT-BACKUP-CHECK1A said "no fetch, pull, push, clone or remote change in any checkout". The plan importer reads `remote <word>` as a claim about the repository's remote. So it took this phrase to mean a remote named "change", and the v1.47 draft came out PLAN CONFLICT against the remote recorded in the activated v1.46 plan. The exclusion now reads "no fetch, pull, push or clone, and no change to any remote, in any checkout". The meaning is the same, and no other field changes.
 
+## Plan change after owner Card 158: PROJECTOS-RBT-BACKUP-CHECK1A is not to be run (31 Dec 2026)
+
+**Why.** Three governed runs of this phase (Runs 13, 19 and 20) were stopped by the gatekeeper with `DO_NOT_PROCEED`. On 31 Dec 2026 the owner decided (Card 158, issue #14 comment 8256775692) that the two tools are adopted as unapproved input through ordinary reviewed pull requests, that there is no further governed run of this phase, and that the plan entry is corrected by a later plan change. This is that change. The tools are on main: pull request #115 (`projectos rbt backup-check`, merged `5e729f35`) and pull request #116 (`projectos inbox carry-out`, merged `76cdcf74`), each read by two review seats.
+
+**Existing code found.** The phase is the last of 59 in `docs/projectos-finish-phases.json` and the only one not complete. Its entry on main is the v1.47 wording: it says the task is run end to end through the governed loop, and it grants nine write paths. Later wordings of the entry (up to v1.51) exist only on run branches that were not merged; this change supersedes them. The plan machinery has no "withdrawn" state for a phase. A phase removed from the source alone comes back from the active plan, and a plan-withdrawal record retires a plan file only when the new plan still has an unfinished phase.
+
+**MODIFIED (one phase entry, text and grant only).**
+- `title`, `description`, `scope`: now say the phase is not to be run through the governed loop, why, where the tools came from, and where the record is (`docs/finish/PROJECTOS-RBT-BACKUP-CHECK1A.md`).
+- `writePaths`: reduced from nine paths to one (`docs/finish/`). Every phase must name at least one path; none is to be granted.
+- `acceptanceCriteria`: replaced by two statements: no governed run is started after Card 158, and the adoption is recorded in the finish record.
+- `exclusions`: replaced by two: no governed run, attempt, correction or closure of this phase; no client project name, path or repository name in public records.
+
+**ADDED.** Nothing.
+
+**PROTECTED, unchanged.** Every other phase entry and every other field of this one (`phaseId`, `riskLevel`, `autonomyLevel`, `requiredOwnerGates`, `requiredValidators`, `requiredReviews`, `dependsOn`). No code, validator, schema or loop rule changes. The preserved run folders and their records are not touched.
+
+**Rules.**
+- The code on main was not produced under the loop's worker controls and is never described as such. Run 18 remains the loop's proof.
+- This change does not close the phase and does not mark it complete. It stays pending in the plan, worded so that a run started by mistake changes nothing.
+- When the next phase is defined, this entry is removed and the plan file that carries it is withdrawn by a plan-withdrawal record, in the same plan change.
+
+**Known gap (stated, not hidden).** Until then the loop's selection still names this phase as the next one. Nothing starts a run without the owner's card.
+
+**Owner acts.** `plan decide` on the draft made from this change, by the owner's card; then activation.
+
 ## Loop correction path — owner Cards 20a, 20b and 23 (22 Dec 2026)
 
 **Why.** Live governed runs on 22 Dec 2026 showed that an ordinary correction retry carried no write grant, so the implementer could not fix its own files (Card 20a, part 1, now done). The gatekeeper could not direct a correction, because no maximum was supplied (Card 20a, part 2). An unresolved LOW finding blocked closure for ever (Card 20b). The first design for part 2 derived the correctable files by parsing the amendment's free text and the phase scope. Eleven review rounds each found a spelling the parser missed, or an exclusion it failed to read. Card 23 replaces that with a structured design, approved by the owner: (1) ChatGPT's fix request carries an exact list of file paths as data, and any bad entry refuses the whole fix, with the instruction text granting nothing; (2) the "never touch" list is explicit, a fixed list of ProjectOS machinery plus an optional per-phase list the owner approves in the plan, and nothing is read from phase descriptions; (3) a phase with no approved per-phase list still runs, but ChatGPT cannot order fixes there until the owner approves its list. Card 20a part 1 (retries keep their write permission) and Card 20b (LOW-only leftovers may close) are unchanged.
