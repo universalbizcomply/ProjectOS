@@ -58,7 +58,7 @@ import {
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
 import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, refusedCommandDiagnostic, vouchedDigestSet } from './adapters/codexCli.js';
-import { writeReviewEvidence, type EvidenceSection, type ReviewEvidenceData } from './reviewEvidence.js';
+import { WITHHELD, writeReviewEvidence, type EvidenceSection, type ReviewEvidenceData } from './reviewEvidence.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
@@ -313,13 +313,22 @@ const DENIAL_NAME_MAX = 120;
  * are the adapter's own reasons or the CLI's tool names; they reach the stop detail, so each is made inert
  * and bounded, and one that is not a string is named as such.
  */
+/**
+ * ONE DENIAL NAME, SCREENED WHOLE AND THEN BOUNDED. The credential screen reads the full name before it is cut, so a
+ * credential-shaped run that crosses the length bound is withheld whole, never written in part (second read of PR #117).
+ */
+function denialName(name: unknown): string {
+  if (typeof name !== 'string') return 'an unnamed denial';
+  return credentialRule(name) === null ? inert(name, DENIAL_NAME_MAX) : WITHHELD;
+}
+
 function reviewerDenialNames(stdout: string): readonly string[] {
   const denials = structuredField(stdout, 'permission_denials');
   if (!Array.isArray(denials)) return [];
   return denials.map((d) => {
     const name = d !== null && typeof d === 'object' ? (d as Record<string, unknown>)['tool_name'] : undefined;
     // The same sanitiser as the reviewer's own text: control, bidi, zero-width and tag characters (ECC SECURITY LOW).
-    return typeof name === 'string' ? inert(name, DENIAL_NAME_MAX) : 'an unnamed denial';
+    return denialName(name);
   });
 }
 
@@ -514,7 +523,7 @@ function collectRefusalEvidence(evidence: PassEvidence, outcome: WorkerOutcome):
   }
   const named: unknown = screened.permissionDenials;
   const names: readonly string[] = Array.isArray(named)
-    ? named.map((n) => (typeof n === 'string' ? inert(n, DENIAL_NAME_MAX) : 'an unnamed denial'))
+    ? named.map((n) => denialName(n))
     : outcome.kind === 'completed' || outcome.kind === 'timedOut' ? reviewerDenialNames(outcome.stdout) : [];
   if (names.length > 0) evidence.denials.push({ count: names.length, denied: names.slice(0, DENIALS_SHOWN) });
 }
