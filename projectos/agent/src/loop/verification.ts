@@ -71,7 +71,7 @@ export interface CheckResult {
   readonly memoryAfter?: MemoryReading | null;
 }
 
-/** Physical memory at one moment, in whole megabytes. */
+/** Physical memory at one moment, in whole megabytes of 1024 x 1024 bytes. */
 export interface MemoryReading {
   readonly freeMB: number;
   readonly totalMB: number;
@@ -92,7 +92,7 @@ export function readMemory(sys: System): MemoryReading | null {
     if (m === undefined) return null;
     const freeMB = Math.floor(m.freeBytes / BYTES_PER_MB);
     const totalMB = Math.floor(m.totalBytes / BYTES_PER_MB);
-    return Number.isFinite(freeMB) && Number.isFinite(totalMB) && freeMB >= 0 && totalMB > 0 ? { freeMB, totalMB } : null;
+    return Number.isFinite(freeMB) && Number.isFinite(totalMB) && freeMB >= 0 && totalMB > 0 && freeMB <= totalMB ? { freeMB, totalMB } : null;
   } catch {
     return null;
   }

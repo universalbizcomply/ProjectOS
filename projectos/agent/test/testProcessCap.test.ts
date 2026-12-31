@@ -7,6 +7,7 @@ import config from '../vitest.config.js';
 
 describe('vitest process cap', () => {
   it('runs at most six test processes, and at least one', () => {
+    expect(config.test?.pool).toBe('forks');
     expect(config.test?.poolOptions?.forks).toEqual({ maxForks: 6, minForks: 1 });
   });
 });
