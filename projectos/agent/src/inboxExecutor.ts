@@ -60,6 +60,7 @@ import {
   conclusive,
   countLines,
   exitedCleanly,
+  fixedGitSystem,
   gitProblem,
   giveBackReservation,
   isInsidePath,
@@ -99,7 +100,7 @@ const SCRATCH_CONFIG = ['gc.auto=0', 'maintenance.auto=false', 'fetch.writeCommi
 
 /** Said in every receipt: what a restore check proves, and what it does not. */
 export const RESTORE_STATEMENT =
-  'The restore check reads one bundle back into an empty scratch repository. A bundle made against remote-tracking refs restores only together with the history those refs name, which its remotes hold; if the source checkout and those remote copies are both lost, the bundles alone do not bring the checkout back.';
+  'The restore check reads one bundle back into an empty scratch repository. A bundle made against remote-tracking refs restores only together with the history those refs name, as recorded in the source checkout’s remote-tracking refs on this machine; if the source checkout and that recorded history are both lost, the bundles alone do not bring the checkout back.';
 /** Said when the restored copy needed the source checkout's remote-tracking history. */
 export const PREREQUISITE_STATEMENT =
   'This copy needed history it does not hold. That history was supplied from the source checkout’s remote-tracking refs, and the copy restores only together with it.';
@@ -283,6 +284,38 @@ function destinationHolds(files: BackupFiles, destination: string): boolean {
   return kind === 'directory' || kind === 'missing';
 }
 
+/** Fixed words (T18): nothing to restore among the readable checkouts, with the checkouts not read counted, not described. */
+function nothingToRestoreStatement(notRead: number): string {
+  return `no readable checkout had commits on no remote, so there was nothing to restore from the readable checkouts; ${notRead} ${notRead === 1 ? 'checkout was' : 'checkouts were'} not read, and nothing is said about ${notRead === 1 ? 'it' : 'them'}`;
+}
+/** Fixed words: the approved backup folder could not be made where it is, and its place has not moved. */
+const CREATE_FAILED = 'the backup folder could not be created';
+/** The approved backup folder still places at exactly that path (whether or not it is made). */
+function destinationStillPlaces(files: BackupFiles, destination: string): boolean {
+  const placed = placeOf(files, destination);
+  return placed.ok && samePath(placed.path, destination);
+}
+
+/**
+ * THE FOLDER A MISSING BACKUP FOLDER WOULD BE MADE IN IS A FOLDER (P4, P6). The nearest part of its path that
+ * exists is resolved (a link is followed to where it leads) and must be a folder; a file in that place means the
+ * folder can never be made, so it is refused before any write. A folder that exists is not checked here.
+ */
+function parentsAreFolders(files: BackupFiles, destination: string): boolean {
+  if (files.kindOf(destination) !== 'missing') return true;
+  let cur = dirname(destination);
+  for (let hops = 0; hops < 4096; hops += 1) {
+    if (files.kindOf(cur) !== 'missing') {
+      const placed = placeOf(files, cur);
+      return placed.ok && files.kindOf(placed.path) === 'directory';
+    }
+    const up = dirname(cur);
+    if (up === cur) return false;
+    cur = up;
+  }
+  return false;
+}
+
 /** The approved backup folder is a real folder at exactly that path; placement first, as in `destinationHolds` (F04). */
 function stillApproved(files: BackupFiles, destination: string): boolean {
   const placed = placeOf(files, destination);
@@ -396,7 +429,10 @@ function writeBundle(run: Run, p: Planned): BundleOutcome {
   if (!destinationHolds(files, destination)) return fail(movedDestination);
   const dirs = makeDirsLedgered(files, ledger, destination);
   run.destDirs.push(...dirs.made);
-  if (!dirs.ok || !stillApproved(files, destination)) return fail(movedDestination);
+  // PR #116 repair (P6): a folder that could not be made, where its place is still the approved one, is reported
+  // as that; "a part of its path became a link" is said only when the place itself has moved.
+  if (!dirs.ok) return fail(destinationStillPlaces(files, destination) ? CREATE_FAILED : movedDestination);
+  if (!stillApproved(files, destination)) return fail(movedDestination);
   // THE NAME IS RESERVED BEFORE GIT WRITES, AND HELD: create-only, so a file that appeared since the first
   // check is never written over; every byte of the bundle then goes through this handle.
   const handle = files.reserve(p.path);
@@ -634,9 +670,11 @@ export function carryOutBackupCopy(sys: System, files: BackupFiles, root: string
 }
 
 function carryOutIn(sys: System, files: BackupFiles, root: string, tenantId: string, cardId: string, limits: BackupLimits, ledger: Ledger, claimHeld: { token: string | null }): CarryOutResult {
-  const whole = loadAllCards(sys, root, tenantId);
+  // T10: the store's history checks on the governed checkout go through the one S2 helper too (its git calls only).
+  const store = fixedGitSystem(sys);
+  const whole = loadAllCards(store, root, tenantId);
   if (!whole.ok) return refused(whole.error);
-  const h = loadCardHistory(sys, root, tenantId, cardId);
+  const h = loadCardHistory(store, root, tenantId, cardId);
   if (!h.ok) return refused(h.error);
   const card = h.value.current;
 
@@ -646,7 +684,7 @@ function carryOutIn(sys: System, files: BackupFiles, root: string, tenantId: str
   if (card.state !== 'approved') return refused(`card ${card.id} is ${card.state}; only approved cards can be carried out`);
   if (core.isExpired(card, sys.now())) {
     // The lapse is recorded by the existing check, which is given no payload: the report is never read.
-    const lapsed = executionCheck(sys, root, tenantId, card.id, unreadablePayload('the card expired before its report was read'), EXECUTOR, sys.now());
+    const lapsed = executionCheck(store, root, tenantId, card.id, unreadablePayload('the card expired before its report was read'), EXECUTOR, sys.now());
     return refused(lapsed.ok ? `card ${card.id} expired before it was carried out; nothing was done` : lapsed.error);
   }
   const details: Readonly<Record<string, string | number | boolean>> = card.exactPayload.details ?? {};
@@ -766,6 +804,8 @@ function verifyForCarryOut(sys: System, files: BackupFiles, root: string, govern
   // of the folder itself until it does, F04), outside the governed checkout.
   const destination = report.destination;
   if (!destinationHolds(files, destination)) return no(refused('the backup folder no longer resolves to the folder that was approved (a part of its path is a link), or is not a folder; nothing is written'));
+  // P4/P6: a folder that is to be made must have a folder where it would be made, checked before anything is written.
+  if (!parentsAreFolders(files, destination)) return no(refused('a part of the backup folder path is not a folder; nothing is written'));
   if (isInsidePath(governed, destination)) return no(refused('the backup folder lies inside the governed checkout'));
 
   // F02, F06: EVERY CHECKOUT THE REPORT LISTS — read or not, with commits or without — is placed, must still
@@ -778,6 +818,8 @@ function verifyForCarryOut(sys: System, files: BackupFiles, root: string, govern
     const at = `checkout ${i + 1} in the report`;
     const placed = placeOf(files, c.path);
     if (!placed.ok) return no(refused(`${at} cannot be placed (${placed.problem}); ${NEW_SCAN}`));
+    // T11: a listed checkout that IS the governed checkout, or holds it, is refused: the claim and the inbox outcome are written inside the governed checkout.
+    if (isInsidePath(placed.path, governed)) return no(refused(`${at} is or holds the governed checkout; nothing is written there`));
     const kind = files.kindOf(placed.path);
     if (kind !== 'directory') return no(refused(`${at} ${kind === 'missing' ? 'is no longer there' : 'cannot be looked at as a folder'}; ${NEW_SCAN}`));
     const id = files.idOf(placed.path);
@@ -787,6 +829,11 @@ function verifyForCarryOut(sys: System, files: BackupFiles, root: string, govern
     seenIds.set(id, i);
     checkouts.push(placed.path);
   }
+  // T06 / P4: THE REPORT ITSELF lies outside the governed checkout and every listed checkout. An approved report is
+  // not proof of where it was written, so this is checked here, before anything is created.
+  if (isInsidePath(governed, placedReport.path) || checkouts.some((c) => isInsidePath(c, placedReport.path))) {
+    return no(refused('the report lies inside a listed checkout or inside the governed checkout; it is read only from outside them'));
+  }
   if (checkouts.some((c) => isInsidePath(c, destination) || isInsidePath(destination, c))) return no(refused('the backup folder lies inside a scanned checkout, or holds one'));
   const planned = plan(report, destination);
   const targets = [...planned.map((p) => p.path), join(destination, RECEIPT_FILE)];
@@ -795,7 +842,7 @@ function verifyForCarryOut(sys: System, files: BackupFiles, root: string, govern
 
   // THE EXACT PAYLOAD, BUILT AGAIN FROM THE REPORT, AND THE EXISTING EXECUTION CHECK.
   const rebuilt = buildBackupPayload(report, reportPath, approvedSha);
-  const cleared = executionCheck(sys, root, tenantId, card.id, rebuilt, EXECUTOR, sys.now());
+  const cleared = executionCheck(fixedGitSystem(sys), root, tenantId, card.id, rebuilt, EXECUTOR, sys.now());
   if (!cleared.ok) return no(refused(cleared.error));
   return { ok: true, verified: { report, destination, checkouts, planned, targets, rebuilt } };
 }
@@ -804,7 +851,7 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
   const { report, destination, checkouts, planned, targets, rebuilt } = v;
   // ONCE THE CLAIM IS HELD, THE CARD AND THE DESTINATION ARE ASKED AGAIN: another run may have carried the
   // card out between the first check and the claim. The execution check writes nothing when it passes.
-  const again = executionCheck(sys, root, tenantId, card.id, rebuilt, EXECUTOR, sys.now());
+  const again = executionCheck(fixedGitSystem(sys), root, tenantId, card.id, rebuilt, EXECUTOR, sys.now());
   if (!again.ok) return refused(again.error);
   if (!destinationHolds(files, destination)) return refused('the backup folder no longer resolves to the folder that was approved (a part of its path is a link), or is not a folder; nothing is written');
   const standing = targets.find((t) => files.kindOf(t) !== 'missing');
@@ -877,6 +924,8 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
     // REMOTE. One the report lists with none, which now has some or could not be asked again, means it is not
     // known that there was nothing to restore: the restore check is then not run, and not passed.
     const nothingToRestore = planned.length === 0 && notConfirmedEmpty === 0;
+    // T18: the statement covers the readable checkouts only; the checkouts that were not read are counted, not described.
+    const notReadBeforeRestore = report.totals.unreadable + report.totals.partialClonesNotRead + report.totals.unsupportedNotRead;
     restore = {
       attempted: false,
       passed: nothingToRestore,
@@ -888,7 +937,9 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
       statement: null,
       scratchRemoved: true,
       detail: nothingToRestore
-        ? 'no checkout had commits on no remote, so there was nothing to restore'
+        ? notReadBeforeRestore === 0
+          ? 'no checkout had commits on no remote, so there was nothing to restore'
+          : nothingToRestoreStatement(notReadBeforeRestore)
         : planned.length === 0
           ? NOT_CONFIRMED_EMPTY_RESTORE
           : 'no bundle was fully written and verified, so no bundle was eligible for the restore check',
@@ -948,7 +999,15 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
   // not yet made, checked before any folder on the path is made, and as a real folder at that very path
   // once `writeHeldText` has made it and on the held file.
   const receiptPath = join(destination, RECEIPT_FILE);
-  const receiptWritten = destinationHolds(files, destination) && writeHeldText(files, ledger, receiptPath, receiptText, (c) => samePath(dirname(c), destination) && destinationHolds(files, destination), 'receipt') === 'written';
+  // W7 (T17): A RECEIPT PUBLICATION THAT THROWS is a failure like a false return: the outcome is still recorded, as
+  // failed, with the receipt not written. Its own open ledger item is left, so the count and the output name it.
+  let receiptWritten = false;
+  try {
+    receiptWritten = destinationHolds(files, destination) && writeHeldText(files, ledger, receiptPath, receiptText, (c) => samePath(dirname(c), destination) && destinationHolds(files, destination), 'receipt') === 'written';
+  } catch {
+    const open = ledger.entries.find((e) => e.kind === 'receipt' && e.path === receiptPath && e.outcome === 'open');
+    if (open !== undefined) ledger.left(open, 'the receipt could not be published: an error was thrown while it was written');
+  }
   // THE BACKUP-PATH FOLDERS THIS RUN MADE: published when they hold what was published; otherwise taken back.
   if (receiptWritten || ledger.entries.some((e) => e.kind === 'reservation' && e.outcome === 'published')) publishDirs(ledger, run.destDirs);
   else takeBackDirs(files, ledger, run.destDirs);
@@ -957,16 +1016,18 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
   const [copiedLine, notCopiedLine] = countLines(commitsCopied, notCopied) as [string, string];
   const notReadAtCheck = report.totals.unreadable + report.totals.partialClonesNotRead + report.totals.unsupportedNotRead;
   // COUNTS ONLY: the recorded outcome names no folder. It is cut at 500 characters, so the counts come first.
-  // Its left-behind count is the ledger's when the receipt was finalised, the claim still held.
+  // Its left-behind count is the ledger's AS IT STANDS NOW, after the receipt and the backup-path folders were settled
+  // (W7, S4): the receipt's own item, if it was left, is in it; the claim, still held, is not yet decided.
+  const leftAtOutcome = ledger.decidedLeft().length;
   const outcome =
     `${copiedLine}; ${notCopiedLine}; bundles written and checked: ${verifiedCount} of ${planned.length}; ` +
     `checkouts failed: ${failed.length}; restore check: ${restore.attempted ? (restore.passed ? 'passed' : 'failed') : restore.passed ? 'not needed' : tempProblem !== null ? `not run (${tempProblem})` : 'not run'}; ` +
     `result: ${report.totals.complete ? 'complete' : `incomplete (${notReadAtCheck} checkouts not read, ${report.totals.foldersNotListed} folders not listed)`}; ` +
-    `items left behind: ${leftAtReceipt.length}; ` +
+    `items left behind: ${leftAtOutcome}; ` +
     // ECC-F3-02, INT-01: A FIXED STATUS, never the receipt's digest: the recorded outcome holds counts and
     // fixed phrases only (T20, S4). The digest is shown in this command's own output, below.
     `receipt: ${receiptWritten ? 'written' : 'NOT written'}`;
-  const recorded = recordStoredExecution(sys, root, tenantId, card.id, succeeded, outcome, EXECUTOR, sys.now());
+  const recorded = recordStoredExecution(fixedGitSystem(sys), root, tenantId, card.id, succeeded, outcome, EXECUTOR, sys.now());
 
   const lines = [
     `${succeeded ? 'DONE' : 'FAILED'} ${card.id}: ${outcome}.`,

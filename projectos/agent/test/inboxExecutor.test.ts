@@ -319,7 +319,10 @@ describe('inbox carry-out: an approved backup-copy card', () => {
       const before = checkouts.map(snapshot);
       const id = scanned(w);
       approve(w, id);
+      const mark = w.calls.length;
       const r = inboxRun(w, 'carry-out', { id });
+      // EVERY GIT CALL MADE DURING THE CARRY-OUT, the store's history checks on the governed checkout included (T10).
+      const carried = w.calls.slice(mark);
       expect(r.code, text(r)).toBe(0);
       expect(text(r)).toContain(`DONE ${id}`);
       expect(stateOf(w, id)).toBe('done');
@@ -383,11 +386,16 @@ describe('inbox carry-out: an approved backup-copy card', () => {
       // S2: EVERY GIT CALL OF THE TWO TOOLS, the restore check's included, is the one fixed form: the fixed
       // options first, the fixed command-scope settings, the seam's isolation and a time limit; only the
       // restore check's fetches allow the local file protocol back, and nothing else.
-      const ours = w.calls.filter((c) => !(c.args[0] === '-C' && c.args[1] === w.gov));
+      const ours = carried;
       expect(ours.length).toBeGreaterThan(10);
+      expect(ours.some((c) => c.args.includes(w.gov))).toBe(true);
       for (const c of ours) {
         expect(c.cmd).toBe('git');
         expect(c.args.slice(0, GIT_FIXED_ARGS.length)).toEqual([...GIT_FIXED_ARGS]);
+        // T10 (literal, not taken from the production constants): every override is on every call.
+        for (const setting of ['core.fsmonitor=false', 'core.hooksPath=NUL', 'protocol.allow=never', 'protocol.file.allow=never', 'protocol.git.allow=never', 'protocol.ssh.allow=never', 'protocol.http.allow=never', 'protocol.https.allow=never', 'protocol.ftp.allow=never', 'protocol.ftps.allow=never', 'protocol.ext.allow=never', 'protocol.fd.allow=never']) {
+          expect(c.args).toContain(setting);
+        }
         expect(c.args.slice(GIT_FIXED_ARGS.length, GIT_FIXED_ARGS.length + 2 * GIT_BASE_CONFIG.length)).toEqual(GIT_BASE_CONFIG.flatMap((x) => ['-c', x]));
         expect(c.options?.isolatedGit).toEqual(GIT_ISOLATION);
         expect(c.options?.timeoutMs ?? 0).toBeGreaterThan(0);
@@ -2064,12 +2072,280 @@ describe('inbox carry-out: the independent review findings', () => {
       const detail = auditDetail(w, id, 'execution-failed');
       expect(detail).toContain('receipt: NOT written');
       expect(detail).toContain('bundles written and checked: 2 of 2');
+      // MEDIUM (S4/T17/W7): the left-behind count is the ledger's when the outcome is recorded, which is after the
+      // failed receipt's own item was left, so it is 1 here, as the command output names it below.
+      expect(detail).toContain('items left behind: 1');
       expect(norm(detail)).not.toContain(norm(w.dest));
       expect(text(r)).toContain('receipt: NOT written');
       expect(text(r)).toContain(`${RECEIPT_FILE} was NOT written: ${receiptPath}`);
       expect(text(r)).toContain(`LEFT BEHIND (receipt): ${receiptPath}`);
       // THE CLAIM IS RELEASED.
       expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+    },
+    T,
+  );
+});
+
+describe('inbox carry-out: repairs from both seats\' first read (PR #116)', () => {
+  /** A card made from a report written to the given file, so the report lies where the test puts it. */
+  function cardAt(w: World, report: BackupReport, reportFile: string, name: string): string {
+    const body = reportText(report);
+    writeFileSync(reportFile, body);
+    const card = buildBackupCard(report, reportFile, sha256OfText(body), 'projectos');
+    if (!card.ok) throw new Error(card.problem);
+    const file = join(w.base, `card-${name}.json`);
+    writeFileSync(file, JSON.stringify(card.card));
+    return created(w, file);
+  }
+
+  it(
+    'MEDIUM (P4/P6, T06): a backup folder whose path runs through a regular file is refused before anything is written, and the card stays approved',
+    () => {
+      const w = world();
+      const blocker = join(w.base, 'regular-file');
+      const id = scanned(w, { dest: join(blocker, 'backups') });
+      writeFileSync(blocker, 'a file, not a folder\n');
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('REFUSED');
+      expect(text(r)).toContain('a part of the backup folder path is not a folder');
+      expect(text(r)).not.toContain('became a link');
+      expect(stateOf(w, id)).toBe('approved');
+      expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+      expect(readFileSync(blocker, 'utf8')).toBe('a file, not a folder\n');
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (P6, T17): a backup folder that cannot be created for a reason other than a link is reported as that, not as a moved folder',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const files: BackupFiles = { ...w.files, makeDirs: (p) => (norm(p) === norm(w.dest) ? { ok: false, made: [], unproven: [] } : w.files.makeDirs(p)) };
+      const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain(`FAILED ${id}`);
+      expect(text(r)).toContain('not copied: the backup folder could not be created');
+      expect(text(r)).not.toContain('became a link');
+      expect(stateOf(w, id)).toBe('failed');
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (T06/P4): a report inside a checkout the report lists, or inside the governed checkout, is refused before anything is written',
+    () => {
+      const w = world();
+      scanned(w);
+      const real = readReport(join(w.out, 'report.json'));
+      for (const [name, where] of [
+        ['in-checkout', join(w.ahead, 'report.json')],
+        ['in-governed', join(w.gov, 'report.json')],
+      ] as const) {
+        const id = cardAt(w, real, where, name);
+        approve(w, id);
+        const r = inboxRun(w, 'carry-out', { id });
+        expect(r.code, `${name}: ${text(r)}`).toBe(2);
+        expect(text(r)).toContain('the report lies inside a listed checkout or inside the governed checkout');
+        expect(stateOf(w, id)).toBe('approved');
+        expect(existsSync(w.dest)).toBe(false);
+        expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+      }
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (T11): a listed checkout that is the governed checkout is refused before anything is written, and the card stays approved',
+    () => {
+      const w = world();
+      scanned(w);
+      const real = readReport(join(w.out, 'report.json'));
+      const entries = real.checkouts.map((c, i) => (i === 0 ? { ...c, path: w.gov } : c));
+      const forged = buildReport(real.createdAt, real.roots, real.destination, entries, { foldersNotListed: real.foldersNotListed, linksNotFollowed: real.linksNotFollowed, limitsReached: real.scanLimitsReached }, BACKUP_LIMITS);
+      expect(parseReport(reportText(forged), BACKUP_LIMITS).ok).toBe(true);
+      const id = created(w, cardFrom(w, forged, 'governed-listed'));
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('checkout 1 in the report is or holds the governed checkout');
+      expect(stateOf(w, id)).toBe('approved');
+      expect(existsSync(w.dest)).toBe(false);
+      expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (T17/W7): a receipt publication that throws after both bundles were verified is recorded as a failed outcome, like a false return',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const receiptPath = join(w.dest, RECEIPT_FILE);
+      const receiptHandles = new Set<number>();
+      const files: BackupFiles = {
+        ...w.files,
+        reserve: (p) => {
+          const h = w.files.reserve(p);
+          if (h !== null && p === receiptPath) receiptHandles.add(h);
+          return h;
+        },
+        writeInto: (h, t) => {
+          if (receiptHandles.has(h)) throw new Error('injected receipt write failure');
+          return w.files.writeInto(h, t);
+        },
+      };
+      const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain(`FAILED ${id}`);
+      expect(stateOf(w, id)).toBe('failed');
+      const detail = auditDetail(w, id, 'execution-failed');
+      expect(detail).toContain('receipt: NOT written');
+      expect(detail).toContain('bundles written and checked: 2 of 2');
+      expect(detail).toContain('items left behind: 1');
+      expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (T18): with no bundle planned, a report whose only checkout was not read does not say that no checkout had commits on no remote',
+    () => {
+      const w = world();
+      const only = join(w.base, 'only-unreadable');
+      const bad = join(only, 'e-unreadable');
+      mkdirSync(join(bad, '.git', 'objects', 'info'), { recursive: true });
+      mkdirSync(join(bad, '.git', 'refs', 'heads'), { recursive: true });
+      writeFileSync(join(bad, '.git', 'HEAD'), 'this is not a HEAD git can read\n');
+      writeFileSync(join(bad, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n\tbare = false\n');
+      const dest = join(w.base, 'dest-only');
+      const id = scanned(w, { root: only, out: join(w.base, 'out-only'), dest });
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(text(r)).toContain('restore check: ');
+      const restore = receiptAt(dest)['restoreCheck'] as Record<string, unknown>;
+      const detail = String(restore['detail']);
+      expect(detail).not.toContain('no checkout had commits on no remote');
+      expect(detail).toContain('1 checkout was not read');
+    },
+    T,
+  );
+
+  it(
+    'MEDIUM (T18/W5): the restore statements make no claim about what a remote holds, in the receipt or the output',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(0);
+      const claims = /remotes? (?:hold|holds|still)|remote copies|on the remote/i;
+      expect(String(receiptOf(w)['restoreStatement'])).toBe(RESTORE_STATEMENT);
+      expect(RESTORE_STATEMENT).not.toMatch(claims);
+      expect(RESTORE_STATEMENT).toContain('on this machine');
+      expect(text(r)).not.toMatch(claims);
+    },
+    T,
+  );
+
+  it(
+    'reviewer T19/F03: a report path whose existing part cannot be placed is refused before anything is created',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const reportFile = join(w.out, 'report.json');
+      const files: BackupFiles = { ...w.files, realPath: (p) => (norm(p) === norm(reportFile) ? null : w.files.realPath(p)) };
+      const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('the report path the card names is refused');
+      expect(existsSync(w.dest)).toBe(false);
+      expect(stateOf(w, id)).toBe('approved');
+      expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    'reviewer T19/F03: a backup folder whose existing prefix cannot be placed is refused before anything is created',
+    () => {
+      const w = world();
+      const extra = join(w.base, 'extra');
+      mkdirSync(extra);
+      const dest = join(extra, 'backups');
+      const id = scanned(w, { dest });
+      approve(w, id);
+      const files: BackupFiles = { ...w.files, realPath: (p) => (norm(p) === norm(extra) ? null : w.files.realPath(p)) };
+      const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('no longer resolves to the folder that was approved');
+      expect(existsSync(dest)).toBe(false);
+      expect(stateOf(w, id)).toBe('approved');
+      expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+    },
+    T,
+  );
+
+  it(
+    'LOW (T05): a backup folder whose parent became a junction after the approval is refused, and nothing is written where the junction points',
+    () => {
+      const w = world();
+      const mid = join(w.base, 'mid');
+      mkdirSync(mid);
+      const id = scanned(w, { dest: join(mid, 'backups') });
+      approve(w, id);
+      const elsewhere = join(w.base, 'elsewhere');
+      mkdirSync(elsewhere);
+      rmSync(mid, { recursive: true, force: true });
+      symlinkSync(elsewhere, mid, 'junction');
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('no longer resolves to the folder that was approved');
+      expect(readdirSync(elsewhere)).toEqual([]);
+      expect(stateOf(w, id)).toBe('approved');
+    },
+    T,
+  );
+
+  it(
+    'LOW (T17): a scratch folder that cannot be made is reported, no folder is made, and the bundles and receipt still stand',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const files: BackupFiles = { ...w.files, makeScratchDir: () => ({ ok: false, unproven: null }) };
+      const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+      expect(r.code, text(r)).toBe(2);
+      expect(text(r)).toContain('restore check: no scratch folder could be made');
+      expect(stateOf(w, id)).toBe('failed');
+      expect(w.scratch).toEqual([]);
+      expect(existsSync(join(w.dest, RECEIPT_FILE))).toBe(true);
+    },
+    T,
+  );
+
+  it(
+    'LOW (T17): a scratch repository that git cannot create is reported, its folder is removed, and the card is failed',
+    () => {
+      const w = world();
+      const id = scanned(w);
+      approve(w, id);
+      const sys: System = {
+        ...w.sys,
+        exec: (cmd, args, options) => (args.includes('init') && args.includes('--bare') ? { code: 1, stdout: '', stderr: 'injected: init refused' } : w.sys.exec(cmd, args, options)),
+      };
+      const r = inbox({ sys, root: w.gov } as CommandContext, { id }, ['carry-out'], deps(w));
+      expect(r.code, text(r)).toBe(2);
+      expect(stateOf(w, id)).toBe('failed');
+      const restore = receiptOf(w)['restoreCheck'] as Record<string, unknown>;
+      expect(restore['passed']).toBe(false);
+      expect(String(restore['detail'])).toContain('git could not answer an empty scratch repository');
+      expect(w.scratch.length).toBe(1);
+      expect(existsSync(w.scratch[0] as string)).toBe(false);
     },
     T,
   );
