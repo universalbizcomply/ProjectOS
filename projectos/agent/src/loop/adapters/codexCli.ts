@@ -1011,13 +1011,13 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
     // decoded, so a marker written with escapes and a withheld message are both seen; a run that had answered is refused, and
     // its raw streams, which may hold what was withheld, are not handed on.
     if (partial.answerRefusal !== null || partial.answered) {
-      return { kind: 'refused', detail: partial.answerRefusal ?? CODEX_ANSWERED_THEN_TIMED_OUT, reviewDiagnostics: partial.diagnostics, answered: true };
+      return { kind: 'refused', detail: partial.answerRefusal ?? CODEX_ANSWERED_THEN_TIMED_OUT, reviewDiagnostics: partial.diagnostics, answered: true, ...reportedRun(partial) };
     }
     // WHAT A COMMAND PRINTED IS NOT THE REVIEWER SPEAKING (critic finding T2-C01). The loop looks for this dispatch's marker in
     // what it is handed, to decide whether a run that said nothing may be asked once more; a command that printed the marker
     // (a grep of the brief) would end that repeat. So the lines that are whole command items are left out. Every other line
     // is handed on as it came, a line cut short by the bound included, which errs on the side of not asking again.
-    return { kind: 'timedOut', afterMs: timeoutMs, stdout: withoutCommandItems(r.stdout), stderr: r.stderr, reviewDiagnostics: partial.diagnostics };
+    return { kind: 'timedOut', afterMs: timeoutMs, stdout: withoutCommandItems(r.stdout), stderr: r.stderr, reviewDiagnostics: partial.diagnostics, ...reportedRun(partial) };
   }
   if (r.failure === 'output-overflow') {
     return {
@@ -1039,20 +1039,32 @@ function reviewOutcomeFrom(r: ExecResult, timeoutMs: number, context: CodexRevie
   // looked at, so a run that failed after writing a withheld message does not hand its raw stream on (critic finding G-01).
   // `answered` (R2): an answer existed, withheld or superseded or not, so the loop never moves the review on account of this run.
   // Only the fact is reported; the withheld content itself is not.
-  if (run.answerRefusal !== null) return { kind: 'refused', detail: run.answerRefusal, reviewDiagnostics, answered: true };
+  if (run.answerRefusal !== null) return { kind: 'refused', detail: run.answerRefusal, reviewDiagnostics, answered: true, ...reportedRun(run) };
   // THE USAGE LIMIT (O1): a subscription seat that cannot answer. Classified only on the stream's whole shape (readCodexEvents),
   // before the exit code, since the CLI exits non-zero on it. Its message, and the URLs in it, are not carried on.
   if (run.usageLimit !== null) {
-    return { kind: 'usageLimited', detail: 'the Codex reviewer reports a usage limit on its subscription', resetAt: run.usageLimit.resetAt, reviewDiagnostics };
+    return { kind: 'usageLimited', detail: 'the Codex reviewer reports a usage limit on its subscription', resetAt: run.usageLimit.resetAt, reviewDiagnostics, ...reportedRun(run) };
   }
   // A non-zero exit is reported as one; the loop refuses it. Nothing is read out of its output: it is handed on as it came.
-  if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics };
-  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics, answered: run.answered };
-  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics, answered: run.answered };
+  if (r.code !== 0) return { kind: 'completed', exitCode: r.code, stdout: r.stdout, stderr: r.stderr, providerRef: null, reviewDiagnostics, ...reportedRun(run) };
+  if (run.failure !== null) return { kind: 'refused', detail: `the Codex reviewer's turn failed: ${run.failure}`, reviewDiagnostics, answered: run.answered, ...reportedRun(run) };
+  if (!run.turnCompleted) return { kind: 'refused', detail: 'the Codex reviewer exited without reporting a completed turn', reviewDiagnostics, answered: run.answered, ...reportedRun(run) };
   // What was refused goes BESIDE the outcome (critic finding C4-C03): the envelope is searched for the reviewer's answer, and
   // a command is the reviewer's own text, so it is never put where that search, or any other reading of the reply, can see it.
   const refusedCommands = run.refusedCommands !== undefined && run.refusedCommands.length > 0 ? { refusedCommands: run.refusedCommands } : {};
   return { kind: 'completed', exitCode: 0, stdout: codexReviewEnvelope(run), stderr: r.stderr, providerRef: run.threadId, reviewDiagnostics, ...refusedCommands };
+}
+
+/**
+ * What a run screened and counted, for a person's local evidence record, attached beside the outcome on every path that read a
+ * stream (not only the completed one). Only the keys that have something in them are present. NOTHING DECIDES ON IT: the outcome
+ * kind, `answered`, `retryable` and the words of every refusal are built exactly as they were without it.
+ */
+function reportedRun(run: Pick<CodexRun, 'refusedCommands' | 'beyondReading'>): { refusedCommands?: CodexRun['refusedCommands']; permissionDenials?: string[] } {
+  return {
+    ...(run.refusedCommands !== undefined && run.refusedCommands.length > 0 ? { refusedCommands: run.refusedCommands } : {}),
+    ...(run.beyondReading.length > 0 ? { permissionDenials: [...run.beyondReading] } : {}),
+  };
 }
 
 /** Why this worker may not be started at all, or null — the same bound rule as the Claude adapter. */
