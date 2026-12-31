@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "objectiveId": "7a334f45159e4ce3",
+  "objective": "Record owner Card 158: PROJECTOS-RBT-BACKUP-CHECK1A is not to be run through the governed loop; its tools were adopted through reviewed pull requests 115 and 116",
+  "authoritative": false,
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/plan-rbt-correction",
+  "baseHead": "bc72b0bfbc4e89c9adc33378cbd0fb435401d35a",
+  "submittedAt": "2026-12-31T17:58:10.464Z",
+  "submittedBy": "owner",
+  "instructionShaped": false
+}
