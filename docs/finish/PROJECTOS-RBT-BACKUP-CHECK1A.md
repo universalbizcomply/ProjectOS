@@ -22,9 +22,9 @@ Two small tools, and nothing else:
 - `projectos rbt backup-check`: a read-only check of the git checkouts under the roots it is given. It
   writes a report and, on request, a card. Reading never writes into a checkout.
 - `projectos inbox carry-out --id <card>`: copies the commit bundles that an approved card lists to a
-  backup folder, restores each bundle into a new empty scratch repository to check it, and writes a receipt.
+  backup folder, restores the first fully written and verified bundle into a new empty scratch repository to check it, and writes a receipt.
 
-Checked against the diff of the tools' branch (`origin/a9g/rbt-adopt-executor`) from the base `32453e30`, neither tool
+Checked against the merged pull requests (PR #115 `5e729f35` and PR #116 `76cdcf74`), neither tool
 touches core, the loop, workers, closure, the gatekeeper, tenant or credential code, or `system.ts`. Both tools do
 change the shared command dispatch and the inbox command, as follows:
 
@@ -47,9 +47,7 @@ says "commits copied". The report and the card say "commits selected for copying
   except the finding ids listed under "Findings and dispositions" below.
 - At the start of Run 20, nine uncommitted files sat in the phase's write paths. They were placed there
   outside the worker's write permission check, its no-shell sandbox and its per-attempt effects record.
-  They are five new files (`projectos/agent/src/rbt/backupScan.ts`, `projectos/agent/src/commands/rbt.ts`,
-  `projectos/agent/src/inboxExecutor.ts`, `projectos/agent/test/rbtBackupScan.test.ts` and
-  `projectos/agent/test/inboxExecutor.test.ts`) and three existing files carrying the same changes, adapted
+  They are six new files (`projectos/agent/src/rbt/backupScan.ts`, `projectos/agent/src/commands/rbt.ts`, `projectos/agent/src/inboxExecutor.ts`, `projectos/agent/test/rbtBackupScan.test.ts`, `projectos/agent/test/inboxExecutor.test.ts` and `docs/finish/PROJECTOS-RBT-BACKUP-CHECK1A.md`) and three existing files carrying the same changes, adapted
   by hand to the current `main`: `projectos/agent/src/cli.ts`, `projectos/agent/src/commands/inbox.ts` and
   `projectos/agent/test/platformStop.test.ts`. Nothing about these nine files passed those controls, and
   no document should say that they did.
@@ -109,7 +107,7 @@ which reads no object, and must name this very folder.
   spaces alone, so nothing is trimmed or judged blank; only an empty file holds no entry, SEC-05);
 - it has no replacement ref, neither loose (`refs/replace/*`) nor packed;
 - its local settings file is valid UTF-8, and every line is one S1 classifies with certainty (see below);
-- every key is on the allow-list `S1_ALLOWED_SETTINGS`, in its subsection form, with an allowed value.
+- every key is on the allow-list `S1_ALLOWED_SETTINGS`, in the form its rule gives (section form for 26 keys, subsection form for 11), with an allowed value.
 
 **The allow-list** (`S1_ALLOWED_SETTINGS`), key by key. Key names are compared in lower case, as git
 compares them. "Section form" means the key is written under its section alone (`[core]`); "subsection
@@ -269,7 +267,7 @@ unreadable. That is a disclosed refusal, never a silent one.
 
 **F01: a critical read counts only when it is conclusive.** Each read that decides a count, an answer or a
 selection counts only with exit 0 **and** nothing on the error stream (`conclusive`). These are
-`rev-parse --show-toplevel`, `remote`, `status`, `symbolic-ref`, the `rev-parse --verify` calls, every
+`rev-parse --show-toplevel`, `remote`, `status`, `symbolic-ref`, `rev-parse --verify` (`HEAD^{commit}`), every
 `rev-list` (the bundle history comparison included), every `for-each-ref`, the `cat-file -t` that says what
 a tag of a tag finally names, and the restored copy's `for-each-ref --contains`. A read that ran but wrote a
 diagnostic, such as git's warning about a broken branch, tag or remote-tracking ref, or a folder it could not
@@ -364,8 +362,7 @@ Every disclosure comes from the ledger and from nothing else:
 - the receipt's `leftBehind`, `removed`, `itemsLeftBehind` and `itemsRemoved`;
 - the recorded outcome's `items left behind: N`.
 
-The receipt and the recorded outcome use the ledger as it stands when the receipt is finalised, with the
-claim still held. The command output uses the final ledger, after the claim is released. A claim that is
+The receipt uses the ledger as it stands when its contents are finalised, before receipt publication and with the claim still held. The recorded outcome uses the ledger after receipt publication and backup-path folder settlement, while the claim is still held, so a failed receipt and any unsettled folders made for it are counted. The command output uses the final ledger, after the claim is released. A claim that is
 left makes the command exit non-zero.
 
 A failed or part-written bundle copy is in the ledger as left behind, whether or not it could be hashed
@@ -626,8 +623,7 @@ or report stays untrusted even when it describes an unsupported checkout.
   counts, `statusStatement` and `removed`. carry-out refuses a report written under an earlier schema, so a card
   made from one is not carried out.
 - **What stays on this machine.** The report, the receipt, the bundles and the command output name client
-  folders, so they stay on the owner's machine. The card and the recorded outcome carry counts, the report and
-  backup folder paths (the card only) and the report's sha256, and no client name.
+  folders, so they stay on the owner's machine. The recorded outcome carries counts and fixed phrases only, with no path and no digest. The card's owner-facing text carries counts only, and its payload carries counts, the report and backup folder paths, and the report's sha256, with no client name.
 
 ## Owner steps that remain
 
@@ -645,15 +641,10 @@ This section lists the 27 review findings recorded against the three stopped run
 
 How to read the tables:
 
-- **Adopted-code note** says what the source analysis found in the adopted code, by identifier, for the reviewed
-  file. It is a claim that the code appears to address a finding. It was not verified for this document.
-- **Disposition** is "to be confirmed against the merged PR" wherever the source record gives no disposition. No
-  disposition has been inferred. The one exception is the plan entry (REC-01), whose correction Card 158 assigns to
-  a later owner-approved plan change.
-- Run 13's reviewed candidate is not the adopted state, and line numbers differ. Run 13 findings are therefore mapped
-  by identifier, not by line.
-- Run 19 reviewed a different, from-scratch implementation. Its findings were matched to the adopted design, and the
-  applicability verdicts below are the source's, not verified.
+- **Adopted-code note** says what the source analysis found in the adopted code, by identifier, for the reviewed file. Where the merged code or tests contradicted a note, the note was corrected here. A note that was not re-checked is the source's, and is not restated as fact.
+- **Disposition** was checked against the merged code and the named tests of PR #115 (`5e729f35`) and PR #116 (`76cdcf74`). Where a test exists, it is named by its title. "Open follow-up" marks a gap that remains. "Not confirmed" says what could not be found. The tests were read, not run, for this document. No disposition is taken from a review seat's verdict, because the seats reviewed whole pull requests, not these ids.
+- Run 13's reviewed candidate is not the adopted state, and line numbers differ. Run 13 findings are therefore mapped by identifier, not by line.
+- Run 19 reviewed a different, from-scratch implementation. Its applicability verdicts are the source's. The dispositions were checked against the adopted code.
 
 ### Run 13 (8 findings: 6 MEDIUM, 2 LOW)
 
@@ -663,32 +654,32 @@ not analysed for this document.
 | Id | Severity | Finding (short) | Adopted-code note | Disposition |
 | --- | --- | --- | --- | --- |
 | REC-01 | LOW | The phase record's objective describes superseded behaviour (branch-only selection, restore keyed on a configured remote, an upper-bound changed-file count). | Not applicable: the record file is not part of PR #115 or #116. | Correction of the plan entry is a later plan change that the owner approves (Card 158). |
-| ECC-F3-01 | MEDIUM | A single readable checkout listed with no commits gains a commit after the scan, yet the receipt and output said "no checkout had commits on no remote". Disclosure of the mismatch was asked for. | The re-check (`confirmNothingToCopy`) and the `NOT_CONFIRMED_EMPTY_RESTORE` detail are claimed in the executor; a named regression test is claimed. | To be confirmed against the merged PR. |
-| ECC-F3-02 | MEDIUM | The receipt's SHA-256 was passed into the recorded outcome, against the counts-and-fixed-phrases rule. Only a fixed receipt status was asked for. | The recorded outcome uses the fixed text `receipt: written`; the digest appears only in command output. A test asserts no 40 to 64 character hex run in the stored detail. | To be confirmed against the merged PR. |
-| ECC-F4-01 | MEDIUM | `settingsVerdict` returned "unsupported" on an unclassifiable promisor value before reading a later partial-clone key. | The verdict checks partial-clone keys across every line first. Regression cases use `promisor = invalid` followed by `extensions.partialclone`. | To be confirmed against the merged PR. |
-| ECC-F5-01 | MEDIUM | The ECC-05 test forced the copy to fail, so the destination-hash check was untested when the copy succeeds. | A test is claimed where the copy succeeds and the destination hash is unreadable or differs. | To be confirmed against the merged PR. |
-| ECC-F5-02 | MEDIUM | No test fails receipt publication after successful bundles, so that disclosure and cleanup were untested. | The receipt decision and its disclosure exist in the executor. No test for the receipt write failure was located. | To be confirmed against the merged PR. |
-| FILES7-ECC-01 | LOW | The fixed-git test assertion was compared with production constants, so removing an override from the constant also removed it from the expectation. | The test asserts each required override as a literal. | To be confirmed against the merged PR. |
-| INT-01 | MEDIUM | The receipt SHA-256 reached the stored audit detail that the inbox store persists. | Same change as ECC-F3-02. `inboxStore.ts` is changed by neither PR. | To be confirmed against the merged PR. |
+| ECC-F3-01 | MEDIUM | A single readable checkout listed with no commits gains a commit after the scan, yet the receipt and output said "no checkout had commits on no remote". Disclosure of the mismatch was asked for. | The re-check (`confirmNothingToCopy`) and the `NOT_CONFIRMED_EMPTY_RESTORE` detail are claimed in the executor; a named regression test is claimed. | Addressed in merged PR #116 (`76cdcf74`). Test "reviewer ECC-F3-01: the only readable checkout, listed with no commits on no remote, gets a commit after the scan: the receipt and the output say the selection changed, and claim no passed restore". |
+| ECC-F3-02 | MEDIUM | The receipt's SHA-256 was passed into the recorded outcome, against the counts-and-fixed-phrases rule. Only a fixed receipt status was asked for. | The recorded outcome uses the fixed text `receipt: written`; the digest appears only in command output. A test asserts no 40 to 64 character hex run in the stored detail. | Addressed in merged PR #116 (`76cdcf74`). Test "writes one checked bundle per checkout with commits on no remote, the receipt, proves one restores with the history it needs, and is recorded done" asserts that the recorded outcome holds no 40 to 64 character hex run and shows `receipt: written`. |
+| ECC-F4-01 | MEDIUM | `settingsVerdict` returned "unsupported" on an unclassifiable promisor value before reading a later partial-clone key. | The verdict checks partial-clone keys across every line first. Regression cases use `promisor = invalid` followed by `extensions.partialclone`. | Addressed in merged PR #115 (`5e729f35`). Test "reads a boolean as git does, and gives each partial-clone setting its own category (criterion 14)" asserts that `promisor = invalid` followed by `extensions.partialclone` is a partial clone. |
+| ECC-F5-01 | MEDIUM | The ECC-05 test forced the copy to fail, so the destination-hash check was untested when the copy succeeds. | A test is claimed where the copy succeeds and the destination hash is unreadable or differs. | Addressed in merged PR #116 (`76cdcf74`). Test "reviewer ECC-F5-01: a bundle copied whole whose destination hash cannot be read, or differs, is not verified: failed, no commits copied for it, disclosed, and the other bundle kept". |
+| ECC-F5-02 | MEDIUM | No test fails receipt publication after successful bundles, so that disclosure and cleanup were untested. | The receipt decision and its disclosure exist in the executor, and a test covers a receipt that cannot be published. | Addressed in merged PR #116 (`76cdcf74`). Test "reviewer ECC-F5-02: a receipt that cannot be published after both bundles were verified fails the card, keeps the bundles, discloses the receipt path and releases the claim". |
+| FILES7-ECC-01 | LOW | The fixed-git test assertion was compared with production constants, so removing an override from the constant also removed it from the expectation. | The test asserts each required override as a literal. | Partly addressed. The carry-out test "writes one checked bundle per checkout with commits on no remote, the receipt, proves one restores with the history it needs, and is recorded done" asserts each override as a literal. Not confirmed for the check tool: its test "makes every git call of the production identity chain with the S2 fixed arguments, configuration, isolation and time limit (T10, S2)" (merged PR #115 (`5e729f35`)) still compares with the production constants `GIT_FIXED_ARGS` and `GIT_BASE_CONFIG`. |
+| INT-01 | MEDIUM | The receipt SHA-256 reached the stored audit detail that the inbox store persists. | Same change as ECC-F3-02. `inboxStore.ts` is changed by neither PR. | Addressed in merged PR #116 (`76cdcf74`), as ECC-F3-02: the recorded outcome holds no digest (same test). |
 
 ### Run 19 (14 findings: 7 HIGH, 7 MEDIUM)
 
 | Id | Severity | Finding (short) | Source's applicability verdict and adopted-code note | Disposition |
 | --- | --- | --- | --- | --- |
-| files-1/1.F1 | HIGH | `--card` is not refused inside a scanned checkout, so a card written there after the scan changes the checkout. | Applies. `rbt.ts` refuses a `--card` inside any scanned checkout; a test for the scanned-checkout case was not located. | To be confirmed against the merged PR. |
-| files-1/2.F2 | HIGH | Output containment is checked lexically, so a junction or symlink ancestor could redirect a report, bundle or receipt. | Applies. `physicalPlaceOf` is used for the report's output path. No physical check on the executor's bundle and receipt writes was located. | To be confirmed against the merged PR. |
-| files-1/3.F3 | HIGH | The bundle step recomputes remotes and counts without comparing them with the approval, so a remote lost after approval can widen the copy. | Applies. The commit set and count are compared with the approved entry before and after copying (`changedSinceApproval`). Whether a remote-only change alone is refused was not confirmed. | To be confirmed against the merged PR. |
-| files-1/4.F4 | MEDIUM | Scratch cleanup in the restore check removes a folder recursively after an init that may fail. | Partly applies. The scratch folder is made by the command's own helper, ledgered and removed by identity. Whether that answers the collision concern is unclear. | To be confirmed against the merged PR. |
-| files-1/5.F5 | MEDIUM | Whole-file hashing of binary bundles could exhaust memory. | Does not apply as worded: there is no whole-file helper; hashing streams through a fixed-size buffer. | Not applicable as worded (source's verdict); to be confirmed against the merged PR. |
-| files-2/1.F2-01 | HIGH | The scan stops silently at the depth limit, and deeper checkouts can be absent without disclosure. | Applies. Reaching `maxDepth (64)` is named in the report and makes the result incomplete. Whether independent nested checkouts beneath a checkout are found is unclear. | To be confirmed against the merged PR. |
-| files-2/2.F2-02 | MEDIUM | No test injects a failure of the newest-commit presence check after fetches succeed. | Applies. No such test was located. | To be confirmed against the merged PR. |
-| files-3/1.RBT-R4-01 | MEDIUM | Tests check count labels without their numbers in card text. | Applies. The changed-file value is asserted in report text; the commit-count value in card text was not located. | To be confirmed against the merged PR. |
-| integration/1.INT-01 | HIGH | Output containment uses normalised path text (the same concern as files-1/2.F2). | Applies, on the same evidence. No test with aliased output paths was located. | To be confirmed against the merged PR. |
-| integration/2.INT-02 | HIGH | A card path inside a checkout is not tested. | Applies. The refusal exists (as files-1/1.F1); the scanned-checkout test was not located. | To be confirmed against the merged PR. |
-| integration/3.INT-03 | HIGH | The approval does not bind the source identity or ref tips, and the restore check takes its expected commit from the live source. | Applies. The live newest commit is compared with the approved one before copying and again after. A source-change test exists; a remote-removal case was not located. | To be confirmed against the merged PR. |
-| integration/4.INT-04 | MEDIUM | History helpers in `inboxStore.ts` run git without the fixed options or time limits. | Applies to `inboxStore.ts`, which neither PR changes. The executor's own git calls take the fixed arguments. Whether the test covers the store's calls is unclear. | To be confirmed against the merged PR. |
-| integration/5.INT-05 | MEDIUM | Two carry-outs can overlap, because the execution check and the record are locked separately. | Applies. The only lock is the per-card claim. No simultaneous-attempt test was located. | To be confirmed against the merged PR. |
-| integration/6.INT-06 | MEDIUM | Scratch folder ownership and collision handling. | Partly applies (see files-1/4.F4). Initialisation-failure and collision tests were not located. | To be confirmed against the merged PR. |
+| files-1/1.F1 | HIGH | `--card` is not refused inside a scanned checkout, so a card written there after the scan changes the checkout. | Applies. The check tool refuses a `--card` inside a discovered checkout; the test named in the disposition asserts this. | Addressed in merged PR #115 (`5e729f35`). Test "T06: --card and --dest inside a discovered checkout (directly or through a junction) and a --dest holding one are refused (T06)". |
+| files-1/2.F2 | HIGH | Output containment is checked lexically, so a junction or symlink ancestor could redirect a report, bundle or receipt. | Applies. Both commands place paths through `placeOf`, which resolves links and junctions and calls `physicalPlaceOf` for paths with dots. The executor checks placement and the held file's identity on each bundle and receipt write (`destinationHolds`, `writeHeldText`). | Addressed in merged PR #115 (`5e729f35`) and PR #116 (`76cdcf74`). Tests: "T06: --card and --dest inside a discovered checkout (directly or through a junction) and a --dest holding one are refused (T06)" (in PR #115); "LOW (T05): a backup folder whose parent became a junction after the approval is refused, and nothing is written where the junction points" (in PR #116). |
+| files-1/3.F3 | HIGH | The bundle step recomputes remotes and counts without comparing them with the approval, so a remote lost after approval can widen the copy. | Applies. The commit set and count are compared with the approved entry before and after copying (`changedSinceApproval`). Whether a remote-only change alone is refused was not confirmed. | Addressed in merged PR #116 (`76cdcf74`) for changes to commits. Test "a checkout that gained a commit after the approval is not copied, the card is recorded failed, and the unchanged one is copied". Not confirmed: a change to remotes alone, with the commit set unchanged; no test of that case was found. |
+| files-1/4.F4 | MEDIUM | Scratch cleanup in the restore check removes a folder recursively after an init that may fail. | Partly applies. The scratch folder is made by the command's own helper, ledgered and removed by identity. Whether that answers the collision concern is unclear. | Partly addressed in merged PR #116 (`76cdcf74`). Tests: "a scratch folder it cannot remove is named by path, fails the restore check, and is counted in the outcome"; "LOW (T17): a scratch folder that cannot be made is reported, no folder is made, and the bundles and receipt still stand". Not confirmed: a folder already present at the scratch path; no collision test was found. |
+| files-1/5.F5 | MEDIUM | Whole-file hashing of binary bundles could exhaust memory. | Does not apply as worded: there is no whole-file helper; hashing streams through a fixed-size buffer. | Not applicable as worded (source's verdict). Checked: neither file calls a whole-file read; the bundle hash is read in fixed-size chunks (`readSync` loops in `rbt/backupScan.ts`). |
+| files-2/1.F2-01 | HIGH | The scan stops silently at the depth limit, and deeper checkouts can be absent without disclosure. | Applies. Reaching `maxDepth (64)` is named in the report and makes the result incomplete. Independent checkouts nested inside another checkout are found and read on their own (test named in the disposition). | Addressed in merged PR #115 (`5e729f35`). Tests: "a depth or folder limit that stops the scan is named, the report says it is incomplete, and no card is written (criterion 15)"; "finds an independent checkout nested inside another checkout, and reads each on its own". |
+| files-2/2.F2-02 | MEDIUM | No test injects a failure of the newest-commit presence check after fetches succeed. | Applies. The restore copy's presence check (`for-each-ref --contains`) runs after its fetches. | Addressed in merged PR #116 (`76cdcf74`). Test "a bundle whose restored copy does not hold the newest commit on no remote records the card failed, and the scratch folder is still removed" makes that check answer that the copy holds nothing, after the fetches have succeeded. |
+| files-3/1.RBT-R4-01 | MEDIUM | Tests check count labels without their numbers in card text. | Applies. The changed-file value is asserted in report text, and the commit-count value is asserted in card text (test named in the disposition). | Addressed in merged PR #115 (`5e729f35`). Test "writes a card that passes the plain-English check, carries counts only, and keeps the two counts apart" asserts `commits selected for copying: 3` and `2 checkouts with commits on no remote` in the card text. |
+| integration/1.INT-01 | HIGH | Output containment uses normalised path text (the same concern as files-1/2.F2). | Applies, on the same evidence as files-1/2.F2. | Addressed in merged PR #115 (`5e729f35`) and PR #116 (`76cdcf74`), as files-1/2.F2. Tests: "F03: an --out, --card or --dest whose existing part has no readable real name is refused before any git call, and nothing is made" (in PR #115); "reviewer T19/F03: a report path whose existing part cannot be placed is refused before anything is created" (in PR #116). |
+| integration/2.INT-02 | HIGH | A card path inside a checkout is not tested. | Applies. The refusal exists (as files-1/1.F1), with its test. | Addressed in merged PR #115 (`5e729f35`), by the test named under files-1/1.F1. |
+| integration/3.INT-03 | HIGH | The approval does not bind the source identity or ref tips, and the restore check takes its expected commit from the live source. | Applies. The live newest commit is compared with the approved one before copying and again after. A source-change test exists; a remote-removal case was not located. | Addressed in merged PR #116 (`76cdcf74`) for commit changes. Tests: "a checkout that gained a commit after the approval is not copied, the card is recorded failed, and the unchanged one is copied"; "SEC-02: a report that keeps the right count and fingerprint but names an older, published commit as the newest is not copied, and the restore check looks for the newest commit git names now". Not confirmed: a remote removed after approval; no such case was found. |
+| integration/4.INT-04 | MEDIUM | History helpers in `inboxStore.ts` run git without the fixed options or time limits. | Applies to `inboxStore.ts`, which neither PR changes. Carry-out's own git calls, including those that reach the store, take the fixed arguments through `fixedGitSystem`. | Addressed for carry-out in merged PR #116 (`76cdcf74`). Tests: "writes one checked bundle per checkout with commits on no remote, the receipt, proves one restores with the history it needs, and is recorded done" asserts the fixed form on every git call of the run; "PR116-B2-L1 (T10/S2): carry-out asks what the checkout is through the fixed git form, with no identity override". Open follow-up: the other inbox commands were not changed, so their git calls still lack the fixed options. |
+| integration/5.INT-05 | MEDIUM | Two carry-outs can overlap, because the execution check and the record are locked separately. | Applies. The only lock is the per-card claim. No test runs two attempts at the same time. | Open follow-up. The per-card claim is the only lock (one carry-out of a card at a time, per the code's comment). Test "a card another carry-out holds: the second run is refused before anything is written and records nothing" covers a claim already held. Not confirmed: any simultaneous-attempt test. The scope document does not place this outside its threat model, so this record does not say so. |
+| integration/6.INT-06 | MEDIUM | Scratch folder ownership and collision handling. | Partly applies (see files-1/4.F4). Tests for an initialisation failure and a scratch-creation failure exist (named in the disposition). | Partly addressed in merged PR #116 (`76cdcf74`). Tests: "LOW (T17): a scratch repository that git cannot create is reported, its folder is removed, and the card is failed" (initialisation failure); "LOW (T17): a scratch folder that cannot be made is reported, no folder is made, and the bundles and receipt still stand" (creation failure). Not confirmed: no name-collision test was found. |
 
 ### Run 20 (5 findings, all MEDIUM)
 
