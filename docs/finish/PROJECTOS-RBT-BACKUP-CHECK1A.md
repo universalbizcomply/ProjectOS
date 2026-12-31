@@ -13,7 +13,7 @@
   record did not apply to it. Run 18 remains the loop's proof.
 - **The plan entry for this phase has not been corrected.** A later plan change, which is the owner's to
   approve, will correct it.
-- **Both PRs are merged.** PR #115 (the check tool and the two scope documents) merged as `5e729f35`. PR #116 (the carry-out executor) merged as `MERGE116`. The files `docs/rbt-backup-check-pilot-scope.md` and `docs/rbt-backup-check-structure.md` now resolve on `main`.
+- **Both PRs are merged.** PR #115 (the check tool and the two scope documents) merged as `5e729f35`. PR #116 (the carry-out executor) merged as `76cdcf74`. The files `docs/rbt-backup-check-pilot-scope.md` and `docs/rbt-backup-check-structure.md` now resolve on `main`.
 
 ## What the two tools are
 

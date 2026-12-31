@@ -653,10 +653,10 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - **Closed.** PR115-R2-01, PR115-R2-02 and PR115-R3-01.
 - **Final.** Both seats PASS at `bf163b27`. Full agent suite: 189 files, 7,068 passed, 2 skipped, 0 failed. 187 validators equal to main.
 
-**PR #116 (carry-out executor `projectos inbox carry-out`; Full tier; merged `MERGE116`; F71).**
+**PR #116 (carry-out executor `projectos inbox carry-out`; Full tier; merged `76cdcf74`; F71).**
 - **First reads.** Both seats BLOCK (7 MEDIUM, 2 LOW). Repair `c2358fc5` (ten items).
 - **Second reads.** Both seats BLOCK on one MEDIUM, PR116-B2-01 (folders made by the receipt publication were not settled when it throws), and PR116-B2-L1 (carry-out's identity git calls were not routed through the fixed git wrapper). Repair `7ce7b304`. Both now closed.
-- **Final.** Both seats PASS. Suite and validator results: `MERGE116`.
+- **Final.** Both seats PASS. Checks on the branch with main merged in (`ec390853`): typecheck 0; build 0; full agent suite 191 files, 7,163 passed, 2 skipped, 13 failed, all 13 in five page and sidecar test files the pull request does not touch, in a 29 minute run on a machine short of memory; those five files run alone: 127 of 127 passed; 187 validators equal to main. Merged by the lead on that evidence; the first run's failures are recorded here, not hidden.
 
 **PR #117 (review evidence: a write-once record of each review pass in the installation state folder, outside the checkout; never read back; `runner.ts` unchanged; Full tier; merged `624af18e`; F72).**
 - **First reads.** One seat PASS WITH FOLLOW-UPS. The other raised REVEV-01 to REVEV-06. Repair `ccf1eb19` (seven items).
