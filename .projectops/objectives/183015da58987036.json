@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "objectiveId": "183015da58987036",
+  "objective": "Run the first RBT Systems backup check phase through the governed loop on its v1.51 definition, starting from the disclosed uncommitted material of the earlier run (owner Card 154)",
+  "authoritative": false,
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/run20-rbt",
+  "baseHead": "051ae09d10f68aa2a6b0d0d182d19f804426155a",
+  "submittedAt": "2026-12-31T04:10:48.957Z",
+  "submittedBy": "owner",
+  "instructionShaped": false
+}

@@ -12,8 +12,8 @@
   ],
   "productionFreeze": true,
   "planMemory": {
-    "planPath": ".projectops/plan-1470b997bbc11c87-1c61e1349d8f.json",
-    "currentStatePath": ".projectops/current-state-1470b997bbc11c87-1c61e1349d8f.json"
+    "planPath": ".projectops/plan-183015da58987036-836639b0132b.json",
+    "currentStatePath": ".projectops/current-state-183015da58987036-836639b0132b.json"
   },
   "planSources": [
     "docs/projectos-autonomous-self-hosting-plan.md",
@@ -127,7 +127,9 @@
     ".projectops/plan-a43ecf9d6851eead-fa61a005a5e6.json",
     ".projectops/current-state-a43ecf9d6851eead-fa61a005a5e6.json",
     ".projectops/plan-911450329ba86e1e-962e5e46a5a7.json",
-    ".projectops/current-state-911450329ba86e1e-962e5e46a5a7.json"
+    ".projectops/current-state-911450329ba86e1e-962e5e46a5a7.json",
+    ".projectops/plan-1470b997bbc11c87-1c61e1349d8f.json",
+    ".projectops/current-state-1470b997bbc11c87-1c61e1349d8f.json"
   ],
   "allowedActions": [
     "inspect-repository",
