@@ -9,6 +9,7 @@
 import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, opendirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, type Dir } from 'node:fs';
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { freemem, totalmem } from 'node:os';
 
 export interface ExecResult {
   readonly code: number;
@@ -182,6 +183,12 @@ export interface System {
   cwd(): string;
   /** Current time as an ISO-8601 string. */
   now(): string;
+  /**
+   * Physical memory right now, in bytes. Informational only: a check records it just before and just after it runs
+   * (verification.ts), and nothing about pass or fail depends on it. Optional: an in-memory test system has none, and
+   * the reading is then recorded as unavailable. Never throws on the real system.
+   */
+  physicalMemory?(): { readonly freeBytes: number; readonly totalBytes: number };
   /** Read a UTF-8 file, or null if it does not exist. */
   readText(path: string): string | null;
   /** Write a UTF-8 file, creating parent directories as needed. */
@@ -627,6 +634,9 @@ export const nodeSystem: System = {
   },
   now() {
     return new Date().toISOString();
+  },
+  physicalMemory() {
+    return { freeBytes: freemem(), totalBytes: totalmem() };
   },
   readText(path) {
     try {
