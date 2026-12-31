@@ -1,0 +1,15 @@
+{
+  "phaseId": "PROJECTOS-RBT-BACKUP-CHECK1A",
+  "project": "ProjectOS",
+  "objective": "NOT TO BE RUN THROUGH THE GOVERNED LOOP. Owner Card 158 (2026-12-31, issue #14 comment 8256775692) adopted the two tools this phase described as unapproved input through ordinary reviewed pull requests, each read by two review seats: #115 (`projectos rbt backup-check`, merged 5e729f35) and #116 (`projectos inbox carry-out`, merged 76cdcf74). Three governed runs of this phase (Runs 13, 19 and 20) were stopped by the gatekeeper with DO_NOT_PROCEED and are preserved. The code on main was not produced under the loop's worker controls and is not evidence of the loop; Run 18 remains the loop's proof. No further governed run of this phase is to be started. Once this plan change is active, the owner parks the phase record in the state rolled_back, which the loop's selection will not move a phase from. A worker that receives this brief all the same is instructed to change nothing and to report that the phase is not to be run; that is an instruction, not a lock. The entry stays in the plan only until the next phase is defined, when it is withdrawn by a plan-withdrawal record. The adoption, what the tools do and the findings are recorded in docs/finish/PROJECTOS-RBT-BACKUP-CHECK1A.md and docs/team/findings-register.md; the pilot scope and structure the tools were read against are docs/rbt-backup-check-pilot-scope.md and docs/rbt-backup-check-structure.md. The earlier entry (owner Card 11, 2026-12-22) described this as the first real RBT Systems task run end to end through the governed loop; that did not happen.",
+  "status": "rolled_back",
+  "history": [
+    {
+      "from": "draft",
+      "to": "rolled_back",
+      "by": "implementer",
+      "at": "2026-12-31T19:02:22.817Z",
+      "note": "Not to be run (owner Card 158, parked on owner Card 159): the tools were adopted through reviewed pull requests 115 and 116 outside the governed loop. rolled_back is used here as a parking state, not as a decision to redo work."
+    }
+  ]
+}
