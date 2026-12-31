@@ -666,7 +666,7 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 
 **Open follow-ups (not closed).**
 - PR #115: `maxCheckouts` on a depth-cut folder has no test of its own. The check tool does not refuse a root that is the governed checkout; carry-out refuses such a report.
-- PR #116: the claim lock is per card, not execution-wide (outside the pilot threat model). A very large governed history has not been measured against the 120 s limit and the 64 MiB cap now on store reads.
+- PR #116: the claim lock is per card, not execution-wide. Both seats accepted this under the single-owner, non-concurrent execution model the pull request stated; the scope document does not itself rule on it, so it stays an open follow-up. A very large governed history has not been measured against the 120 s limit and the 64 MiB cap now on store reads.
 - Both tools: both seats recommend shrinking defences that lie outside the pilot threat model.
 - Run 20's five findings: the text is unrecoverable; only the ids and severity survive.
 - 25 older Run 13 finding ids, in seven reviewer records, are not analysed.
