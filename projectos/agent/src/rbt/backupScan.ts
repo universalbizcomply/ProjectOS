@@ -1604,11 +1604,13 @@ export function selectionOf(sys: System, dir: string): { ok: true; selection: Se
   // F01 / T13: "no stash" is confirmed only by a conclusive empty listing of refs/stash. `rev-parse -q` exits 1
   // with nothing on stderr for a stash ref that names a missing object too, so it cannot tell the two apart.
   // `%(objecttype)` makes git read the object: a missing object (exit 128) or a broken ref (a warning) is not
-  // conclusive, and a listed ref must name a commit.
-  const listed = runGit(sys, ['-C', dir, 'for-each-ref', '--format=%(objecttype)', 'refs/stash'], GIT_READ_TIMEOUT_MS);
+  // conclusive, and a listed ref must name a commit. R2-01: the pattern also lists refs/stash/* (a prefix followed
+  // by a slash), so only the line whose refname is EXACTLY refs/stash is the stash. Ref names hold no spaces.
+  const listed = runGit(sys, ['-C', dir, 'for-each-ref', '--format=%(refname) %(objecttype)', 'refs/stash'], GIT_READ_TIMEOUT_MS);
   if (!ok(listed)) return { ok: false, problem: gitProblem('whether it holds a stash', listed) };
-  const stash = listed.stdout.trim() !== '';
-  if (stash && listed.stdout.trim() !== 'commit') return { ok: false, problem: 'refs/stash exists but does not name a commit' };
+  const stashLine = listed.stdout.split(/\r?\n/).find((l) => l.startsWith('refs/stash '));
+  const stash = stashLine !== undefined;
+  if (stashLine !== undefined && stashLine.slice('refs/stash '.length).trim() !== 'commit') return { ok: false, problem: 'refs/stash exists but does not name a commit' };
   const tags = nonCommitTagsOf(sys, dir);
   if (!tags.ok) return { ok: false, problem: tags.problem };
   return { ok: true, selection: { args: selectionArgs(detached, stash, tags.names), headDetached: detached, headUnborn: !ok(head), stash } };
@@ -1689,24 +1691,31 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
   const unlisted: string[] = [];
   const links: string[] = [];
   const reached = new Set<string>();
-  // T08: THE FOLDERS ALREADY WALKED, by identity. Overlapping roots (`X` and `X\sub`) reach one folder twice; it is
-  // walked once, so its unlisted folders, links and count are not repeated (a folder with no usable identity is not kept here).
-  const walkedIds = new Set<string>();
+  // T08 / R2-02: THE FOLDERS ALREADY WALKED, by identity, each at the SHALLOWEST depth it was reached at. Overlapping
+  // roots (`X` and `X\sub`) reach one folder at different depths, and a root gives its folders an allowance of their own
+  // depth. A folder is walked again only when it is reached SHALLOWER than before, to walk its children within that larger
+  // allowance. Its first visit alone counts it, lists its unlisted entries and links and records its checkout, so nothing
+  // is counted twice. A folder with no usable identity is not kept here: it is walked, and counted, each time it is reached.
+  const shallowest = new Map<string, number>();
+  const cutIds = new Set<string>();
+  let cutUnusable = false;
   let walked = 0;
   scan: for (const root of roots) {
     const pending: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }];
     while (pending.length > 0) {
       const { dir, depth } = pending.pop() as { dir: string; depth: number };
       const folderId = files.idOf(dir);
-      if (usableIdentity(folderId)) {
-        if (walkedIds.has(folderId)) continue;
-        walkedIds.add(folderId);
+      const known = usableIdentity(folderId) ? shallowest.get(folderId) : undefined;
+      if (known !== undefined && known <= depth) continue;
+      if (usableIdentity(folderId)) shallowest.set(folderId, depth);
+      const first = known === undefined;
+      if (first) {
+        if (walked >= limits.maxFolders) {
+          reached.add(`maxFolders (${limits.maxFolders})`);
+          break scan;
+        }
+        walked += 1;
       }
-      if (walked >= limits.maxFolders) {
-        reached.add(`maxFolders (${limits.maxFolders})`);
-        break scan;
-      }
-      walked += 1;
       const marker = join(dir, '.git');
       const markerKind = files.kindOf(marker);
       // A `.git` THAT CANNOT BE LOOKED AT is not absence: the folder is recorded as a checkout, and S1 says
@@ -1734,7 +1743,7 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
       const gitFolderId = rawGitFolderId === undefined ? undefined : usableIdentity(rawGitFolderId) ? rawGitFolderId : null;
       const names = files.listDir(dir);
       if (names === null) {
-        unlisted.push(dir);
+        if (first) unlisted.push(dir);
         continue;
       }
       const children: string[] = [];
@@ -1742,13 +1751,13 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
         const child = join(dir, name);
         const kind = files.kindOf(child);
         if (kind === 'link') {
-          links.push(child);
+          if (first) links.push(child);
           continue;
         }
         // AN ENTRY THAT CANNOT BE LOOKED AT may be a folder holding checkouts: it is named with the folders
         // that could not be listed, and counted, so the result says it is incomplete.
         if (kind === 'uninspectable') {
-          unlisted.push(child);
+          if (first) unlisted.push(child);
           continue;
         }
         if (kind !== 'directory') continue;
@@ -1756,13 +1765,16 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
           const id = files.idOf(child);
           // A FOLDER THAT CANNOT BE TOLD APART FROM THE GIT FOLDER is not walked, and is named.
           if (!usableIdentity(id) || (gitFolderId === null && name.toLowerCase() === '.git')) {
-            unlisted.push(child);
+            if (first) unlisted.push(child);
             continue;
           }
           if (id === gitFolderId) continue; // the checkout's own git metadata
         }
         if (depth + 1 > limits.maxDepth) {
-          reached.add(`maxDepth (${limits.maxDepth})`);
+          // R2-02: a child cut by the depth limit is named only when no root walks it within its own allowance (decided below).
+          const cutId = files.idOf(child);
+          if (usableIdentity(cutId)) cutIds.add(cutId);
+          else cutUnusable = true;
           continue;
         }
         children.push(child);
@@ -1770,6 +1782,8 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
       for (let i = children.length - 1; i >= 0; i -= 1) pending.push({ dir: children[i] as string, depth: depth + 1 });
     }
   }
+  // The depth limit stopped the scan only if a folder it cut was never walked: whichever order the roots came in, the same folders are walked.
+  if (cutUnusable || [...cutIds].some((id) => !shallowest.has(id))) reached.add(`maxDepth (${limits.maxDepth})`);
   return { checkouts: found, foldersNotListed: unlisted, linksNotFollowed: links, limitsReached: [...reached] };
 }
 
