@@ -26,6 +26,7 @@ import type { ValidatorPin } from '../src/loop/pinnedValidators.js';
 import type { GovernedContext } from '../src/governedContext.js';
 import type { RepositoryObservation } from '../src/loop/observation.js';
 import type { System, ExecResult } from '../src/system.js';
+import type { CheckResult } from '../src/loop/verification.js';
 import type { ProjectConfig } from '@projectos/core';
 
 const ROOT = '/proj';
@@ -294,6 +295,25 @@ describe('collectEvidence', () => {
     expect(ev.currentHead).toBe('e'.repeat(40));
     expect(ev.changedFiles).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
     expect(ev.diffStat).toContain('3 files changed');
+  });
+
+  it('carries the memory each check ran under into the evidence record', () => {
+    const sys = gitSystem({ 'rev-parse HEAD': { code: 0, stdout: `${BASE}\n`, stderr: '' } });
+    const check: CheckResult = {
+      id: 'core-tests',
+      kind: 'test',
+      passed: true,
+      exitCode: 0,
+      output: '',
+      at: '2026-08-11T18:00:00Z',
+      memoryBefore: { freeMB: 5000, totalMB: 16384 },
+      memoryAfter: { freeMB: 4000, totalMB: 16384 },
+    };
+    const ev = collectEvidence(sys, ROOT, { sessionId: 's1', brief: brief(), checks: [check] });
+    expect(JSON.parse(JSON.stringify(ev)).checks[0]).toMatchObject({
+      memoryBefore: { freeMB: 5000, totalMB: 16384 },
+      memoryAfter: { freeMB: 4000, totalMB: 16384 },
+    });
   });
 
   it('says so when the diff cannot be read instead of reporting no change', () => {
