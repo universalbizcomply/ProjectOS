@@ -26,8 +26,12 @@
  * PRODUCERS. `create` takes a card a producer built. `observe` raises the internal cards of Phase 3 (failed
  * checks, missing check records, sign-in and usage-cap failures) from records that already exist; see inboxProducers.ts.
  *
- * WHAT IS NOT HERE. The Control Center screen (Phase 4) and any executor (Phases 5–6) are later phases. `check` and `record` are the seams an executor calls; nothing in this command sends a
- * message, moves money or changes anything outside `.projectops/inbox/`.
+ * WHAT IS NOT HERE. The Control Center screen (Phase 4) and the other executors (Phases 5–6) are later phases. `check` and `record` are the seams an executor calls; nothing in this command sends a
+ * message or moves money. The one exception to "nothing outside `.projectops/inbox/`" is `carry-out`
+ * (PROJECTOS-RBT-BACKUP-CHECK1A): for an approved backup-copy card, and no other kind, it writes git bundles
+ * and a receipt into the backup folder the approved card names (see inboxExecutor.ts).
+ *
+ *   projectos inbox carry-out --id <card>              carry out one approved backup-copy card
  */
 import { randomBytes } from 'node:crypto';
 import { canonicalStringify, inbox as core, isProjectId, isTenantId, sha256Hex } from '@projectos/core';
@@ -63,6 +67,9 @@ import {
 } from '../memory/ownerTerminalVerifier.js';
 import { nodeTerminal } from './tenant.js';
 import { observeEvidence, observeSeatOutput, type ObserveResult } from '../inboxProducers.js';
+import { carryOutBackupCopy } from '../inboxExecutor.js';
+import { BACKUP_LIMITS, fixedGitSystem, nodeBackupFiles, type BackupFiles, type BackupLimits } from '../rbt/backupScan.js';
+import { PLATFORM_REFUSAL, SUPPORTED_PLATFORM } from './rbt.js';
 
 type DecisionCard = core.DecisionCard;
 
@@ -78,6 +85,7 @@ export const INBOX_USAGE: readonly string[] = [
   '  projectos inbox record --id <card> --outcome done|failed --receipt "<what happened>"',
   '  projectos inbox observe --evidence <record.json>   raise cards for failed checks (pass is silence)',
   '  projectos inbox observe --seat <claude-code|codex> --output <file>   raise a card for a sign-in or usage-cap failure',
+  '  projectos inbox carry-out --id <card>            carry out one approved backup-copy card (the only kind with an executor)',
 ];
 
 /** The things this command reaches outside the process for. A test passes its own; production never passes any. */
@@ -86,6 +94,12 @@ export interface InboxCommandDeps {
   readonly terminal: () => OwnerTerminal;
   /** A new card id, sortable by time. */
   readonly newId: (nowIso: string) => string;
+  /** The file operations the backup-copy executor needs beyond the System. */
+  readonly backupFiles: BackupFiles;
+  /** The limits backup-check and carry-out share (PROJECTOS-RBT-BACKUP-CHECK1A). Production passes BACKUP_LIMITS. */
+  readonly backupLimits: BackupLimits;
+  /** The platform carry-out runs on (PROJECTOS-RBT-BACKUP-CHECK1A, F12). Production passes `process.platform`. */
+  readonly platform: string;
 }
 
 export function newCardId(nowIso: string): string {
@@ -95,8 +109,11 @@ export function newCardId(nowIso: string): string {
 }
 
 function nodeDeps(): InboxCommandDeps {
-  return { identity: (ctx) => checkoutIdentityOf(ctx.sys, ctx.root), terminal: nodeTerminal, newId: newCardId };
+  return { identity: (ctx) => checkoutIdentityOf(ctx.sys, ctx.root), terminal: nodeTerminal, newId: newCardId, backupFiles: nodeBackupFiles, backupLimits: BACKUP_LIMITS, platform: process.platform };
 }
+
+/** No length limit: carry-out's output lines, paths included, are shown whole. */
+const UNCUT = Number.MAX_SAFE_INTEGER;
 
 const REFUSED_EXIT = 2;
 const USAGE_EXIT = 1;
@@ -559,15 +576,38 @@ function recordCommand(ctx: CommandContext, flags: Flags, who: Who): CommandResu
 }
 
 /**
+ * THE ONE EXECUTOR (PROJECTOS-RBT-BACKUP-CHECK1A). Only backup-copy cards are carried out here; every other
+ * kind is refused. See inboxExecutor.ts for what it checks before it writes anything.
+ */
+function carryOutCommand(ctx: CommandContext, flags: Flags, who: Who, deps: InboxCommandDeps): CommandResult {
+  const id = str(flags, 'id');
+  if (id === '') return usage('`inbox carry-out` needs --id <card>');
+  const r = carryOutBackupCopy(ctx.sys, deps.backupFiles, ctx.root, who.tenant, id, deps.backupLimits);
+  // EVERY LINE IN FULL (S4): a clean-up disclosure names its path whole, so no length limit applies here;
+  // control characters are still shown escaped.
+  return { code: r.code, lines: r.lines.map((l) => visibleText(l, UNCUT)) };
+}
+
+/**
  * THE DEPENDENCIES ARE A PARAMETER, AND PRODUCTION NEVER PASSES ONE. The CLI calls this with three
  * arguments; a test passes its own as the fourth, in the open (the same rule as `memory` and `tenant`).
  */
 export function inbox(ctx: CommandContext, flags: Flags, positionals: readonly string[], overrides: Partial<InboxCommandDeps> = {}): CommandResult {
   const sub = positionals[0] ?? 'list';
-  const known = ['list', 'show', 'create', 'decide', 'expire', 'check', 'record', 'observe'];
+  const known = ['list', 'show', 'create', 'decide', 'expire', 'check', 'record', 'observe', 'carry-out'];
   if (!known.includes(sub)) return usage(`there is no \`inbox ${visibleText(sub, 30)}\` command`);
   const deps: InboxCommandDeps = { ...nodeDeps(), ...overrides };
-  const found = identityOf(ctx, deps);
+  // F12 (PROJECTOS-RBT-BACKUP-CHECK1A): CARRY-OUT RUNS ON WINDOWS ONLY. Off Windows it is refused after the
+  // platform-stop gate in cli.ts, before the installation is asked anything, before any path the card names
+  // is touched and before any git call.
+  if (sub === 'carry-out') {
+    if (str(flags, 'id') === '') return usage('`inbox carry-out` needs --id <card>');
+    if (deps.platform !== SUPPORTED_PLATFORM) return refused(PLATFORM_REFUSAL);
+  }
+  // T10 / S2 (second read of PR #116): CARRY-OUT ASKS WHAT THE CHECKOUT IS THROUGH THE FIXED GIT WRAPPER, as the check
+  // tool does, so the identity chain's git calls carry the fixed arguments, command-scope configuration, isolation and
+  // time limit like every other git call of the command. The other inbox commands are unchanged.
+  const found = identityOf(sub === 'carry-out' ? { ...ctx, sys: fixedGitSystem(ctx.sys) } : ctx, deps);
   if (!found.ok) return found.result;
   const { who } = found;
   switch (sub) {
@@ -585,6 +625,8 @@ export function inbox(ctx: CommandContext, flags: Flags, positionals: readonly s
       return checkCommand(ctx, flags, who);
     case 'observe':
       return observeCommand(ctx, flags, who, deps);
+    case 'carry-out':
+      return carryOutCommand(ctx, flags, who, deps);
     default:
       return recordCommand(ctx, flags, who);
   }

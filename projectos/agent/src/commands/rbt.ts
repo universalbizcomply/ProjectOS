@@ -29,7 +29,6 @@ import type { ContextCheckoutIdentity, ContextCheckoutProblem } from '../context
 import type { CommandContext, CommandResult } from '../context.js';
 import {
   BACKUP_LIMITS,
-  GIT_READ_TIMEOUT_MS,
   IDENTITY_NOT_READ,
   Ledger,
   MARKER_NOT_INSPECTED,
@@ -38,6 +37,7 @@ import {
   buildReport,
   countLines,
   findCheckouts,
+  fixedGitSystem,
   isInsidePath,
   leftLine,
   localAbsoluteProblem,
@@ -46,7 +46,6 @@ import {
   parseReport,
   placeOf,
   reportText,
-  runGit,
   samePath,
   scanCheckout,
   sha256OfText,
@@ -79,19 +78,6 @@ export interface RbtCommandDeps {
   readonly limits: BackupLimits;
   /** The platform the command runs on (F12). Production passes `process.platform`. */
   readonly platform: string;
-}
-
-/**
- * S2 FOR THE IDENTITY CHAIN (T10). `checkoutIdentityOf` reads the installation's committed registries and this
- * checkout's binding to them, and makes its git calls as `sys.exec('git', ...)` with no fixed arguments,
- * configuration, isolation or time limit. This wrapper sends each of those calls through `runGit`, the one S2
- * helper; every other call and every file read goes to the System it wraps unchanged.
- */
-function fixedGitSystem(sys: System): System {
-  return {
-    ...sys,
-    exec: (cmd, args, options) => (cmd.toLowerCase().replace(/\.exe$/, '') === 'git' ? runGit(sys, args, GIT_READ_TIMEOUT_MS) : sys.exec(cmd, args, options)),
-  };
 }
 
 function nodeDeps(): RbtCommandDeps {
