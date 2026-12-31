@@ -109,6 +109,7 @@ export const HELP: readonly string[] = [
   '  usage summary [--phase <ID>] [--since <DATE>] [--format md|json]  Tokens, turns and cost per phase and role, against the Card 8 targets (read-only)',
   '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  ui serve [--port N] [--status <project>] [--tailnet-name <name> --port N]   The decision inbox, status and notes, on this computer only (http://127.0.0.1:N/). With --tailnet-name and --port: a read-only copy for your phone',
+  '  inbox carry-out --id <card>  Carry out one approved backup-copy card: one bundle per checkout with commits on no remote, a receipt, one restore check',
   '  rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>]  Count unpushed commits and changed files in the checkouts under each root (read-only)',
   '  version                      Print versions',
   '  help                         Show this help',
