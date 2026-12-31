@@ -2180,6 +2180,81 @@ describe('inbox carry-out: repairs from both seats\' first read (PR #116)', () =
   );
 
   it(
+    'PR116-B2-01 (T17/S4/W7): when the receipt publication itself made the backup folder and then throws, the recorded left-behind count agrees with the final disclosure',
+    () => {
+      for (const at of ['write', 'reserve'] as const) {
+        const w = world();
+        const only = join(w.base, 'only-pushed');
+        mkdirSync(only);
+        cloneOf(w.origin, join(only, 'p'));
+        const id = scanned(w, { root: only });
+        approve(w, id);
+        // NO BUNDLE IS PLANNED, so nothing made the backup folder: the receipt publication makes it itself.
+        expect(existsSync(w.dest)).toBe(false);
+        const receiptPath = join(w.dest, RECEIPT_FILE);
+        const receiptHandles = new Set<number>();
+        const files: BackupFiles = {
+          ...w.files,
+          reserve: (p) => {
+            if (p === receiptPath && at === 'reserve') throw new Error('injected receipt reservation failure');
+            const h = w.files.reserve(p);
+            if (h !== null && p === receiptPath) receiptHandles.add(h);
+            return h;
+          },
+          writeInto: (h, t) => {
+            if (receiptHandles.has(h)) throw new Error('injected receipt write failure');
+            return w.files.writeInto(h, t);
+          },
+        };
+        const r = inboxRun(w, 'carry-out', { id }, { backupFiles: files });
+        expect(r.code, text(r)).toBe(2);
+        expect(stateOf(w, id)).toBe('failed');
+        const disclosed = r.lines.filter((l) => l.includes('LEFT BEHIND (') && !l.includes('LEFT BEHIND (claim)'));
+        expect([at, disclosed.some((l) => l.includes(w.dest) && !l.includes(RECEIPT_FILE))]).toEqual([at, true]);
+        expect(disclosed.length).toBe(at === 'write' ? 2 : 1);
+        expect(auditDetail(w, id, 'execution-failed')).toContain(`items left behind: ${disclosed.length};`);
+        expect(existsSync(claimPathOf(w.gov, 'rbt', id))).toBe(false);
+      }
+    },
+    T,
+  );
+
+  it(
+    'PR116-B2-L1 (T10/S2): carry-out asks what the checkout is through the fixed git form, with no identity override',
+    () => {
+      const w = world();
+      const calls: { cmd: string; args: string[]; options: ExecOptions | undefined }[] = [];
+      const sys: System = {
+        ...w.sys,
+        exec: (cmd, args, options) => {
+          calls.push({ cmd, args: [...args], options });
+          return w.sys.exec(cmd, args, options);
+        },
+      };
+      const { identity: _stubbed, ...production } = deps(w);
+      void _stubbed;
+      // A checkout that declares this project, so the production identity chain goes on to its git calls.
+      const gov = join(w.base, 'gov-identity');
+      mkdirSync(join(gov, '.projectops'), { recursive: true });
+      writeFileSync(join(gov, '.projectops', 'project-config.json'), readFileSync(new URL('../../../.projectops/project-config.json', import.meta.url)));
+      inbox({ sys, root: gov } as CommandContext, { id: 'card_00000000' }, ['carry-out'], production);
+      const gits = calls.filter((c) => c.cmd === 'git' || c.cmd === 'git.exe');
+      expect(gits.length).toBeGreaterThan(0);
+      for (const c of gits) {
+        expect(c.args.slice(0, GIT_FIXED_ARGS.length)).toEqual([...GIT_FIXED_ARGS]);
+        for (const pair of GIT_BASE_CONFIG) expect(c.args).toContain(pair);
+        expect(c.options?.isolatedGit).toEqual(GIT_ISOLATION);
+        expect(c.options?.timeoutMs ?? 0).toBeGreaterThan(0);
+      }
+      // ANOTHER INBOX COMMAND IS UNCHANGED: it asks through the System it was given.
+      calls.length = 0;
+      inbox({ sys, root: gov } as CommandContext, {}, ['list'], production);
+      expect(calls.filter((c) => c.cmd === 'git').some((c) => c.args[0] !== GIT_FIXED_ARGS[0])).toBe(true);
+    },
+    T,
+  );
+
+  it(
     'MEDIUM (T17/W7): a receipt publication that throws after both bundles were verified is recorded as a failed outcome, like a false return',
     () => {
       const w = world();

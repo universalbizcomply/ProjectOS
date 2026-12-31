@@ -1000,13 +1000,18 @@ function carryOutClaimed(sys: System, files: BackupFiles, root: string, governed
   // once `writeHeldText` has made it and on the held file.
   const receiptPath = join(destination, RECEIPT_FILE);
   // W7 (T17): A RECEIPT PUBLICATION THAT THROWS is a failure like a false return: the outcome is still recorded, as
-  // failed, with the receipt not written. Its own open ledger item is left, so the count and the output name it.
+  // failed, with the receipt not written. EVERY ITEM THE PUBLICATION MADE AND DID NOT SETTLE is left: the receipt's own
+  // item, and any backup-path folder it made itself (when no bundle had made the folder first). Those folders are not
+  // in `run.destDirs`, so nothing else would decide them before the count below (second read of PR #116).
   let receiptWritten = false;
+  const openBeforeReceipt = new Set(ledger.entries.filter((e) => e.outcome === 'open'));
   try {
     receiptWritten = destinationHolds(files, destination) && writeHeldText(files, ledger, receiptPath, receiptText, (c) => samePath(dirname(c), destination) && destinationHolds(files, destination), 'receipt') === 'written';
   } catch {
-    const open = ledger.entries.find((e) => e.kind === 'receipt' && e.path === receiptPath && e.outcome === 'open');
-    if (open !== undefined) ledger.left(open, 'the receipt could not be published: an error was thrown while it was written');
+    for (const e of ledger.entries) {
+      if (e.outcome !== 'open' || openBeforeReceipt.has(e)) continue;
+      ledger.left(e, e.kind === 'receipt' ? 'the receipt could not be published: an error was thrown while it was written' : 'it was made for the receipt, and an error was thrown before the receipt was published');
+    }
   }
   // THE BACKUP-PATH FOLDERS THIS RUN MADE: published when they hold what was published; otherwise taken back.
   if (receiptWritten || ledger.entries.some((e) => e.kind === 'reservation' && e.outcome === 'published')) publishDirs(ledger, run.destDirs);

@@ -68,7 +68,7 @@ import {
 import { nodeTerminal } from './tenant.js';
 import { observeEvidence, observeSeatOutput, type ObserveResult } from '../inboxProducers.js';
 import { carryOutBackupCopy } from '../inboxExecutor.js';
-import { BACKUP_LIMITS, nodeBackupFiles, type BackupFiles, type BackupLimits } from '../rbt/backupScan.js';
+import { BACKUP_LIMITS, fixedGitSystem, nodeBackupFiles, type BackupFiles, type BackupLimits } from '../rbt/backupScan.js';
 import { PLATFORM_REFUSAL, SUPPORTED_PLATFORM } from './rbt.js';
 
 type DecisionCard = core.DecisionCard;
@@ -604,7 +604,10 @@ export function inbox(ctx: CommandContext, flags: Flags, positionals: readonly s
     if (str(flags, 'id') === '') return usage('`inbox carry-out` needs --id <card>');
     if (deps.platform !== SUPPORTED_PLATFORM) return refused(PLATFORM_REFUSAL);
   }
-  const found = identityOf(ctx, deps);
+  // T10 / S2 (second read of PR #116): CARRY-OUT ASKS WHAT THE CHECKOUT IS THROUGH THE FIXED GIT WRAPPER, as the check
+  // tool does, so the identity chain's git calls carry the fixed arguments, command-scope configuration, isolation and
+  // time limit like every other git call of the command. The other inbox commands are unchanged.
+  const found = identityOf(sub === 'carry-out' ? { ...ctx, sys: fixedGitSystem(ctx.sys) } : ctx, deps);
   if (!found.ok) return found.result;
   const { who } = found;
   switch (sub) {
