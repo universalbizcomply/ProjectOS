@@ -29,6 +29,7 @@ import type { ContextCheckoutIdentity, ContextCheckoutProblem } from '../context
 import type { CommandContext, CommandResult } from '../context.js';
 import {
   BACKUP_LIMITS,
+  GIT_READ_TIMEOUT_MS,
   IDENTITY_NOT_READ,
   Ledger,
   MARKER_NOT_INSPECTED,
@@ -45,6 +46,7 @@ import {
   parseReport,
   placeOf,
   reportText,
+  runGit,
   samePath,
   scanCheckout,
   sha256OfText,
@@ -54,6 +56,7 @@ import {
   type BackupLimits,
   type CheckoutEntry,
 } from '../rbt/backupScan.js';
+import type { System } from '../system.js';
 import { dirname, join } from 'node:path';
 
 export const RBT_USAGE: readonly string[] = [
@@ -78,8 +81,21 @@ export interface RbtCommandDeps {
   readonly platform: string;
 }
 
+/**
+ * S2 FOR THE IDENTITY CHAIN (T10). `checkoutIdentityOf` reads the installation's committed registries and this
+ * checkout's binding to them, and makes its git calls as `sys.exec('git', ...)` with no fixed arguments,
+ * configuration, isolation or time limit. This wrapper sends each of those calls through `runGit`, the one S2
+ * helper; every other call and every file read goes to the System it wraps unchanged.
+ */
+function fixedGitSystem(sys: System): System {
+  return {
+    ...sys,
+    exec: (cmd, args, options) => (cmd.toLowerCase().replace(/\.exe$/, '') === 'git' ? runGit(sys, args, GIT_READ_TIMEOUT_MS) : sys.exec(cmd, args, options)),
+  };
+}
+
 function nodeDeps(): RbtCommandDeps {
-  return { files: nodeBackupFiles, identity: (ctx) => checkoutIdentityOf(ctx.sys, ctx.root), limits: BACKUP_LIMITS, platform: process.platform };
+  return { files: nodeBackupFiles, identity: (ctx) => checkoutIdentityOf(fixedGitSystem(ctx.sys), ctx.root), limits: BACKUP_LIMITS, platform: process.platform };
 }
 
 /** A refusal. The reason is shown whole: no length limit shortens a path in it (S4). */
@@ -184,6 +200,8 @@ function backupCheckIn(ctx: CommandContext, argv: readonly string[], deps: RbtCo
   const cardPlace = a.card === null ? null : placeOf(files, a.card);
   if (cardPlace !== null && !cardPlace.ok) return refused(`--card is refused: ${cardPlace.problem}`);
   const cardPath: string | null = cardPlace === null || !cardPlace.ok ? null : cardPlace.path;
+  // 8a: A CARD NAMED AS THE REPORT would be written over the report: refused before any checkout is read.
+  if (cardPath !== null && samePath(cardPath, reportPath)) return refused('--card names the report file; the card needs a file of its own; nothing was read');
   if (cardPath !== null) {
     // THE CARD FILE BY THE SAME RULE AS THE REPORT (criterion 18): never inside the governed checkout,
     // however it is reached, including through a link that already exists.

@@ -309,11 +309,20 @@ export interface BackupFiles {
 
 const CHUNK = 1024 * 1024;
 
+/**
+ * The identity of a real folder (not a link), from its stat, or null. An identity that is not usable (a file id of
+ * 0, which some filesystems give every folder) is no identity at all, as `usableIdentity` judges it (F06, W9).
+ */
+export function folderIdFromStat(s: { readonly dev: bigint; readonly ino: bigint; isDirectory(): boolean; isSymbolicLink(): boolean }): string | null {
+  if (!s.isDirectory() || s.isSymbolicLink()) return null;
+  const id = `${s.dev}:${s.ino}`;
+  return usableIdentity(id) ? id : null;
+}
+
 /** The identity of a real folder (not a link) at this path, or null. */
 function folderIdOf(path: string): string | null {
   try {
-    const s = lstatSync(path, { bigint: true });
-    return s.isDirectory() && !s.isSymbolicLink() ? `${s.dev}:${s.ino}` : null;
+    return folderIdFromStat(lstatSync(path, { bigint: true }));
   } catch {
     return null;
   }
@@ -911,6 +920,8 @@ export function placeOf(files: BackupFiles, path: string): Place {
       if (target === null) return fail('a link on it cannot be read');
       const bad = pathProblem(target);
       if (bad !== null) return fail(`a link on it leads to a path these tools do not use (${bad})`);
+      // T05 / P4: `C:sub` names a place relative to the current directory of drive C, so it is refused here as in `physicalPlaceOf`.
+      if (process.platform === 'win32' && /^[A-Za-z]:(?![\\/])/.test(target)) return fail('a link on it leads to a drive-relative path, which this check does not read');
       if (hasDotPart(target)) dotted = true;
       const abs = resolve(cur, target);
       const bad2 = pathProblem(abs);
@@ -1590,11 +1601,17 @@ export function selectionOf(sys: System, dir: string): { ok: true; selection: Se
   if (!ok(head) && !absent(head)) return { ok: false, problem: gitProblem('which commit HEAD names', head) };
   if (ok(head) && !SHA.test(head.stdout.trim())) return { ok: false, problem: 'git named HEAD with something that is not a commit id' };
   if (detached && !ok(head)) return { ok: false, problem: 'HEAD is detached and names no commit' };
-  const stash = runGit(sys, ['-C', dir, 'rev-parse', '--verify', '-q', 'refs/stash^{commit}'], GIT_READ_TIMEOUT_MS);
-  if (!ok(stash) && !absent(stash)) return { ok: false, problem: gitProblem('whether it holds a stash', stash) };
+  // F01 / T13: "no stash" is confirmed only by a conclusive empty listing of refs/stash. `rev-parse -q` exits 1
+  // with nothing on stderr for a stash ref that names a missing object too, so it cannot tell the two apart.
+  // `%(objecttype)` makes git read the object: a missing object (exit 128) or a broken ref (a warning) is not
+  // conclusive, and a listed ref must name a commit.
+  const listed = runGit(sys, ['-C', dir, 'for-each-ref', '--format=%(objecttype)', 'refs/stash'], GIT_READ_TIMEOUT_MS);
+  if (!ok(listed)) return { ok: false, problem: gitProblem('whether it holds a stash', listed) };
+  const stash = listed.stdout.trim() !== '';
+  if (stash && listed.stdout.trim() !== 'commit') return { ok: false, problem: 'refs/stash exists but does not name a commit' };
   const tags = nonCommitTagsOf(sys, dir);
   if (!tags.ok) return { ok: false, problem: tags.problem };
-  return { ok: true, selection: { args: selectionArgs(detached, ok(stash), tags.names), headDetached: detached, headUnborn: !ok(head), stash: ok(stash) } };
+  return { ok: true, selection: { args: selectionArgs(detached, stash, tags.names), headDetached: detached, headUnborn: !ok(head), stash } };
 }
 
 /**
@@ -1672,11 +1689,19 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
   const unlisted: string[] = [];
   const links: string[] = [];
   const reached = new Set<string>();
+  // T08: THE FOLDERS ALREADY WALKED, by identity. Overlapping roots (`X` and `X\sub`) reach one folder twice; it is
+  // walked once, so its unlisted folders, links and count are not repeated (a folder with no usable identity is not kept here).
+  const walkedIds = new Set<string>();
   let walked = 0;
   scan: for (const root of roots) {
     const pending: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }];
     while (pending.length > 0) {
       const { dir, depth } = pending.pop() as { dir: string; depth: number };
+      const folderId = files.idOf(dir);
+      if (usableIdentity(folderId)) {
+        if (walkedIds.has(folderId)) continue;
+        walkedIds.add(folderId);
+      }
       if (walked >= limits.maxFolders) {
         reached.add(`maxFolders (${limits.maxFolders})`);
         break scan;
@@ -2104,6 +2129,7 @@ function entryProblem(e: unknown, at: string, limits: BackupLimits): string | nu
     for (const k of READ_COUNTS) if (!isCount(e[k])) return `${at} is readable but has no ${k} count`;
     for (const k of READ_ANSWERS) if (typeof e[k] !== 'boolean') return `${at} is readable but does not say ${k}`;
     if (e['changedOrUntrackedFiles'] !== (e['changedFiles'] as number) + (e['untrackedFiles'] as number)) return `${at} has a changed-file count that is not its tracked changes plus its untracked files`;
+    if (e['headDetached'] === true && e['headUnborn'] === true) return `${at} has a HEAD that is both detached and unborn`;
     if (e['filtersSwitchedOff'] !== true) return `${at} was read but does not say its status was read with filters switched off, as this check always reads it`;
     if (e['stashCopied'] === false && older.length > 0) return `${at} names older stash entries but no stash`;
     if (!(typeof set === 'string' && /^[0-9a-f]{64}$/.test(set))) return `${at} does not carry the fingerprint of its commits on no remote`;
@@ -2209,7 +2235,11 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   if (raw['statusStatement'] !== statusStatementOf(totals)) return 'the report does not say what its changed-file count is in the words this check uses';
   // F05: THE GENERATED COUNT STATEMENTS ARE THE ONES THE TOTALS GIVE.
   if (core.canonicalJson(raw['shown']) !== core.canonicalJson(reportShownLines(totals))) return 'the report’s shown counts are not the ones its totals give';
-  if (reached.some((l) => !/^(?:maxFolders|maxDepth|maxCheckouts) \(\d+\)$/.test(l))) return 'the report names a scan limit this check never names';
+  // F05 / T14: EACH SCAN LIMIT NAMED IS EXACTLY ONE THE LIMITS GIVE (the declared limits are checked equal to these
+  // below), and each is named once. The scan itself names each limit once, from a set.
+  const declaredLimitNames = new Set<string>([`maxFolders (${limits.maxFolders})`, `maxDepth (${limits.maxDepth})`, `maxCheckouts (${limits.maxCheckouts})`]);
+  if (reached.some((l) => !declaredLimitNames.has(l))) return 'the report names a scan limit this check never names';
+  if (new Set(reached).size !== reached.length) return 'the report names a scan limit twice';
   for (const k of Object.keys(raw)) if (!REPORT_KEYS.has(k)) return `the report holds a field the check never writes (${k.slice(0, 40)})`;
   const fixed: [string, string][] = [
     ['statement', COPY_STATEMENT],

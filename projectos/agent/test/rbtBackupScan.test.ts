@@ -14,9 +14,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inbox as core } from '@projectos/core';
 import type { CommandContext } from '../src/context.js';
 import { PLATFORM_REFUSAL, rbt as rbtCommand, type RbtCommandDeps } from '../src/commands/rbt.js';
@@ -28,10 +29,12 @@ import {
   GIT_BASE_CONFIG,
   GIT_FIXED_ARGS,
   GIT_ISOLATION,
+  GIT_READ_TIMEOUT_MS,
   IDENTITY_NOT_READ,
   Ledger,
   MARKER_NOT_INSPECTED,
   REMOTE_TRACKING_STATEMENT,
+  REPORT_FILE,
   S1_ALLOWED_SETTINGS,
   SELECTION_STATEMENT,
   STATUS_STATEMENT,
@@ -44,6 +47,7 @@ import {
   usableIdentity,
   type CheckoutEntry,
   findCheckouts,
+  folderIdFromStat,
   foldCase,
   gitBool,
   isInsidePath,
@@ -60,7 +64,9 @@ import {
   reportText,
   runGit,
   samePath,
+  scanCheckout,
   selectionArgs,
+  selectionOf,
   settingsVerdict,
   supportedCheckoutProblem,
   takeBackDirs,
@@ -496,6 +502,31 @@ describe('rbt backup-check over real checkouts', () => {
     expect(settingsVerdict('[remote "origin"]\n\tpromisor = invalid\n')).toMatchObject({ kind: 'unsupported', category: 'unclassifiable-settings' });
   });
 
+  // F01 / T13: a refs/stash that EXISTS but does not resolve to a commit is not "no stash". Real git, real refs.
+  it('refuses a stash ref that names a missing object, instead of reading the checkout as having no stash (F01, T13)', () => {
+    const c = clients();
+    const dir = join(c.base, 'stash-missing-object');
+    cloneOf(c.origin, dir);
+    writeFileSync(join(dir, '.git', 'refs', 'stash'), `${'0'.repeat(39)}1\n`);
+    expect(selectionOf(nodeSystem, dir).ok).toBe(false);
+    const entry = scanCheckout(nodeSystem, nodeBackupFiles, dir);
+    expect(entry.readable).toBe(false);
+    // THE PACKED FORM of the same damage (the ref held in packed-refs, not as a loose file) is refused the same way.
+    rmSync(join(dir, '.git', 'refs', 'stash'));
+    appendFileSync(join(dir, '.git', 'packed-refs'), `${'0'.repeat(39)}2 refs/stash\n`);
+    expect(selectionOf(nodeSystem, dir).ok).toBe(false);
+  });
+
+  it('refuses a stash ref whose text is corrupt, instead of reading the checkout as having no stash (F01, T13)', () => {
+    const c = clients();
+    const dir = join(c.base, 'stash-corrupt-text');
+    cloneOf(c.origin, dir);
+    writeFileSync(join(dir, '.git', 'refs', 'stash'), 'this is not a ref git can read\n');
+    expect(selectionOf(nodeSystem, dir).ok).toBe(false);
+    const entry = scanCheckout(nodeSystem, nodeBackupFiles, dir);
+    expect(entry.readable).toBe(false);
+  });
+
   it(
     'counts a detached HEAD, a tag-only commit and the newest stash entry in checkouts that have remotes, names older stash entries, and reads an unborn HEAD (criterion 12)',
     () => {
@@ -824,6 +855,67 @@ describe('rbt backup-check over real checkouts', () => {
     mkdirSync(real);
     symlinkSync(real, join(base, 'junction'), 'junction');
     expect(placeOf(nodeBackupFiles, join(base, 'junction', 'x.json'))).toEqual({ ok: true, path: join(real, 'x.json') });
+  });
+
+  // T05 / P4: an existing link whose target is drive-relative (`C:sub`) names a place relative to the current
+  // directory of drive C, not the link's folder. Node rewrites such a target when it makes a link, so the link
+  // is supplied through the injected seam (as the UNC link above is), and no file is touched.
+  it('refuses an existing link whose target is drive-relative (C:sub) instead of resolving it against the current directory (T05, P4)', () => {
+    const base = tmp('projectos-rbt-place-');
+    const link = join(base, 'drive-relative');
+    const seen: string[] = [];
+    const files = spied<BackupFiles>({ ...nodeBackupFiles, kindOf: (p) => (p === link ? 'link' : nodeBackupFiles.kindOf(p)), linkTarget: (p) => (p === link ? 'C:sub' : null) }, seen);
+    const placed = placeOf(files, join(link, 'report.json'));
+    expect(placed.ok).toBe(false);
+    if (WIN) expect(placed.ok ? '' : placed.problem).toContain('drive-relative');
+  });
+
+  // T10 / S2: `--card` takes the PRODUCTION identity chain (no `identity` override): its git calls against the
+  // installation and the governed checkout must carry the fixed S2 arguments, command-scope configuration,
+  // isolation and time limit, as every other git call of the command does.
+  it('makes every git call of the production identity chain with the S2 fixed arguments, configuration, isolation and time limit (T10, S2)', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-identity-');
+    mkdirSync(join(gov, '.projectops'));
+    copyFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.projectops', 'project-config.json'), join(gov, '.projectops', 'project-config.json'));
+    const { sys, calls } = watched();
+    rbtCommand({ sys, root: gov } as CommandContext, ['backup-check', '--root', c.root, '--out', join(c.base, 'out-identity'), '--card', join(c.base, 'card-identity.json'), '--dest', join(c.base, 'dest-identity')], {
+      platform: 'win32',
+      files: nodeBackupFiles,
+      limits: BACKUP_LIMITS,
+    });
+    const gits = calls.filter((x) => x.cmd === 'git');
+    expect(gits.length).toBeGreaterThan(0);
+    for (const x of gits) {
+      expect(x.args.slice(0, GIT_FIXED_ARGS.length)).toEqual([...GIT_FIXED_ARGS]);
+      for (const pair of GIT_BASE_CONFIG) expect(x.args).toContain(pair);
+      expect(x.options?.timeoutMs).toBe(GIT_READ_TIMEOUT_MS);
+      expect(x.options?.isolatedGit).toBeDefined();
+    }
+  });
+
+  // T08 / T18: overlapping roots (`X` and `X\sub`) reach `X\sub` twice. Its unlisted folder and its link are named
+  // once, and its folders count once against maxFolders.
+  it('walks a folder reached through two overlapping roots once: its unlisted folder and link are named once, and it counts once against maxFolders (T08, T18)', () => {
+    const base = tmp('projectos-rbt-overlap-');
+    const x = join(base, 'x');
+    const sub = join(x, 'sub');
+    const closed = join(sub, 'closed');
+    mkdirSync(closed, { recursive: true });
+    const real = join(base, 'real');
+    mkdirSync(real);
+    symlinkSync(real, join(sub, 'junction'), 'junction');
+    const files: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (p === closed ? null : nodeBackupFiles.listDir(p)) };
+    const once = findCheckouts(files, [x], BACKUP_LIMITS);
+    const twice = findCheckouts(files, [x, sub], BACKUP_LIMITS);
+    expect(once.foldersNotListed).toEqual([closed]);
+    expect(once.linksNotFollowed).toEqual([join(sub, 'junction')]);
+    expect(twice.foldersNotListed).toEqual([closed]);
+    expect(twice.linksNotFollowed).toEqual([join(sub, 'junction')]);
+    // x, sub and closed are three folders: a limit of three is reached only if sub is walked a second time.
+    const atLimit = findCheckouts(files, [x, sub], { ...BACKUP_LIMITS, maxFolders: 3 });
+    expect(atLimit.limitsReached).toEqual([]);
+    expect(atLimit.foldersNotListed).toEqual([closed]);
   });
 
   it('R10-01: judges every path component on its own, so a device name with spaces before an extension, a trailing dot or a trailing space is refused', () => {
@@ -1344,6 +1436,12 @@ describe('rbt backup-check over real checkouts', () => {
       // BEFORE THE COPY THE CARD SHOWS THE COMMITS SELECTED FOR COPYING, never "copied" (W10, criterion 5).
       expect(what).toMatch(COMMITS_SELECTED);
       expect(what).toContain('commits selected for copying: 3');
+      // 8c: THE TWO COUNTS, EACH ON ITS OWN in card.what, and what exactPayload.summary carries on its own.
+      expect(what).toContain('changed files detected, not copied: 2');
+      expect(what).not.toMatch(COMMITS_COPIED);
+      expect(payload.summary).toContain('2 checkouts with commits on no remote');
+      expect(payload.summary).toContain('changed files detected, not copied: 2');
+      expect(payload.summary).not.toMatch(/commits selected for copying/);
       expect(shown).not.toMatch(COMMITS_COPIED);
       expect(shown).not.toMatch(/upper[ -]?bound/i);
       expect(shown).toMatch(CHANGED_NOT_COPIED);
@@ -1931,6 +2029,145 @@ describe('the frozen blocking findings of the pilot scope (F01–F12), on the ba
     },
     T,
   );
+
+  // F05 / T03 / T14: each scan limit named is one the declared limits give, named once; and no checkout is both
+  // detached and unborn. Built through buildReport, so the totals and statements agree with the names.
+  it('F05: a scan limit must be exactly one the declared limits give, named once, and no checkout is both detached and unborn (T03, T14)', () => {
+    const at = (name: string): string => (WIN ? `C:\\rbt-f05-limits\\${name}` : `/rbt-f05-limits/${name}`);
+    const scanWith = (limitsReached: string[]) => ({ foldersNotListed: [], linksNotFollowed: [], limitsReached });
+    const reportWith = (limitsReached: string[], entries: CheckoutEntry[] = [], limits: BackupLimits = BACKUP_LIMITS) =>
+      JSON.parse(reportText(buildReport('2026-12-23T00:00:00.000Z', [at('')], null, entries, scanWith(limitsReached), limits)));
+    expect(reportProblem(reportWith(['maxDepth (64)', 'maxFolders (200000)', 'maxCheckouts (10000)']), BACKUP_LIMITS)).toBeNull();
+    // A NUMBER THE DECLARED LIMITS DO NOT GIVE: maxDepth is 64, so 63 is refused.
+    expect(reportProblem(reportWith(['maxDepth (63)']), BACKUP_LIMITS)).toMatch(/scan limit this check never names/);
+    expect(reportProblem(reportWith(['maxFolders (1)']), BACKUP_LIMITS)).toMatch(/scan limit this check never names/);
+    // A DECLARED LIMIT DIFFERENT FROM THE CONTRACT'S: the name is judged by the limits this check shares, so 63 is refused there too.
+    expect(reportProblem(reportWith(['maxDepth (63)'], [], { ...BACKUP_LIMITS, maxDepth: 63 }), BACKUP_LIMITS)).toMatch(/scan limit this check never names|declares limits/);
+    // THE SAME LIMIT NAMED TWICE is refused.
+    expect(reportProblem(reportWith(['maxDepth (64)', 'maxDepth (64)']), BACKUP_LIMITS)).toMatch(/names a scan limit twice/);
+    // A CHECKOUT BOTH DETACHED AND UNBORN is refused; detached alone and unborn alone are accepted.
+    const base: CheckoutEntry = {
+      ...notReadEntry(at('hand'), IDENTITY_NOT_READ),
+      readable: true,
+      notReadKind: null,
+      unsupportedCategory: null,
+      unreadableReason: null,
+      remotes: 0,
+      remoteTrackingRefs: 0,
+      headDetached: false,
+      headUnborn: false,
+      stashCopied: false,
+      commitsOnNoRemote: 0,
+      revisionSetSha256: EMPTY_SET_SHA256,
+      changedFiles: 0,
+      untrackedFiles: 0,
+      changedOrUntrackedFiles: 0,
+      filtersSwitchedOff: true,
+    };
+    expect(reportProblem(reportWith([], [{ ...base, headDetached: true }]), BACKUP_LIMITS)).toBeNull();
+    expect(reportProblem(reportWith([], [{ ...base, headUnborn: true }]), BACKUP_LIMITS)).toBeNull();
+    expect(reportProblem(reportWith([], [{ ...base, headDetached: true, headUnborn: true }]), BACKUP_LIMITS)).toMatch(/both detached and unborn/);
+  });
+
+  // S3 / T19: the checkout limit at its boundary. A scan of exactly maxCheckouts is complete; one checkout beyond
+  // names the limit, writes an incomplete report that meets the contract, and refuses the card.
+  it('S3: a scan of exactly maxCheckouts is complete, and one checkout beyond names the limit and refuses the card (S3, T19)', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-gov-');
+    const { sys } = watched();
+    const atLimit = join(c.base, 'out-checkouts-at');
+    const at = check(sys, gov, ['--root', c.root, '--out', atLimit], nodeBackupFiles, { ...BACKUP_LIMITS, maxCheckouts: 5 });
+    expect(at.code, at.lines.join('\n')).toBe(0);
+    const atReport = readReport(atLimit);
+    expect([atReport.checkouts.length, atReport.scanLimitsReached]).toEqual([5, []]);
+    const beyond = join(c.base, 'out-checkouts-beyond');
+    const card = join(c.base, 'card-checkouts-beyond.json');
+    const over = check(sys, gov, ['--root', c.root, '--out', beyond, '--card', card, '--dest', join(c.base, 'dest-checkouts-beyond')], nodeBackupFiles, {
+      ...BACKUP_LIMITS,
+      maxCheckouts: 4,
+    });
+    expect(over.code).toBe(2);
+    expect(over.lines.join('\n')).toContain('REFUSED: the card was not written');
+    expect(existsSync(card)).toBe(false);
+    const beyondReport = readReport(beyond);
+    expect([beyondReport.checkouts.length, beyondReport.scanLimitsReached]).toEqual([4, ['maxCheckouts (4)']]);
+  });
+
+  // 8b (LOW): a folder whose file id is 0 has no usable identity, as `usableIdentity` says; the stat-based identity is no identity.
+  it('8b: a folder whose file id is 0 has no identity, as usableIdentity judges it (F06, W9)', () => {
+    const folder = { dev: BigInt(7), ino: BigInt(0), isDirectory: () => true, isSymbolicLink: () => false };
+    expect(folderIdFromStat(folder)).toBeNull();
+    expect(folderIdFromStat({ ...folder, ino: BigInt(5) })).toBe('7:5');
+    expect(folderIdFromStat({ ...folder, isDirectory: () => false })).toBeNull();
+    expect(folderIdFromStat({ ...folder, isSymbolicLink: () => true })).toBeNull();
+    expect(usableIdentity(folderIdFromStat(folder))).toBe(false);
+  });
+
+  // 8a (LOW): a --card that names the report file itself is refused before any checkout is read, so the report
+  // is never written and then written over.
+  it('8a: a --card that names the report file is refused before any checkout is read, and no report is written (criterion 18)', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-gov-');
+    const { sys, calls } = watched();
+    const out = join(c.base, 'out-card-is-report');
+    const r = check(sys, gov, ['--root', c.root, '--out', out, '--card', join(out, REPORT_FILE), '--dest', join(c.base, 'dest-card-is-report')]);
+    expect(r.code).toBe(2);
+    expect(r.lines.join('\n')).toContain('--card names the report file');
+    expect(calls).toEqual([]);
+    expect(existsSync(join(out, REPORT_FILE))).toBe(false);
+  });
+
+  // T06 (tests only): the card and the backup folder are kept out of every DISCOVERED checkout, directly and through
+  // an existing junction; and a backup folder that holds a discovered checkout is refused. Nothing is written.
+  it('T06: --card and --dest inside a discovered checkout (directly or through a junction) and a --dest holding one are refused (T06)', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-gov-');
+    const { sys } = watched();
+    const junction = join(c.base, 'j-into-ahead');
+    symlinkSync(c.ahead, junction, 'junction');
+    const cases: { name: string; argv: string[]; words: string }[] = [
+      { name: 'card inside a discovered checkout', argv: ['--card', join(c.ahead, 'card.json'), '--dest', join(c.base, 'dest-t06-a')], words: '--card file lies inside a checkout that is being read' },
+      { name: 'card through a junction into a checkout', argv: ['--card', join(junction, 'card.json'), '--dest', join(c.base, 'dest-t06-b')], words: '--card file lies inside a checkout that is being read' },
+      { name: 'dest inside a discovered checkout', argv: ['--card', join(c.base, 'card-t06-c.json'), '--dest', join(c.ahead, 'copies')], words: '--dest lies inside a checkout that is being read' },
+      { name: 'dest through a junction into a checkout', argv: ['--card', join(c.base, 'card-t06-d.json'), '--dest', join(junction, 'copies')], words: '--dest lies inside a checkout that is being read' },
+      { name: 'dest holding a discovered checkout', argv: ['--card', join(c.base, 'card-t06-e.json'), '--dest', c.root], words: '--dest lies inside a checkout that is being read, or holds one' },
+    ];
+    for (const k of cases) {
+      const out = join(c.base, `out-${k.name.replace(/\W+/g, '-')}`);
+      const r = check(sys, gov, ['--root', c.root, '--out', out, ...k.argv]);
+      expect([k.name, r.code]).toEqual([k.name, 2]);
+      expect([k.name, r.lines.join('\n')]).toEqual([k.name, expect.stringContaining(k.words)]);
+      expect([k.name, existsSync(join(out, REPORT_FILE))]).toEqual([k.name, false]);
+      expect([k.name, existsSync(k.argv[k.argv.indexOf('--card') + 1] as string)]).toEqual([k.name, false]);
+    }
+  });
+
+  // S3 / T19: the report size limit at its boundary. A report of exactly maxReportBytes is published; one byte
+  // beyond is refused by backup-check, before anything is written. The report declares its own limit, so its size
+  // depends on the number it declares: the limit is iterated to the report's own size first.
+  it('S3: a report of exactly maxReportBytes is published, and one byte beyond is refused before anything is written (S3, T19)', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-gov-');
+    const { sys } = watched();
+    let limits: BackupLimits = BACKUP_LIMITS;
+    let size = 0;
+    let out = '';
+    for (let i = 0; i < 6; i += 1) {
+      out = join(c.base, `out-bytes-${i}`);
+      const r = check(sys, gov, ['--root', c.root, '--out', out], nodeBackupFiles, limits);
+      expect(r.code, r.lines.join('\n')).toBe(0);
+      size = readFileSync(join(out, REPORT_FILE)).length;
+      if (size === limits.maxReportBytes) break;
+      limits = { ...limits, maxReportBytes: size };
+    }
+    expect(size).toBe(limits.maxReportBytes);
+    expect(readReport(out).checkouts.length).toBe(5);
+    const beyond = join(c.base, 'out-bytes-beyond');
+    const refused = check(sys, gov, ['--root', c.root, '--out', beyond], nodeBackupFiles, { ...limits, maxReportBytes: size - 1 });
+    expect(refused.code).toBe(2);
+    expect(refused.lines.join('\n')).toContain('would not meet the report contract');
+    expect(existsSync(join(beyond, REPORT_FILE))).toBe(false);
+  });
 
   it(
     'F10: an unexpected error while the report is written stops the command non-zero and names it left behind',
