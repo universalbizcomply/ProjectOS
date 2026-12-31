@@ -1009,6 +1009,36 @@ describe('rbt backup-check over real checkouts', () => {
     for (const roots of [[x, sub], [sub, x]]) expect(findCheckouts(sublistFails, roots, limits).foldersNotListed).toEqual([sub]);
   });
 
+  // R3-01: what a later, shallower visit of a folder finds is still told. A listing that succeeds when the folder is first
+  // reached and fails when it is walked again is named (T08), and a folder the scan stopped at counts as never walked.
+  it('R3-01: names a folder whose listing fails only on its second, shallower visit, and names maxDepth when the folder it cut was stopped at by maxFolders (T08)', () => {
+    const base = tmp('projectos-rbt-revisit-');
+    const x = join(base, 'x');
+    const sub = join(x, 'sub');
+    const repo = join(sub, 'repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const limits: BackupLimits = { ...BACKUP_LIMITS, maxDepth: 1 };
+    let listings = 0;
+    const failsSecond: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (p === sub && (listings += 1) > 1 ? null : nodeBackupFiles.listDir(p)) };
+    const r = findCheckouts(failsSecond, [x, sub], limits);
+    expect(listings).toBe(2);
+    expect(r.checkouts).toEqual([]);
+    expect(r.foldersNotListed).toEqual([sub]);
+    // A link or an entry that cannot be looked at, seen only on the second visit, is named too, once.
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const junction = join(sub, 'junction');
+    symlinkSync(real, junction, 'junction');
+    let kinds = 0;
+    const linkLater: BackupFiles = { ...nodeBackupFiles, kindOf: (p) => (p === junction && (kinds += 1) === 1 ? 'file' : nodeBackupFiles.kindOf(p)) };
+    expect(findCheckouts(linkLater, [x, sub], limits).linksNotFollowed).toEqual([junction]);
+    expect(findCheckouts(nodeBackupFiles, [x, sub], limits).linksNotFollowed).toEqual([junction]);
+    // x and sub use the whole folder limit; repo, cut under x, is where the scan stops under sub: both limits are named.
+    const stopped = findCheckouts(nodeBackupFiles, [x, sub], { ...limits, maxFolders: 2 });
+    expect(stopped.checkouts).toEqual([]);
+    expect([...stopped.limitsReached].sort()).toEqual(['maxDepth (1)', 'maxFolders (2)']);
+  });
+
   it('R10-01: judges every path component on its own, so a device name with spaces before an extension, a trailing dot or a trailing space is refused', () => {
     // THE COMPONENT RULE, on every platform: the text before the first dot, trailing spaces removed, compared whole.
     for (const d of [...DEVICE_COMPONENTS, 'nul', 'Con', 'clock$', 'CONIN$ .x', 'com\u00b9 .y']) expect([d, namesWindowsDevice(d, false)]).toEqual([d, true]);

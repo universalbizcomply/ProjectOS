@@ -1694,9 +1694,18 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
   // T08 / R2-02: THE FOLDERS ALREADY WALKED, by identity, each at the SHALLOWEST depth it was reached at. Overlapping
   // roots (`X` and `X\sub`) reach one folder at different depths, and a root gives its folders an allowance of their own
   // depth. A folder is walked again only when it is reached SHALLOWER than before, to walk its children within that larger
-  // allowance. Its first visit alone counts it, lists its unlisted entries and links and records its checkout, so nothing
+  // allowance. Its first visit alone counts it toward maxFolders, and its checkout is recorded once by its own key, so nothing
   // is counted twice. A folder with no usable identity is not kept here: it is walked, and counted, each time it is reached.
   const shallowest = new Map<string, number>();
+  // T08 / R3-01: WHAT COULD NOT BE LISTED OR FOLLOWED IS RECORDED ON EVERY VISIT, once each. It is keyed by the folder's
+  // identity and the entry's listed name, never by which visit saw it, so a listing that fails only when the folder is
+  // walked again is still named, and one that fails both times is named once.
+  const disclosed = new Set<string>();
+  const disclose = (list: string[], kind: 'u' | 'l', key: string, path: string): void => {
+    if (disclosed.has(`${kind}:${key}`)) return;
+    disclosed.add(`${kind}:${key}`);
+    list.push(path);
+  };
   const cutIds = new Set<string>();
   let cutUnusable = false;
   let walked = 0;
@@ -1707,8 +1716,8 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
       const folderId = files.idOf(dir);
       const known = usableIdentity(folderId) ? shallowest.get(folderId) : undefined;
       if (known !== undefined && known <= depth) continue;
-      if (usableIdentity(folderId)) shallowest.set(folderId, depth);
       const first = known === undefined;
+      const dirKey = usableIdentity(folderId) ? `id:${folderId}` : `path:${dir}`;
       if (first) {
         if (walked >= limits.maxFolders) {
           reached.add(`maxFolders (${limits.maxFolders})`);
@@ -1735,6 +1744,8 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
         // never asked again and taken as readable when a later look succeeds (reviewer ECC-03).
         found.push({ path: dir, identityUsable: keyed.usable, markerInspected: markerKind !== 'uninspectable' });
       }
+      // Kept as walked only now, past both limits: a folder the scan stopped at was never walked (so a depth cut of it still shows).
+      if (usableIdentity(folderId)) shallowest.set(folderId, depth);
       // THE CHECKOUT'S OWN GIT FOLDER, BY IDENTITY (null when it is a folder whose identity cannot be read,
       // or a `.git` that could not be looked at, ECC-03: then no child named `.git` is walked, and every
       // other child is walked only when its own identity is usable). An identity that is not usable (F06's
@@ -1743,7 +1754,7 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
       const gitFolderId = rawGitFolderId === undefined ? undefined : usableIdentity(rawGitFolderId) ? rawGitFolderId : null;
       const names = files.listDir(dir);
       if (names === null) {
-        if (first) unlisted.push(dir);
+        disclose(unlisted, 'u', dirKey, dir);
         continue;
       }
       const children: string[] = [];
@@ -1751,13 +1762,13 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
         const child = join(dir, name);
         const kind = files.kindOf(child);
         if (kind === 'link') {
-          if (first) links.push(child);
+          disclose(links, 'l', `${dirKey}\0${name}`, child);
           continue;
         }
         // AN ENTRY THAT CANNOT BE LOOKED AT may be a folder holding checkouts: it is named with the folders
         // that could not be listed, and counted, so the result says it is incomplete.
         if (kind === 'uninspectable') {
-          if (first) unlisted.push(child);
+          disclose(unlisted, 'u', `${dirKey}\0${name}`, child);
           continue;
         }
         if (kind !== 'directory') continue;
@@ -1765,7 +1776,7 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
           const id = files.idOf(child);
           // A FOLDER THAT CANNOT BE TOLD APART FROM THE GIT FOLDER is not walked, and is named.
           if (!usableIdentity(id) || (gitFolderId === null && name.toLowerCase() === '.git')) {
-            if (first) unlisted.push(child);
+            disclose(unlisted, 'u', `${dirKey}\0${name}`, child);
             continue;
           }
           if (id === gitFolderId) continue; // the checkout's own git metadata
