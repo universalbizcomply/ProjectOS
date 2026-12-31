@@ -554,6 +554,30 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 
 **Lessons recorded.** Dry-run an owner step's own check before it goes on a card (#14 `8228272945`). A phase whose last step is the owner's hand does not show the loop's own route (#14 `8229107559`).
 
+## Run 18 follow-ups, the gate edit, Run 19 and the capacity finding (30 to 31 December)
+
+**PR #111 (F62; #14 `8230619962`, `8231191150`).**
+- **What changed.** New attempt records store the repository-relative path of their effects account. A stored path is accepted only as that relative path, or as a legacy absolute path whose tail is exactly this attempt's account under an absolute root. The stored path is only compared; the file opened is always the one under the current checkout. The closure report lists self-reviews and independent reviews on separate lines.
+- **Seats.** Gemini PASS WITH FOLLOW-UPS; its one code finding (a drive-relative path was accepted as a root) was repaired before the merge. ChatGPT PASS WITH FOLLOW-UPS on the repaired head. RUN18-R3 and PR109-01 are closed.
+- **Open (LOW).** R18F-01: a legacy record from a checkout at the filesystem root would be refused. R18F-02 (older behaviour): the review-only path reads the worker brief's account path before comparing it. R18F-03: tests to add (reconciliation never reads the stored legacy location; the committed Run 18 record itself; the report lines through closure prepare). R18F-04: a legacy record judged later keeps its absolute path.
+
+**The gate edit for the last phase (F61; Cards 147, 148; #14 `8230424879`, `8231257209`).**
+- Both seats read the edit: PASS WITH FOLLOW-UPS twice. The follow-ups (the delta spec entry; one sentence in the phase text so its first exclusion is not read against the loop's own push) were repaired on the run branch. Murad approved the plan version on Card 148.
+- **RBTG-03 (ChatGPT, MEDIUM; closed to the extent of Card 150).** GitHub did not protect `main`. One ruleset is now active (F63).
+
+**Run 19 (F64; Card 149; #14 `8234306128`).**
+- **Outcome.** `CORRECTION_EXHAUSTED`, gatekeeper `DO_NOT_PROCEED`. The independent review worked as intended on real code: 14 findings on the first candidate. The worker's corrections were never reviewed again, so those findings count as unresolved.
+- **RUN19-R1 (open).** The evidence keeps only the last attempt's check output, so which tests failed in attempts 2 and 3 is on no record.
+- **RUN19-R2 (open).** The candidate's two new test files add about four minutes to the agent suite (one takes 242 to 280 seconds).
+- **RUN19-R3 (open).** A fresh run starts from nothing; the preserved candidate is evidence, not a starting point, unless Murad decides otherwise.
+
+**Capacity (F65; Cards 151 to 153; #14 `8235458185`, `8236240863`, `8239229308`).**
+- **Measured.** The loop runs checks one at a time after the worker has exited. The failing tests pass alone, ten times out of ten. Full agent suites failed on a time-limit test in two of three uncapped runs outside any governed run, each time a different test. Free memory fell to almost nothing during those runs. With six test processes, no time-limit test failed in four suite runs, but one run still exited non-zero when the test tool could not shut a process down, and memory still ran short.
+- **A correction.** The lead treated this as a fault of particular tests (RUN15-R1, RUN16-R1, PR #106). The measurements say it is the capacity of this installation during test runs. TIM-G4 is therefore not the remaining cause.
+- **Not established.** Memory and load during Run 19's own attempts; whether worker child processes outlive the worker; antivirus cost. The stress contrast was not completed. The sample sizes are small.
+- **Owner decisions.** Card 152: cap plus freeing memory. Card 153: Claude may stop one named application's server process, and only that one, before a governed run, and reports each time.
+- **Lesson recorded.** When the same class of failure returns after a fix, measure the machine before fixing more instances.
+
 ## UI-4 (PR #103), its residuals and the phone set-up (30 December)
 
 **UI-4 (PR #103, merged on Card 130; #14 `8186187526`).** The read-only copy of the page: `ui serve --tailnet-name <name> --port <n>` starts a separate process on its own port with its own key. It listens on this computer only, has no note form, and refuses both note routes with 403 before the note flow. Gemini PASS; ChatGPT PASS WITH FOLLOW-UPS (UI4K-F1 to F4, all LOW). Checks: 6,884 passed, 11 skipped; one file cannot load in a folder without the control-centre install, same as main (#14 `8172273587`, `8186187526`).
