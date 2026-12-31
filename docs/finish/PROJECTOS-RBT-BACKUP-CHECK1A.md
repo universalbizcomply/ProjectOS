@@ -13,9 +13,7 @@
   record did not apply to it. Run 18 remains the loop's proof.
 - **The plan entry for this phase has not been corrected.** A later plan change, which is the owner's to
   approve, will correct it.
-- **At the time of writing, PRs #115 and #116 are in review.** The files `docs/rbt-backup-check-pilot-scope.md`
-  and `docs/rbt-backup-check-structure.md` arrive with PR #115, so they are linked by path and do not
-  resolve on `main` until that PR merges.
+- **Both PRs are merged.** PR #115 (the check tool and the two scope documents) merged as `5e729f35`. PR #116 (the carry-out executor) merged as `MERGE116`. The files `docs/rbt-backup-check-pilot-scope.md` and `docs/rbt-backup-check-structure.md` now resolve on `main`.
 
 ## What the two tools are
 
@@ -26,8 +24,15 @@ Two small tools, and nothing else:
 - `projectos inbox carry-out --id <card>`: copies the commit bundles that an approved card lists to a
   backup folder, restores each bundle into a new empty scratch repository to check it, and writes a receipt.
 
-The design intent is that neither tool changes core, the loop, workers, closure, the gatekeeper, tenant or
-credential code, or `system.ts`. That should be confirmed against the merged diff of PRs #115 and #116.
+Checked against the diff of the tools' branch (`origin/a9g/rbt-adopt-executor`) from the base `32453e30`, neither tool
+touches core, the loop, workers, closure, the gatekeeper, tenant or credential code, or `system.ts`. Both tools do
+change the shared command dispatch and the inbox command, as follows:
+
+- `projectos/agent/src/cli.ts`: an import, two help lines and the `rbt` case.
+- `projectos/agent/src/commands/inbox.ts`: the `carry-out` subcommand, and an identity lookup that uses the fixed git wrapper for carry-out only.
+- `projectos/agent/test/platformStop.test.ts`: the two new commands are listed as refused under a stop.
+
+The rest is new: `projectos/agent/src/commands/rbt.ts`, `projectos/agent/src/rbt/backupScan.ts`, `projectos/agent/src/inboxExecutor.ts`, and the tests `projectos/agent/test/rbtBackupScan.test.ts` and `projectos/agent/test/inboxExecutor.test.ts`.
 
 The structure of both tools follows the five pieces in `docs/rbt-backup-check-structure.md` (S1 to S5).
 The pilot's scope, its twelve blocking findings (F01 to F12) and its wording rules are in
@@ -615,8 +620,7 @@ or report stays untrusted even when it describes an unsupported checkout.
 
 ## Stated limits
 
-- **No test or validator result is recorded here.** Results belong to PRs #115 and #116, which are in review at
-  the time of writing.
+- **No test or validator result is recorded here.** Results belong to PRs #115 and #116, both merged (see Status), not to this document.
 - **Formats.** The report schema is `projectos-rbt-backup-check/4`: `upperBoundStatement` is now `statusStatement`,
   and `changedFileCountIsUpperBound` is gone. The receipt schema is version 4, with the F08 bundle fields and
   counts, `statusStatement` and `removed`. carry-out refuses a report written under an earlier schema, so a card

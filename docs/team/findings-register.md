@@ -632,3 +632,41 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - **RUN20-R4.** The gatekeeper's question does not carry the phase description. The reviewer summary drops finding summaries.
 - **RUN20-R5.** This phase declares no `correctionExcludedPaths` list, so gatekeeper-ordered edits are withheld for it; the loop's own correction retries (ordinary retries and retries after a review rejection) still re-issue the approved write grant.
 - **Recorded residual.** The reviewer adapter withholds a reply that quotes a long hex digest it has not been told about. This phase's description cites two such digests.
+
+## Run 20's outcome, Card 158 and the adoption pull requests #115 to #117 (31 December)
+
+**Run 20 (PROJECTOS-RBT-BACKUP-CHECK1A, branch `a9g/run20-rbt` at `521822ed`; F68).**
+- **What happened.** The worker attempt finished, and six checks passed. The independent review ran in nine sections: five APPROVE and three REJECT. The three rejections carried five MEDIUM findings: F3-01, F3-02, ECC-F4-01, ECC-F4-02 and FILES7-01. The integration section was not obtained: the reviewer denied it twice (once a command with a UNC-path rule, once an exec wrapper with no reported command). Two denials mean no retry. The run stopped with REVIEW_OUTSTANDING.
+- **Gatekeeper decision: DO_NOT_PROCEED.** Reasons: the mandatory review is missing, and there is a provenance gap for the nine pre-placed files. Issue #14 comment `8244595684`. The run committed and pushed nothing. The candidate is preserved.
+
+**New findings from Run 20.**
+- **RUN20-R6 (fixed by PR #117).** A lost review section discarded the evidence: the refused command text and the findings of the sections that had finished were not kept on disk. PR #117 keeps them (see below).
+- **RUN20-R7 (recorded).** The seeded-files route has a provenance gap that disclosure cannot close. Lesson: do not pre-place candidate files.
+- **Recovery proposal (blocked).** The lead's recovery proposal was BLOCKED by both review seats (issue #14 comment `8244774775`). Two of its parts were withdrawn as wrong: feeding findings from a lost review into correction, and having a worker retype committed code.
+
+**Card 158 (owner, issue #14 comment `8256775692`).**
+- The RBT code is adopted as unapproved input, through ordinary reviewed pull requests. It is never to be described as produced under the governed loop's worker controls. Run 18 remains the loop's proof. There is no further governed run of this phase. The phase's plan entry is to be corrected by a later owner-approved plan change (F73).
+
+**PR #115 (check tool `projectos rbt backup-check`, and the two scope documents; Full tier; merged `5e729f35`; F71).**
+- **First reads.** Both seats BLOCK. Three repair commits followed: `61c3a15f`, `1817264a` and `bf163b27`.
+- **Later reads.** The second and third reads by one seat each found a MEDIUM defect introduced by the previous repair, in the overlapping-roots walk. Loop breaker applied. The root cause was that disclosures were recorded only on a folder's first visit. The design changed so that they are recorded on every visit, once each.
+- **Closed.** PR115-R2-01, PR115-R2-02 and PR115-R3-01.
+- **Final.** Both seats PASS at `bf163b27`. Full agent suite: 189 files, 7,068 passed, 2 skipped, 0 failed. 187 validators equal to main.
+
+**PR #116 (carry-out executor `projectos inbox carry-out`; Full tier; merged `MERGE116`; F71).**
+- **First reads.** Both seats BLOCK (7 MEDIUM, 2 LOW). Repair `c2358fc5` (ten items).
+- **Second reads.** Both seats BLOCK on one MEDIUM, PR116-B2-01 (folders made by the receipt publication were not settled when it throws), and PR116-B2-L1 (carry-out's identity git calls were not routed through the fixed git wrapper). Repair `7ce7b304`. Both now closed.
+- **Final.** Both seats PASS. Suite and validator results: `MERGE116`.
+
+**PR #117 (review evidence: a write-once record of each review pass in the installation state folder, outside the checkout; never read back; `runner.ts` unchanged; Full tier; merged `624af18e`; F72).**
+- **First reads.** One seat PASS WITH FOLLOW-UPS. The other raised REVEV-01 to REVEV-06. Repair `ccf1eb19` (seven items).
+- **Second read.** One MEDIUM: a denial name was cut to length before the credential screen. Fixed in `186035a2`.
+- **Final.** One seat PASS; the other PASS WITH FOLLOW-UPS, with three LOW items: REVEV-R2-01 (output-overflow diagnostics not collected), REVEV-R2-02 (cap test across dispatches) and REVEV-R2-03 (strengthen one test branch). All three are open.
+- Full suite: 189 files, 7,015 passed, 1 skipped, 0 failed. 187 validators equal to main.
+
+**Open follow-ups (not closed).**
+- PR #115: `maxCheckouts` on a depth-cut folder has no test of its own. The check tool does not refuse a root that is the governed checkout; carry-out refuses such a report.
+- PR #116: the claim lock is per card, not execution-wide (outside the pilot threat model). A very large governed history has not been measured against the 120 s limit and the 64 MiB cap now on store reads.
+- Both tools: both seats recommend shrinking defences that lie outside the pilot threat model.
+- Run 20's five findings: the text is unrecoverable; only the ids and severity survive.
+- 25 older Run 13 finding ids, in seven reviewer records, are not analysed.
