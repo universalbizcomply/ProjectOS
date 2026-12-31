@@ -613,7 +613,7 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - A fit check is not a governed run.
 - **The earlier run's eight findings (six MEDIUM, two LOW).** Seven have changes in the candidate that no reviewer has read. One is a stale record line. Until they are read, none is treated as closed.
 
-**Run 20 preparation (branch `a9g/run20-rbt`; not merged, not started; F68).**
+**Run 20 preparation (branch `a9g/run20-rbt`; not merged; run started 31 December; F68).**
 - Commit `2413da55` brings the v1.51 definition, the two supporting documents and the delta spec entries. Commits `118495af` and `051ae09d` add the starting-material statement and correct its wording after the seats' reads.
 - **Gemini's first read of the route: BLOCK.** The starting material was not disclosed to the worker, the reviewer or the gatekeeper. There was no pre-start check. The lead's review diff was generated in a dirty tree and wrongly included three candidate files. Gemini's read of the documents: PASS WITH FOLLOW-UPS.
 - **Repairs made for the route:** a one-sentence notice in the phase description, pointing to the delta spec entry; the full statement in that entry; an origin section in the candidate's finish document; a pre-start check, run once and to be repeated before any start. Still depending on the owner: the gatekeeper told in the hand-over cover note.
