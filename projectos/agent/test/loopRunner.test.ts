@@ -3835,6 +3835,77 @@ describe('D11: role-separated independent review inside the loop', () => {
     expect(text).not.toContain('correction 2 of 3');
   });
 
+  // REVIEW EVIDENCE (reviewEvidence.ts): the record of a pass is for a person. These pin that it changes no run: a lost section ends
+  // exactly as it does with no record, a failing write changes nothing, and nothing in the run reads the record back.
+  const EVIDENCE_STATE = 'C:/state/projectos-evidence';
+  /** The state folder the evidence record is written to, with the two primitives it needs, as a real folder would answer them. */
+  const withStateFolder = (sys: ReturnType<typeof bigWorld>, failWith?: Error) => {
+    const stored = new Map<string, string>();
+    const reads: string[] = [];
+    const create = sys.createExclusive;
+    const statWithin = (_root: string, p: string) => {
+      if (stored.has(p)) return { kind: 'file' as const, size: 1, links: 1 };
+      if ([...stored.keys()].some((k) => k.startsWith(`${p}/`))) return { kind: 'dir' as const, size: 0, links: 1 };
+      return { kind: 'nothing' as const, size: 0, links: 0 };
+    };
+    (sys as unknown as Record<string, unknown>)['statWithin'] = statWithin;
+    sys.createExclusive = (p, c) => {
+      if (!p.includes('/review-evidence/')) return create(p, c);
+      if (failWith !== undefined) throw failWith;
+      if (stored.has(p)) return false;
+      stored.set(p, c);
+      return true;
+    };
+    const readText = sys.readText;
+    sys.readText = (p) => { if (p.includes('/review-evidence/')) reads.push(p); return readText(p); };
+    const exists = sys.exists;
+    sys.exists = (p) => { if (p.includes('/review-evidence/')) reads.push(p); return exists(p); };
+    const listDir = sys.listDir;
+    sys.listDir = (p) => { if (p.includes('/review-evidence/')) reads.push(p); return listDir(p); };
+    return { stored, reads };
+  };
+  /** The run's lines without the evidence line and without the identifiers a run mints for itself (they differ every run). */
+  const minted = (text: string) => text.replace(/PROJECTOS-[A-Za-z0-9-]+/g, 'SESSION').replace(/[0-9a-f]{32}|[0-9a-f]{16,}/g, 'HEX');
+  /** Everything a run returns but its log lines: whether it ended well, where, and why. */
+  const outcomeOf = (run: { readonly lines: readonly string[] }) => {
+    const { lines: _lines, ...rest } = run;
+    return minted(JSON.stringify(rest));
+  };
+  const sameLines = (lines: readonly string[]) => lines.filter((l) => !l.includes('review evidence')).map(minted);
+
+  it('[review evidence] a lost section ends the run exactly as it does with no record, the record is written once per dispatch, and nothing reads it', () => {
+    const replies = [(i: string) => reviewerReply(i), silent()];
+    const plainSys = bigWorld();
+    const plain = runLoop(plainSys, ROOT, { adapters: reviewerSequence(replies).adapters });
+    const recordedSys = bigWorld();
+    const { stored, reads } = withStateFolder(recordedSys);
+    const recorded = runLoop(recordedSys, ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: EVIDENCE_STATE });
+    expect(outcomeOf(recorded)).toEqual(outcomeOf(plain));
+    expect(sameLines(recorded.lines)).toEqual(sameLines(plain.lines));
+    // A sectioned review is one pass (it spends its own repeats inside itself), so one record, in the state folder and not the checkout.
+    const written = [...stored.keys()];
+    expect(written).toHaveLength(1);
+    expect(written.every((p) => p.startsWith(`${EVIDENCE_STATE}/review-evidence/`))).toBe(true);
+    expect(written.some((p) => p.startsWith(ROOT))).toBe(false);
+    const first = JSON.parse(stored.get(written[0] as string) as string) as { authority: string; outcome: string };
+    expect(first.authority).toBe('evidence-only');
+    expect(first.outcome).toBe('not-obtained');
+    expect(recorded.lines.filter((l) => l.includes(`review evidence written to ${EVIDENCE_STATE}/review-evidence/`))).toHaveLength(1);
+    // Nothing read the record back: the only reads of its folder are none at all.
+    expect(reads).toEqual([]);
+  });
+
+  it('[review evidence] a write that fails with an error changes nothing in the run, and says so in one line', () => {
+    const replies = [(i: string) => reviewerReply(i), silent()];
+    const plain = runLoop(bigWorld(), ROOT, { adapters: reviewerSequence(replies).adapters });
+    const failing = bigWorld();
+    withStateFolder(failing, new Error('the state folder is gone'));
+    const r = runLoop(failing, ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: EVIDENCE_STATE });
+    expect(outcomeOf(r)).toEqual(outcomeOf(plain));
+    expect(sameLines(r.lines)).toEqual(sameLines(plain.lines));
+    expect(r.lines.filter((l) => l.includes('review evidence not written: the record could not be written'))).toHaveLength(1);
+  });
+
   it('[Card 69] two rejections in a row that reuse a finding id are each answered, and the third review can still be asked for and pass', () => {
     const sys = bigWorld();
     const line = (i: string, said: object): WorkerOutcome => ({

@@ -57,7 +57,8 @@ import {
   type SectionRecord,
 } from './reviewRoles.js';
 import { reviewerPath, writeReviewerRecord } from './session.js';
-import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, vouchedDigestSet } from './adapters/codexCli.js';
+import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, refusedCommandDiagnostic, vouchedDigestSet } from './adapters/codexCli.js';
+import { writeReviewEvidence, type EvidenceSection, type ReviewEvidenceData } from './reviewEvidence.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
 import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
@@ -244,7 +245,7 @@ export function reviewCommandFits(adapter: WorkerAdapter, worker: AuthorisedWork
 }
 
 export type IndependentReviewResult =
-  | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string; /** Whether this record may anchor a delta review (GC11-02, `completeEarlierReview`). */ readonly anchor: boolean; /** Lines for the run log: a sectioned review's sections. */ readonly log?: readonly string[] }
+  | { readonly ok: true; readonly record: ReviewerRecord; readonly recordSha256: string; /** Whether this record may anchor a delta review (GC11-02, `completeEarlierReview`). */ readonly anchor: boolean; /** Lines for the run log: a sectioned review's sections. */ readonly log?: readonly string[]; }
   | {
       readonly ok: false;
       readonly problems: readonly string[];
@@ -458,11 +459,58 @@ export function countLines(text: string): number {
  */
 export function runIndependentReview(sys: System, root: string, input: IndependentReviewInput): IndependentReviewResult {
   const seatLog: string[] = [];
-  const result = reviewOnce(sys, root, input, seatLog);
+  const evidence: PassEvidence = { sectioned: false, refused: [], denials: [], sections: [] };
+  const result = reviewOnce(sys, root, input, seatLog, evidence);
+  // THE EVIDENCE RECORD (reviewEvidence.ts): written once, here, after the review has returned, from data this function holds. Its one line
+  // goes to the run log. It is written when the pass was sectioned or saw a denial or a refused command; any other single-session pass writes
+  // nothing (accepted limit). The data never leaves this function: the result below has exactly its usual shape, so no caller can read it.
+  // With no state folder configured the record is skipped silently (its log is then exactly as it was): nothing is written and nothing is said.
+  if (input.seatStateDir !== undefined && input.seatStateDir !== null && (evidence.sectioned || evidence.denials.length > 0 || evidence.refused.length > 0)) {
+    const data: ReviewEvidenceData = {
+      authority: 'evidence-only',
+      sessionId: input.sessionId,
+      outcome: result.ok ? 'obtained' : 'not-obtained',
+      problems: result.ok ? [] : [...result.problems],
+      denials: evidence.denials.map((d) => ({ count: d.count, denied: [...d.denied] })),
+      refusedCommands: evidence.refused.map((c) => ({ ...c })),
+      sections: evidence.sections.map((s) => ({ ...s, paths: s.paths.map((p) => ({ ...p })), reviewsPerformed: [...s.reviewsPerformed], findings: s.findings.map((f) => ({ ...f })) })),
+    };
+    seatLog.push(writeReviewEvidence(sys, root, input.seatStateDir, input.sessionId, randomBytes(16).toString('hex'), data, input.now));
+  }
   // The usage-limit claim is the loop's own business and never reaches the caller. The log is the whole of what happened, in order.
   if (result.ok) return seatLog.length === 0 ? result : { ...result, log: [...seatLog] };
   const { usageLimited: _limit, ...rest } = result;
   return seatLog.length === 0 ? rest : { ...rest, log: [...seatLog] };
+}
+
+/** What one review pass saw on the way, for the evidence record. Filled in as the pass runs; read only once it has returned. */
+interface PassEvidence {
+  /** Set when the review was planned in sections. */
+  sectioned: boolean;
+  refused: { rule: string; command: string }[];
+  denials: { count: number; denied: string[] }[];
+  sections: EvidenceSection[];
+}
+
+/** One finished section as the evidence record holds it: the fields the loop keeps for it in memory, copied out. */
+function evidenceSectionOf(
+  key: string,
+  kind: string,
+  paths: readonly SectionPath[],
+  verdict: ReviewVerdict,
+  source: 'live' | 'kept',
+  reviewsPerformed: readonly string[],
+  findings: readonly ReviewFinding[],
+): EvidenceSection {
+  return {
+    key,
+    kind,
+    paths: paths.map((p) => ({ path: p.path, state: p.state, bytes: p.bytes, lines: p.lines })),
+    verdict,
+    source,
+    reviewsPerformed: [...reviewsPerformed],
+    findings: findings.map((f) => ({ id: f.id, severity: f.severity, category: f.category, summary: f.summary })),
+  };
 }
 
 /** Moves a candidate's pin to the next seat. Only the durable state of the limited dispatch allows it (R2, R4); null is not returned. */
@@ -693,7 +741,7 @@ function chooseSeat(sys: System, root: string, input: IndependentReviewInput, se
 
 type ReviewFn = NonNullable<WorkerAdapter['review']>;
 
-function reviewOnce(sys: System, root: string, input: IndependentReviewInput, seatLog: string[]): IndependentReviewResult {
+function reviewOnce(sys: System, root: string, input: IndependentReviewInput, seatLog: string[], evidence: PassEvidence): IndependentReviewResult {
   const requested = workerReviewable(input.outstanding);
   if (requested.length === 0) {
     return { ok: false, problems: ['no outstanding review is one a reviewer worker may give; the rest are the owner\'s or the gatekeeper\'s'] };
@@ -1070,6 +1118,10 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         .filter((c): c is { rule: string; command: string } => typeof c === 'object' && c !== null && typeof (c as Record<string, unknown>)['rule'] === 'string' && typeof (c as Record<string, unknown>)['command'] === 'string')
         .slice(0, 3);
       const rules = [...new Set(refusedList.map((c) => c.rule).filter((r) => CHECKOUT_LEAVE_RULES.includes(r)))];
+      // FOR THE EVIDENCE RECORD (reviewEvidence.ts): the denials counted and the refused commands, screened again here, as plain data.
+      // Written once, after the review, and read by nothing in the loop.
+      evidence.denials.push({ count: denials, denied: reviewerDenialNames(outcome.stdout).slice(0, 10).map((n) => inert(n, 120)) });
+      for (const c of refusedList) evidence.refused.push({ rule: CHECKOUT_LEAVE_RULES.includes(c.rule) ? c.rule : 'other', command: refusedCommandDiagnostic(c.command) });
       if (keptDir !== null) {
         noteRefusedCommands(sys, keptDir, input.sessionId, {
           at: canonicalIso(input.now),
@@ -1360,6 +1412,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
   // A SECTIONED REVIEW. One logical review and one result: every section must end with a verdict on the candidate named
   // above, or nothing is credited and nothing is offered again (a section's own repeat was already spent here).
   const total = plan.sections.length;
+  evidence.sectioned = true;
   log.push(`  independent review in ${total} sections (the candidate's files total more than the bound one session is given)`);
   const sectionNonce = (key: string, attempt: number): string =>
     input.nonce === undefined ? randomBytes(16).toString('hex') : createHash('sha256').update(`${input.nonce}:${key}:${attempt}`).digest('hex').slice(0, 32);
@@ -1432,6 +1485,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         const adopted = settle(true);
         if (adopted !== null) return { ok: false, problems: [adopted], log };
         done.push({ record: held.section.record, findings: held.section.findings });
+        evidence.sections.push(evidenceSectionOf(held.section.record.key, held.section.record.kind, held.section.record.paths, held.section.record.verdict, 'kept', held.section.record.reviewsPerformed, held.section.findings));
         log.push(`  ${named}: ${held.section.record.verdict}${held.section.findings.length === 0 ? '' : ` (${held.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (kept from an earlier pass of this same candidate; not asked for again)`);
         continue;
       }
@@ -1513,6 +1567,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       },
       findings: renamed,
     });
+    evidence.sections.push(evidenceSectionOf(section.key, section.kind, section.paths, sectionVerdict, 'live', got.reviews, renamed));
     // KEPT ONLY NOW (K1): the session answered with no denial, its verdict line was read, its findings and dispositions hold.
     if (keptDir !== null) {
       const kept = keepSection(sys, keptDir, bindingOf(section, place), done[done.length - 1] as (typeof done)[number], input.now);
