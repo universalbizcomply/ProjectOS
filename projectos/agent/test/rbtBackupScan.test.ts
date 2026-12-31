@@ -527,6 +527,63 @@ describe('rbt backup-check over real checkouts', () => {
     expect(entry.readable).toBe(false);
   });
 
+  // R2-01: `for-each-ref refs/stash` also lists refs/stash/* (a prefix followed by a slash). Only the EXACT ref refs/stash is the stash.
+  it('R2-01: reads a checkout whose only ref under refs/stash is a valid archive ref: no stash, and the selection works', () => {
+    const c = clients();
+    const dir = join(c.base, 'stash-archive-only');
+    cloneOf(c.origin, dir);
+    const head = g(dir, 'rev-parse', 'HEAD').trim();
+    g(dir, 'update-ref', 'refs/stash/archive', head);
+    const sel = selectionOf(nodeSystem, dir);
+    expect(sel.ok).toBe(true);
+    if (!sel.ok) return;
+    expect([sel.selection.stash, sel.selection.args.includes('refs/stash')]).toEqual([false, false]);
+    const entry = scanCheckout(nodeSystem, nodeBackupFiles, dir);
+    expect([entry.readable, entry.stashCopied]).toEqual([true, false]);
+  });
+
+  it('R2-01: with a real stash and a valid archive ref, the stash is handled as before and the archive ref does not stop the read', () => {
+    const c = clients();
+    const dir = join(c.base, 'stash-and-archive');
+    cloneOf(c.origin, dir);
+    writeFileSync(join(dir, 'readme.txt'), 'stashed\n');
+    g(dir, 'stash', '-q');
+    // git refuses refs/stash/archive as a loose ref beside refs/stash (a file and a folder of one name), so the archive ref is packed.
+    appendFileSync(join(dir, '.git', 'packed-refs'), `${g(dir, 'rev-parse', 'HEAD').trim()} refs/stash/archive\n`);
+    const sel = selectionOf(nodeSystem, dir);
+    expect(sel.ok).toBe(true);
+    if (!sel.ok) return;
+    expect([sel.selection.stash, sel.selection.args.includes('refs/stash')]).toEqual([true, true]);
+    const entry = scanCheckout(nodeSystem, nodeBackupFiles, dir);
+    expect([entry.readable, entry.stashCopied]).toEqual([true, true]);
+  });
+
+  it('R2-01: refuses a refs/stash that names a non-commit (a tree), as before', () => {
+    const c = clients();
+    const dir = join(c.base, 'stash-tree');
+    cloneOf(c.origin, dir);
+    g(dir, 'update-ref', 'refs/stash', g(dir, 'rev-parse', 'HEAD^{tree}').trim());
+    expect(selectionOf(nodeSystem, dir).ok).toBe(false);
+    expect(scanCheckout(nodeSystem, nodeBackupFiles, dir).readable).toBe(false);
+  });
+
+  // R2-01 choice: a damaged ref UNDER refs/stash/ (not the stash itself) makes the ref listing inconclusive (git warns or
+  // exits 128 on it), so the checkout is not read. The stash is not affected; the listing is (F01: ref listing is judged by its output).
+  it('R2-01: a damaged ref under refs/stash/ makes the listing inconclusive, so the checkout is not read (F01, T13)', () => {
+    const c = clients();
+    const loose = join(c.base, 'stash-damaged-loose');
+    cloneOf(c.origin, loose);
+    mkdirSync(join(loose, '.git', 'refs', 'stash'), { recursive: true });
+    writeFileSync(join(loose, '.git', 'refs', 'stash', 'bad'), 'this is not a ref git can read\n');
+    expect(selectionOf(nodeSystem, loose).ok).toBe(false);
+    expect(scanCheckout(nodeSystem, nodeBackupFiles, loose).readable).toBe(false);
+    const missing = join(c.base, 'stash-damaged-archive');
+    cloneOf(c.origin, missing);
+    appendFileSync(join(missing, '.git', 'packed-refs'), `${'0'.repeat(39)}9 refs/stash/archive\n`);
+    expect(selectionOf(nodeSystem, missing).ok).toBe(false);
+    expect(scanCheckout(nodeSystem, nodeBackupFiles, missing).readable).toBe(false);
+  });
+
   it(
     'counts a detached HEAD, a tag-only commit and the newest stash entry in checkouts that have remotes, names older stash entries, and reads an unborn HEAD (criterion 12)',
     () => {
@@ -916,6 +973,70 @@ describe('rbt backup-check over real checkouts', () => {
     const atLimit = findCheckouts(files, [x, sub], { ...BACKUP_LIMITS, maxFolders: 3 });
     expect(atLimit.limitsReached).toEqual([]);
     expect(atLimit.foldersNotListed).toEqual([closed]);
+  });
+
+  // R2-02: a folder reached at a deeper level by one root is walked again when another root reaches it shallower, so the
+  // checkout within the second root's allowance is found in BOTH orders, and no folder, link or checkout is counted twice.
+  it('R2-02: finds a checkout within the allowance of the second of two overlapping roots, in both orders, counting each folder once (T08)', () => {
+    const base = tmp('projectos-rbt-depth-');
+    const x = join(base, 'x');
+    const sub = join(x, 'sub');
+    const closed = join(sub, 'closed');
+    const repo = join(sub, 'repo');
+    mkdirSync(closed, { recursive: true });
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const junction = join(sub, 'junction');
+    symlinkSync(real, junction, 'junction');
+    const files: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (p === closed ? null : nodeBackupFiles.listDir(p)) };
+    // x, sub, closed and repo are four folders: a limit of four is reached only if one of them is counted twice.
+    const limits: BackupLimits = { ...BACKUP_LIMITS, maxDepth: 1, maxFolders: 4 };
+    const xFirst = findCheckouts(files, [x, sub], limits);
+    const subFirst = findCheckouts(files, [sub, x], limits);
+    for (const r of [xFirst, subFirst]) {
+      expect(r.checkouts.map((c) => c.path)).toEqual([repo]);
+      expect(r.foldersNotListed).toEqual([closed]);
+      expect(r.linksNotFollowed).toEqual([junction]);
+      // NOTHING IS LEFT UNWALKED (sub's children are walked within sub's own allowance), so no limit is named, in either order.
+      expect(r.limitsReached).toEqual([]);
+    }
+    // WHERE THE DEPTH CUT IS REAL, it is named: with root x alone, sub's children (depth 2 under x) are never walked.
+    const alone = findCheckouts(files, [x], limits);
+    expect([alone.checkouts.length, alone.limitsReached]).toEqual([0, ['maxDepth (1)']]);
+    // A FOLDER WHOSE LISTING FAILS, reached by both roots, is named once in either order.
+    const sublistFails: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (p === sub ? null : nodeBackupFiles.listDir(p)) };
+    for (const roots of [[x, sub], [sub, x]]) expect(findCheckouts(sublistFails, roots, limits).foldersNotListed).toEqual([sub]);
+  });
+
+  // R3-01: what a later, shallower visit of a folder finds is still told. A listing that succeeds when the folder is first
+  // reached and fails when it is walked again is named (T08), and a folder the scan stopped at counts as never walked.
+  it('R3-01: names a folder whose listing fails only on its second, shallower visit, and names maxDepth when the folder it cut was stopped at by maxFolders (T08)', () => {
+    const base = tmp('projectos-rbt-revisit-');
+    const x = join(base, 'x');
+    const sub = join(x, 'sub');
+    const repo = join(sub, 'repo');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    const limits: BackupLimits = { ...BACKUP_LIMITS, maxDepth: 1 };
+    let listings = 0;
+    const failsSecond: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (p === sub && (listings += 1) > 1 ? null : nodeBackupFiles.listDir(p)) };
+    const r = findCheckouts(failsSecond, [x, sub], limits);
+    expect(listings).toBe(2);
+    expect(r.checkouts).toEqual([]);
+    expect(r.foldersNotListed).toEqual([sub]);
+    // A link or an entry that cannot be looked at, seen only on the second visit, is named too, once.
+    const real = join(base, 'real');
+    mkdirSync(real);
+    const junction = join(sub, 'junction');
+    symlinkSync(real, junction, 'junction');
+    let kinds = 0;
+    const linkLater: BackupFiles = { ...nodeBackupFiles, kindOf: (p) => (p === junction && (kinds += 1) === 1 ? 'file' : nodeBackupFiles.kindOf(p)) };
+    expect(findCheckouts(linkLater, [x, sub], limits).linksNotFollowed).toEqual([junction]);
+    expect(findCheckouts(nodeBackupFiles, [x, sub], limits).linksNotFollowed).toEqual([junction]);
+    // x and sub use the whole folder limit; repo, cut under x, is where the scan stops under sub: both limits are named.
+    const stopped = findCheckouts(nodeBackupFiles, [x, sub], { ...limits, maxFolders: 2 });
+    expect(stopped.checkouts).toEqual([]);
+    expect([...stopped.limitsReached].sort()).toEqual(['maxDepth (1)', 'maxFolders (2)']);
   });
 
   it('R10-01: judges every path component on its own, so a device name with spaces before an extension, a trailing dot or a trailing space is refused', () => {
