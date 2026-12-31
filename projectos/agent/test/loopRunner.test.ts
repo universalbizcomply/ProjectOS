@@ -3871,12 +3871,14 @@ describe('D11: role-separated independent review inside the loop', () => {
     const { lines: _lines, ...rest } = run;
     return minted(JSON.stringify(rest));
   };
-  const sameLines = (lines: readonly string[]) => lines.filter((l) => !l.includes('review evidence')).map(minted);
+  // The seat-pin line differs between a run with a usable state folder (pins are kept there) and one without; it is not the record's line.
+  const sameLines = (lines: readonly string[]) => lines.filter((l) => !l.includes('review evidence') && !l.includes('seat pin')).map(minted);
 
   it('[review evidence] a lost section ends the run exactly as it does with no record, the record is written once per dispatch, and nothing reads it', () => {
     const replies = [(i: string) => reviewerReply(i), silent()];
     const plainSys = bigWorld();
-    const plain = runLoop(plainSys, ROOT, { adapters: reviewerSequence(replies).adapters });
+    // The baseline has no state folder at all: its run is the one the record must not change.
+    const plain = runLoop(plainSys, ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: null });
     const recordedSys = bigWorld();
     const { stored, reads } = withStateFolder(recordedSys);
     const recorded = runLoop(recordedSys, ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: EVIDENCE_STATE });
@@ -3897,7 +3899,7 @@ describe('D11: role-separated independent review inside the loop', () => {
 
   it('[review evidence] a write that fails with an error changes nothing in the run, and says so in one line', () => {
     const replies = [(i: string) => reviewerReply(i), silent()];
-    const plain = runLoop(bigWorld(), ROOT, { adapters: reviewerSequence(replies).adapters });
+    const plain = runLoop(bigWorld(), ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: null });
     const failing = bigWorld();
     withStateFolder(failing, new Error('the state folder is gone'));
     const r = runLoop(failing, ROOT, { adapters: reviewerSequence(replies).adapters, contextStateDir: EVIDENCE_STATE });

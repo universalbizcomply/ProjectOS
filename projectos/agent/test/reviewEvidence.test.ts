@@ -2,9 +2,12 @@
  * The review evidence record (reviewEvidence.ts): where it is written, once, and what happens when it cannot be.
  * Each invariant the change promises has a test here or beside the review tests it touches (see the file's header).
  */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { reviewEvidenceFolder, writeReviewEvidence, type ReviewEvidenceData } from '../src/loop/reviewEvidence.js';
-import type { System } from '../src/system.js';
+import { WITHHELD, reviewEvidenceFolder, writeReviewEvidence, type ReviewEvidenceData } from '../src/loop/reviewEvidence.js';
+import { nodeSystem, type System } from '../src/system.js';
 
 const ROOT = 'C:/dev/candidate';
 const STATE = 'C:/state/projectos';
@@ -21,6 +24,7 @@ const data: ReviewEvidenceData = {
   problems: ["section 'files-1' (2 of 3) was not obtained"],
   denials: [{ count: 1, denied: ['Bash'] }],
   refusedCommands: [{ rule: 'unc-path', command: 'other: \\\\server\\share\\x' }],
+  refusedCommandsDropped: 0,
   sections: [
     {
       key: 'records-1',
@@ -35,7 +39,7 @@ const data: ReviewEvidenceData = {
 };
 
 /** A file system with only the parts the writer uses; `links` names the paths a link is found at. */
-function fakeSystem(opts: { links?: readonly string[]; files?: Record<string, string>; withStat?: boolean; withChecked?: 'created' | 'exists' | 'partial'; exclusiveThrows?: boolean; exclusiveAnswer?: boolean } = {}) {
+function fakeSystem(opts: { links?: readonly string[]; files?: Record<string, string>; withStat?: boolean; withChecked?: 'created' | 'exists' | 'partial'; exclusiveThrows?: boolean; exclusiveAnswer?: boolean; removeAnswer?: boolean } = {}) {
   const files: Record<string, string> = { ...(opts.files ?? {}) };
   const created: string[] = [];
   const removed: string[] = [];
@@ -52,7 +56,7 @@ function fakeSystem(opts: { links?: readonly string[]; files?: Record<string, st
     writeText: (p: string, t: string) => { files[p] = t; },
     exists: (p: string) => files[p] !== undefined,
     listDir: () => [],
-    removeFile: (p: string) => { removed.push(p); delete files[p]; return true; },
+    removeFile: (p: string) => { removed.push(p); if (opts.removeAnswer === false) return false; delete files[p]; return true; },
     renameFile: () => false,
     createExclusive: (p: string, t: string) => {
       if (opts.exclusiveThrows === true) throw new Error('disk gone');
@@ -119,6 +123,59 @@ describe('review evidence: where it goes and that it is written once', () => {
       expect(line).toContain('is not a plain folder');
       expect(f.created).toEqual([]);
     }
+  });
+
+  it('[no links, state folder] a state folder that is itself a link or junction is refused, and nothing is created', () => {
+    const f = fakeSystem({ links: [STATE] });
+    expect(writeReviewEvidence(f.sys, ROOT, STATE, SESSION, KEY, data, AT)).toContain('the state folder itself is not a plain folder');
+    expect(f.created).toEqual([]);
+  });
+
+  it('[junction, real file system] a state folder that is a junction is refused, and nothing lands in its target; a plain folder is written', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'evidence-junction-'));
+    try {
+      const root = join(dir, 'candidate').replace(/\\/g, '/');
+      mkdirSync(join(dir, 'candidate'));
+      const target = join(dir, 'elsewhere');
+      mkdirSync(target);
+      const junction = join(dir, 'state');
+      symlinkSync(target, junction, 'junction');
+      const line = writeReviewEvidence(nodeSystem, root, junction.replace(/\\/g, '/'), SESSION, KEY, data, AT);
+      expect(line).toContain('the state folder itself is not a plain folder');
+      expect(readdirSync(target)).toEqual([]);
+      const plain = join(dir, 'plain-state');
+      mkdirSync(plain);
+      expect(writeReviewEvidence(nodeSystem, root, plain.replace(/\\/g, '/'), SESSION, KEY, data, AT)).toContain('review evidence written to');
+      expect(existsSync(join(plain, 'review-evidence', SESSION, `${KEY}.json`))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('[screened] a denial name, a problem line and a finding summary that the credential screen fails are withheld, and the record says so', () => {
+    const f = fakeSystem();
+    const screenedData: ReviewEvidenceData = {
+      ...data,
+      problems: ['the reviewer attempted tools it was denied (see the api_key note)'],
+      denials: [{ count: 1, denied: ['see the api_key note', 'Bash'] }],
+      sections: [{ ...data.sections[0]!, findings: [{ id: 'records-1:ECC-01', severity: 'HIGH', category: 'c', summary: 'see the api_key note' }] }],
+    };
+    expect(writeReviewEvidence(f.sys, ROOT, STATE, SESSION, KEY, screenedData, AT)).toContain('written to');
+    const record = JSON.parse(f.files[PATH] as string) as Record<string, unknown>;
+    const text = JSON.stringify(record);
+    expect(text).not.toContain('api_key note');
+    expect(record['problems']).toEqual([WITHHELD]);
+    expect(record['denials']).toEqual([{ count: 1, denied: [WITHHELD, 'Bash'] }]);
+    expect((record['sections'] as { findings: { summary: string }[] }[])[0]?.findings[0]?.summary).toBe(WITHHELD);
+  });
+
+  it('[partial write] a partial write that cannot be removed says so, and a removed one says it was removed', () => {
+    const stuck = fakeSystem({ withChecked: 'partial', removeAnswer: false });
+    const line = writeReviewEvidence(stuck.sys, ROOT, STATE, SESSION, KEY, data, AT);
+    expect(line).toContain('could not be completed and could not be removed');
+    expect(line).not.toContain('was removed');
+    const gone = fakeSystem({ withChecked: 'partial' });
+    expect(writeReviewEvidence(gone.sys, ROOT, STATE, SESSION, KEY, data, AT)).toContain('could not be completed and was removed');
   });
 
   it('[no links] a system that cannot tell a link from a folder writes nothing', () => {

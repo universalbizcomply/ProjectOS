@@ -60,7 +60,7 @@ import { reviewerPath, writeReviewerRecord } from './session.js';
 import { CHECKOUT_LEAVE_RULES, credentialRule, redactVouchedDigests, refusedCommandDiagnostic, vouchedDigestSet } from './adapters/codexCli.js';
 import { writeReviewEvidence, type EvidenceSection, type ReviewEvidenceData } from './reviewEvidence.js';
 import { KEPT_SECTION_SCHEMA, outsideCheckout, passLockPath, releasePassLock, takePassLock, keepSection, noteRefusedCommands, planSha256, readKeptSection, staleKeptAnswer, type SectionBinding } from './reviewCheckpoints.js';
-import type { AuthorisedWorker, WorkerAdapter } from './workers.js';
+import type { AuthorisedWorker, WorkerAdapter, WorkerOutcome } from './workers.js';
 import type { ReviewFinding } from './outcome.js';
 import {
   canonicalProvider,
@@ -459,7 +459,7 @@ export function countLines(text: string): number {
  */
 export function runIndependentReview(sys: System, root: string, input: IndependentReviewInput): IndependentReviewResult {
   const seatLog: string[] = [];
-  const evidence: PassEvidence = { sectioned: false, refused: [], denials: [], sections: [] };
+  const evidence: PassEvidence = { sectioned: false, refused: [], refusedDropped: 0, denials: [], sections: [] };
   const result = reviewOnce(sys, root, input, seatLog, evidence);
   // THE EVIDENCE RECORD (reviewEvidence.ts): written once, here, after the review has returned, from data this function holds. Its one line
   // goes to the run log. It is written when the pass was sectioned or saw a denial or a refused command; any other single-session pass writes
@@ -473,6 +473,7 @@ export function runIndependentReview(sys: System, root: string, input: Independe
       problems: result.ok ? [] : [...result.problems],
       denials: evidence.denials.map((d) => ({ count: d.count, denied: [...d.denied] })),
       refusedCommands: evidence.refused.map((c) => ({ ...c })),
+      refusedCommandsDropped: evidence.refusedDropped,
       sections: evidence.sections.map((s) => ({ ...s, paths: s.paths.map((p) => ({ ...p })), reviewsPerformed: [...s.reviewsPerformed], findings: s.findings.map((f) => ({ ...f })) })),
     };
     seatLog.push(writeReviewEvidence(sys, root, input.seatStateDir, input.sessionId, randomBytes(16).toString('hex'), data, input.now));
@@ -487,9 +488,35 @@ export function runIndependentReview(sys: System, root: string, input: Independe
 interface PassEvidence {
   /** Set when the review was planned in sections. */
   sectioned: boolean;
+  /** The first three refused commands of the pass, as screened. Later ones are counted in `refusedDropped`, not kept. */
   refused: { rule: string; command: string }[];
+  refusedDropped: number;
   denials: { count: number; denied: string[] }[];
   sections: EvidenceSection[];
+}
+
+/** The refused commands the record keeps for one pass. */
+const EVIDENCE_REFUSED_KEPT = 3;
+
+/**
+ * FOR THE EVIDENCE RECORD, ON EVERY OUTCOME (reviewEvidence.ts). Called once per dispatch, straight after the review returns and
+ * before any decision, so a refusal, a time-out or a lost answer on an early path still leaves what was screened. Records only:
+ * nothing in this function changes an outcome, and nothing reads what it records.
+ */
+function collectRefusalEvidence(evidence: PassEvidence, outcome: WorkerOutcome): void {
+  const screened = outcome as { readonly refusedCommands?: unknown; readonly permissionDenials?: unknown };
+  const refusedField: unknown = screened.refusedCommands;
+  const refused = (Array.isArray(refusedField) ? refusedField : [])
+    .filter((c): c is { rule: string; command: string } => typeof c === 'object' && c !== null && typeof (c as Record<string, unknown>)['rule'] === 'string' && typeof (c as Record<string, unknown>)['command'] === 'string');
+  for (const c of refused) {
+    if (evidence.refused.length < EVIDENCE_REFUSED_KEPT) evidence.refused.push({ rule: CHECKOUT_LEAVE_RULES.includes(c.rule) ? c.rule : 'other', command: refusedCommandDiagnostic(c.command) });
+    else evidence.refusedDropped += 1;
+  }
+  const named: unknown = screened.permissionDenials;
+  const names: readonly string[] = Array.isArray(named)
+    ? named.map((n) => (typeof n === 'string' ? inert(n, DENIAL_NAME_MAX) : 'an unnamed denial'))
+    : outcome.kind === 'completed' || outcome.kind === 'timedOut' ? reviewerDenialNames(outcome.stdout) : [];
+  if (names.length > 0) evidence.denials.push({ count: names.length, denied: names.slice(0, DENIALS_SHOWN) });
 }
 
 /** One finished section as the evidence record holds it: the fields the loop keeps for it in memory, copied out. */
@@ -1053,6 +1080,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       };
   const session = (instruction: string, nonce: string): SessionResult => {
     const outcome = review(sys, worker, input.brief, instruction, { nonce, vouchedDigests });
+    collectRefusalEvidence(evidence, outcome);
 
     // THE ONE DECISION ABOUT ASKING AGAIN (Card 55). `lost()` is the repeat offer when NOTHING the reviewer wrote, on either
     // stream, carries an answer to this dispatch, and nothing otherwise. It names the candidate the attempt was about, so the
@@ -1118,10 +1146,6 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         .filter((c): c is { rule: string; command: string } => typeof c === 'object' && c !== null && typeof (c as Record<string, unknown>)['rule'] === 'string' && typeof (c as Record<string, unknown>)['command'] === 'string')
         .slice(0, 3);
       const rules = [...new Set(refusedList.map((c) => c.rule).filter((r) => CHECKOUT_LEAVE_RULES.includes(r)))];
-      // FOR THE EVIDENCE RECORD (reviewEvidence.ts): the denials counted and the refused commands, screened again here, as plain data.
-      // Written once, after the review, and read by nothing in the loop.
-      evidence.denials.push({ count: denials, denied: reviewerDenialNames(outcome.stdout).slice(0, 10).map((n) => inert(n, 120)) });
-      for (const c of refusedList) evidence.refused.push({ rule: CHECKOUT_LEAVE_RULES.includes(c.rule) ? c.rule : 'other', command: refusedCommandDiagnostic(c.command) });
       if (keptDir !== null) {
         noteRefusedCommands(sys, keptDir, input.sessionId, {
           at: canonicalIso(input.now),
@@ -1567,7 +1591,6 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
       },
       findings: renamed,
     });
-    evidence.sections.push(evidenceSectionOf(section.key, section.kind, section.paths, sectionVerdict, 'live', got.reviews, renamed));
     // KEPT ONLY NOW (K1): the session answered with no denial, its verdict line was read, its findings and dispositions hold.
     if (keptDir !== null) {
       const kept = keepSection(sys, keptDir, bindingOf(section, place), done[done.length - 1] as (typeof done)[number], input.now);
@@ -1575,6 +1598,8 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         // A WHOLE KEPT RESULT WAS ALREADY THERE (critic findings C4-C01, C4-C02): another pass kept it first, or it could
         // not be read a moment ago. It stands, whatever it says, and the answer just given is not used (K4).
         done[done.length - 1] = { record: kept.section.record, findings: kept.section.findings };
+        // The evidence records what GOVERNED: the kept section, not the live answer that was replaced.
+        evidence.sections.push(evidenceSectionOf(kept.section.record.key, kept.section.record.kind, kept.section.record.paths, kept.section.record.verdict, 'kept', kept.section.record.reviewsPerformed, kept.section.findings));
         log.push(`  ${named}: ${kept.section.record.verdict}${kept.section.findings.length === 0 ? '' : ` (${kept.section.findings.map((f) => `${f.severity} ${f.id}`).join(', ')})`} (a kept result for this section was already there; it stands, and the answer just given is not used)`);
         continue;
       }
@@ -1583,6 +1608,7 @@ function reviewOnce(sys: System, root: string, input: IndependentReviewInput, se
         allKept = false;
       }
     }
+    evidence.sections.push(evidenceSectionOf(section.key, section.kind, section.paths, sectionVerdict, 'live', got.reviews, renamed));
     log.push(`  ${named}: ${sectionVerdict}${renamed.length === 0 ? '' : ` (${renamed.map((f) => `${f.severity} ${f.id}`).join(', ')})`}`);
   }
   // EVERY EARLIER FINDING MUST HAVE BEEN ANSWERED IN SUBSTANCE BY SOME SECTION. "Not in my section" from all of them is no answer.

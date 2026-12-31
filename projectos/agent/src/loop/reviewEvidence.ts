@@ -17,7 +17,9 @@
  *     anywhere on the way is refused.
  *   - IT LIVES OUTSIDE THE CHECKOUT, in ProjectOS's state folder, so it is not part of the candidate under review.
  */
+import { dirname } from 'node:path';
 import type { System } from '../system.js';
+import { credentialRule } from './adapters/codexCli.js';
 import { usableSeatStateDir } from './reviewerSeats.js';
 
 export const REVIEW_EVIDENCE_SCHEMA = '1';
@@ -57,7 +59,26 @@ export interface ReviewEvidenceData {
   readonly denials: readonly { readonly count: number; readonly denied: readonly string[] }[];
   /** The refused commands, as the adapter screened them (`refusedCommandDiagnostic`), with the adapter's cap. */
   readonly refusedCommands: readonly { readonly rule: string; readonly command: string }[];
+  /** How many refused commands were screened and not kept: the record keeps the first three (the adapter's own cap is per dispatch). */
+  readonly refusedCommandsDropped: number;
   readonly sections: readonly EvidenceSection[];
+}
+
+/** What a string that the credential screen fails is written as. The text itself is never written. */
+export const WITHHELD = '[withheld: credential-shaped]';
+
+/**
+ * Every string in the record passes the existing credential screen (`credentialRule`, the same rule the reviewer's own
+ * replies pass) before it is written. A failing string becomes `WITHHELD`. Numbers and the record's own fields are kept.
+ */
+function screenedForRecord(value: unknown, key = ''): unknown {
+  if (key === 'sessionId' || key === 'recordedAt') return value;
+  if (typeof value === 'string') return credentialRule(value) === null ? value : WITHHELD;
+  if (Array.isArray(value)) return value.map((v) => screenedForRecord(v));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, screenedForRecord(v, k)]));
+  }
+  return value;
 }
 
 /** The folder of one session's evidence, and the file of one pass in it. Null when a name is not safe for a file name. */
@@ -91,20 +112,27 @@ export function writeReviewEvidence(
   try {
     // Without the link check the write could land anywhere a link points. A system that cannot make the check gets no write.
     if (sys.statWithin === undefined) return refuse('this system cannot check that the place is plain, so nothing is written');
+    // The state folder itself is looked at too: a configured folder that is a link or a junction is refused, never followed.
+    // Its ancestors belong to the trusted installation and are not checked here.
+    const baseKind = sys.statWithin(dirname(base), base).kind;
+    if (baseKind !== 'dir' && baseKind !== 'nothing') {
+      return refuse('the state folder itself is not a plain folder (a link, a junction, a file, or unreadable)');
+    }
     const evidenceDir = `${base}/review-evidence`;
     for (const place of [evidenceDir, folder]) {
       const kind = sys.statWithin(base, place).kind;
       if (kind !== 'dir' && kind !== 'nothing') return refuse('a folder on the way is not a plain folder (a link, a file, or unreadable)');
     }
     if (sys.statWithin(base, path).kind !== 'nothing') return refuse('a record of that name is already there; it is not replaced');
-    const text = `${JSON.stringify({ schemaVersion: REVIEW_EVIDENCE_SCHEMA, recordedAt, ...data }, null, 1)}\n`;
+    const text = `${JSON.stringify({ schemaVersion: REVIEW_EVIDENCE_SCHEMA, recordedAt, ...(screenedForRecord(data) as object) }, null, 1)}\n`;
     // Exclusive: the file system decides, and a name taken between the check and the create is left exactly as it is.
     if (sys.createExclusiveChecked !== undefined) {
       const made = sys.createExclusiveChecked(path, text);
       if (made === 'exists') return refuse('a record of that name is already there; it is not replaced');
       if (made === 'partial') {
-        sys.removeFile(path);
-        return refuse('the record could not be completed and was removed');
+        // CHECKED: a removal that did not happen leaves a half record on disk, and the line must say so.
+        const removed = sys.removeFile(path);
+        return refuse(removed ? 'the record could not be completed and was removed' : 'the record could not be completed and could not be removed');
       }
       if (made !== 'created') return refuse('the record could not be created');
     } else if (!sys.createExclusive(path, text)) {
