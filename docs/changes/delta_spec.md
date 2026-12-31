@@ -805,6 +805,112 @@ After its first pass, the worker held no write grant on the loop's ordinary retr
 v1.47 had not yet been decided, so this wording fix goes into the same plan version. The first exclusion of PROJECTOS-RBT-BACKUP-CHECK1A said "no fetch, pull, push, clone or remote change in any checkout". The plan importer reads `remote <word>` as a claim about the repository's remote. So it took this phrase to mean a remote named "change", and the v1.47 draft came out PLAN CONFLICT against the remote recorded in the activated v1.46 plan. The exclusion now reads "no fetch, pull, push or clone, and no change to any remote, in any checkout". The meaning is the same, and no other field changes.
 
 
+## Plan v1.48 — amendment of PROJECTOS-RBT-BACKUP-CHECK1A: a security model and review rubric up front (issue #14, 2026-12-23)
+
+**Why.** Governed runs 5, 6 and 7 of the phase each passed all 6 checks and each stopped at the independent review, on different security findings every time: 7 HIGH and 7 MEDIUM across the three runs. Each run fixed what the previous review had found. The reviewer's own root-cause consult (issue #14, Card 45) gave two causes. The phase had no stated security model, so each review met a new class of problem. And each review stopped once it had enough to reject, so the worker never saw the full list. The remedy the reviewer ranked first was explicit security criteria in the plan before the next run. Murad chose that on Card 45.
+
+**MODIFIED.** In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes:
+- **Description.**
+  - The order is stated: the approved payload is authorised before any report path it names is read.
+  - The bundle is defined as one revision selection: local branches, a detached HEAD, local tags that carry commits and the stash, less everything the upstream-tracking refs already hold. It replaces the fixed command of v1.47.
+  - The restore check's use of prerequisite history depends on the source checkout's upstream-tracking refs, whatever the number of configured remotes.
+  - A security model is added: what the commands defend against, and what is outside it and disclosed as residual risk.
+  - A review rubric is added: the classes of problem a review rejects on, and the classes recorded as residual.
+- **Exclusions.** Two are reworded, with the same intent:
+  - the first now allows the restore check's one local fetch from bundle files into its own scratch repository;
+  - the sixth lists exactly what a command may remove, all of it created by that same command.
+- **Acceptance criteria.** Nine are added, 10 to 18. There are now 18.
+  - 10: authorisation comes before any report access.
+  - 11: network and device paths are refused at every input.
+  - 12: unpublished work is never left out.
+  - 13: nothing is silently incomplete, and duplicates are removed.
+  - 14: no network transport, and no read of a partial clone's missing objects.
+  - 15: nested checkouts are found, and both commands share their limits.
+  - 16: the restore check claims only what it proved.
+  - 17: clean-up fails closed and is disclosed.
+  - 18: `--card` output is contained, and the residual risks are listed in `docs/finish`.
+
+**PROTECTED, unchanged.** scope, writePaths (9), requiredValidators, requiredReviews, requiredOwnerGates, the other four exclusions, criteria 1 to 9, every other phase entry, and everything v1.47 lists as protected. No source file changes here.
+
+**Review.** The wording had two rounds with both other seats before this commit. Codex: REJECT, then CONCERNS with all 9 round-1 points fixed and 2 corrections, both applied. Gemini: REJECT, then CONCERNS with 3 rewordings; 2 were applied, and the third was already covered by one of Codex's corrections. The edits made after each seat's last round have not been re-reviewed.
+
+**Owner acts.** `plan decide` on the v1.48 draft is Murad's. Then activation, a dry run, and run 8 on Murad's approval.
+
+### Plan v1.48 wording trim after approval (issue #14, 2026-12-23)
+
+The v1.48 plan that Murad approved on Card 46 was activated, and the dry run then refused it: the worker brief came to 16,120 characters against the 16,000 bound. Two sentences of the phase description repeated what the acceptance criteria already state, so they now point at the criteria instead:
+- the bundle's revision selection is no longer spelled out in the description; it reads "the one revision selection that acceptance criterion 12 defines";
+- the end of the security model's required list no longer restates criteria 13, 14 and 16; it reads "and acceptance criteria 10 to 18 hold in full".
+
+No criterion, exclusion or other field changes, and no requirement is removed. Because the plan material changed, this needs a fresh `plan decide` from Murad.
+
+## Plan v1.49 — PROJECTOS-RBT-BACKUP-CHECK1A: a narrower pilot bar and required structure (issue #14, 2026-12-23)
+
+**Why.** Governed runs 8 and 9 ran under plan v1.48. All six checks passed on every attempt. Five valid independent reviews each rejected the work with new findings, fifteen in all, and six were open when run 9 stopped. Most belonged to one family: the tools tried to work out, case by case, everything an unusual checkout could make git do. The reviewer's consult after run 9 recommended structure in place of more patches, and a pilot that refuses what it does not support. The gatekeeper's run-9 decision asked for the same choice to be put to the owner. Murad chose it on Card 51.
+
+**ADDED.**
+- `docs/rbt-backup-check-structure.md`. It holds the pilot's bar, the five structural requirements S1 to S5, the six findings open after run 9 with what closes each, and how the review is done. The phase entry names the file with its sha256. The file is outside the phase's write paths, so the worker reads it and cannot change it.
+- Acceptance criterion 19: S1 to S5 are in place with their tests, and each of the six findings has a regression test. There are now 19 criteria.
+
+**MODIFIED.** In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes:
+- **Security model.** The pilot supports ordinary checkouts only. A checkout prepared in advance to redirect git is outside the threat model once S1 and S2 are correctly built. Ordinary failures are never excused. Links, junctions and gitdir pointers on command, card and report paths stay fully checked.
+- **Criteria.**
+  - 6: the restore check runs when at least one bundle was written.
+  - 8: dispatch is after the platform-stop gate (moved here from the description).
+  - 11: inside a checkout only the arrangements S1 allows are supported.
+  - 13: "not read" checkouts make the result incomplete.
+  - 14: partial-clone detection works from the checkout's own settings, and an unsupported checkout is recorded as not read before any git call that depends on it.
+  - 18: the finish document lists each unsupported arrangement.
+- **Description, shortened to keep the worker brief under its 16,000-character bound.** Sentences that repeated criteria 1, 3, 5, 6, 8 and 10 are removed. The restore-check mechanics and the filter-driver sentence moved into the structure file unchanged in meaning. "done" now reads "done if all required bundles verified and any required restore passed".
+
+**Narrowed on purpose.** Linked worktrees, submodules, and checkouts with alternates, settings includes, replacement refs or settings outside an allow-list are reported as "not read" instead of being read. Their committed history is not guaranteed to be covered, and the finish document must say so.
+
+**PROTECTED, unchanged.** scope, writePaths (9), the six exclusions, requiredValidators, requiredReviews, requiredOwnerGates, every other phase entry.
+
+**Review.** Two rounds with both other seats. Round 1: Codex CONCERNS, Gemini CONCERNS, with twelve points; all applied. Round 2: both CONCERNS with all twelve confirmed fixed and three small corrections between them; all applied. Both said the security review could approve a worker that meets this wording. The three round-2 corrections were not re-reviewed.
+
+**Owner acts.** `plan decide` on the v1.49 draft is Murad's. Then activation, a dry run, and run 10 on Murad's approval.
+
+## Plan v1.50 — PROJECTOS-RBT-BACKUP-CHECK1A: the two run-10 findings and one plan gap (issue #14, 2026-12-23)
+
+**Why.** Governed run 10 ran under plan v1.49. All six checks passed and none of the six run-9 findings recurred. The independent review rejected with two findings. The run also lost two of its three corrections to a requirement the worker could not meet: S2 asked for git's protocol allow-list environment variable to be set, which needs a change to `system.ts`, outside the phase's write paths. That gap was in the plan wording, not in the work. The worker's self-review was not counted because it added text to the required name.
+
+**MODIFIED.** `docs/rbt-backup-check-structure.md` (the phase entry carries its new sha256; the file stays outside the write paths):
+- **S2.** Protocols are disallowed at command scope by the general setting and by each standard transport by name, now including `file` (the restore check re-allows it). The allow-list environment variable is not set by this phase: the System seam already gives git a fixed, minimal environment that passes on none of the owner's `GIT_*` variables. System and global settings are suppressed (the choice "suppressed or overridden" is removed; the work already suppresses them).
+- **S4.** The committed inbox outcome keeps counts and fixed status phrases only, never a path.
+
+**ADDED** to the same file:
+- **R10-01 (HIGH, criterion 11).** A Windows device name with spaces before an extension, such as `NUL .txt`, must be refused. Each path component is judged alone: a leading drive prefix is removed from the first, then the text before the first dot, with trailing spaces removed, is compared with the device names.
+- **R10-02 (MEDIUM, criterion 6).** The temporary folder that the staging and scratch folders are made under is checked once, before anything is reserved: after criterion 11 and link resolution, the location and every parent up to the drive root are inspected, and any `.git` entry, or a parent that cannot be inspected, means the temporary folder is not used. The card is recorded failed with the actual reason as a fixed phrase. This is in addition to the three existing containment checks.
+- The tests each fix needs, and the limit to disclose under criterion 18 (a bare repository and a detached work tree are not detected).
+- **The implementer's own records.** The self-review is listed as exactly `Claude self-review`. A limit that cannot be removed inside the write paths is recorded only if judged LOW.
+
+In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes: the description names plan v1.50 and the file's new sha256, and criterion 19 reads "each finding that file lists has a regression test" (it said "each of the six findings").
+
+**PROTECTED, unchanged.** scope, writePaths (9), the six exclusions, the 19 criteria's numbering, requiredValidators, requiredReviews, requiredOwnerGates, every other phase entry.
+
+**Review.** Three rounds with the other seats. Round 1: Gemini CONCERNS with six points (Codex could not read the files in that round, my prompt's fault). Round 2: Codex CONCERNS, Gemini CONCERNS, five points between them, in agreement. All applied. Round 3: Codex APPROVE, "no remaining incorrect or contradictory sentence". Gemini did not see the final round-2 corrections.
+
+**Owner acts.** `plan decide` on the v1.50 draft is Murad's. Then activation, a dry run, and run 11 on Murad's approval. Run 11 uses the runner as changed by PR #62 (review before LOW corrections; a lost review asked for once more only when the reviewer gave no answer).
+
+## Plan v1.51 — PROJECTOS-RBT-BACKUP-CHECK1A: a frozen pilot scope and a stopping rule for review (issue #14, 2026-12-23)
+
+**Why.** Governed runs 6 to 12 each ended on new review findings. Runs 11 and 12 ran under plan v1.50; run 11 stopped on the review path limit and run 12's review was discarded by the runner's command accounting (fixed separately, Card 62). A consult with the reviewing seat (recorded on issue #14) found the cause of the repeated rejections in the plan, not the code: the supported cases were never closed, so every review could open a new class of failure, and a correction review could reopen anything. Murad approved drafting a bounded scope on Card 61.
+
+**ADDED.** `docs/rbt-backup-check-pilot-scope.md` (the phase entry carries its sha256; the file is outside the write paths and governs wherever the description, the criteria or the structure file say otherwise):
+- **Recorded environment** the pilot is supported on: Windows 11 Pro, Node.js 24, Git for Windows 2.55.
+- **P1 to P10**, the frozen properties, and **T01 to T20**, the threats in scope, T20 being what the public finish document may show.
+- **P9, the stopping rule.** The first review is a conformance review against this file and lists no earlier findings of the run. A correction review may reopen only: a regression; a MEDIUM failure where the correction changed that function or a helper it shares; a HIGH failure of a frozen property. A MEDIUM failure in code the correction did not touch is reported LOW as `late-finding` and goes to the owner. Five named kinds of failure are HIGH whenever shown on supported input.
+- **F01 to F12**, the known blocking findings, each with the test that closes it; **W1 to W10**, points closed by wording; **R1 to R3**, residual limits to disclose; **G**, a new class of failure outside the frozen scope is reported LOW as `design-gap`.
+
+**MODIFIED.** `docs/rbt-backup-check-structure.md`: six sentences corrected where they contradicted the scope file (the phase entry carries the new sha256). In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes: the description names plan v1.51 and both sha256 values and points to the scope file; the review rubric text follows P9; criterion 5 separates commits selected, commits copied and changed files detected but not copied; criterion 6 says "first fully written and verified bundle"; criterion 19 adds findings F01 to F12 with the tests the scope file names.
+
+**PROTECTED, unchanged.** scope, writePaths (9), the six exclusions, the 19 criteria's numbering, requiredValidators, requiredReviews, requiredOwnerGates, every other phase entry.
+
+**Review.** Gemini round 1 REJECT, round 2 CONCERNS with five corrections; all applied. Codex round 1 CONCERNS with five corrections and one safeguard; all applied. Codex round 2 CONCERNS with one replacement sentence in F05, applied word for word; it stated it would approve with that replacement and that, as the independent reviewer, it will be bound by the frozen scope, evidence requirements, severity rules and stopping rule. Neither seat has read the text after that last replacement.
+
+**Owner acts.** `plan decide` on the v1.51 draft is Murad's. Then activation, a dry run, and run 13 on Murad's approval, after the Card 62 runner fix is merged.
+
 ## Owner gates of PROJECTOS-RBT-BACKUP-CHECK1A (owner Card 147, issue #14 comment 8229729670, 2026-12-30)
 
 **Why.** The phase reserved `commit` and `push` to the owner. With that list the loop stops at the owner's gate and cannot finish the phase, and the receipt route for those gates is the one a parked change (PR #107) leaves unrepaired. Governed Run 18 completed on a phase that reserves only the standing protections. The owner chose the same gates for this phase.
@@ -816,6 +922,18 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
 **PROTECTED, unchanged.** Every other field of this phase, including its write paths, exclusions, acceptance criteria, required checks and reviews, and every other phase. Main changes only by a reviewed pull request. Closure needs the owner's own commit. The owner's approval of the actual backup copy is unchanged.
 
 **Not in force until.** The activated plan still carries the old list. The edit takes effect only in a new plan version that the owner approves on its own card. Both review seats read the edit (PASS WITH FOLLOW-UPS, twice).
+
+## PROJECTOS-RBT-BACKUP-CHECK1A: the v1.51 definition rejoins the plan (owner Card 154, issue #14 comments 8242637969 and 8242655095, 2026-12-31)
+
+**Why.** Plan versions v1.48 to v1.51 of this phase were approved by the owner and activated on a run branch that was later parked; they never reached main. Run 19 therefore ran on the v1.47 wording and started from nothing. The four entries above this one are copied unchanged from that branch.
+
+**MODIFIED.** In `docs/projectos-finish-phases.json`, only the `PROJECTOS-RBT-BACKUP-CHECK1A` entry changes: its description, exclusions and acceptance criteria are the v1.51 text, with the two changes of Card 147 kept (the owner gates are `secrets-handling` and `payment-or-live-charge` only, and the description's last sentence about the delegated continuation).
+
+**ADDED.** `docs/rbt-backup-check-structure.md` and `docs/rbt-backup-check-pilot-scope.md`, byte for byte as on that branch.
+
+**PROTECTED, unchanged.** Every other phase, including `PROJECTOS-GOVERNED-PROOF-RUN18`, which the parked branch's plan record did not have. Write paths, required checks and required reviews of this phase are the same in both versions.
+
+**Stated limits.** The review stopping rule (P8 to P10 of the pilot scope file) is guidance to the reviewer through the phase description; no code enforces it. The phase's exclusions are documentation; no code reads them. Not in force until the owner approves a new plan version.
 
 ## Loop correction path — owner Cards 20a, 20b and 23 (22 Dec 2026)
 
