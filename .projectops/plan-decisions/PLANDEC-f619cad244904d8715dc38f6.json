@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1.0.0",
+  "decisionId": "PLANDEC-f619cad244904d8715dc38f6",
+  "decision": "approve",
+  "projectId": "projectos",
+  "repository": "universalbizcomply/ProjectOS",
+  "branch": "a9g/plan-rbt-correction",
+  "baseHead": "1a28fdc4c1ec2f43b84f587f6c05962cf1ebc73f",
+  "draftId": "7a334f45159e4ce3",
+  "planDigest": "sha256:b499623b4ee08547fee9cd8d94f150581561a3dff4692585767f4c1baa8e7500",
+  "decidedBy": "Murad",
+  "decidedAt": "2026-12-31T19:02:08.270Z",
+  "note": "Owner Card 159 (31 Dec 2026, issue 14 comment 8262957251): Murad approves this plan draft; typed by Claude as his scribe. Records owner Card 158: the RBT backup-check phase is not to be run through the governed loop.",
+  "recordedBy": "projectos plan decide",
+  "consumedAt": "2026-12-31T19:02:13.738Z"
+}
