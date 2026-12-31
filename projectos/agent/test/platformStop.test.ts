@@ -294,6 +294,10 @@ const REFUSED_UNDER_STOP: readonly (readonly string[])[] = [
   ['inbox', 'record', '--id', 'card_x', '--outcome', 'done', '--receipt', 'r'],
   ['inbox', 'observe', '--evidence', 'record.json'],
   ['inbox', 'observe', '--seat', 'codex', '--output', 'out.txt'],
+  // PROJECTOS-RBT-BACKUP-CHECK1A: reads client checkouts and writes a report, so it is refused under a stop,
+  // and the row's own assertions hold it to zero writes and zero git calls.
+  ['rbt', 'backup-check', '--root', '/clients', '--out', '/reports', '--card', '/cards/card.json', '--dest', '/backups'],
+  ['rbt', 'backup-check', '--root', '/clients', '--root', '/more', '--out', '/reports'],
   ['usage', 'summary'],
   ['an-unknown-command'],
 ];

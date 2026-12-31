@@ -30,6 +30,7 @@ import { roles } from './commands/roles.js';
 import { research } from './commands/research.js';
 import { inbox } from './commands/inbox.js';
 import { usage } from './commands/usage.js';
+import { rbt } from './commands/rbt.js';
 import { platformStopDirOf, platformStopRefusal } from './loop/platformStop.js';
 import { CORE_VERSION } from '@projectos/core';
 
@@ -108,6 +109,7 @@ export const HELP: readonly string[] = [
   '  usage summary [--phase <ID>] [--since <DATE>] [--format md|json]  Tokens, turns and cost per phase and role, against the Card 8 targets (read-only)',
   '  inbox [list|show|create|decide|expire|check|record|observe]  The decision inbox: today’s cards; the owner decides one at a time (in a terminal)',
   '  ui serve [--port N] [--status <project>] [--tailnet-name <name> --port N]   The decision inbox, status and notes, on this computer only (http://127.0.0.1:N/). With --tailnet-name and --port: a read-only copy for your phone',
+  '  rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>]  Count unpushed commits and changed files in the checkouts under each root (read-only)',
   '  version                      Print versions',
   '  help                         Show this help',
 ];
@@ -189,6 +191,10 @@ export function run(ctx: CommandContext, argv: readonly string[]): CommandResult
       return research(ctx, flags);
     case 'inbox':
       return inbox(ctx, flags, positionals);
+    // ITS OWN ARGUMENT LIST: `--root` may be given more than once, which the shared flags cannot hold.
+    // Not on the read-only list above, so an engaged stop refuses it before any git call or write.
+    case 'rbt':
+      return rbt(ctx, argv.slice(1));
     case 'usage':
       return usage(ctx, flags, positionals);
     case 'ui':
