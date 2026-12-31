@@ -614,13 +614,14 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - **The earlier run's eight findings (six MEDIUM, two LOW).** Seven have changes in the candidate that no reviewer has read. One is a stale record line. Until they are read, none is treated as closed.
 
 **Run 20 preparation (branch `a9g/run20-rbt`; not merged, not started; F68).**
-- Commit `2413da55` brings the v1.51 definition, the two supporting documents and the delta spec entries. Commit `118495af` adds the starting-material statement.
+- Commit `2413da55` brings the v1.51 definition, the two supporting documents and the delta spec entries. Commits `118495af` and `051ae09d` add the starting-material statement and correct its wording after the seats' reads.
 - **Gemini's first read of the route: BLOCK.** The starting material was not disclosed to the worker, the reviewer or the gatekeeper. There was no pre-start check. The lead's review diff was generated in a dirty tree and wrongly included three candidate files. Gemini's read of the documents: PASS WITH FOLLOW-UPS.
-- **Repairs named for the route:** a one-sentence notice in the phase description; a full origin section in the candidate's finish document; the full statement in the delta spec; a recorded pre-start check; and, if the owner allows, the gatekeeper told in the hand-over cover note.
+- **Repairs made for the route:** a one-sentence notice in the phase description, pointing to the delta spec entry; the full statement in that entry; an origin section in the candidate's finish document; a pre-start check, run once and to be repeated before any start. Still depending on the owner: the gatekeeper told in the hand-over cover note.
+- **Second reads (issue #14 comment 8243860515):** Gemini PASS WITH FOLLOW-UPS; ChatGPT PASS WITH FOLLOW-UPS, for the route only. ChatGPT's point, accepted: the pre-start check and the full review compensate for the worker's write grant, sandbox and effects record but are not equivalent to them, and the run must never describe the starting files as having passed those controls. Gemini proposed cutting one sentence of the approved threat model from the description to widen the brief margin; the lead did not, and the dissent is recorded.
 
 **RUN20-R1 (measured worker brief size; open; F69).**
 - The worker brief is bounded at 16,000 characters (`MAX_BRIEF_CHARS` in `projectos/agent/src/loop/brief.ts`). The definition as first committed (`2413da55`) would have produced a brief of about 16,180 characters, so the run would have been refused at start.
-- The phase now measures about 15,950 characters, with 51 characters of margin. The Card 147 sentence about the delegated commit and push moved from the description to the first exclusion, which is not part of the brief.
+- The phase now measures 15,956 characters, a margin of 44. The Card 147 sentence about the delegated commit and push moved from the description to the first exclusion, which is not part of the brief.
 - The measurement puts the new phase entry into the last real brief of this phase. It is a simulation until the dry run confirms it.
 - **Follow-up.** A phase this close to the bound cannot carry further wording. A check at plan-draft time that reports brief size would have caught this earlier. It is not built.
 
