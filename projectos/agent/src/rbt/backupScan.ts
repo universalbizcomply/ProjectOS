@@ -1145,6 +1145,19 @@ export function runGit(sys: System, args: readonly string[], timeoutMs: number, 
   return sys.exec('git', [...GIT_FIXED_ARGS, ...scoped, ...args], { timeoutMs, maxOutputBytes: GIT_OUTPUT_BYTES, isolatedGit: GIT_ISOLATION });
 }
 
+/**
+ * S2 FOR A SYSTEM THAT OTHER CODE READS THROUGH (T10): `checkoutIdentityOf` (the identity chain) and the inbox
+ * store's history checks make their git calls as `sys.exec('git', ...)` with no fixed arguments, configuration,
+ * isolation or time limit. The System returned here sends each of those calls through `runGit`, the one S2
+ * helper; every other call and every file read goes to the System it wraps unchanged.
+ */
+export function fixedGitSystem(sys: System): System {
+  return {
+    ...sys,
+    exec: (cmd, args, options) => (cmd.toLowerCase().replace(/\.exe$/, '') === 'git' ? runGit(sys, args, GIT_READ_TIMEOUT_MS) : sys.exec(cmd, args, options)),
+  };
+}
+
 /** Why a git call gave no usable answer, in words. */
 export function gitProblem(what: string, r: ExecResult): string {
   if (r.failure === 'timeout') return `git did not finish ${what} in time`;
