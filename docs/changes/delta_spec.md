@@ -812,9 +812,11 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
 
 **MODIFIED (one phase entry, text and grant only).**
 - `title`, `description`, `scope`: now say the phase is not to be run through the governed loop, why, where the tools came from, and where the record is (`docs/finish/PROJECTOS-RBT-BACKUP-CHECK1A.md` and `docs/team/findings-register.md`, both on main).
-- `writePaths`: reduced from nine paths to one single file, `.projectops/proof/PROJECTOS-RBT-BACKUP-CHECK1A.not-to-be-run.json`. Every phase must declare at least one path. This one adds nothing to what a worker already holds through its standing grant for its own records under `.projectops/proof/`. If a run were started by mistake, the loop would still issue that single-file grant and write its own run records before any worker starts.
+- `writePaths`: reduced from nine paths to one single file, `.projectops/proof/PROJECTOS-RBT-BACKUP-CHECK1A.not-to-be-run.json`. Every phase must declare at least one path. This one is already inside the configured implementer's standing grant for JSON files under `.projectops/proof/` (a shared proof folder, not narrowed to one session or attempt), so the phase grant adds no new writable file to what that implementer already holds. Before parking, a live run started by mistake could still issue that single-file grant, write its own run records, start the worker, run the checks, obtain reviews and make ordinary correction retries under the existing bounded retry rules. The wording of the phase does not mechanically stop any of that.
 - `acceptanceCriteria`: replaced by two statements: no governed run is started after Card 158, and the adoption is recorded in the finish record.
 - `exclusions`: replaced by two: no governed run, attempt, correction or closure of this phase; no client project name, path or repository name in public records.
+
+**ADDED (on this branch).** The objective record `.projectops/objectives/<draft id>.json` of the plan draft made from this change. It declares `"authoritative": false`: it is a proposal, not a plan approval or an activation.
 
 **ADDED (after activation, by the owner's card).** One phase record, `.projectops/phases/PROJECTOS-RBT-BACKUP-CHECK1A.json`, made with `projectos phase new` and moved straight to `rolled_back` with `projectos phase advance`, with a note naming Card 158. Tried on 31 Dec 2026 and then discarded: with the record in that state the dry run stops with `OWNER_DECISION_REQUIRED` ("is rolled_back; that is not a state the loop may move it from") before any brief, grant or worker.
 
@@ -824,6 +826,7 @@ v1.47 had not yet been decided, so this wording fix goes into the same plan vers
 - The code on main was not produced under the loop's worker controls and is never described as such. Run 18 remains the loop's proof.
 - This change does not close the phase and does not mark it complete. It stays pending in the plan. The wording tells a worker to change nothing, which is advice only; the stop that holds is the parked phase record.
 - `rolled_back` is used here as a parking state. Its usual meaning is an owner's decision to redo work; the note on the record says what it means here.
+- Parking stops the loop's normal selection from going on with this phase. It is not an irreversible withdrawal: the phase rules allow a `rolled_back` record to be moved back to `draft` by hand, so manual phase commands on this record stay under the owner's control.
 - When the next phase is defined, this entry is removed from `docs/projectos-finish-phases.json`, and every plan file that carries it (`.projectops/plan-911450329ba86e1e-962e5e46a5a7.json` and the plan file activated from this change) is listed in `retiresPlans` of a declared plan-withdrawal record, in the same plan change.
 
 **Known gap (stated, not hidden).** Until the phase record is parked, the loop's selection still names this phase as the next one to start. The command line does not itself check for an owner card before starting a pending phase; that no run starts without one is working practice, not a lock. After parking, the phase still appears in the pending list until it is withdrawn.
