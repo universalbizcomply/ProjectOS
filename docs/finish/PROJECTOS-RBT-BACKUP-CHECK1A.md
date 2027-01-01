@@ -121,7 +121,6 @@ unless a restriction is given.
 | Key | Form | Values allowed |
 | --- | --- | --- |
 | `core.repositoryformatversion` | section | `0` or `1` in `config`; refused in `config.worktree` (F75 slice 2) |
-| `extensions.worktreeConfig` | section | with no subsection and a git boolean value, in `config` only; refused in `config.worktree`, and every other `extensions.*` key is refused (F75 slice 2) |
 | `core.bare` | section | false only, as git reads a boolean |
 | `core.filemode` | section | any |
 | `core.autocrlf` | section | any |
@@ -158,6 +157,8 @@ unless a restriction is given.
 | `commit.gpgsign` | section | any |
 | `tag.gpgsign` | section | any |
 | `gpg.format` | section | any |
+
+`extensions.worktreeConfig` is not on this list. It is judged by a separate pass, because it is the one extension S1 reads: with no subsection and a git boolean value, in `config` only. `config.worktree` refuses it, and every other `extensions.*` key is refused (F75 slice 2).
 
 A key written in the other form (for example `remote.url` with no subsection, or `core.bare` under a
 subsection) is not allowed. Every value is still subject to the classifier below, so none holds a
