@@ -2835,7 +2835,7 @@ describe('F75 repair: the list-limit rule, the bounds, the parser and the walk',
     expect(problem).not.toContain('not its own declared');
   });
 
-  it('F75A-03: a report holding more checkouts or roots than its maxFolders is refused; one holding no more is accepted', () => {
+  it('F75A-03: a report holding more checkouts than its maxFolders is refused; the number of roots is not bounded by it', () => {
     const base = tmp('projectos-rbt-f75r-');
     const root = join(base, 'root');
     mkdirSync(root);
@@ -2853,9 +2853,9 @@ describe('F75 repair: the list-limit rule, the bounds, the parser and the walk',
     };
     expect(reportProblem(withFolders(3), BACKUP_LIMITS)).toBeNull();
     expect(reportProblem(withFolders(2), BACKUP_LIMITS)).toBeNull();
-    expect(reportProblem(withFolders(1), BACKUP_LIMITS)).toContain('more checkouts or roots than its maxFolders (1)');
+    expect(reportProblem(withFolders(1), BACKUP_LIMITS)).toContain('more checkouts than its maxFolders (1)');
 
-    // Roots: two empty roots, each a folder the walk visits.
+    // Roots: two empty roots.
     const two = join(base, 'two');
     mkdirSync(join(two, 'r1'), { recursive: true });
     mkdirSync(join(two, 'r2'), { recursive: true });
@@ -2864,7 +2864,8 @@ describe('F75 repair: the list-limit rule, the bounds, the parser and the walk',
     const rootsText = readFileSync(join(outRoots, 'report.json'), 'utf8');
     const raw = jsonOf(rootsText);
     raw['limits']['maxFolders'] = 1;
-    expect(reportProblem(raw, BACKUP_LIMITS)).toContain('more checkouts or roots than its maxFolders (1)');
+    // NO BOUND ON ROOTS: two roots can name one folder (an identity lookup that failed once), and a stopped scan names roots it never visited.
+    expect(reportProblem(raw, BACKUP_LIMITS)).toBeNull();
 
     // THE WRITER'S OWN STOPPED SCAN IS NOT REFUSED: two roots under --max-folders 1 stop at the limit and still name both roots.
     const outStopped = join(base, 'out-stopped');

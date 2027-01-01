@@ -87,8 +87,10 @@ Tests: for each limit, a report at the limit round-trips and one over the limit 
   Such a report may have stopped at the limit without saying so. The owner reruns `backup-check` to get a report
   the current check accepts. A test pins this refusal.
 - A report holding more checkouts than its declared `maxFolders` is refused, since each is a folder the walk
-  visited and the walk counts each first visit against `maxFolders`. The same holds for roots, but only in a
-  report that names no scan limit: a scan stopped by a limit still names every root it was given, visited or not.
+  visited and the walk counts each first visit against `maxFolders`. The number of roots is deliberately not
+  bounded the same way: a scan stopped by a limit names every root it was given, visited or not, and two roots can
+  name one folder when an identity lookup failed once. Accepted residual: a report may name more roots than its
+  `maxFolders`.
 - The 2,000,000 ceiling is an operational limit chosen for this pilot. It is not a guarantee of memory or time:
   other structures grow with the folders and checkouts as well, and the 32 MiB report limit still applies.
 - A run with a larger N can inspect more folders. It still names any limit it reaches and any unreadable or
