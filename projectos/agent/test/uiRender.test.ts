@@ -406,8 +406,8 @@ const backupLineText = (html: string): string => {
 /** An instant `hours` (and `minutes`) after the fixed clock, as UTC text. */
 const at = (hours: number, minutes = 0): string => new Date(Date.parse(NOW) + hours * 3_600_000 + minutes * 60_000).toISOString().replace('.000Z', 'Z');
 const PHONE = 'box.tail1234.ts.net';
-const LAPSED = 'approval expired; execution outcome not recorded.';
-const NO_APPROVAL = 'expired with no approval; nothing was carried out.';
+const LAPSED = 'approval expired; the card state does not show whether it was carried out.';
+const NO_APPROVAL = 'expired with no approval.';
 const DECISION = { action: 'approve', by: 'owner', at: '2026-12-27T09:00:00Z', feedbackText: null, feedbackAudioRef: null, payloadHashApproved: 'x' } as core.CardDecision;
 
 describe('UI-5a: approved section, backup line, order, phone copy', () => {
@@ -423,8 +423,8 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
 
   it('the approved section is absent when the inbox is unavailable or holds no approved card', () => {
     const unavailable = renderPage(snap({ integrity: { ok: false, reason: 'a record was changed' }, cards: [liveBackup('card_bkp00001')] }));
-    expect(unavailable).not.toContain('Approved, waiting to be carried out');
-    expect(renderPage(snap({ cards: [] }))).not.toContain('Approved, waiting to be carried out');
+    expect(unavailable).not.toContain('Approved, no outcome recorded');
+    expect(renderPage(snap({ cards: [] }))).not.toContain('Approved, no outcome recorded');
   });
 
   it('the approved section lists only approved cards that have not expired', () => {
@@ -487,7 +487,7 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
       ['none recorded', [], 'Safety copy, last recorded: none recorded.'],
       ['waiting live', [backup('card_bkp00001', 'waiting', '2026-12-26T08:00:00Z', at(30, 0))], 'Safety copy, last recorded: waiting for your decision.'],
       ['waiting expired', [backup('card_bkp00001', 'waiting', '2026-12-26T08:00:00Z', at(-1, 0))], `Safety copy, last recorded: ${NO_APPROVAL}`],
-      ['approved live', [liveBackup('card_bkp00001')], 'Safety copy, last recorded: approved, not yet carried out.'],
+      ['approved live', [liveBackup('card_bkp00001')], 'Safety copy, last recorded: approved; no outcome recorded on the card.'],
       ['approved expired', [backup('card_bkp00001', 'approved', '2026-12-26T08:00:00Z', at(-1, 0), { decision: DECISION })], `Safety copy, last recorded: ${LAPSED}`],
       ['expired with an approval', [backup('card_bkp00001', 'expired', '2026-12-26T08:00:00Z', at(-1, 0), { decision: DECISION })], `Safety copy, last recorded: ${LAPSED}`],
       ['expired with no decision', [backup('card_bkp00001', 'expired', '2026-12-26T08:00:00Z', at(-1, 0))], `Safety copy, last recorded: ${NO_APPROVAL}`],
@@ -501,7 +501,7 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     for (const [name, cards, expected] of cases) expect([name, lineFor(cards)]).toEqual([name, expected]);
     for (const c of [liveBackup('card_bkp00001'), backup('card_bkp00001', 'approved', '2026-12-26T08:00:00Z', at(-1, 0))]) expect(lineFor([c])).not.toMatch(/done/);
     const html = renderPage(snap({ cards: [liveBackup('card_bkp00001')] }));
-    expect(html).toContain('This reflects the inbox cards only. It is not a check of the backup itself.');
+    expect(html).toContain("This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.");
     expect(html).not.toMatch(/backups? (are|is) current/i);
   });
 
@@ -515,7 +515,7 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     expect(lineFor([older, newerFraction])).toBe('Safety copy, last recorded: failed.');
     const sameInstantA = backup('card_bkp00001', 'done', '2026-12-26T08:00:00.5Z', at(30, 0));
     const sameInstantB = backup('card_bkp00002', 'approved', '2026-12-26T08:00:00.500Z', at(30, 0));
-    expect(lineFor([sameInstantA, sameInstantB])).toBe('Safety copy, last recorded: approved, not yet carried out.');
+    expect(lineFor([sameInstantA, sameInstantB])).toBe('Safety copy, last recorded: approved; no outcome recorded on the card.');
     const unreadable = backup('card_bkp00003', 'failed', '2026-12-26T08:00:00Z', at(30, 0), { createdAt: 'not-a-time' });
     expect(lineFor([unreadable, older])).toBe('Safety copy, last recorded: done. No carry-out time is recorded on the card.');
   });
@@ -525,7 +525,7 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     const html = renderPage(snap({ asOf: 'not a time', cards: [c] }));
     expect(lineFor([c], { asOf: 'not a time' })).toBe('Safety copy, last recorded: the time could not be read.');
     expect(sectionOf(html, 'approved')).toBe('');
-    expect(html).not.toContain('approved, not yet carried out');
+    expect(html).not.toContain('approved; no outcome recorded on the card');
   });
 
   it('the approved section and the backup line follow the decisions gate: a checkout that is not set up, or another tenant, is not read', () => {
@@ -537,6 +537,16 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     const foreign = renderPage(snap({ cards: [otherTenant] }));
     expect(sectionOf(foreign, 'approved')).toBe('');
     expect(backupLineText(foreign)).toBe('Safety copy, last recorded: none recorded.');
+  });
+
+  it('no wording on the page claims that an approved or lapsed backup copy was not carried out: the card state cannot show it', () => {
+    const live = backup('card_bkp00001', 'approved', '2026-12-26T08:00:00Z', at(30, 0));
+    const lapsed = backup('card_bkp00002', 'approved', '2026-12-26T09:00:00Z', at(-1, 0));
+    for (const html of [renderPage(snap({ cards: [live] })), renderPage(snap({ cards: [lapsed] })), renderPage(snap({ cards: [live], readOnlyName: 'box.tail1234.ts.net' }))]) {
+      expect(html).not.toMatch(/not yet carried out|nothing was carried out|without being carried out|waiting to be carried out/);
+    }
+    expect(backupLineText(renderPage(snap({ cards: [live] })))).toBe('Safety copy, last recorded: approved; no outcome recorded on the card.');
+    expect(backupLineText(renderPage(snap({ cards: [lapsed] })))).toBe('Safety copy, last recorded: approval expired; the card state does not show whether it was carried out.');
   });
 
   it('the backup line says the inbox is not read when the inbox fails its own check, with the checkout set up', () => {
@@ -571,7 +581,7 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
 
   it('when approvals wait and nothing else does, the calm headline says no decision is needed and names them', () => {
     const calm = renderPage(snap({ notes: { ok: true, newest: [], total: 0 }, cards: [liveBackup('card_bkp00001')] }));
-    expect(calm).toContain('<h2>Nothing needs a decision.</h2><p>1 approved card waiting to be carried out.</p>');
+    expect(calm).toContain('<h2>Nothing needs a decision.</h2><p>1 approved card with no outcome recorded on the card.</p>');
     expect(calm).not.toContain('Nothing needs you.');
     const none = renderPage(snap({ notes: { ok: true, newest: [], total: 0 } }));
     expect(none).toContain('<h2>Nothing needs you.</h2>');

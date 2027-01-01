@@ -100,8 +100,11 @@ const expiryText = (card: core.DecisionCard, asOf: string): string => core.expir
 /** The card kind of an approved backup copy. Same value as BACKUP_CARD_KIND in rbt/backupScan.ts (a test keeps them in step). */
 const BACKUP_KIND = 'backup-copy';
 const DAY_MS = 86_400_000;
-/** The page's own words for an approval past its time with no outcome on the card (the same words as UI-1 item B8). */
-const LAPSED_APPROVAL = 'approval expired; execution outcome not recorded';
+/**
+ * An approval past its time. THE CARD'S STATE CANNOT SAY WHETHER THE WORK WAS CARRIED OUT (a carry-out may finish after the
+ * expiry, and its outcome is then kept in the card's history, not in its state), so the line says only that.
+ */
+const LAPSED_APPROVAL = 'approval expired; the card state does not show whether it was carried out';
 
 /** Soonest expiry first. A card whose expiry cannot be read sorts last. Equal expiries keep their order. */
 const expiryMs = (c: core.DecisionCard): number => core.utcInstantMs(c.expiresAt) ?? Number.POSITIVE_INFINITY;
@@ -455,7 +458,7 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
 }
 
 /**
- * "Approved, waiting to be carried out" (UI-5a): approved cards that have not expired. Absent when there are none. A backup copy
+ * "Approved, no outcome recorded" (UI-5a): approved cards that have not expired. The heading states the record, not what happened. Absent when there are none. A backup copy
  * shows its carry-out command on the ordinary page only; the phone copy says it is carried out at the computer.
  */
 /** The approved cards that have not expired, soonest first. An unreadable clock makes every card expired, so none is listed. */
@@ -477,7 +480,7 @@ function approvedBlock(live: readonly core.DecisionCard[], asOf: string, phone: 
     }
     return `<article class="card"><h3>${shown(c.what)}</h3><p class="muted">Project: ${shown(c.project)}</p><p>${shown(expiryText(c, asOf))}</p>${command}</article>`;
   });
-  return `<section id="approved"><h2>Approved, waiting to be carried out</h2><div class="cards">${items.join('')}</div></section>`;
+  return `<section id="approved"><h2>Approved, no outcome recorded</h2><p class="muted">These are card records. A card stays here until an outcome is recorded on it, even if the work was carried out.</p><div class="cards">${items.join('')}</div></section>`;
 }
 
 /** What the newest backup-copy card says of itself, in words that never claim a backup is current (UI-5a). */
@@ -486,12 +489,12 @@ function backupStateText(c: core.DecisionCard, asOf: string): string {
     case 'done':
       return 'done. No carry-out time is recorded on the card';
     case 'approved':
-      return 'approved, not yet carried out';
-    // A lapsed approval: the page's own words for it (UI-1 item B8). Never "done", never "carried out".
+      return 'approved; no outcome recorded on the card';
+    // A lapsed approval. Never "done", never "carried out", never "not carried out": the state cannot show which.
     case 'approved-expired':
       return LAPSED_APPROVAL;
     case 'expired':
-      return c.decision?.action === 'approve' ? LAPSED_APPROVAL : 'expired with no approval; nothing was carried out';
+      return c.decision?.action === 'approve' ? LAPSED_APPROVAL : 'expired with no approval';
     case 'failed':
       return 'failed';
     case 'waiting':
@@ -523,7 +526,7 @@ function backupLineOf(cards: readonly core.DecisionCard[], inboxOk: boolean, asO
     }, null);
   // With no readable clock no expiry can be judged, so no state is stated (the page's usual unreadable-time wording).
   const said = Number.isNaN(Date.parse(asOf)) ? 'the time could not be read' : newest === null ? 'none recorded' : backupStateText(newest, asOf);
-  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This reflects the inbox cards only. It is not a check of the backup itself.</p>`;
+  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.</p>`;
 }
 
 /**
@@ -796,10 +799,10 @@ export function renderPage(view: PageView): string {
     // the stop is off, no run is blocked or waiting, the run record is readable and does not say the owner is needed, and
     // every source was read in full (statusPillOf and the inputs above). Otherwise the headline states only the count.
     const calm = pill.tone === 'green';
-    // With an approved card waiting to be carried out, the calm headline says no decision is needed and names that card (UI-5a).
+    // With an approved card that has no outcome recorded, the calm headline says no decision is needed and names that card (UI-5a).
     const headline = calm
       ? liveApproved.length > 0
-        ? `<h2>Nothing needs a decision.</h2><p>${shown(plural(liveApproved.length, 'approved card'))} waiting to be carried out.</p>`
+        ? `<h2>Nothing needs a decision.</h2><p>${shown(plural(liveApproved.length, 'approved card'))} with no outcome recorded on the card.</p>`
         : '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
       : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
     const runLine = runNeedsOwner ? '<p>The work record says the owner is needed (last recorded). See Current run under Status.</p>' : '';
