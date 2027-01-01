@@ -115,7 +115,11 @@ function parseBackupArgs(argv: readonly string[]): { ok: true; args: BackupArgs 
     const key = a.slice(2);
     if (!KNOWN.includes(key)) return { ok: false, problem: `\`rbt backup-check\` has no --${key.slice(0, 40)}` };
     const value = argv[i + 1];
-    if (value === undefined || value.startsWith('--') || value.trim() === '') return { ok: false, problem: `--${key} needs a folder or file` };
+    if (value === undefined || value.startsWith('--') || value.trim() === '') {
+      // F75A-04: a missing or flag-like --max-folders value is named for what it takes, not as a folder or file.
+      if (key === 'max-folders') return { ok: false, problem: `--max-folders needs a whole number of folders from 1 to ${MAX_SCAN_FOLDERS_CEILING}` };
+      return { ok: false, problem: `--${key} needs a folder or file` };
+    }
     i += 1;
     if (key === 'root') roots.push(value);
     else if (once[key] !== undefined) return { ok: false, problem: `--${key} is given more than once` };

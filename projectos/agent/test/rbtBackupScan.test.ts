@@ -41,6 +41,7 @@ import {
   STATUS_STATEMENT,
   SUPPORTED_STATEMENT,
   UNRESOLVED_PREFIX,
+  buildBackupCard,
   buildReport,
   conclusive,
   conclusivelyAbsent,
@@ -65,6 +66,7 @@ import {
   reportText,
   runGit,
   samePath,
+  sha256OfText,
   scanCheckout,
   selectionArgs,
   selectionOf,
@@ -2557,5 +2559,233 @@ describe('F75 slice 1: --max-folders, the list-entry stop, and a report that rec
     expect(r.code, r.lines.join('\n')).toBe(0);
     const report = readReport(out);
     expect([report.foldersNotListed.length, report.scanLimitsReached, report.totals.complete]).toEqual([2, ['maxListEntries (2)'], false]);
+  });
+});
+
+describe('F75 repair: the list-limit rule, the bounds, the parser and the walk', () => {
+  function oneCheckout(): { base: string; root: string } {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    mkdirSync(root);
+    gitAt('init', '-q', '-b', 'main', join(root, 'repo'));
+    commitFile(join(root, 'repo'), 'a.txt', 'a\n', 'a');
+    return { base, root };
+  }
+  /** Three folders marked as links (never followed), so a limit of 2 stops the walk at the second. */
+  function linkedFiles(): BackupFiles {
+    return { ...nodeBackupFiles, kindOf: (p) => (basename(p).startsWith('link-') ? 'link' : nodeBackupFiles.kindOf(p)) };
+  }
+  const jsonOf = (text: string): Record<string, any> => JSON.parse(text) as Record<string, any>;
+
+  it('F75A-01: a list at the limit must name maxListEntries, and the name may not appear when no list is at the limit', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['link-1', 'link-2', 'link-3']) mkdirSync(join(root, d), { recursive: true });
+    const out = join(base, 'out');
+    const dest = join(base, 'backups');
+    const limits2 = { ...BACKUP_LIMITS, maxListEntries: 2 };
+    // A stopped run refuses its card (exit 2) and still writes the report; --dest goes with --card.
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out, '--card', join(base, 'card.json'), '--dest', dest], linkedFiles(), limits2).code).toBe(2);
+    const stopped = readReport(out);
+    expect([stopped.linksNotFollowed.length, stopped.scanLimitsReached]).toEqual([2, ['maxListEntries (2)']]);
+
+    // Direction A: the same lists, the name stripped, and the report claims to be complete.
+    const stripped = buildReport(stopped.createdAt, stopped.roots, stopped.destination, stopped.checkouts, { foldersNotListed: stopped.foldersNotListed, linksNotFollowed: stopped.linksNotFollowed, limitsReached: [] }, limits2);
+    expect(stripped.totals.complete).toBe(true);
+    const strippedText = reportText(stripped);
+    expect(reportProblem(jsonOf(strippedText), limits2)).toContain('does not name that scan limit');
+    expect(parseReport(strippedText, limits2).ok).toBe(false);
+    const card = buildBackupCard(stripped, join(out, 'report.json'), sha256OfText(strippedText), 'projectos');
+    expect(card.ok).toBe(false);
+    expect(card.ok ? '' : card.problem).toContain('maxListEntries (2)');
+
+    // Direction B: the name added to a report whose lists are below the limit (two links, limit three).
+    const limits3 = { ...BACKUP_LIMITS, maxListEntries: 3 };
+    const below = buildReport(stopped.createdAt, stopped.roots, stopped.destination, stopped.checkouts, { foldersNotListed: [], linksNotFollowed: stopped.linksNotFollowed, limitsReached: ['maxListEntries (3)'] }, limits3);
+    expect(reportProblem(jsonOf(reportText(below)), limits3)).toContain('though neither list reached it');
+
+    // The writer's own output meets the rule: a list exactly at the limit names it, and the report parses.
+    const atLimit = join(base, 'out-at');
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', atLimit], linkedFiles(), { ...BACKUP_LIMITS, maxListEntries: 2 }).code).toBe(0);
+    expect(parseReport(readFileSync(join(atLimit, 'report.json'), 'utf8'), { ...BACKUP_LIMITS, maxListEntries: 2 }).ok).toBe(true);
+  });
+
+  it('F75A-02: a valid maxFolders name beside an invalid name is reported as an invalid name, not as a wrong maxFolders', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    mkdirSync(root);
+    const limits = BACKUP_LIMITS;
+    const report = buildReport(new Date(0).toISOString(), [root], null, [], { foldersNotListed: [], linksNotFollowed: [], limitsReached: [`maxFolders (${limits.maxFolders})`, 'maxDepth (63)'] }, limits);
+    const problem = reportProblem(jsonOf(reportText(report)), limits);
+    expect(problem).toContain('never names');
+    expect(problem).not.toContain('not its own declared');
+  });
+
+  it('F75A-03: a report holding more checkouts or roots than its maxFolders is refused; one holding no more is accepted', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    mkdirSync(root);
+    for (const name of ['repo-1', 'repo-2']) {
+      gitAt('init', '-q', '-b', 'main', join(root, name));
+      commitFile(join(root, name), 'a.txt', 'a\n', 'a');
+    }
+    const out = join(base, 'out');
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out, '--max-folders', '3']).code).toBe(0);
+    const text = readFileSync(join(out, 'report.json'), 'utf8');
+    const withFolders = (v: number) => {
+      const raw = jsonOf(text);
+      raw['limits']['maxFolders'] = v;
+      return raw;
+    };
+    expect(reportProblem(withFolders(3), BACKUP_LIMITS)).toBeNull();
+    expect(reportProblem(withFolders(2), BACKUP_LIMITS)).toBeNull();
+    expect(reportProblem(withFolders(1), BACKUP_LIMITS)).toContain('more checkouts or roots than its maxFolders (1)');
+
+    // Roots: two empty roots, each a folder the walk visits.
+    const two = join(base, 'two');
+    mkdirSync(join(two, 'r1'), { recursive: true });
+    mkdirSync(join(two, 'r2'), { recursive: true });
+    const outRoots = join(base, 'out-roots');
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', join(two, 'r1'), '--root', join(two, 'r2'), '--out', outRoots]).code).toBe(0);
+    const rootsText = readFileSync(join(outRoots, 'report.json'), 'utf8');
+    const raw = jsonOf(rootsText);
+    raw['limits']['maxFolders'] = 1;
+    expect(reportProblem(raw, BACKUP_LIMITS)).toContain('more checkouts or roots than its maxFolders (1)');
+  });
+
+  it('F75A-04 and F75A-06: the parser refuses each malformed --max-folders with its own message, before any filesystem or git call', () => {
+    const cases: [string[], number, string][] = [
+      [['--max-folders', '5', '--max-folders', '6'], 1, 'given more than once'],
+      [['--max-folders'], 1, 'needs a whole number of folders'],
+      [['--max-folders', ''], 1, 'needs a whole number of folders'],
+      [['--max-folders', '   '], 1, 'needs a whole number of folders'],
+      [['--max-folders', '--root', 'x'], 1, 'needs a whole number of folders'],
+      [['--max-folders=5'], 1, 'has no --max-folders=5'],
+      [['--max-folders', '+1'], 1, 'whole number'],
+    ];
+    for (const [flags, code, words] of cases) {
+      const files = { calls: 0 };
+      const system = { calls: 0 };
+      const { sys, calls } = watched();
+      const r = rbtCommand({ sys: counted(sys, system), root: 'C:\\never-touched' } as CommandContext, ['backup-check', '--root', 'C:\\never-touched\\root', '--out', 'C:\\never-touched\\out', ...flags], {
+        identity,
+        files: counted(nodeBackupFiles, files),
+        limits: BACKUP_LIMITS,
+        platform: 'win32',
+      });
+      expect([JSON.stringify(flags), r.code, files.calls, system.calls, calls.length], JSON.stringify(flags)).toEqual([JSON.stringify(flags), code, 0, 0, 0]);
+      expect(r.lines.join('\n'), JSON.stringify(flags)).toContain(words);
+      expect(r.lines.join('\n')).not.toContain('needs a folder or file');
+    }
+  });
+
+  it('F75A-06: the lower boundary, --max-folders 1, is accepted and recorded; reportProblem takes limits.maxFolders 1', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    mkdirSync(root);
+    const out = join(base, 'out');
+    const r = check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out, '--max-folders', '1']);
+    expect(r.code, r.lines.join('\n')).toBe(0);
+    expect(readReport(out).limits.maxFolders).toBe(1);
+    expect(reportProblem(jsonOf(readFileSync(join(out, 'report.json'), 'utf8')), BACKUP_LIMITS)).toBeNull();
+  });
+
+  it('F75A-06: the folders-not-listed triggers stop the walk at the limit: the remaining folders are not visited, the report is named, and no card is written', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['bad-1', 'bad-2', 'bad-3', 'bad-4']) mkdirSync(join(root, d), { recursive: true });
+    const visited: string[] = [];
+    const unlistable: BackupFiles = {
+      ...nodeBackupFiles,
+      listDir: (p) => {
+        visited.push(basename(p));
+        return basename(p).startsWith('bad-') ? null : nodeBackupFiles.listDir(p);
+      },
+    };
+    const out = join(base, 'out');
+    const card = join(base, 'card.json');
+    const r = check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out, '--card', card, '--dest', join(base, 'backups')], unlistable, { ...BACKUP_LIMITS, maxListEntries: 2 });
+    expect(r.code).toBe(2);
+    expect(visited).toEqual(['root', 'bad-1', 'bad-2']);
+    expect(existsSync(card)).toBe(false);
+    const report = readReport(out);
+    expect([report.foldersNotListed.length, report.scanLimitsReached, report.totals.complete]).toEqual([2, ['maxListEntries (2)'], false]);
+  });
+
+  it('F75A-06: a folder kind the walk cannot inspect is a folder not listed, counted toward maxListEntries', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['unk-1', 'unk-2']) mkdirSync(join(root, d), { recursive: true });
+    const inspect: BackupFiles = { ...nodeBackupFiles, kindOf: (p) => (basename(p).startsWith('unk-') ? 'uninspectable' : nodeBackupFiles.kindOf(p)) };
+    const out = join(base, 'out');
+    const r = check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out], inspect, { ...BACKUP_LIMITS, maxListEntries: 2 });
+    expect(r.code).toBe(0);
+    const report = readReport(out);
+    expect([report.foldersNotListed.length, report.scanLimitsReached]).toEqual([2, ['maxListEntries (2)']]);
+  });
+
+  it('addendum: a list at the limit stops the whole discovery, later roots included; the entry that filled the list is kept', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    const other = join(base, 'other');
+    for (const d of ['bad-1', 'bad-2', 'bad-3']) mkdirSync(join(root, d), { recursive: true });
+    mkdirSync(other);
+    const visited: string[] = [];
+    const unlistable: BackupFiles = {
+      ...nodeBackupFiles,
+      listDir: (p) => {
+        visited.push(basename(p));
+        return basename(p).startsWith('bad-') ? null : nodeBackupFiles.listDir(p);
+      },
+    };
+    const out = join(base, 'out');
+    const r = check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--root', other, '--out', out], unlistable, { ...BACKUP_LIMITS, maxListEntries: 2 });
+    expect(r.code, r.lines.join('\n')).toBe(0);
+    // The second unlisted folder fills the list and is kept; the third and the second root are never reached.
+    expect(visited).toEqual(['root', 'bad-1', 'bad-2']);
+    const report = readReport(out);
+    expect([report.foldersNotListed.length, report.scanLimitsReached]).toEqual([2, ['maxListEntries (2)']]);
+  });
+
+  it('addendum: an entry already disclosed does not use up the limit again (a folder reached by two roots is named once)', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['bad-1', 'bad-2']) mkdirSync(join(root, d), { recursive: true });
+    const unlistable: BackupFiles = { ...nodeBackupFiles, listDir: (p) => (basename(p).startsWith('bad-') ? null : nodeBackupFiles.listDir(p)) };
+    const out = join(base, 'out');
+    // The second root is bad-1 itself: the same folder, reached again, is named once and counts once.
+    const r = check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--root', join(root, 'bad-1'), '--out', out], unlistable, { ...BACKUP_LIMITS, maxListEntries: 3 });
+    expect(r.code, r.lines.join('\n')).toBe(0);
+    const report = readReport(out);
+    expect([report.foldersNotListed.length, report.scanLimitsReached]).toEqual([2, []]);
+  });
+
+  it('addendum: a report written before the two-way rule (a list at maxListEntries, no name) is refused, and the owner reruns the check', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['link-1', 'link-2']) mkdirSync(join(root, d), { recursive: true });
+    const limits2 = { ...BACKUP_LIMITS, maxListEntries: 2 };
+    const out = join(base, 'out');
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out], linkedFiles(), limits2).code).toBe(0);
+    const old = readReport(out);
+    // The report as the previous writer wrote it: the two links, no scan limit named, complete.
+    const before = buildReport(old.createdAt, old.roots, old.destination, old.checkouts, { foldersNotListed: old.foldersNotListed, linksNotFollowed: old.linksNotFollowed, limitsReached: [] }, limits2);
+    const text = reportText(before);
+    expect(parseReport(text, limits2).ok).toBe(false);
+    expect(reportProblem(jsonOf(text), limits2)).toContain('does not name that scan limit');
+  });
+
+  it('F75A-06: reportProblem refuses a maxListEntries name with a wrong value, and a name that is not a number', () => {
+    const base = tmp('projectos-rbt-f75r-');
+    const root = join(base, 'root');
+    for (const d of ['link-1', 'link-2', 'link-3']) mkdirSync(join(root, d), { recursive: true });
+    const out = join(base, 'out');
+    const limits2 = { ...BACKUP_LIMITS, maxListEntries: 2 };
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', root, '--out', out], linkedFiles(), limits2).code).toBe(0);
+    for (const wrong of ['maxListEntries (3)', 'maxListEntries (x)']) {
+      const raw = jsonOf(readFileSync(join(out, 'report.json'), 'utf8'));
+      raw['scanLimitsReached'] = [wrong];
+      expect(reportProblem(raw, limits2), wrong).not.toBeNull();
+    }
   });
 });

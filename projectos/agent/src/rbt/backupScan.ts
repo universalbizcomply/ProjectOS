@@ -2304,10 +2304,12 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   }
   const declaredLimitNames = new Set<string>([`maxFolders (${declaredFolders})`, `maxDepth (${limits.maxDepth})`, `maxCheckouts (${limits.maxCheckouts})`, `maxListEntries (${limits.maxListEntries})`]);
   if (reached.some((l) => !declaredLimitNames.has(l))) {
-    if (reached.some((l) => l.startsWith('maxFolders ('))) return `the report names a scan limit this check never names: a maxFolders that is not its own declared maxFolders (${declaredFolders})`;
+    if (reached.some((l) => !declaredLimitNames.has(l) && l.startsWith('maxFolders ('))) return `the report names a scan limit this check never names: a maxFolders that is not its own declared maxFolders (${declaredFolders})`;
     return 'the report names a scan limit this check never names';
   }
   if (new Set(reached).size !== reached.length) return 'the report names a scan limit twice';
+  const listProblem = listLimitProblem(reached, unlisted.length, links.length, limits.maxListEntries);
+  if (listProblem !== null) return listProblem;
   for (const k of Object.keys(raw)) if (!REPORT_KEYS.has(k)) return `the report holds a field the check never writes (${k.slice(0, 40)})`;
   const fixed: [string, string][] = [
     ['statement', COPY_STATEMENT],
@@ -2328,6 +2330,9 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   if (roots.length > limits.maxRoots) return `the report names more than ${limits.maxRoots} roots (maxRoots)`;
   if (!textList(roots, limits.maxRoots)) return `the report has a root that is not text within ${limits.maxTextLength} characters (maxTextLength)`;
   if (roots.some((r) => localAbsoluteProblem(r) !== null)) return 'the report has a root that is not a full local path';
+  // F75A-03: EACH CHECKOUT AND EACH ROOT IS A FOLDER THE WALK VISITED, and the walk counts each first visit against maxFolders,
+  // so a report holding more than its declared maxFolders is one the scan can never write.
+  if (list.length > declaredFolders || roots.length > declaredFolders) return `the report holds more checkouts or roots than its maxFolders (${declaredFolders}) allows, and each is a folder the walk visited`;
   if (!textOk(raw['createdAt'])) return `the report has no time within ${limits.maxTextLength} characters (maxTextLength)`;
   // F05: THE DECLARED LIMITS ARE THE CONTRACT'S, every one of them and nothing else, with maxFolders the report's own
   // (checked above). Checked last, so a report past one limit is refused by that limit's name first.
@@ -2356,6 +2361,19 @@ const REPORT_KEYS = new Set<string>([
   'totals',
   'checkouts',
 ]);
+
+/**
+ * F75A-01: A LIST AT THE LIMIT IS NAMED, AND ONLY THEN. The walk stops the moment a list reaches maxListEntries and names
+ * `maxListEntries (n)`, so a report whose folders-not-listed or links-not-followed list has exactly that many entries must
+ * name it, and a report that names it while neither list is at the limit is one the scan never writes.
+ */
+export function listLimitProblem(reached: readonly string[], unlisted: number, links: number, maxListEntries: number): string | null {
+  const name = `maxListEntries (${maxListEntries})`;
+  const atLimit = unlisted === maxListEntries || links === maxListEntries;
+  if (atLimit && !reached.includes(name)) return `a list reached ${name} but the report does not name that scan limit`;
+  if (!atLimit && reached.includes(name)) return `the report names ${name} though neither list reached it`;
+  return null;
+}
 
 /**
  * A report read back from text: within the byte limit, JSON, and meeting the contract (`reportProblem`).
@@ -2427,6 +2445,8 @@ export function buildBackupPayload(report: BackupReport, reportPath: string, rep
 export function buildBackupCard(report: BackupReport, reportPath: string, reportSha256: string, project: string): { ok: true; card: Record<string, unknown> } | { ok: false; problem: string } {
   if (report.destination === null) return { ok: false, problem: 'a card needs a backup folder (--dest)' };
   if (report.scanLimitsReached.length > 0) return { ok: false, problem: `a scan limit stopped the scan (${report.scanLimitsReached.join(', ')}), so the report is incomplete and no card is written; name narrower roots` };
+  const listProblem = listLimitProblem(report.scanLimitsReached, report.foldersNotListed.length, report.linksNotFollowed.length, report.limits.maxListEntries);
+  if (listProblem !== null) return { ok: false, problem: `${listProblem}; the report is incomplete, so no card is written` };
   const texts = backupCardTexts(report.totals);
   const violations = core.checkPlainEnglish({ what: texts.what, why: texts.why, summary: texts.summary });
   if (violations.length > 0) return { ok: false, problem: violations.map((v) => v.message).join('; ') };

@@ -76,6 +76,22 @@ Tests: for each limit, a report at the limit round-trips and one over the limit 
 - A new scan-limit name, `maxListEntries (n)`. When `foldersNotListed` or `linksNotFollowed` reaches `maxListEntries` (the list holds that many entries), the walk stops at once and names it. Such a report is INCOMPLETE and gets no card, as with every scan-limit stop. A list one entry short of the limit does not stop the walk.
 - Not changed: the walk visits the same folders in the same order for any N up to the limit, nothing is skipped by name (S5), and the other six limits are as before.
 - Not done in this slice: listing each folder with entry types in one call (`withFileTypes`) in place of one stat per entry. Dirent types are not shown to give the same link, junction and reparse-point classification as the stat on Windows, so the per-entry stat stays.
+- When a list reaches `maxListEntries`, the whole discovery stops, not only the folder being walked: later roots are
+  not visited and nothing more is listed. The entry that filled the list is kept, so the list holds exactly
+  `maxListEntries`. An entry already disclosed (the same folder reached again, for example from an overlapping
+  root) is named once and does not use up the limit again. Tests: "addendum" cases in the backup-scan tests.
+- The two-way rule: a report whose folders-not-listed or links-not-followed list holds exactly `maxListEntries`
+  entries must name `maxListEntries (n)`, and that name may not appear when neither list is at the limit.
+  **Deliberate, conservative change for old reports:** a report written before this revision, with a list at
+  exactly `maxListEntries` and no name, is now refused by `reportProblem`, by carry-out and by the card builder.
+  Such a report may have stopped at the limit without saying so. The owner reruns `backup-check` to get a report
+  the current check accepts. A test pins this refusal.
+- A report holding more checkouts or roots than its declared `maxFolders` is refused, since each is a folder the
+  walk visited and the walk counts each first visit against `maxFolders`.
+- The 2,000,000 ceiling is an operational limit chosen for this pilot. It is not a guarantee of memory or time:
+  other structures grow with the folders and checkouts as well, and the 32 MiB report limit still applies.
+- A run with a larger N can inspect more folders. It still names any limit it reaches and any unreadable or
+  unsupported arrangement it meets. A larger N does not promise that the next run is complete.
 
 ## S4. One ledger of what was created
 
