@@ -8,7 +8,7 @@
  *      usual (a note POST is refused at step 4). Any other case falls through to step 2. A request accepted here never reaches
  *      the key guard, so it is never counted toward, or refused by, the lockout. The lockout is skipped ONLY on this path: a
  *      request to the loopback address of the same instance, from the owner's own computer, is a key request like any other.
- *      UI-5c: a request accepted here that a browser marks as made by ANOTHER site, and that is not a top-level navigation, is
+ *      UI-5c: a request accepted here whose Fetch Metadata headers say it was made by ANOTHER site, and not as a top-level navigation, is
  *      refused with 403 at once (see crossSiteSubrequest). The key is not read for it, and it is not counted by the lockout.
  *   2. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request that step 1 did not
  *      accept. Missing or wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
@@ -240,22 +240,26 @@ function ownerSignedIn(req: IncomingMessage, ctx: Ctx): boolean {
 }
 
 /**
- * UI-5c (UI5B-2): true when a browser says this request was made by ANOTHER site and is not the owner opening the page.
- * It is asked ONLY for a request the owner's identity has just accepted, and the exact rule is:
+ * UI-5c (UI5B-2): true when the request's Fetch Metadata headers say it was made by ANOTHER site and is not a top-level
+ * navigation to the page. It reads three request headers and nothing else: it does not know, and does not try to tell, what
+ * kind of client sent them. It is asked ONLY for a request the owner's identity has just accepted (step 1), so a request on
+ * the key path is never refused by it, whatever these headers say. The exact rule is:
  *
- *   - `Sec-Fetch-Site` absent: false. A browser that sends no such header, and every non-browser client, is judged as before.
+ *   - `Sec-Fetch-Site` absent: false. Any request without the header, from any client, is judged as before UI-5c.
  *   - `Sec-Fetch-Site` exactly `same-origin` (the page's own fonts and its timed refresh) or exactly `none` (a typed address,
  *     a bookmark, a home-screen icon): false.
  *   - ANY other value (`cross-site`, `same-site`, a value repeated and so joined with a comma, an unknown word): true, UNLESS
  *     `Sec-Fetch-Mode` is exactly `navigate` AND `Sec-Fetch-Dest` is exactly `document`. That one exception is a link to the
  *     page followed from another site or another app, which opens it as the top-level page and must keep working.
  *
- * So an image, script, style, fetch or frame that another site points at this page gets 403 and builds nothing. A form on
+ * So, on the identity path, a request a browser sends for an image, script, style, fetch or frame that another site points
+ * at this page, carrying these headers, gets 403 and builds nothing. A form on
  * another site that opens this page as the top-level page is a navigation, so it is NOT refused here: a GET gets the page,
  * which the other site cannot read, and a POST is refused by the later steps (405, or 403 for a note), as before UI-5c.
- * `same-site` is refused with `cross-site` because another machine on the same tailnet is the same site, not the same origin.
- * These headers are set by the browser and a page cannot change them; a program that is not a browser can send anything, and
- * this rule is not a defence against one (that is UI5B-R1).
+ * `same-site` is refused with `cross-site` because same site is not same origin: a browser may report a page served by
+ * another machine on the tailnet as `same-site`. In a browser that sends these headers a page cannot change them. A client
+ * that chooses its own headers can send any values or none, and this rule is not a defence against one (that is UI5B-R1).
+ * A request refused here stays refused even when it also carries the right key: the key is not read for it.
  */
 export function crossSiteSubrequest(req: IncomingMessage): boolean {
   const site = req.headers['sec-fetch-site'];
@@ -432,7 +436,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   // 1. THE OWNER'S IDENTITY (UI-5b, read-only instance only). An accepted request skips the key guard entirely, so it is neither
   // counted nor refused by the lockout. Anything else falls through to the key, exactly as before.
   if (ownerSignedIn(req, ctx)) {
-    // UI-5c: another site's subrequest, riding on the owner's device, is refused here. Nothing is built, the key is not read
+    // UI-5c: a request whose Fetch Metadata headers mark it as another site's subrequest is refused here (see crossSiteSubrequest). Nothing is built, the key is not read
     // (no key prompt is sent), and the key guard is not touched, so the refusal is not counted toward the lockout.
     if (crossSiteSubrequest(req)) return reply(res, 403, TEXT, 'Forbidden', head);
   } else {
