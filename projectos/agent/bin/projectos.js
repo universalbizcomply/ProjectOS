@@ -14,6 +14,7 @@
  *
  * `ui serve` is the one command that is a SERVER. `cli.run()` stays synchronous and pure, so the server is
  * started here, asynchronously, and this process stays alive until it is stopped (UI-1 amendment 1).
+ * `ui enrol-phone` (PK-1) is started here too: it serves the phone key set-up for at most ten minutes, then exits.
  */
 import { run, parseArgs } from '../dist/cli.js';
 import { nodeSystem, setProcessRoot } from '../dist/system.js';
@@ -41,6 +42,11 @@ if (parsed !== null && parsed.positionals[0] === 'serve') {
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+} else if (parsed !== null && parsed.positionals[0] === 'enrol-phone') {
+  // PK-1: sets up a candidate phone key. It serves only the enrol routes, for at most ten minutes, then exits.
+  const { enrolPhone, realTerminal } = await import('../dist/phoneKey/enrolCommand.js');
+  const enrolled = await enrolPhone(ctx, parsed.flags, parsed.positionals, { terminal: realTerminal() });
+  process.exit(enrolled.code);
 } else {
   const result = run(ctx, argv);
   for (const line of result.lines) {

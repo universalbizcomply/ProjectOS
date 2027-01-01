@@ -21,6 +21,8 @@ export interface PageOptions extends GatherInput {
   readonly readOnlyName?: string | undefined;
   /** UI-5b: set only with readOnlyName, when owner sign-in by Tailscale identity is on. A boolean: the login is never passed here. */
   readonly ownerSignIn?: boolean;
+  /** PK-1: set only with readOnlyName, when the phone key check routes are served. A boolean: nothing from the record is passed here. */
+  readonly phoneKeyCheck?: boolean;
 }
 
 const processClock = (): number => Date.now();
@@ -100,6 +102,7 @@ export function createPage(opts: PageOptions): Page {
         refused: refusedCount,
         readOnlyName: opts.readOnlyName,
         ownerSignIn: opts.readOnlyName !== undefined && opts.ownerSignIn === true,
+        phoneKeyCheck: opts.readOnlyName !== undefined && opts.phoneKeyCheck === true,
       });
     },
 
