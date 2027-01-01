@@ -96,18 +96,20 @@ export function ownerLoginProblem(value: unknown): string | null {
   return null;
 }
 
+/** UI-5c (PR128-01): what the start-up lines show when the masked form would carry the whole login. It names nothing. */
+export const OWNER_LOGIN_NOT_SHOWN = 'the owner login (not shown)';
+
 /**
  * UI-5b: the login as the start-up lines may show it, because start-up output may be logged. The first character, then three
- * stars, then the `@` and the domain part (for example `o***@example.com`). The whole login is never printed. UI-5c (PR126-01):
- * a login that already has that shape (`o***@example.com`) would be printed whole, so it is shown with no first character
- * (`***@example.com`).
+ * stars, then the `@` and the domain part (for example `o***@example.com`). The whole login is never printed. UI-5c (PR126-01,
+ * PR128-01): for a login made of stars before the `@`, or already of the masked shape, that form would equal the login or
+ * contain it whole (`***@example.com` would be shown as `****@example.com`). So whenever the masked form contains the login,
+ * the fixed words OWNER_LOGIN_NOT_SHOWN are returned instead, and no part of the login is shown.
  */
 export function maskedOwnerLogin(login: string): string {
   const at = login.indexOf('@');
-  const domain = at < 0 ? '' : login.slice(at);
-  const masked = `${login.slice(0, 1)}***${domain}`;
-  // The second form is one character shorter than a login of the first form, so it can never be that login.
-  return masked !== login ? masked : `***${domain}`;
+  const masked = `${login.slice(0, 1)}***${at < 0 ? '' : login.slice(at)}`;
+  return masked.includes(login) ? OWNER_LOGIN_NOT_SHOWN : masked;
 }
 
 /**

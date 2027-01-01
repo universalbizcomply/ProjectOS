@@ -9,7 +9,7 @@ import { connect } from 'node:net';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../src/cli.js';
 import { serveUi, uiServeOptions } from '../src/commands/ui.js';
-import { maskedOwnerLogin, ownerLoginProblem, startUiServer, type UiApp, type UiHandle } from '../src/ui/server.js';
+import { maskedOwnerLogin, OWNER_LOGIN_NOT_SHOWN, ownerLoginProblem, startUiServer, type UiApp, type UiHandle } from '../src/ui/server.js';
 import { cleanupScratch, ctxFor, fixedClock } from './support/uiWorld.js';
 import { noteWorld, type NoteWorld } from './support/noteWorld.js';
 
@@ -251,34 +251,51 @@ describe('UI-5c: --tailnet-owner reaches the server through the real argument re
   });
 });
 
-describe('UI-5c (PR126-01): the masked login is never the login', () => {
-  it.each([
-    ['a***@example.com', '***@example.com'],
-    ['****@example.com', '***@example.com'],
-    ['x***@y', '***@y'],
-    ['***@example.com', '****@example.com'],
-    ['***', '****'],
-    ['a***', '***'],
-  ])('%s is shown as %s', (login, shown) => {
-    expect(maskedOwnerLogin(login)).toBe(shown);
+describe('UI-5c (PR126-01, PR128-01): the masked login is never the login and never contains it', () => {
+  const AWKWARD = ['a***@example.com', '****@example.com', '***@example.com', '**@example.com', '*@example.com', 'x***@y', '*@*', '***@***', 'a***@***', '***', 'a***', '*', 'a'];
+
+  it.each(AWKWARD)('%s is shown as the fixed words, with no part of it', (login) => {
+    expect(maskedOwnerLogin(login)).toBe(OWNER_LOGIN_NOT_SHOWN);
+    expect(OWNER_LOGIN_NOT_SHOWN.includes(login)).toBe(false);
   });
 
-  it('for every login the option accepts from a list of awkward shapes, the masked form differs from the login', () => {
-    for (const login of ['a***@example.com', '****@example.com', '*@*', 'a@b', '***@***', 'a***@***', OWNER]) {
-      expect(ownerLoginProblem(login), login).toBeNull();
-      expect(maskedOwnerLogin(login), login).not.toBe(login);
+  it.each([
+    ['a@b', 'a***@b'],
+    ['ab@example.com', 'a***@example.com'],
+    [OWNER, 'd***@example.com'],
+    ['a*@example.com', 'a***@example.com'],
+  ])('%s keeps the ordinary masked form %s', (login, shown) => {
+    expect(maskedOwnerLogin(login)).toBe(shown);
+    expect(shown.includes(login)).toBe(false);
+  });
+
+  it('for every login in both lists, what is shown neither equals the login nor contains it', () => {
+    for (const login of [...AWKWARD, 'a@b', 'ab@example.com', 'a*@example.com', 'aa@a', OWNER]) {
+      const shown = maskedOwnerLogin(login);
+      expect(shown, login).not.toBe(login);
+      expect(shown.includes(login), login).toBe(false);
     }
   });
 
-  it('the start-up lines for a login of the masked shape do not carry it', async () => {
+  it.each(['d***@example.com', '***@example.com', '**@example.com', '*@example.com'])('the start-up lines for the accepted login %s do not carry it anywhere', async (login) => {
+    expect(ownerLoginProblem(login)).toBeNull();
     const w = await world();
-    const login = 'd***@example.com';
     const served = await serveUi(ctxFor(w.root, w.inst), { port: '0', 'tailnet-name': NAME, 'tailnet-owner': login });
     if (served.handle === undefined) throw new Error('the page did not start');
     open.push(served.handle);
     const text = served.lines.join('\n');
-    expect(text).toContain('Devices signed in to Tailscale as ***@example.com open this read-only page without a password.');
-    expect(text).not.toContain(login);
+    expect(text).toContain(`Devices signed in to Tailscale as ${OWNER_LOGIN_NOT_SHOWN} open this read-only page without a password.`);
+    expect(text.includes(login)).toBe(false);
+  });
+
+  it('the start-up lines for an ordinary login show the masked form and do not carry the login', async () => {
+    const w = await world();
+    const served = await serveUi(ctxFor(w.root, w.inst), { port: '0', 'tailnet-name': NAME, 'tailnet-owner': OWNER });
+    if (served.handle === undefined) throw new Error('the page did not start');
+    open.push(served.handle);
+    const text = served.lines.join('\n');
+    expect(text).toContain('Devices signed in to Tailscale as d***@example.com open this read-only page without a password.');
+    expect(text.includes(OWNER)).toBe(false);
   });
 });
 
