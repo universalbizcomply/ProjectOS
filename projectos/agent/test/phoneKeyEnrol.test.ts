@@ -813,7 +813,7 @@ describe('the number is typed without being shown (PR131-02)', () => {
     expect(broken.listenerCount('data')).toBe(0);
   });
 
-  it('PR131-12: the echo is off BEFORE the prompt is printed, and it goes back on after the line break', async () => {
+  it('PR131-12: the echo is off BEFORE the prompt is printed, and the mode is put back before the closing line break', async () => {
     const d = desk();
     const line = readHiddenLine(d.input, d.output, ENROL_PROMPT, 5_000);
     // Typed at once, with no wait for anything: the second seat's reproduction sent the number the moment the prompt appeared.
@@ -873,12 +873,23 @@ describe('the number is typed without being shown (PR131-02)', () => {
     await new Promise((done) => setImmediate(done));
     d.input.write(`${DIGITS}\r`);
     expect(await second).toBe(DIGITS);
-    // Only that one line feed is passed over: a line feed that comes first with no carriage return before it ends the line.
+    // After that read (which also ended on a carriage return) one leading line feed is passed over again, and the next ends the line.
     const third = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    let thirdDone = false;
+    void third.then(() => (thirdDone = true));
     d.input.write('\n');
-    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setTimeout(done, 30));
+    // The first line feed was passed over: the read is still waiting.
+    expect(thirdDone).toBe(false);
     d.input.write('\n');
     expect(await third).toBe('');
+    // A keyboard with no carriage return before it: a line feed that comes first ends the line (PK1-G11: this is the case the
+    // lines above did not reach). What is NOT covered, and is open as PR131-14: after a carriage return and line feed that
+    // came TOGETHER, the next read still passes over one leading line feed.
+    const fresh = desk();
+    const bare = readHiddenLine(fresh.input, fresh.output, 'p: ', 5_000);
+    fresh.input.write('\n');
+    expect(await bare).toBe('');
   });
 
   it('a screen that throws does not keep the answer back, and the terminal is still put back', async () => {

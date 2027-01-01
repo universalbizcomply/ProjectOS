@@ -234,7 +234,8 @@ describe('PK-1: the phone key code cannot reach the inbox, and only the enrol co
     expect(writers).toEqual(['phoneKey/recordWrite.ts']);
     const write = factsOf(join(src, 'phoneKey', 'recordWrite.ts'));
     // PR131-04: a create-only temporary file, a second name for it (which never replaces), and the removal of the temporary
-    // name; plus the create-only direct write where there are no hard links. No rename, no copy, no truncate, no append.
+    // name. The text is written through the temporary file's own handle (PR131-11: no write by name). No rename, no copy,
+    // no truncate, no append.
     expect([...new Set(write.identifiers.filter((i) => WRITE_API.includes(i)))].sort()).toEqual(['linkSync', 'openSync', 'unlinkSync', 'writeFileSync']);
     expect(write.strings).toContain('wx');
     // Every open and every write-by-path in the writer is create-only: no other open flag is named.

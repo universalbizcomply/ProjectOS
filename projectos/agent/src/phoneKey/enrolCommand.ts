@@ -134,8 +134,9 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
   if (!terminal.interactive) return refuse('ui enrol-phone needs an interactive terminal: the last step is typed at this computer. Run it in a terminal window, not from a script or a scheduled task');
   if (phoneKeyFileExists(file)) return refuse('a phone key file is already there, and it was not changed. This command never replaces one');
   if (!phoneKeyFolderExists(file)) return refuse('the folder for the phone key file is not there. Make the folder first');
-  // PK1-G1 / PR131-01 / PR131-10: where the path really leads, with links and junctions followed. From here on the resolved
-  // location is the one that is looked at and written to. It is looked at again before the write.
+  // PK1-G1 / PR131-01 / PR131-10: where the path really leads, with links and junctions followed. The two lines above looked
+  // at the path as it was spelt (for the plainer refusals); from here on the resolved location is the one that is looked at
+  // and written to. It is looked at again before the write.
   const where = phoneKeyRealLocation(file, ctx.root);
   if (!where.ok) return refuse(where.reason);
   if (phoneKeyFileExists(where.file)) return refuse('a phone key file is already there, and it was not changed. This command never replaces one');
@@ -229,11 +230,13 @@ export interface HiddenOutput {
  * Enter ends the line. Backspace removes the last key. Ctrl+C and Ctrl+D cancel (null). The time limit, and a keyboard that
  * closes, also give null. An arrow or function key that arrives as one chunk of its own is ignored. At the end the terminal
  * is put back in the mode it was in on entry (if that fails, the terminal is taken to be gone and nothing more is done about
- * it), the keyboard is released, and one line break is printed.
+ * it), the keyboard is released, and one line break is printed if the prompt was (no prompt, no line break).
  *
  * What it does not do (recorded as PR131-13, LOW): it does not piece together an escape sequence that arrives in parts or
  * behind other keys, so such a key can put stray characters in the line; the number then does not match and is asked again.
  * And keys typed BEFORE this is called are outside it: whether the terminal showed them is the terminal's own doing.
+ * PR131-14 (LOW, open): the note that a line ended on a carriage return is kept even when its line feed came in the same
+ * chunk, so the next read on the same keyboard passes over one leading line feed that it should have taken as an empty line.
  *
  * A keyboard whose echo cannot be turned off (no raw mode) is not read at all, and is shown no prompt: the answer is null.
  */
