@@ -5,7 +5,9 @@
  *     filesystem write API; only narrow.ts may call `.exec(`, because it is the one place that narrows the real one;
  *   - the module closure reached from the page's entry points contains no unexpected process spawner, and the UI
  *     identity path never reaches the un-narrowed checkout identity;
- *   - the server names no method other than GET and HEAD.
+ *   - the server names no method other than GET, HEAD and POST;
+ *   - PK-1: the phone key code (src/phoneKey) names no inbox store function at all, one file in it writes, and `ui serve`
+ *     cannot reach that file or the enrol command.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -26,6 +28,7 @@ const MUTATING_STORE = ['decideStoredCard', 'submitCard', 'raiseCard', 'expireDu
 const WRITE_API = [
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'mkdir', 'mkdirSync', 'rm', 'rmSync', 'rmdir', 'unlink', 'unlinkSync',
   'rename', 'renameSync', 'copyFile', 'copyFileSync', 'truncate', 'createWriteStream', 'openSync', 'writeSync', 'symlink', 'symlinkSync', 'chmod', 'chmodSync',
+  'link', 'linkSync',
 ];
 const SYSTEM_WRITERS = ['writeText', 'createExclusive', 'createExclusiveChecked', 'renameFile', 'removeFile', 'appendText', 'syncFile'];
 const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork', 'exec'];
@@ -157,7 +160,7 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
     }
   });
 
-  it('the server names no method other than GET, HEAD and POST (POST only on the two note paths, UI-2a N3)', () => {
+  it('the server names no method other than GET, HEAD and POST (POST only on the two note paths, UI-2a N3, and the phone key paths, PK-1)', () => {
     const literals = factsOf(join(src, 'ui', 'server.ts')).strings.filter((s) => METHODS.includes(s));
     expect([...new Set(literals)].sort()).toEqual(['GET', 'HEAD', 'POST']);
   });
@@ -192,5 +195,78 @@ describe('invariant 2: the page cannot reach a mutating store function or a writ
       .map(rel)
       .sort();
     expect(users).toEqual(['commands/inbox.ts', 'inboxStore.ts']);
+  });
+});
+
+const PHONE_FILES = readdirSync(join(src, 'phoneKey')).filter((f) => f.endsWith('.ts')).map((f) => join(src, 'phoneKey', f));
+/** Every function the inbox store exports that changes or reads the inbox, and the modules that hold them. */
+const INBOX_MODULES = ['inboxStore.ts', 'commands/inbox.ts'];
+
+describe('PK-1: the phone key code cannot reach the inbox, and only the enrol command can write the record', () => {
+  it('there are phone key modules to check', () => {
+    expect(PHONE_FILES.map(rel).sort()).toEqual(['phoneKey/challenges.ts', 'phoneKey/enrolCommand.ts', 'phoneKey/fingerprint.ts', 'phoneKey/pages.ts', 'phoneKey/record.ts', 'phoneKey/recordWrite.ts', 'phoneKey/routes.ts', 'phoneKey/verify.ts']);
+  });
+
+  it.each(PHONE_FILES.map((f) => [rel(f)] as const))('%s imports nothing from the inbox store or the inbox command, and names no mutating store function', (name) => {
+    const f = join(src, name);
+    const facts = factsOf(f);
+    for (const imp of facts.imports) {
+      const target = resolveImport(f, imp.from);
+      if (target !== null) expect(INBOX_MODULES, `${name} imports ${imp.from}`).not.toContain(rel(target));
+      expect(imp.from, `${name} imports the core inbox`).not.toMatch(/inbox/i);
+    }
+    for (const forbidden of MUTATING_STORE) expect(facts.identifiers, `${name} names ${forbidden}`).not.toContain(forbidden);
+    for (const word of facts.identifiers) expect(word, `${name} names ${word}`).not.toMatch(/inbox|StoredCard|Card$/i);
+    for (const w of SYSTEM_WRITERS) expect(facts.calls, `${name} calls .${w}(`).not.toContain(w);
+    for (const s of SPAWNERS) expect(facts.calls, `${name} calls ${s}(`).not.toContain(s);
+  });
+
+  it('the pure parts (verifier, challenges, fingerprint, pages, routes) import no file system and no child process', () => {
+    for (const name of ['phoneKey/verify.ts', 'phoneKey/challenges.ts', 'phoneKey/fingerprint.ts', 'phoneKey/pages.ts', 'phoneKey/routes.ts']) {
+      const facts = factsOf(join(src, name));
+      expect(facts.imports.filter((i) => /^(node:)?(fs|fs\/promises|child_process|net|http|https|dgram|tls)$/.test(i.from)), name).toEqual([]);
+      for (const api of WRITE_API) expect(facts.identifiers, `${name} names ${api}`).not.toContain(api);
+    }
+  });
+
+  it('one phone key file names a write API, it names only the create-only publication, and only the enrol command imports it', () => {
+    const writers = PHONE_FILES.filter((f) => factsOf(f).identifiers.some((i) => WRITE_API.includes(i))).map(rel);
+    expect(writers).toEqual(['phoneKey/recordWrite.ts']);
+    const write = factsOf(join(src, 'phoneKey', 'recordWrite.ts'));
+    // PR131-04: a create-only temporary file, a second name for it (which never replaces), and the removal of the temporary
+    // name; plus the create-only direct write where there are no hard links. No rename, no copy, no truncate, no append.
+    expect([...new Set(write.identifiers.filter((i) => WRITE_API.includes(i)))].sort()).toEqual(['linkSync', 'openSync', 'unlinkSync', 'writeFileSync']);
+    expect(write.strings).toContain('wx');
+    // Every open and every write-by-path in the writer is create-only: no other open flag is named.
+    expect(write.strings.filter((s) => /^(w|a|r\+|wx\+|ax|as|rs)\+?$/.test(s) && s !== 'wx')).toEqual([]);
+    const all = readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).map((f) => join(src, f));
+    const importers = all.filter((f) => factsOf(f).imports.some((i) => resolveImport(f, i.from) === join(src, 'phoneKey', 'recordWrite.ts'))).map(rel);
+    expect(importers).toEqual(['phoneKey/enrolCommand.ts']);
+    const enrolImporters = all.filter((f) => factsOf(f).imports.some((i) => resolveImport(f, i.from) === join(src, 'phoneKey', 'enrolCommand.ts'))).map(rel);
+    expect(enrolImporters).toEqual([]);
+  });
+
+  it('ui serve cannot reach the record writer or the enrol command, and reaches the enrol routes only as code it never serves', () => {
+    const reach = [...closureFrom(UI_FILES)].map(rel);
+    expect(reach).not.toContain('phoneKey/recordWrite.ts');
+    expect(reach).not.toContain('phoneKey/enrolCommand.ts');
+    // What ui serve does reach of the phone key code: the check routes and what they are built from.
+    expect(reach.filter((f) => f.startsWith('phoneKey/')).sort()).toEqual(['phoneKey/challenges.ts', 'phoneKey/fingerprint.ts', 'phoneKey/pages.ts', 'phoneKey/record.ts', 'phoneKey/routes.ts', 'phoneKey/verify.ts']);
+    // The command names the check routes only: it never names the enrol routes.
+    const command = factsOf(join(src, 'commands', 'ui.ts'));
+    expect(command.identifiers).toContain('createPhoneCheck');
+    expect(command.identifiers).not.toContain('createPhoneEnrol');
+    for (const f of UI_FILES) expect(factsOf(f).identifiers, rel(f)).not.toContain('createPhoneEnrol');
+  });
+
+  it('the enrol command does not reach the inbox store', () => {
+    const reach = [...closureFrom([join(src, 'phoneKey', 'enrolCommand.ts')])].map(rel);
+    for (const m of INBOX_MODULES) expect(reach).not.toContain(m);
+  });
+
+  it('the scripts are built from fixed text only: pages.ts imports nothing and reads no request, file or environment', () => {
+    const pages = factsOf(join(src, 'phoneKey', 'pages.ts'));
+    expect(pages.imports).toEqual([]);
+    for (const word of ['process', 'req', 'request', 'readFileSync', 'record', 'env']) expect(pages.identifiers, word).not.toContain(word);
   });
 });

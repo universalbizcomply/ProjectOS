@@ -21,6 +21,14 @@
  *      refused); `Sec-Fetch-Site`, when sent, must be `same-origin`; content type `application/x-www-form-urlencoded` with
  *      an optional `charset=utf-8` and nothing else; the body is read to at most 32 KiB, cut off mid-stream, with a read
  *      time limit; the form has exactly the one field its path takes. Any failure: 403, nothing written, no detail.
+ *   PK-1, THE PHONE KEY ROUTES: they exist ONLY when the instance was given phone routes, which needs a tailnet name AND an
+ *      owner login (a read-only instance). They are reached after steps 1 to 3, never before. A GET or HEAD of one of the fixed
+ *      phone paths answers a fixed page or a fixed script. A POST to one of the fixed phone paths passes its own guard BEFORE
+ *      any body is read: the Host in the tailnet name form, exactly one `Origin` equal to `https://<tailnet name>`,
+ *      `Sec-Fetch-Site` (when sent, once) exactly `same-origin`, exactly one JSON content type, then a body of at most 16 KiB with the
+ *      read time limit, which must be one JSON object. Any failure: 403, nothing done. The phone routes write no file and
+ *      reach no inbox function; what a route does with a passing request is in src/phoneKey. Without phone routes this file
+ *      behaves exactly as before: a read-only instance has no script and refuses every POST.
  *
  * Every response carries `Cache-Control: no-store`. The key is never in a response, a redirect or a log line. UI-5c: every
  * response a READ-ONLY instance writes also carries `Cross-Origin-Resource-Policy: same-origin` (the ordinary instance is
@@ -51,6 +59,17 @@ export const UI_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.free
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
 });
+
+/**
+ * PK-1: the policy of a phone key page, and of nothing else. It allows scripts from this same origin (any path on it) and
+ * same-origin calls from them. That there is only ONE script per page is not the policy's doing: the route table serves one
+ * fixed script for each phone page and no other script path exists. No form may be posted, no image or font is loaded, and
+ * the page may not be framed. The main page keeps UI_SECURITY_HEADERS unchanged and so stays free of script.
+ */
+export const PHONE_PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** PK-1: the largest JSON body a phone route reads. */
+export const MAX_PHONE_JSON_BYTES = 16 * 1024;
+const JSON_TYPE = /^application\/json(?:\s*;\s*charset=utf-8)?$/i;
 
 /** Pages that carry a form send `same-origin`, so the browser sends a real Origin on the POST (N3). Fonts keep no-referrer. */
 export const FORM_PAGE_HEADERS: Readonly<Record<string, string>> = Object.freeze({ 'Referrer-Policy': 'same-origin' });
@@ -139,6 +158,28 @@ export interface UiApp {
   refuse(): void;
 }
 
+/** PK-1: a fixed page or the fixed script of a phone route. The body is a constant: nothing from a request or a file is put in it. */
+export interface PhoneAsset {
+  readonly kind: 'page' | 'script';
+  readonly body: string;
+}
+
+/** PK-1: what a phone POST answers. Always a small JSON object. */
+export interface PhoneReply {
+  readonly status: number;
+  readonly json: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * PK-1: the phone key routes, as the HTTP layer sees them. The layer decides only whether a request may reach them; what
+ * they check is in src/phoneKey. `post` is called only with a body that passed the POST guard and parsed as one JSON object.
+ */
+export interface PhoneRoutes {
+  asset(path: string): PhoneAsset | undefined;
+  takesPost(path: string): boolean;
+  post(path: string, body: Readonly<Record<string, unknown>>): PhoneReply;
+}
+
 export interface UiServerOptions {
   readonly port: number;
   /** Only the loopback address is accepted; anything else is refused before a socket is opened. */
@@ -148,6 +189,10 @@ export interface UiServerOptions {
   readonly tailnetName?: string | undefined;
   /** UI-5b: the owner's login (`--tailnet-owner`). Valid only with tailnetName; checked by ownerLoginProblem. Absent: the key only. */
   readonly tailnetOwner?: string | undefined;
+  /** PK-1: the phone key routes. Valid only with tailnetName AND tailnetOwner. Absent: no script, and every POST refused as before. */
+  readonly phone?: PhoneRoutes | undefined;
+  /** PK-1: serve the phone routes and NOTHING else (the enrol command). Valid only with `phone`. The page and fonts answer 404. */
+  readonly phoneOnly?: boolean;
   /** The key. Tests pass one; the command makes a new one per process. */
   readonly key?: string;
   /** The clock the wrong-key window is measured by. */
@@ -402,6 +447,110 @@ interface Ctx {
   readonly guard: KeyGuard;
   readonly tailnetName?: string | undefined;
   readonly ownerLogin?: string | undefined;
+  readonly phone?: PhoneRoutes | undefined;
+  readonly phoneOnly: boolean;
+}
+
+/** Every raw value a request carries for one header name, whatever the case of the name, in the order sent. Nothing is joined. */
+function rawHeaderValues(req: IncomingMessage, name: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) if ((req.rawHeaders[i] ?? '').toLowerCase() === name) values.push(req.rawHeaders[i + 1] ?? '');
+  return values;
+}
+
+/**
+ * A request body of at most `max` bytes, read as it streams, or null: past the cap or the time limit the read stops and the
+ * body is never read further.
+ */
+function readBody(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const done = (value: Buffer | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onFail);
+      req.removeListener('close', onFail);
+      req.pause();
+      resolve(value);
+    };
+    function onData(chunk: Buffer): void {
+      size += chunk.length;
+      if (size > max) {
+        done(null);
+        return;
+      }
+      chunks.push(chunk);
+    }
+    function onEnd(): void {
+      done(Buffer.concat(chunks));
+    }
+    function onFail(): void {
+      done(null);
+    }
+    timer = setTimeout(() => done(null), FORM_READ_MS);
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onFail);
+    req.on('close', onFail);
+    req.resume();
+  });
+}
+
+/** PK-1: one JSON object from body bytes (strict UTF-8), or null. An array, a string, a number or `null` is not an object. */
+export function parseJsonObject(body: Buffer): Readonly<Record<string, unknown>> | null {
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body);
+  } catch {
+    return null;
+  }
+  try {
+    const data: unknown = JSON.parse(text);
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+    return data as Readonly<Record<string, unknown>>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * PK-1, THE PHONE POST GUARD. Every check is made BEFORE any body is read, in this order: the Host is the tailnet name form
+ * (never the loopback form); exactly one `Origin` header, equal to `https://<tailnet name>`; `Sec-Fetch-Site` sent at most
+ * once and, when sent, exactly `same-origin`; exactly one content type header, and it JSON. Then the body: at most MAX_PHONE_JSON_BYTES, within the
+ * read time limit, one JSON object. Any failure is 403 with no detail, and the route is not called.
+ *
+ * WHAT PASSING SHOWS: the request satisfies these checks on its headers and body. A browser sets `Origin` and
+ * `Sec-Fetch-Site` itself and a page cannot forge them, so this stops other sites' pages. A client that is not a browser can
+ * send any headers it likes; for that client the guard shows nothing, and what holds is the sign-in before it and the
+ * signature check after it.
+ */
+async function postPhone(req: IncomingMessage, res: ServerResponse, path: string, phone: PhoneRoutes, tailnetName: string): Promise<void> {
+  const refuse = (): void => {
+    reply(res, 403, TEXT, 'Forbidden', false, { Connection: 'close' });
+  };
+  const host = req.headers.host;
+  if (host !== tailnetName && host !== `${tailnetName}:443`) return refuse();
+  const origins = rawHeaderValues(req, 'origin');
+  if (origins.length !== 1) return refuse();
+  if (origins[0] !== `https://${tailnetName}`) return refuse();
+  const sites = rawHeaderValues(req, 'sec-fetch-site');
+  if (sites.length > 1) return refuse();
+  if (sites.length === 1 && sites[0] !== 'same-origin') return refuse();
+  // PK1-G3: exactly one Content-Type, read from the raw headers like the two above (Node keeps only the first of several).
+  const types = rawHeaderValues(req, 'content-type');
+  if (types.length !== 1 || !JSON_TYPE.test((types[0] ?? '').trim())) return refuse();
+  const bytes = await readBody(req, MAX_PHONE_JSON_BYTES);
+  if (bytes === null) return refuse();
+  const body = parseJsonObject(bytes);
+  if (body === null) return refuse();
+  const answered = phone.post(path, body);
+  return reply(res, answered.status, 'application/json; charset=utf-8', JSON.stringify(answered.json), false);
 }
 
 async function postNote(req: IncomingMessage, res: ServerResponse, path: string, port: number, ctx: Ctx): Promise<void> {
@@ -462,6 +611,20 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   // 4. THE ROUTE.
   const path = (req.url ?? '').split('?')[0] ?? '';
   const method = req.method ?? '';
+  // PK-1: the phone key routes, only on an instance that was given them (a tailnet name and an owner login are then set).
+  if (ctx.phone !== undefined && ctx.tailnetName !== undefined) {
+    if (method === 'POST' && ctx.phone.takesPost(path)) return postPhone(req, res, path, ctx.phone, ctx.tailnetName);
+    if (method === 'GET' || method === 'HEAD') {
+      const asset = ctx.phone.asset(path);
+      if (asset !== undefined) {
+        return asset.kind === 'script'
+          ? reply(res, 200, 'text/javascript; charset=utf-8', asset.body, head)
+          : reply(res, 200, 'text/html; charset=utf-8', asset.body, head, { 'Content-Security-Policy': PHONE_PAGE_CSP });
+      }
+      // The enrol command serves the phone routes and nothing else: no page, no font.
+      if (ctx.phoneOnly) return reply(res, 404, TEXT, 'Not found', head);
+    }
+  }
   if (method === 'POST') {
     if (path !== NOTE_REVIEW_PATH && path !== NOTE_SEND_PATH) {
       return reply(res, 405, TEXT, 'Method Not Allowed', false, { Allow: 'GET, HEAD' });
@@ -506,12 +669,18 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
     const problem = ownerLoginProblem(opts.tailnetOwner);
     if (problem !== null) return Promise.reject(new Error(problem));
   }
+  if (opts.phone !== undefined && (opts.tailnetName === undefined || opts.tailnetOwner === undefined)) {
+    return Promise.reject(new Error('the phone key routes are valid only together with --tailnet-name and --tailnet-owner'));
+  }
+  if (opts.phoneOnly === true && opts.phone === undefined) return Promise.reject(new Error('a phone-only instance needs the phone key routes'));
   const key = opts.key ?? newUiKey();
   const ctx: Ctx = {
     app: opts.app,
     guard: new KeyGuard(key, opts.clock ?? (() => Date.now())),
     tailnetName: opts.tailnetName,
     ownerLogin: opts.tailnetOwner,
+    phone: opts.phone,
+    phoneOnly: opts.phoneOnly === true,
   };
   const server: Server = createServer((req, res) => {
     // UI-5c: set before anything is judged, so every status this instance writes carries it, a refusal included.

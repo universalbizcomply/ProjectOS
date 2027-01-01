@@ -36,6 +36,8 @@ export interface PageView extends Omit<UiSnapshot, 'notes'> {
   readonly readOnlyName?: string | undefined;
   /** UI-5b: true only on a read-only instance that takes owner sign-in by Tailscale identity. Never the login itself. */
   readonly ownerSignIn?: boolean;
+  /** PK-1: the phone copy shows one plain link to the phone key check. Absent or false: the page is byte for byte what it was. */
+  readonly phoneKeyCheck?: boolean;
 }
 
 /** Why a note was not saved, or not kept, in the owner's words. Each is one plain sentence. */
@@ -940,6 +942,8 @@ export function renderPage(view: PageView): string {
       : '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
     `<p class="muted read-line">${view.readOnlyName === undefined ? 'Read-only, except the note box.' : 'Read-only. Notes cannot be sent from this copy.'} <a href="/">Refresh</a></p>`,
+    // PK-1: one plain link, no script. Only on the phone copy, and only when the check routes are served.
+    ...(view.readOnlyName !== undefined && view.phoneKeyCheck === true ? ['<p class="muted read-line"><a href="/phone/check">Check my phone key</a></p>'] : []),
     view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
