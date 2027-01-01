@@ -2,14 +2,18 @@
  * The HTTP layer of `projectos ui serve`. It is the ONLY gate in front of the page and the note flow, and it judges every
  * request in this order, with nothing done before an earlier check passes:
  *
- *   1. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request. Missing or
- *      wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
- *   2. THE HOST (N2): exactly one Host header, exactly `127.0.0.1:<port>`. `localhost` is refused, for reads as well. UI-4: a
+ *   1. THE OWNER'S IDENTITY (UI-5b), READ-ONLY INSTANCE ONLY: when the instance has a tailnet name AND an owner login, and the
+ *      request has exactly one `tailscale-user-login` header whose value is that login, and its Host is the tailnet name form,
+ *      the request is accepted WITHOUT a key. It is then judged by steps 2 to 4 as usual. Any other case falls through to step 2.
+ *      A request accepted here never reaches the key guard, so it is never counted toward, or refused by, the lockout.
+ *   2. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request that step 1 did not
+ *      accept. Missing or wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
+ *   3. THE HOST (N2): exactly one Host header, exactly `127.0.0.1:<port>`. `localhost` is refused, for reads as well. UI-4: a
  *      READ-ONLY instance (started with a tailnet name) also takes exactly that name or that name with `:443`. The ordinary
  *      instance refuses, after the key, any request with a proxy header (x-forwarded-*, forwarded, via, tailscale-*). Both
  *      instances listen on 127.0.0.1 only. A read-only instance refuses every note POST before the note flow is reached.
- *   3. THE ROUTE: GET and HEAD on "/" and the six fixed font paths; POST only on the two fixed note paths; anything else 405.
- *   4. THE POST GUARD (N3), for the note paths only: `Origin` must be exactly `http://127.0.0.1:<port>` (absent or `null`
+ *   4. THE ROUTE: GET and HEAD on "/" and the six fixed font paths; POST only on the two fixed note paths; anything else 405.
+ *   5. THE POST GUARD (N3), for the note paths only: `Origin` must be exactly `http://127.0.0.1:<port>` (absent or `null`
  *      refused); `Sec-Fetch-Site`, when sent, must be `same-origin`; content type `application/x-www-form-urlencoded` with
  *      an optional `charset=utf-8` and nothing else; the body is read to at most 32 KiB, cut off mid-stream, with a read
  *      time limit; the form has exactly the one field its path takes. Any failure: 403, nothing written, no detail.
@@ -19,7 +23,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fontRouteFor } from './fontData.js';
-import { KeyGuard, newUiKey } from './auth.js';
+import { KeyGuard, newUiKey, sameSecret } from './auth.js';
 
 export const UI_HOST = '127.0.0.1';
 export const NOTE_REVIEW_PATH = '/note/review';
@@ -52,6 +56,37 @@ const FORM_TYPE = /^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$
  * 1 to 63 lower-case letters, digits or inner hyphens, starting and ending with a letter or digit. Checked again at start.
  */
 export const TAILNET_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/;
+
+/** UI-5b: the longest owner login accepted (`--tailnet-owner`). A login is an email-style name: one `@`, non-empty sides. */
+export const OWNER_LOGIN_MAX = 254;
+/** The header Tailscale Serve sets to the signed-in user's login. It is read only on the read-only instance (UI-5b). */
+export const TAILSCALE_LOGIN_HEADER = 'tailscale-user-login';
+
+/**
+ * UI-5b: why a `--tailnet-owner` value is refused, or null when it is usable. Plain words, and no part of the value is echoed.
+ * Refused: not a string, empty, longer than OWNER_LOGIN_MAX, any control character or whitespace, and anything other than
+ * exactly one `@` with a non-empty part on each side.
+ */
+export function ownerLoginProblem(value: unknown): string | null {
+  if (typeof value !== 'string') return '--tailnet-owner needs a login, for example owner@example.com';
+  if (value.length === 0) return '--tailnet-owner must not be empty';
+  if (value.length > OWNER_LOGIN_MAX) return `--tailnet-owner must be at most ${OWNER_LOGIN_MAX} characters`;
+  if (/[\u0000-\u001f\u007f]/.test(value) || /\s/.test(value)) return '--tailnet-owner must not contain spaces or control characters';
+  const parts = value.split('@');
+  if (parts.length !== 2 || (parts[0] ?? '') === '' || (parts[1] ?? '') === '') {
+    return '--tailnet-owner must be a login with exactly one @, for example owner@example.com, with text on both sides';
+  }
+  return null;
+}
+
+/**
+ * UI-5b: the login as the start-up lines may show it, because start-up output may be logged. The first character, then three
+ * stars, then the domain part from the `@` on (for example `o***@example.com`). The whole login is never printed.
+ */
+export function maskedOwnerLogin(login: string): string {
+  const at = login.indexOf('@');
+  return `${login.slice(0, 1)}***${at < 0 ? '' : login.slice(at)}`;
+}
 
 /**
  * DNS rebinding defence: the Host header must be exactly this server's loopback address and port. A read-only instance (UI-4,
@@ -87,6 +122,8 @@ export interface UiServerOptions {
   readonly app: UiApp;
   /** UI-4: the tailnet name the page also answers to (`--tailnet-name`). Absent: loopback Host only. Checked against TAILNET_NAME_PATTERN. */
   readonly tailnetName?: string | undefined;
+  /** UI-5b: the owner's login (`--tailnet-owner`). Valid only with tailnetName; checked by ownerLoginProblem. Absent: the key only. */
+  readonly tailnetOwner?: string | undefined;
   /** The key. Tests pass one; the command makes a new one per process. */
   readonly key?: string;
   /** The clock the wrong-key window is measured by. */
@@ -153,6 +190,29 @@ export function isProxyHeaderName(name: string): boolean {
 }
 function carriesProxyHeader(req: IncomingMessage): boolean {
   return rawNames(req).some((n) => isProxyHeaderName(n));
+}
+
+/**
+ * UI-5b: the owner's identity, as Tailscale Serve reports it. It counts ONLY on the read-only instance, and only when ALL hold:
+ * the Host is the tailnet name form (never the loopback form); there is exactly one Host header; there is exactly one raw
+ * `tailscale-user-login` header, so a duplicate or a comma-joined value is refused; and its value equals the owner login
+ * exactly, compared in constant time as the key is. Anything else is false, and the request goes on to the key check as before.
+ */
+function ownerSignedIn(req: IncomingMessage, ctx: Ctx): boolean {
+  if (ctx.tailnetName === undefined || ctx.ownerLogin === undefined) return false;
+  const host = req.headers.host;
+  if (host !== ctx.tailnetName && host !== `${ctx.tailnetName}:443`) return false;
+  if (hostHeaderCount(req) !== 1) return false;
+  let seen = 0;
+  let value: string | undefined;
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if ((req.rawHeaders[i] ?? '').toLowerCase() === TAILSCALE_LOGIN_HEADER) {
+      seen += 1;
+      value = req.rawHeaders[i + 1];
+    }
+  }
+  if (seen !== 1 || value === undefined) return false;
+  return sameSecret(value, ctx.ownerLogin);
 }
 
 function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
@@ -286,6 +346,7 @@ interface Ctx {
   readonly app: UiApp;
   readonly guard: KeyGuard;
   readonly tailnetName?: string | undefined;
+  readonly ownerLogin?: string | undefined;
 }
 
 async function postNote(req: IncomingMessage, res: ServerResponse, path: string, port: number, ctx: Ctx): Promise<void> {
@@ -317,17 +378,21 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   if (address === null || typeof address === 'string') return reply(res, 503, TEXT, 'Unavailable', head);
   const port = address.port;
 
-  // 1. THE KEY, for every request. A refusal has no body and names no reason beyond the status.
-  const verdict = ctx.guard.check(req.headers.authorization);
-  if (verdict === 'locked') {
-    return reply(res, 429, TEXT, 'Too many attempts. Wait a minute.', head, { 'Retry-After': '60' });
-  }
-  if (verdict === 'missing') return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
-  if (verdict === 'wrong') {
-    return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
+  // 1. THE OWNER'S IDENTITY (UI-5b, read-only instance only). An accepted request skips the key guard entirely, so it is neither
+  // counted nor refused by the lockout. Anything else falls through to the key, exactly as before.
+  if (!ownerSignedIn(req, ctx)) {
+    // 2. THE KEY, for every request. A refusal has no body and names no reason beyond the status.
+    const verdict = ctx.guard.check(req.headers.authorization);
+    if (verdict === 'locked') {
+      return reply(res, 429, TEXT, 'Too many attempts. Wait a minute.', head, { 'Retry-After': '60' });
+    }
+    if (verdict === 'missing') return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
+    if (verdict === 'wrong') {
+      return reply(res, 401, TEXT, '', head, AUTH_CHALLENGE);
+    }
   }
 
-  // 2. THE HOST: exactly one Host header, and it must be allowed. The ordinary instance also refuses any proxy header (UI-4).
+  // 3. THE HOST: exactly one Host header, and it must be allowed. The ordinary instance also refuses any proxy header (UI-4).
   if (hostHeaderCount(req) !== 1 || !hostAllowed(req.headers.host, port, ctx.tailnetName)) {
     return reply(res, 403, TEXT, 'Forbidden', head);
   }
@@ -335,7 +400,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
     return reply(res, 403, TEXT, 'Forbidden', head);
   }
 
-  // 3. THE ROUTE.
+  // 4. THE ROUTE.
   const path = (req.url ?? '').split('?')[0] ?? '';
   const method = req.method ?? '';
   if (method === 'POST') {
@@ -346,7 +411,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
     if (ctx.tailnetName !== undefined) {
       return reply(res, 403, TEXT, 'Forbidden', false, { Connection: 'close' });
     }
-    // 4. THE POST GUARD, inside postNote.
+    // 5. THE POST GUARD, inside postNote.
     return postNote(req, res, path, port, ctx);
   }
   if (method !== 'GET' && method !== 'HEAD') {
@@ -377,8 +442,18 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
   if (opts.tailnetName !== undefined && !TAILNET_NAME_PATTERN.test(opts.tailnetName)) {
     return Promise.reject(new Error('--tailnet-name must be a Tailscale machine name in lower case, of the form <device>.<tailnet>.ts.net'));
   }
+  if (opts.tailnetOwner !== undefined) {
+    if (opts.tailnetName === undefined) return Promise.reject(new Error('--tailnet-owner is valid only together with --tailnet-name'));
+    const problem = ownerLoginProblem(opts.tailnetOwner);
+    if (problem !== null) return Promise.reject(new Error(problem));
+  }
   const key = opts.key ?? newUiKey();
-  const ctx: Ctx = { app: opts.app, guard: new KeyGuard(key, opts.clock ?? (() => Date.now())), tailnetName: opts.tailnetName };
+  const ctx: Ctx = {
+    app: opts.app,
+    guard: new KeyGuard(key, opts.clock ?? (() => Date.now())),
+    tailnetName: opts.tailnetName,
+    ownerLogin: opts.tailnetOwner,
+  };
   const server: Server = createServer((req, res) => {
     countRefusals(res, ctx.app);
     answer(server, req, res, ctx).catch(() => {

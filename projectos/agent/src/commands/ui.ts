@@ -3,6 +3,8 @@
  *
  *   projectos ui serve [--port N] [--status <project>]                       the ordinary page (default 4317; 0 takes any free port)
  *   projectos ui serve --port N --tailnet-name <name> [--status <project>]   a READ-ONLY instance for the owner's phone (UI-4)
+ *   projectos ui serve --port N --tailnet-name <name> --tailnet-owner <login> [--status <project>]   the same, and devices signed in
+ *                                                                           to Tailscale as <login> open it without the password (UI-5b)
  *
  * It is a SERVER, so it is started by the command-line entrypoint (bin/projectos.js), not by the synchronous command
  * table in cli.ts. The options are --port, --status <project> and --tailnet-name <name>: any other flag, and any word after
@@ -25,7 +27,7 @@ import { tenantSourceOf } from '../governedContext.js';
 import { platformStopDirOf } from '../loop/platformStop.js';
 import { isProjectId } from '@projectos/core';
 import { createPage } from '../ui/page.js';
-import { startUiServer, TAILNET_NAME_PATTERN, type UiHandle } from '../ui/server.js';
+import { maskedOwnerLogin, ownerLoginProblem, startUiServer, TAILNET_NAME_PATTERN, type UiHandle } from '../ui/server.js';
 
 export const UI_DEFAULT_PORT = 4317;
 
@@ -33,10 +35,11 @@ export const UI_USAGE: readonly string[] = [
   'Usage:',
   '  projectos ui serve [--port N] [--status <project>]   the decision inbox, status and notes, on this computer only (http://127.0.0.1:N/)',
   '  projectos ui serve --port N --tailnet-name <name> [--status <project>]   read-only, for your phone through Tailscale serve: no notes, no note form',
+  '  projectos ui serve --port N --tailnet-name <name> --tailnet-owner <login>   the same, and devices signed in to Tailscale as <login> need no password',
 ];
 
 export type UiServeOptions =
-  | { readonly ok: true; readonly port: number; readonly status: readonly string[]; readonly tailnetName?: string | undefined }
+  | { readonly ok: true; readonly port: number; readonly status: readonly string[]; readonly tailnetName?: string | undefined; readonly tailnetOwner?: string | undefined }
   | { readonly ok: false; readonly lines: readonly string[] };
 
 const refusedOptions = (reason: string): UiServeOptions => ({ ok: false, lines: [`REFUSED: ${reason}`, ...UI_USAGE] });
@@ -47,9 +50,9 @@ const refusedOptions = (reason: string): UiServeOptions => ({ ok: false, lines: 
  * a `--host` or `--bind` is not a way to reach the page from another computer, so it is named and refused.
  */
 export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>, positionals: readonly string[] = ['serve']): UiServeOptions {
-  const extra = Object.keys(flags).filter((k) => k !== 'port' && k !== 'status' && k !== 'tailnet-name');
+  const extra = Object.keys(flags).filter((k) => k !== 'port' && k !== 'status' && k !== 'tailnet-name' && k !== 'tailnet-owner');
   if (extra.length > 0) {
-    return refusedOptions(`${extra.map((k) => `--${k}`).join(', ')} is not offered: the page is served on 127.0.0.1 from this computer only, and --port, --status and --tailnet-name are the only options`);
+    return refusedOptions(`${extra.map((k) => `--${k}`).join(', ')} is not offered: the page is served on 127.0.0.1 from this computer only, and --port, --status, --tailnet-name and --tailnet-owner are the only options`);
   }
   if (positionals.length !== 1 || positionals[0] !== 'serve') {
     return refusedOptions(`unexpected words after serve: ${positionals.slice(1).map((p) => `"${p}"`).join(' ') || '(none expected)'}`);
@@ -61,6 +64,14 @@ export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>
       return refusedOptions('--tailnet-name must be a Tailscale machine name in lower case, of the form <device>.<tailnet>.ts.net (two labels, each 1 to 63 letters, digits or inner hyphens)');
     }
     if (flags['port'] === undefined) return refusedOptions('--tailnet-name needs --port too: the read-only instance has its own port, given explicitly');
+  }
+  // UI-5b: --tailnet-owner is valid ONLY with --tailnet-name. It is checked here, before anything listens.
+  const owner = flags['tailnet-owner'];
+  if (owner !== undefined) {
+    if (tailnet === undefined) return refusedOptions('--tailnet-owner is valid only together with --tailnet-name');
+    if (typeof owner !== 'string') return refusedOptions('--tailnet-owner needs a login, for example owner@example.com');
+    const problem = ownerLoginProblem(owner);
+    if (problem !== null) return refusedOptions(problem);
   }
   const raw = flags['port'];
   let port = UI_DEFAULT_PORT;
@@ -77,7 +88,8 @@ export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>
     statusIds = [status];
   }
   if (typeof tailnet !== 'string') return { ok: true, port, status: statusIds };
-  return { ok: true, port, status: statusIds, tailnetName: tailnet };
+  if (typeof owner !== 'string') return { ok: true, port, status: statusIds, tailnetName: tailnet };
+  return { ok: true, port, status: statusIds, tailnetName: tailnet, tailnetOwner: owner };
 }
 
 export interface ServeResult {
@@ -97,9 +109,19 @@ export async function serveUi(ctx: CommandContext, flags: Readonly<Record<string
     source: { installRoot: tenantSourceOf(ctx).installRoot, stateDir: platformStopDirOf(ctx) },
     statusFor: parsed.status,
     readOnlyName: parsed.tailnetName,
+    // UI-5b: the page says only that owner sign-in is on. The login is never given to the page.
+    ownerSignIn: parsed.tailnetOwner !== undefined,
   });
   try {
-    const handle = await startUiServer({ port: parsed.port, app: page, tailnetName: parsed.tailnetName });
+    const handle = await startUiServer({ port: parsed.port, app: page, tailnetName: parsed.tailnetName, tailnetOwner: parsed.tailnetOwner });
+    const ownerLines: readonly string[] =
+      parsed.tailnetOwner === undefined
+        ? []
+        : [
+            `Devices signed in to Tailscale as ${maskedOwnerLogin(parsed.tailnetOwner)} open this read-only page without a password.`,
+            'Any program on this computer can send the same sign-in, so this does not guard against programs on this computer.',
+            'The printed password still works.',
+          ];
     const readOnlyLines: readonly string[] =
       parsed.tailnetName === undefined
         ? []
@@ -117,6 +139,7 @@ export async function serveUi(ctx: CommandContext, flags: Readonly<Record<string
         `Sign in with user name owner and this password: ${handle.key}`,
         'The password is shown once. It is not saved, and it ends when this window closes. Press Ctrl+C to stop.',
         ...readOnlyLines,
+        ...ownerLines,
       ],
     };
   } catch (error) {
