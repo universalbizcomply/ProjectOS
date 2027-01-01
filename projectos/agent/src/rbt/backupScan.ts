@@ -1400,12 +1400,14 @@ const sectionName = (e: SettingsLine): string => (e.subsection === null ? e.sect
 
 /**
  * THE VERDICT ON ONE SETTINGS FILE'S TEXT, or null when it is supported. Three passes over EVERY parsed line, so
- * the order of the lines in the file changes nothing but the words:
+ * the order of the lines never changes WHETHER a file is refused, and a refusal from an earlier pass always comes
+ * before one from a later pass. Within pass 2 the first refused line gives the category, so two pass-2 refusals
+ * of different categories in one file are reported by whichever line comes first:
  *   1. partial-clone keys (criterion 14), first, so a partial clone keeps its own category whatever else its
  *      settings hold (`core.repositoryformatversion` 1 with `extensions.partialclone` included);
  *   2. the format and include refusals (includes, excludes and attributes files, extensions, the format version,
- *      core.bare, core.worktree);
- *   3. the allow-list.
+ *      core.bare);
+ *   3. the allow-list, which is also where core.worktree is refused.
  * `config.worktree` (the worktree-config mode) refuses every `extensions.*` key and `core.repositoryformatversion`
  * as well, and includes; it otherwise uses the same allow-list. The file is named in every reason.
  */
