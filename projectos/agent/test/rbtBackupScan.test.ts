@@ -1713,12 +1713,19 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     const versionFirst = `${V1}${WT}`;
     const extensionFirst = '[extensions]\n\tworktreeConfig = true\n[core]\n\trepositoryformatversion = 1\n\tbare = false\n';
     expect([s1Of(versionFirst), s1Of(extensionFirst)]).toEqual([null, null]);
+    // EACH GUARD ALONE: a bad version with a good extension, and a bad extension with a good version, are two cases.
     const badVersionFirst = `${V1.replace('= 1', '= 2')}${WT}`;
-    const badExtensionFirst = '[extensions]\n\tpreciousObjects = true\n[core]\n\trepositoryformatversion = 2\n\tbare = false\n';
-    expect([categoryOf(badVersionFirst), categoryOf(badExtensionFirst)]).toEqual(['format', 'format']);
+    const badVersionLast = '[extensions]\n\tworktreeConfig = true\n[core]\n\trepositoryformatversion = 2\n\tbare = false\n';
+    const badExtensionFirst = '[extensions]\n\tpreciousObjects = true\n[core]\n\trepositoryformatversion = 1\n\tbare = false\n';
+    expect([categoryOf(badVersionFirst), categoryOf(badVersionLast), categoryOf(badExtensionFirst)]).toEqual(['format', 'format', 'format']);
     // A FORMAT REFUSAL BEFORE AN ALLOW-LIST REFUSAL, either way round: the category does not depend on the line order.
     expect(categoryOf(`${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n[core]\n\trepositoryformatversion = 2\n`)).toBe('format');
     expect(categoryOf(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 2\n[filter "x"]\n\tclean = run-me\n`)).toBe('format');
+    // F75B-03: core.worktree and a bad version, either way round, are both 'format': core.worktree is judged on the allow-list pass.
+    const worktreeThenVersion = `${PLAIN_CONFIG}[core]\n\tworktree = ..\n\trepositoryformatversion = 2\n`;
+    const versionThenWorktree = `${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 2\n\tworktree = ..\n`;
+    expect([categoryOf(worktreeThenVersion), categoryOf(versionThenWorktree)]).toEqual(['format', 'format']);
+    expect(categoryOf(`${PLAIN_CONFIG}[core]\n\tworktree = ..\n`)).toBe('setting-not-allowed');
   });
 
   it('reads config.worktree whenever it is a plain file, even with the extension off, and an allowed key is read', () => {
@@ -1728,25 +1735,44 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
   });
 
   it('refuses each thing config.worktree may not hold, and names the file and the key', () => {
+    // Each row: the text, the LOWER-CASE name the reason must carry in its variable part (the key or section as
+    // the code emits it, since keys are lower-cased by the parser), and the category.
     const cases: [string, string, string][] = [
       ['[core]\n\tworktree = ..\n', 'core.worktree', 'setting-not-allowed'],
       ['[include]\n\tpath = local.cfg\n', 'include', 'include'],
-      ['[includeIf "gitdir:x/"]\n\tpath = local.cfg\n', 'include', 'include'],
-      ['[extensions]\n\tworktreeConfig = true\n', 'extensions.worktreeConfig', 'format'],
+      ['[includeIf "gitdir:x/"]\n\tpath = local.cfg\n', 'includeif "gitdir:x/"', 'include'],
+      ['[extensions]\n\tworktreeConfig = true\n', 'extensions.worktreeconfig', 'format'],
+      ['[extensions]\n\tpreciousObjects = false\n', 'extensions.preciousobjects', 'format'],
       ['[core]\n\trepositoryformatversion = 0\n', 'core.repositoryformatversion', 'format'],
       ['[core]\n\trepositoryformatversion = 1\n', 'core.repositoryformatversion', 'format'],
       ['[core]\n\tsparsecheckout = true\n', 'core.sparsecheckout', 'setting-not-allowed'],
       ['[filter "x"]\n\tclean = run-me\n', 'filter.clean', 'setting-not-allowed'],
       ['[core]\n\tbare = true\n', 'core.bare', 'format'],
+      ['[core]\n\texcludesFile = ignore\n', 'core.excludesfile', 'excludes-or-attributes'],
+      ['[core]\n\tattributesFile = attrs\n', 'core.attributesfile', 'excludes-or-attributes'],
     ];
-    for (const [text, key, category] of cases) {
+    for (const [text, named, category] of cases) {
       const v = s1Of(PLAIN_CONFIG, text);
-      expect([key, v?.category, v?.kind]).toEqual([key, category, 'unsupported']);
-      expect([key, v?.reason ?? '']).toEqual([key, expect.stringContaining('config.worktree')]);
-      expect([key, v?.reason ?? '']).toEqual([key, expect.stringContaining(key.replace(/^extensions\./, ''))]);
+      expect([named, v?.category, v?.kind]).toEqual([named, category, 'unsupported']);
+      expect([named, v?.reason ?? '']).toEqual([named, expect.stringContaining('config.worktree')]);
+      expect([named, v?.reason ?? '']).toEqual([named, expect.stringContaining(named)]);
     }
-    // The same key with the extension ON in config: still refused in config.worktree, which never holds an extension.
-    expect(categoryOf(`${V1}${WT}`, '[extensions]\n\tworktreeConfig = true\n')).toBe('format');
+    // core.worktree's own reason, so that its explicit refusal is the one that answers.
+    expect(s1Of(PLAIN_CONFIG, '[core]\n\tworktree = ..\n')?.reason).toContain('names a work tree elsewhere');
+    // The same refusals in config.worktree when the extension is ON in config: still refused there.
+    expect(s1Of(`${V1}${WT}`, '[extensions]\n\tworktreeConfig = true\n')?.reason).toContain('extensions.worktreeconfig');
+    // G: an unclassifiable line, and an unclassifiable promisor value, in config.worktree are not read, and named as config.worktree.
+    expect(s1Of(PLAIN_CONFIG, '[user]\n\tname = a\\tb\n')).toMatchObject({ kind: 'unsupported', category: 'unclassifiable-settings' });
+    expect(s1Of(PLAIN_CONFIG, '[user]\n\tname = a\\tb\n')?.reason).toContain('config.worktree');
+    expect(s1Of(PLAIN_CONFIG, '[remote "origin"]\n\tpromisor = invalid\n')).toMatchObject({ kind: 'unsupported', category: 'unclassifiable-settings' });
+    expect(s1Of(PLAIN_CONFIG, '[remote "origin"]\n\tpromisor = invalid\n')?.reason).toContain('config.worktree');
+    // G: an uninspectable config.worktree entry (through the seam): refused by the metadata paths, as cannot-inspect.
+    const uninspect = tmp('projectos-rbt-s1-uninspect-');
+    handRepo(uninspect, PLAIN_CONFIG);
+    const uninspectPath = join(realpathSync.native(uninspect), '.git', 'config.worktree');
+    const cannotLook: BackupFiles = { ...nodeBackupFiles, kindOf: (p) => (p === uninspectPath ? 'uninspectable' : nodeBackupFiles.kindOf(p)) };
+    expect(supportedCheckoutProblem(cannotLook, uninspect)).toMatchObject({ kind: 'unsupported', category: 'cannot-inspect' });
+    expect(supportedCheckoutProblem(cannotLook, uninspect)?.reason).toContain('config.worktree');
     expect(categoryOf(V1, '[core]\n\trepositoryformatversion = 1\n')).toBe('format');
   });
 
@@ -1809,6 +1835,24 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     const report = readReport(out);
     expect(entryOf(report, 'a-ahead')).toMatchObject({ readable: true, notReadKind: null });
     expect(report.supportedStatement).toBe(SUPPORTED_STATEMENT);
+  }, 3 * T);
+
+  it('a main checkout with the extension on, beside a linked worktree whose admin folder holds a forbidden setting: main is read, the linked worktree stays a gitdir pointer, and no git call runs in it', () => {
+    const c = clients();
+    g(c.ahead, 'config', 'core.repositoryformatversion', '1');
+    g(c.ahead, 'config', 'extensions.worktreeConfig', 'true');
+    const linked = join(c.root, 'f-linked');
+    g(c.ahead, 'worktree', 'add', '-q', '-b', 'linked-branch', linked);
+    // THE LINKED WORKTREE'S ADMIN FOLDER: a forbidden setting in its own config.worktree. No check reads it (no pointer is followed).
+    writeFileSync(join(realpathSync.native(c.ahead), '.git', 'worktrees', 'f-linked', 'config.worktree'), '[filter "x"]\n\tclean = run-me\n');
+    const gov = tmp('projectos-rbt-gov-');
+    const out = join(c.base, 'out');
+    const { sys, calls } = watched();
+    expect(check(sys, gov, ['--root', c.root, '--out', out]).code).toBe(0);
+    const report = readReport(out);
+    expect(entryOf(report, 'a-ahead')).toMatchObject({ readable: true, notReadKind: null });
+    expect(entryOf(report, 'f-linked')).toMatchObject({ readable: false, notReadKind: 'unsupported', unsupportedCategory: 'gitdir-pointer' });
+    expect(askedIn(calls, realpathSync.native(linked))).toEqual([]);
   }, 3 * T);
 
   it('a report written with the statement before this slice is still accepted; the statement this slice writes is in new reports', () => {

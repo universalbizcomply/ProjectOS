@@ -146,18 +146,18 @@ Also required by plan v1.50, in the work as it stands after run 10:
 
 ## F75 revision, slice 2: the per-working-copy settings extension
 
-This revision changes S1 only where it is named here. Nothing else in the five pieces changes.
+This revision changes S1, and the text of the report's `supportedStatement` field (a field of the S3 report contract). The other pieces are unchanged.
 
 - The main settings file (`config`) may set `extensions.worktreeConfig`, and only that extension: with no subsection, and with a value git reads as yes or no. Any other `extensions.*` key is refused, even one set to false.
-- `core.repositoryformatversion` may be 0 or 1. Version 1 with no extension at all is read. Any other value is refused.
-- `config.worktree` in the git folder is inspected whenever it is present, even when the extension is off. A link is refused as `link`, a folder or other non-file as `layout`, an unreadable file as `cannot-inspect`. A plain file is read with the same byte bound and strict UTF-8 as `config`, and is parsed in a worktree-config mode that refuses every `extensions.*` key, `core.repositoryformatversion`, includes and `core.worktree`. Otherwise it uses the same allow-list.
-- `config` and `config.worktree` are judged separately and never merged. Partial-clone precedence applies to each: a partial-clone key in either file makes the checkout a partial clone, whatever the other file holds.
-- Every parsed line of a file is inspected before its verdict, so the order of the lines changes the words of a refusal, never whether it is refused.
-- Every "not read" reason names the file and the key that caused it.
+- `core.repositoryformatversion` may be 0 or 1 in `config`. Version 1 with no extension at all is read. Any other value is refused.
+- `config.worktree` in the git folder is checked whenever it is present, with the extension on or off. A link is refused as `link`; a folder or other non-file as `layout`; an unreadable, oversize or non-UTF-8 file as `cannot-inspect` or `unclassifiable-settings`. A plain file is parsed in a worktree-config mode that is stricter than `config`: it refuses every `extensions.*` key and `core.repositoryformatversion`, although the main list allows `extensions.worktreeConfig` and versions 0 and 1. It refuses includes and `core.worktree` as `config` does, and otherwise uses the same allow-list.
+- `config` and `config.worktree` are judged separately and never merged. Partial-clone precedence applies once both files are readable text. Before that, an unreadable, oversize or non-UTF-8 `config` is refused first, and `config.worktree` is not read at all. A partial clone in `config` stands whatever `config.worktree` holds. A partial clone in `config.worktree` stands over any refusal in a readable `config`.
+- Every parsed line of a file is inspected before its verdict. The order of the lines changes the words of a refusal, never whether it is refused: the format and include refusals are judged before the allow-list, and `core.worktree` is judged on the allow-list pass, so the category does not depend on line order.
+- Which reasons name what. The refusals for a key (the allow-list, the format refusals, `core.worktree` and the extension) name the file and the key. The excludes-or-attributes refusal names the key. The include refusal names the section. The unclassifiable and cannot-inspect reasons name the file but not a key. The partial-clone reason names neither the file nor the key.
 
 Still not read, and why no pointer is followed:
 
 - Linked worktrees and submodules (a `.git` file). Following the pointer would make git run with a worktree's admin folder as its git folder, and the admin folder's own `config.worktree` and other settings are not inspected. So a `.git` file stays "not read (gitdir-pointer)" and nothing it names is followed.
 - Checkouts with object alternates, shallow clones, includes, and replacement refs. These stay refused as before.
 
-The report statement changed: a new report says that an ordinary checkout may turn on the per-working-copy extension and then has its `config.worktree` read too. The report schema is unchanged (`projectos-rbt-backup-check/4`). Carry-out accepts both the statement this revision writes and the statement the earlier reports carry, so reports written before this revision still parse.
+The report statement changed. A new report says that an ordinary checkout may turn on the per-working-copy extension, and that its `config.worktree` is read and checked whenever it is present. The report schema is unchanged (`projectos-rbt-backup-check/4`). Carry-out accepts both the statement this revision writes and the statement on main (`PREVIOUS_SUPPORTED_STATEMENT`), so reports written before this revision still parse.

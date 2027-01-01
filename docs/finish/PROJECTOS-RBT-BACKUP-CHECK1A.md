@@ -103,10 +103,14 @@ which reads no object, and must name this very folder.
   `HEAD`, `objects`, `objects/info`, `objects/info/alternates`, `refs`, `refs/replace`, `packed-refs`,
   `commondir`, `shallow`, `config.worktree`);
 - its layout is standard: a plain `config` and `HEAD`, `objects/` and `refs/` folders, no `commondir`,
-  no `shallow`, no `config.worktree`, and no alternates file holding any byte at all (an entry may be
-  spaces alone, so nothing is trimmed or judged blank; only an empty file holds no entry, SEC-05);
+  no `shallow`, and no alternates file holding any byte at all (an entry may be spaces alone, so nothing
+  is trimmed or judged blank; only an empty file holds no entry, SEC-05). A `config.worktree` is allowed
+  only as a plain file, read under the F75 slice 2 rules (see the note at the end); a link or a non-file
+  there is refused;
 - it has no replacement ref, neither loose (`refs/replace/*`) nor packed;
 - its local settings file is valid UTF-8, and every line is one S1 classifies with certainty (see below);
+  a `config.worktree` plain file, when present, is held to the same rules, in the stricter worktree-config
+  mode described below;
 - every key is on the allow-list `S1_ALLOWED_SETTINGS`, in the form its rule gives (section form for 26 keys, subsection form for 11), with an allowed value.
 
 **The allow-list** (`S1_ALLOWED_SETTINGS`), key by key. Key names are compared in lower case, as git
@@ -116,7 +120,8 @@ unless a restriction is given.
 
 | Key | Form | Values allowed |
 | --- | --- | --- |
-| `core.repositoryformatversion` | section | `0` only |
+| `core.repositoryformatversion` | section | `0` or `1` in `config`; refused in `config.worktree` (F75 slice 2) |
+| `extensions.worktreeConfig` | section | with no subsection and a git boolean value, in `config` only; refused in `config.worktree`, and every other `extensions.*` key is refused (F75 slice 2) |
 | `core.bare` | section | false only, as git reads a boolean |
 | `core.filemode` | section | any |
 | `core.autocrlf` | section | any |
@@ -194,11 +199,11 @@ excludes or attributes file, no alternates path, no worktree path.
 | --- | --- |
 | `gitdir-pointer` | a linked worktree or a submodule (`.git` is a file). The pointer is checked against the network and device rule so the reason can say so, and is never followed |
 | `link` | `.git`, or a metadata path inside it, is a link or a junction |
-| `layout` | `commondir`, `shallow`, `config.worktree`, an alternates file holding any byte (spaces or a blank line included), a missing `HEAD`, `config`, `objects` or `refs` |
+| `layout` | `commondir`, `shallow`, a `config.worktree` that is not a plain file (a folder or another non-file; a link is `link`), an alternates file holding any byte (spaces or a blank line included), a missing `HEAD`, `config`, `objects` or `refs` |
 | `include` | `include.*` or `includeIf.*`, whatever path it names, quoted or not (ECC-01) |
 | `replace-ref` | an entry under `refs/replace`, or a `refs/replace/` line in `packed-refs` (ECC-02) |
 | `excludes-or-attributes` | `core.excludesFile`, `core.attributesFile` |
-| `format` | `core.repositoryformatversion` not `0`, `core.bare` not false, any `extensions.*` |
+| `format` | `core.repositoryformatversion` not `0` or `1`, `core.bare` not false, any `extensions.*` other than `extensions.worktreeConfig` in `config` with a git boolean value; in `config.worktree`, any `extensions.*` and any `core.repositoryformatversion` |
 | `setting-not-allowed` | any key not on the allow-list, or one in the wrong form or with a value not allowed |
 | `unclassifiable-settings` | a line the classifier refuses; non-UTF-8 settings; a `promisor` value git would not read as yes or no |
 | `cannot-inspect` | a metadata path, the settings or a pointer that cannot be looked at or read: never taken as absent |
@@ -706,4 +711,4 @@ would otherwise have had.
 
 ## Note, 2027-01-01: F75 slice 2 (per-working-copy settings)
 
-The backup check now reads checkouts whose settings enable `extensions.worktreeConfig` (the only extension it accepts), with format version 1 allowed, and it reads a plain `config.worktree` file in the git folder under the same allow-list and byte bound. Linked worktrees and submodules are still not read: no `.git` pointer is followed, so no worktree admin folder is ever used as a git folder. Checkouts with object alternates and shallow clones are still not read. The adoption and the "not to be run" status of this phase are unchanged. This note does not change the phase record.
+The backup check now reads checkouts whose settings enable `extensions.worktreeConfig` (the only extension it accepts, in `config`, with a git boolean value), with format version 1 allowed. It reads a plain `config.worktree` file in the git folder whenever one is present, with the extension on or off. That file is read with the same byte bound and UTF-8 rule as `config`, is refused for every extension and for `core.repositoryformatversion`, includes and `core.worktree`, and otherwise uses the same allow-list. `config` and `config.worktree` are judged separately; partial-clone precedence applies once both are readable text. The report's `supportedStatement` text changed accordingly; carry-out accepts the text on main too. Linked worktrees and submodules are still not read: no `.git` pointer is followed, so no worktree admin folder is ever used as a git folder. Checkouts with object alternates and shallow clones are still not read. The adoption and the "not to be run" status of this phase are unchanged. This note does not change the phase record.

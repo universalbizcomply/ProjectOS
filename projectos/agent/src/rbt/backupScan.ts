@@ -1395,6 +1395,8 @@ export type SettingsFileName = 'config' | 'config.worktree';
 
 /** The one extension S1 reads: `extensions.worktreeConfig`, in the main `config` only, with a git boolean. */
 const extensionName = (e: SettingsLine): string => (e.subsection === null ? `extensions.${e.key}` : `extensions "${e.subsection}".${e.key}`);
+/** A section as a reason names it: `include`, or `includeif "gitdir:x/"`. */
+const sectionName = (e: SettingsLine): string => (e.subsection === null ? e.section : `${e.section} "${e.subsection}"`);
 
 /**
  * THE VERDICT ON ONE SETTINGS FILE'S TEXT, or null when it is supported. Three passes over EVERY parsed line, so
@@ -1428,10 +1430,8 @@ export function settingsVerdict(text: string, file: SettingsFileName = 'config')
   if (unclassifiablePromisor) return unsupported('unclassifiable-settings', `${where} gives a remote a promisor value git does not read as yes or no`);
   // THE FORMAT AND INCLUDE REFUSALS, over every line, before any allow-list verdict.
   for (const e of lines) {
-    const name = `${e.section}.${e.key}`;
-    if (e.section === 'include' || e.section === 'includeif') return unsupported('include', `${where} includes another settings file; nothing it names is read or followed`);
-    if (e.section === 'core' && (e.key === 'excludesfile' || e.key === 'attributesfile')) return unsupported('excludes-or-attributes', `${where} names ${e.key === 'excludesfile' ? 'an excludes file' : 'an attributes file'}`);
-    if (e.section === 'core' && e.key === 'worktree') return unsupported('setting-not-allowed', `${where} sets core.worktree, which names a work tree elsewhere and is not read`);
+    if (e.section === 'include' || e.section === 'includeif') return unsupported('include', `${where} includes another settings file through ${sectionName(e)}; nothing it names is read or followed`);
+    if (e.section === 'core' && (e.key === 'excludesfile' || e.key === 'attributesfile')) return unsupported('excludes-or-attributes', `${where} sets core.${e.key}, which names ${e.key === 'excludesfile' ? 'an excludes file' : 'an attributes file'}`);
     if (e.section === 'extensions') {
       // ONLY extensions.worktreeConfig, with no subsection, a git boolean value, in the main config. Anything else is refused, even when false.
       const readable = !worktreeMode && e.key === 'worktreeconfig' && e.subsection === null && gitBool(e.value) !== null;
@@ -1443,9 +1443,11 @@ export function settingsVerdict(text: string, file: SettingsFileName = 'config')
     }
     if (e.section === 'core' && e.key === 'bare' && gitBool(e.value) !== false) return unsupported('format', `${where} sets core.bare to a value git does not read as false`);
   }
-  // THE ALLOW-LIST. The extensions were judged above; the allow-list holds none of them.
+  // THE ALLOW-LIST. The extensions were judged above; the allow-list holds none of them. core.worktree is refused here,
+  // not in the pass above, so its category never depends on which other refusal a line order meets first.
   for (const e of lines) {
     if (e.section === 'extensions') continue;
+    if (e.section === 'core' && e.key === 'worktree') return unsupported('setting-not-allowed', `${where} sets core.worktree, which names a work tree elsewhere and is not read`);
     const name = `${e.section}.${e.key}`;
     const rule = S1_ALLOWED_SETTINGS[name];
     if (rule === undefined) return unsupported('setting-not-allowed', `${where} sets ${name}, which is not on the list of settings these tools know to be harmless`);
@@ -2027,7 +2029,7 @@ export const WALK_STATEMENT =
   'The walk goes into every folder except the git folder of each checkout, told apart by identity and not by name (node_modules included), and does not follow links; the links it found are named.';
 
 export const SUPPORTED_STATEMENT =
-  'Only checkouts with none of the arrangements below are read. An ordinary checkout may turn on the per-working-copy settings extension (extensions.worktreeConfig), and then its config.worktree file is read and checked too. A checkout with an arrangement this tool does not support (a linked worktree or submodule pointer, a link in its git folder, alternates, a shallow clone, an include, a replacement ref, or a setting not on its list) is named as not read, counted, and not copied.';
+  'Only checkouts with none of the arrangements below are read. An ordinary checkout may turn on the per-working-copy settings extension (extensions.worktreeConfig). Its config.worktree file is read and checked whenever it is present, with or without the extension. A checkout with an arrangement this tool does not support (a linked worktree or submodule pointer, a link in its git folder, alternates, a shallow clone, an include, a replacement ref, or a setting not on its list) is named as not read, counted, and not copied.';
 
 /**
  * The text reports written before the worktree-config extension was read carry (projectos-rbt-backup-check/4 is

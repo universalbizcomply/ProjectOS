@@ -46,6 +46,7 @@ import {
   GIT_BASE_CONFIG,
   GIT_FIXED_ARGS,
   GIT_ISOLATION,
+  PREVIOUS_SUPPORTED_STATEMENT,
   buildBackupCard,
   buildReport,
   isInsidePath,
@@ -2444,3 +2445,78 @@ function snapshot(dir: string): Record<string, string> {
   walk(dir, '');
   return out;
 }
+
+/**
+ * F75 SLICE 2 IN CARRY-OUT (F75B-01): the per-working-copy settings extension and config.worktree, through the
+ * approved card, the bundle, the restore check and the receipt. Real git, as the other carry-out tests are.
+ */
+describe('inbox carry-out: the per-working-copy settings extension (F75 slice 2)', () => {
+  it(
+    'a checkout with format version 1, extensions.worktreeConfig and a plain allowed config.worktree is copied: bundle verified, restore check passed, card done',
+    () => {
+      const w = world();
+      g(w.ahead, 'config', 'core.repositoryformatversion', '1');
+      g(w.ahead, 'config', 'extensions.worktreeConfig', 'true');
+      g(w.ahead, 'config', '--worktree', 'user.name', 'Worktree Person');
+      const id = scanned(w);
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(0);
+      expect(text(r)).toContain(`DONE ${id}`);
+      expect(stateOf(w, id)).toBe('done');
+      const aheadFile = bundleNameFor(0, w.ahead);
+      g(w.ahead, 'bundle', 'verify', join(w.dest, aheadFile));
+      const bundles = receiptOf(w)['bundles'] as { file: string; verified: boolean; fullyWritten: boolean }[];
+      expect(bundles.find((b) => b.file === aheadFile)).toMatchObject({ verified: true, fullyWritten: true });
+      expect(auditDetail(w, id, 'executed')).toContain('restore check: passed');
+    },
+    T,
+  );
+
+  it(
+    'a checkout that gains a forbidden config.worktree after the approval is not read: no git call runs in it, nothing is copied from it, and the card is failed',
+    () => {
+      const cases: [string, string][] = [
+        ['[core]\n\tworktree = ..\n', 'setting-not-allowed'],
+        ['[include]\n\tpath = local.cfg\n', 'include'],
+      ];
+      for (const [forbidden, category] of cases) {
+        const w = world();
+        g(w.ahead, 'config', 'core.repositoryformatversion', '1');
+        g(w.ahead, 'config', 'extensions.worktreeConfig', 'true');
+        const id = scanned(w);
+        approve(w, id);
+        writeFileSync(join(w.ahead, '.git', 'config.worktree'), forbidden);
+        const before = w.calls.length;
+        const { r } = watchedCarryOut(w, id);
+        expect([forbidden, r.code]).toEqual([forbidden, 2]);
+        expect(stateOf(w, id)).toBe('failed');
+        expect([forbidden, text(r).includes(`unsupported arrangement (${category})`), text(r).includes('config.worktree')]).toEqual([forbidden, true, true]);
+        const inAhead = w.calls.slice(before).filter((c) => c.args.includes(w.ahead));
+        expect([forbidden, inAhead]).toEqual([forbidden, []]);
+        expect(existsSync(join(w.dest, bundleNameFor(0, w.ahead)))).toBe(false);
+      }
+    },
+    3 * T,
+  );
+
+  it(
+    'carry-out accepts an approved card whose report carries the statement from before this slice (PREVIOUS_SUPPORTED_STATEMENT)',
+    () => {
+      const w = world();
+      // --card and --dest go together: the card written here is not added to the inbox; the test builds its own card below.
+      const checked = rbt(w.ctx, ['backup-check', '--root', w.root, '--out', w.out, '--card', join(w.base, 'unused-card.json'), '--dest', w.dest], { identity, files: w.files, limits: BACKUP_LIMITS });
+      expect(checked.code, text(checked)).toBe(0);
+      const report = readReport(join(w.out, 'report.json'));
+      expect(report.supportedStatement).not.toBe(PREVIOUS_SUPPORTED_STATEMENT);
+      const previous: BackupReport = { ...report, supportedStatement: PREVIOUS_SUPPORTED_STATEMENT };
+      const id = created(w, cardFrom(w, previous, 'previous-statement'));
+      approve(w, id);
+      const r = inboxRun(w, 'carry-out', { id });
+      expect(r.code, text(r)).toBe(0);
+      expect(text(r)).toContain(`DONE ${id}`);
+      expect(stateOf(w, id)).toBe('done');
+    },
+    T,
+  );
+});
