@@ -331,7 +331,7 @@ does not promise a complete result.
   `maxListEntries (n)`, and `maxFolders (n)` is the report's own declared `limits.maxFolders` (F75 slice 1);
 - a list (folders not listed, links not followed) at `maxListEntries` entries names `maxListEntries (n)`, and
   the name appears only when a list is at the limit (F75A-01);
-- the checkouts and the roots are no more than the declared `maxFolders`, since each is a folder the walk visited (F75A-03);
+- the checkouts are no more than the declared `maxFolders`, since each is a folder the walk visited; the roots likewise, but only in a report that names no scan limit, because a stopped scan names every root it was given (F75A-03);
 - the declared `limits` are the contract's, with `maxFolders` the report's own value (1 to 2,000,000, F75 slice 1).
   The report's `maxFolders` is read and range-checked first, because the scan-limit names are built from it; the
   whole declared record is compared last, so a report past one limit is refused by that limit's name first.

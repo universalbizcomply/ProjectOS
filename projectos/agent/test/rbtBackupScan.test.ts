@@ -2651,6 +2651,14 @@ describe('F75 repair: the list-limit rule, the bounds, the parser and the walk',
     const raw = jsonOf(rootsText);
     raw['limits']['maxFolders'] = 1;
     expect(reportProblem(raw, BACKUP_LIMITS)).toContain('more checkouts or roots than its maxFolders (1)');
+
+    // THE WRITER'S OWN STOPPED SCAN IS NOT REFUSED: two roots under --max-folders 1 stop at the limit and still name both roots.
+    const outStopped = join(base, 'out-stopped');
+    expect(check(watched().sys, tmp('projectos-rbt-gov-'), ['--root', join(two, 'r1'), '--root', join(two, 'r2'), '--out', outStopped, '--max-folders', '1']).code).toBe(0);
+    const stopped = jsonOf(readFileSync(join(outStopped, 'report.json'), 'utf8'));
+    expect(stopped['roots']).toHaveLength(2);
+    expect(stopped['scanLimitsReached']).toEqual(['maxFolders (1)']);
+    expect(reportProblem(stopped, BACKUP_LIMITS)).toBeNull();
   });
 
   it('F75A-04 and F75A-06: the parser refuses each malformed --max-folders with its own message, before any filesystem or git call', () => {

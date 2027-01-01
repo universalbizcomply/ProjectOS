@@ -2332,7 +2332,9 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   if (roots.some((r) => localAbsoluteProblem(r) !== null)) return 'the report has a root that is not a full local path';
   // F75A-03: EACH CHECKOUT AND EACH ROOT IS A FOLDER THE WALK VISITED, and the walk counts each first visit against maxFolders,
   // so a report holding more than its declared maxFolders is one the scan can never write.
-  if (list.length > declaredFolders || roots.length > declaredFolders) return `the report holds more checkouts or roots than its maxFolders (${declaredFolders}) allows, and each is a folder the walk visited`;
+  // Every checkout is a folder the walk visited. Every root is one too, but only when the walk ran to its end: a scan
+  // stopped by a limit names all the roots it was given, visited or not.
+  if (list.length > declaredFolders || (reached.length === 0 && roots.length > declaredFolders)) return `the report holds more checkouts or roots than its maxFolders (${declaredFolders}) allows, and each is a folder the walk visited`;
   if (!textOk(raw['createdAt'])) return `the report has no time within ${limits.maxTextLength} characters (maxTextLength)`;
   // F05: THE DECLARED LIMITS ARE THE CONTRACT'S, every one of them and nothing else, with maxFolders the report's own
   // (checked above). Checked last, so a report past one limit is refused by that limit's name first.
