@@ -714,3 +714,14 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - The structure document's third line says the phase entry in `docs/projectos-finish-phases.json` carries the structure document's sha256 and an acceptance criterion 19. The entry names the document but carries no sha256 and no such criterion (the entry was reduced by the plan change, PR #119). LOW, open.
 - The finish document's table headed as the allow-list, key by key, now holds 27 section-form rows, because the row for the per-working-copy settings extension was added to it in slice 2. The text above the table and the code both say 26 section-form keys and 11 subsection-form keys; the extension is not on the allow-list and is handled by a separate pass. The table heading or the row's placement needs correcting. LOW, open.
 - After a restart of the owner's machine the development drive's start-up task failed and the drive was attached by hand. The lead's own set-up, open.
+
+## The whole-folder check, the first safety copy and the plain copy (Cards 162a, 162b, 163) (1 January)
+
+- The approved folder was read in 1,887 read-only passes (96 top-level folders and the 1,791 subfolders of the one folder that alone exceeds 2 million folders); none stopped by a limit.
+- 1,479 code folders; 69 read; 1,410 not read (1,374 pointer-file `.git`, 31 unsupported layout, 2 setting not on the allowed list, 1 setting not classifiable, 1 partial clone, 1 unreadable).
+- In the 69 read: 14 hold 379 commits on no remote; 45 hold 25,125 changed or untracked files.
+- B6-05 (HIGH for plan step B6): the tool does not see a bare repository at all, because it finds code folders by their `.git` entry. Hand check by the lead: 593 of the pointer folders are working copies of 4 bare repositories; 605 belong to 22 main repositories that were read; 111 to 2 main repositories seen and not read; 64 stale; 1 not a pointer line.
+- B6-06 (MEDIUM): one folder that exceeds the 2 million ceiling cannot be checked as one root; it must be split by hand. The tool gives no help with that.
+- Card 162a: owner approved at the tool's own prompt; carry-out exit 0; 379 commits, 14 of 14 bundles written and checked, 0 failed, restore check passed, receipt written. First real use of the route from report to receipt.
+- Card 163: the owner approved a plain file copy of the folder without dependency and build-output folders (named `node_modules`, `dist`, `.next`, `build`) to the private safety folder on another drive of the same machine. This is outside the tool. Its result is reported on issue #14 when it ends.
+- Said plainly: the tool covers a small part of the machine; the plain copy is what covers uncommitted files, linked working copies and bare repositories.

@@ -1731,6 +1731,25 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     expect(categoryOf(`${PLAIN_CONFIG}[core]\n\tworktree = ..\n`)).toBe('setting-not-allowed');
   });
 
+  it('PR121-02: duplicate settings lines: a repeated extensions.worktreeConfig is read when every value is a git yes or no, and refused when one is not', () => {
+    // Each line is a git boolean, so each is read; a contradictory pair is read too, because the extension only gates config.worktree.
+    expect(s1Of(`${V1}[extensions]\n\tworktreeConfig = true\n\tworktreeConfig = true\n`)).toBeNull();
+    expect(s1Of(`${V1}[extensions]\n\tworktreeConfig = true\n\tworktreeConfig = false\n`)).toBeNull();
+    expect(s1Of(`${V1}[extensions]\n\tworktreeConfig = false\n[extensions]\n\tworktreeConfig = true\n`)).toBeNull();
+    // A repeated worktreeConfig with a value git does not read as yes or no is refused, in either order.
+    expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = true\n\tworktreeConfig = maybe\n`)).toBe('format');
+    expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = maybe\n\tworktreeConfig = true\n`)).toBe('format');
+    // The subsection form beside the plain one is refused, whichever comes first.
+    expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = true\n[extensions "x"]\n\tworktreeConfig = true\n`)).toBe('format');
+    // Two version lines that are both allowed are read; a version line that is not is refused beside an allowed one.
+    expect(s1Of(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 1\n`)).toBeNull();
+    expect(categoryOf(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 2\n\trepositoryformatversion = 1\n`)).toBe('format');
+    // Contradictory core.bare, in either order, is refused: every bare line is judged, not only the first or the last.
+    expect(categoryOf(`${V1}[core]\n\tbare = true\n`)).toBe('format');
+    expect(categoryOf('[core]\n\trepositoryformatversion = 1\n\tbare = true\n\tbare = false\n')).toBe('format');
+    expect(categoryOf('[core]\n\trepositoryformatversion = 1\n\tbare = false\n\tbare = true\n')).toBe('format');
+  });
+
   it('reads config.worktree whenever it is a plain file, even with the extension off, and an allowed key is read', () => {
     expect(s1Of(PLAIN_CONFIG, '[user]\n\tname = Someone\n')).toBeNull();
     expect(s1Of(PLAIN_CONFIG, '')).toBeNull();
@@ -1815,6 +1834,19 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     expect(s1Of(`${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n`, '[extensions]\n\tpartialClone = origin\n')?.kind).toBe('partial-clone');
     // config's partial clone wins over a refusal in config.worktree.
     expect(s1Of(`${PLAIN_CONFIG}[extensions]\n\tpartialClone = origin\n`, '[core]\n\tworktree = ..\n')?.kind).toBe('partial-clone');
+  });
+
+  it('PR121-02: a refused config and a refused config.worktree together: the settings file is named and its category is reported, whichever refusal the worktree file holds', () => {
+    const mainFilter = `${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n`;
+    const v1 = s1Of(mainFilter, '[include]\n\tpath = local.cfg\n');
+    expect([v1?.kind, v1?.category]).toEqual(['unsupported', 'setting-not-allowed']);
+    expect(v1?.reason).toContain('its settings file');
+    expect(v1?.reason).not.toContain('config.worktree');
+    const v2 = s1Of(`${PLAIN_CONFIG}[include]\n\tpath = local.cfg\n`, '[extensions]\n\tworktreeConfig = true\n');
+    expect([v2?.kind, v2?.category]).toEqual(['unsupported', 'include']);
+    expect(v2?.reason).toContain('its settings file');
+    // A partial clone in either file still wins over both refusals.
+    expect(s1Of(mainFilter, '[include]\n\tpath = local.cfg\n[extensions]\n\tpartialClone = origin\n')?.kind).toBe('partial-clone');
   });
 
   it('config and config.worktree are judged on their own: a refusal in config is named as config, whatever config.worktree holds', () => {
@@ -2773,6 +2805,34 @@ describe('F75 slice 1: --max-folders, the list-entry stop, and a report that rec
     expect(r.code, r.lines.join('\n')).toBe(0);
     const report = readReport(out);
     expect([report.foldersNotListed.length, report.scanLimitsReached, report.totals.complete]).toEqual([2, ['maxListEntries (2)'], false]);
+  });
+
+  it('PR122-04: the links-not-followed list reaching maxListEntries stops the walk, names it, and no later root is walked', () => {
+    const base = tmp('projectos-rbt-f75-');
+    const first = join(base, 'first');
+    const later = join(base, 'later');
+    for (const d of ['link-1', 'link-2']) mkdirSync(join(first, d), { recursive: true });
+    mkdirSync(join(later, 'visit-me'), { recursive: true });
+    const visited: string[] = [];
+    const linked: BackupFiles = {
+      ...nodeBackupFiles,
+      kindOf: (p) => (basename(p).startsWith('link-') ? 'link' : nodeBackupFiles.kindOf(p)),
+      listDir: (p) => {
+        visited.push(basename(p));
+        return nodeBackupFiles.listDir(p);
+      },
+    };
+    const out = join(base, 'out');
+    const card = join(base, 'card.json');
+    const r = check(watched().sys, govOf(), ['--root', first, '--root', later, '--out', out, '--card', card, '--dest', join(base, 'backups')], linked, { ...BACKUP_LIMITS, maxListEntries: 2 });
+    expect(r.code).toBe(2);
+    expect(r.lines.join('\n')).toContain('scan limit reached: maxListEntries (2)');
+    expect(existsSync(card)).toBe(false);
+    const report = readReport(out);
+    expect([report.linksNotFollowed.length, report.scanLimitsReached, report.totals.complete]).toEqual([2, ['maxListEntries (2)'], false]);
+    // The second root, and the folder under it, are never listed.
+    expect(visited).not.toContain('later');
+    expect(visited).not.toContain('visit-me');
   });
 });
 
