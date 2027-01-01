@@ -8,7 +8,7 @@
  *      usual (a note POST is refused at step 4). Any other case falls through to step 2. A request accepted here never reaches
  *      the key guard, so it is never counted toward, or refused by, the lockout. The lockout is skipped ONLY on this path: a
  *      request to the loopback address of the same instance, from the owner's own computer, is a key request like any other.
- *      UI-5c: a request accepted here that a browser marks as made by ANOTHER site, and that is not a top-level navigation, is
+ *      UI-5c: a request accepted here whose Fetch Metadata headers say it was made by ANOTHER site, and not as a top-level navigation, is
  *      refused with 403 at once (see crossSiteSubrequest). The key is not read for it, and it is not counted by the lockout.
  *   2. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request that step 1 did not
  *      accept. Missing or wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
@@ -436,7 +436,7 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
   // 1. THE OWNER'S IDENTITY (UI-5b, read-only instance only). An accepted request skips the key guard entirely, so it is neither
   // counted nor refused by the lockout. Anything else falls through to the key, exactly as before.
   if (ownerSignedIn(req, ctx)) {
-    // UI-5c: another site's subrequest, riding on the owner's device, is refused here. Nothing is built, the key is not read
+    // UI-5c: a request whose Fetch Metadata headers mark it as another site's subrequest is refused here (see crossSiteSubrequest). Nothing is built, the key is not read
     // (no key prompt is sent), and the key guard is not touched, so the refusal is not counted toward the lockout.
     if (crossSiteSubrequest(req)) return reply(res, 403, TEXT, 'Forbidden', head);
   } else {
