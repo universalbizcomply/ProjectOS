@@ -102,7 +102,7 @@ export const OWNER_LOGIN_NOT_SHOWN = 'the owner login (not shown)';
 /**
  * UI-5b: the login as the start-up lines may show it, because start-up output may be logged. The first character, then three
  * stars, then the `@` and the domain part (for example `o***@example.com`). The whole login is never printed. UI-5c (PR126-01,
- * PR128-01): for a login made of stars before the `@`, or already of the masked shape, that form would equal the login or
+ * PR128-01): for a login with only one to four stars before the `@`, or already of the masked shape, that form would equal the login or
  * contain it whole (`***@example.com` would be shown as `****@example.com`). So whenever the masked form contains the login,
  * the fixed words OWNER_LOGIN_NOT_SHOWN are returned instead, and no part of the login is shown.
  */

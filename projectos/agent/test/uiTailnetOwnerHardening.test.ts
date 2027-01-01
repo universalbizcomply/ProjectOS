@@ -269,6 +269,18 @@ describe('UI-5c (PR126-01, PR128-01): the masked login is never the login and ne
     expect(shown.includes(login)).toBe(false);
   });
 
+  it('every login of these shapes that the option accepts is shown without equalling or containing it (PR128-06)', () => {
+    const accepted = ['a***@example.com', '****@example.com', '***@example.com', '**@example.com', '*@example.com', 'x***@y', '*@*', '***@***', 'a***@***', '*****@example.com', 'a@b', 'ab@example.com', 'a*@example.com', 'aa@a', OWNER];
+    for (const login of accepted) {
+      expect(ownerLoginProblem(login), login).toBeNull();
+      const shown = maskedOwnerLogin(login);
+      expect(shown, login).not.toBe(login);
+      expect(shown.includes(login), login).toBe(false);
+    }
+    // Five or more stars before the @ keep the ordinary masked form: it is shorter than the login, so it cannot contain it.
+    expect(maskedOwnerLogin('*****@example.com')).toBe('****@example.com');
+  });
+
   it('for every login in both lists, what is shown neither equals the login nor contains it', () => {
     for (const login of [...AWKWARD, 'a@b', 'ab@example.com', 'a*@example.com', 'aa@a', OWNER]) {
       const shown = maskedOwnerLogin(login);
