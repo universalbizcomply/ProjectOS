@@ -179,7 +179,7 @@ describe('sentence 2: the read-only instance answers to <name> and <name>:443 wi
     expect(page).toContain('Read-only, except the note box.');
     expect(page).toContain('action="/note/review"');
     expect(page).toContain('Only this computer can open this page.');
-    expect(page).not.toContain('To read this page from your phone');
+    expect(page).not.toContain('This page is read-only on your phone.');
     expect(page).not.toContain('Notes cannot be sent from this copy');
   });
 });

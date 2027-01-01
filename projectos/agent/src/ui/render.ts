@@ -100,6 +100,8 @@ const expiryText = (card: core.DecisionCard, asOf: string): string => core.expir
 /** The card kind of an approved backup copy. Same value as BACKUP_CARD_KIND in rbt/backupScan.ts (a test keeps them in step). */
 const BACKUP_KIND = 'backup-copy';
 const DAY_MS = 86_400_000;
+/** The page's own words for an approval past its time with no outcome on the card (the same words as UI-1 item B8). */
+const LAPSED_APPROVAL = 'approval expired; execution outcome not recorded';
 
 /** Soonest expiry first. A card whose expiry cannot be read sorts last. Equal expiries keep their order. */
 const expiryMs = (c: core.DecisionCard): number => core.utcInstantMs(c.expiresAt) ?? Number.POSITIVE_INFINITY;
@@ -456,14 +458,19 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
  * "Approved, waiting to be carried out" (UI-5a): approved cards that have not expired. Absent when there are none. A backup copy
  * shows its carry-out command on the ordinary page only; the phone copy says it is carried out at the computer.
  */
-function approvedBlock(cards: readonly core.DecisionCard[], asOf: string, phone: boolean): string {
-  const live = cards.filter((c) => c.state === 'approved' && !core.isExpired(c, asOf)).sort(bySoonestExpiry);
+/** The approved cards that have not expired, soonest first. An unreadable clock makes every card expired, so none is listed. */
+const liveApprovedOf = (cards: readonly core.DecisionCard[], asOf: string): core.DecisionCard[] =>
+  cards.filter((c) => c.state === 'approved' && !core.isExpired(c, asOf)).sort(bySoonestExpiry);
+
+function approvedBlock(live: readonly core.DecisionCard[], asOf: string, phone: boolean): string {
   if (live.length === 0) return '';
   const items = live.map((c) => {
     let command = '';
     if (c.kind === BACKUP_KIND) {
       command = phone
-        ? '<p class="muted">Carried out at your computer.</p>'
+        ? CARD_ID.test(c.id)
+          ? `<p class="muted">Carry out at your computer: card ${shown(c.id)}</p>`
+          : '<p class="muted">Carry out at your computer.</p>'
         : CARD_ID.test(c.id)
           ? preBlock('cmd', `projectos inbox carry-out --id ${c.id}`)
           : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
@@ -480,9 +487,11 @@ function backupStateText(c: core.DecisionCard, asOf: string): string {
       return 'done. No carry-out time is recorded on the card';
     case 'approved':
       return 'approved, not yet carried out';
+    // A lapsed approval: the page's own words for it (UI-1 item B8). Never "done", never "carried out".
     case 'approved-expired':
+      return LAPSED_APPROVAL;
     case 'expired':
-      return 'expired without being carried out';
+      return c.decision?.action === 'approve' ? LAPSED_APPROVAL : 'expired with no approval; nothing was carried out';
     case 'failed':
       return 'failed';
     case 'waiting':
@@ -498,13 +507,22 @@ function backupStateText(c: core.DecisionCard, asOf: string): string {
   }
 }
 
-/** The one backup line, for the newest backup-copy card (UI-5a). Cards only: it is not a check of the backup itself. */
-function backupLineOf(cards: readonly core.DecisionCard[], integrityOk: boolean, asOf: string): string {
-  if (!integrityOk) return '<p class="muted">Safety copy: not read, because the inbox is unavailable.</p>';
+/**
+ * The one backup line, for the newest backup-copy card by its parsed instant (an unreadable time sorts oldest; equal instants
+ * are decided by id). `cards` are the checkout's own cards. Cards only: it is not a check of the backup itself (UI-5a).
+ */
+function backupLineOf(cards: readonly core.DecisionCard[], inboxOk: boolean, asOf: string): string {
+  if (!inboxOk) return '<p class="muted">Safety copy: not read, because the inbox is unavailable.</p>';
+  const instant = (c: core.DecisionCard): number => core.utcInstantMs(c.createdAt) ?? Number.NEGATIVE_INFINITY;
   const newest = cards
     .filter((c) => c.kind === BACKUP_KIND)
-    .reduce<core.DecisionCard | null>((best, c) => (best === null || c.createdAt > best.createdAt || (c.createdAt === best.createdAt && c.id > best.id) ? c : best), null);
-  const said = newest === null ? 'none recorded' : backupStateText(newest, asOf);
+    .reduce<core.DecisionCard | null>((best, c) => {
+      if (best === null) return c;
+      const [x, y] = [instant(c), instant(best)];
+      return x > y || (x === y && c.id > best.id) ? c : best;
+    }, null);
+  // With no readable clock no expiry can be judged, so no state is stated (the page's usual unreadable-time wording).
+  const said = Number.isNaN(Date.parse(asOf)) ? 'the time could not be read' : newest === null ? 'none recorded' : backupStateText(newest, asOf);
   return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This reflects the inbox cards only. It is not a check of the backup itself.</p>`;
 }
 
@@ -743,6 +761,10 @@ export function renderPage(view: PageView): string {
     batch = core.assembleBatch(waiting, view.checkout.tenant, asOf);
   }
   const cap = DEFAULT_LIMITS.cardsShown;
+  // The approved and backup sections read the same gate and tenant as the decisions batch (UI-5a).
+  const checkoutTenant = view.checkout.ok ? view.checkout.tenant : null;
+  const ownCards = checkoutTenant !== null && view.integrity.ok ? view.cards.filter((c) => c.tenantId === checkoutTenant) : [];
+  const liveApproved = liveApprovedOf(ownCards, asOf);
   const approvals = view.projects.reduce((n, p) => n + p.waitingTotal, 0);
   const runKey: RunKey | null = view.run.kind === 'recorded' ? view.run.run.key : null;
   // The owner is needed when the run record says so, in any state (UI-1d G4). Stated as "last recorded" wherever it is shown.
@@ -774,8 +796,11 @@ export function renderPage(view: PageView): string {
     // the stop is off, no run is blocked or waiting, the run record is readable and does not say the owner is needed, and
     // every source was read in full (statusPillOf and the inputs above). Otherwise the headline states only the count.
     const calm = pill.tone === 'green';
+    // With an approved card waiting to be carried out, the calm headline says no decision is needed and names that card (UI-5a).
     const headline = calm
-      ? '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
+      ? liveApproved.length > 0
+        ? `<h2>Nothing needs a decision.</h2><p>${shown(plural(liveApproved.length, 'approved card'))} waiting to be carried out.</p>`
+        : '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
       : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
     const runLine = runNeedsOwner ? '<p>The work record says the owner is needed (last recorded). See Current run under Status.</p>' : '';
     hero = `${headline}${runLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
@@ -908,11 +933,11 @@ export function renderPage(view: PageView): string {
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,
     '</section>',
-    approvedBlock(view.integrity.ok ? view.cards : [], asOf, phone),
+    approvedBlock(liveApproved, asOf, phone),
     notesBlock(view.notes ?? { ok: false, reason: NOTES_UNREADABLE }),
     '<section id="status"><h2>Status</h2>',
     projects,
-    backupLineOf(view.cards, view.integrity.ok, asOf),
+    backupLineOf(ownCards, view.checkout.ok && view.integrity.ok, asOf),
     runBlock(view.run),
     '</section>',
     '<section id="projects"><h2>My projects</h2>',
