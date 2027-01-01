@@ -97,6 +97,18 @@ export function cardStatusOf(card: core.DecisionCard, asOf: string): CardStatus 
 /** The expiry line for a decision card (only waiting cards are decisions, so the approved wording never applies here). */
 const expiryText = (card: core.DecisionCard, asOf: string): string => core.expiryLine(card, asOf);
 
+/** The card kind of an approved backup copy. Same value as BACKUP_CARD_KIND in rbt/backupScan.ts (a test keeps them in step). */
+const BACKUP_KIND = 'backup-copy';
+const DAY_MS = 86_400_000;
+
+/** Soonest expiry first. A card whose expiry cannot be read sorts last. Equal expiries keep their order. */
+const expiryMs = (c: core.DecisionCard): number => core.utcInstantMs(c.expiresAt) ?? Number.POSITIVE_INFINITY;
+const bySoonestExpiry = (a: core.DecisionCard, b: core.DecisionCard): number => {
+  const x = expiryMs(a);
+  const y = expiryMs(b);
+  return x === y ? 0 : x < y ? -1 : 1;
+};
+
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** How long a thing has waited, from its real time to the fixed clock. "not recorded" whenever either time is unusable. */
@@ -377,7 +389,7 @@ function kindTagOf(category: unknown): { readonly cls: string; readonly label: s
   return { cls: 'tag-other', label: 'Other decision' };
 }
 
-function cardBlock(card: core.DecisionCard, asOf: string): string {
+function cardBlock(card: core.DecisionCard, asOf: string, phone: boolean): string {
   const waited = waitingText(card.createdAt, asOf);
   const waiting = waited === 'not recorded' ? 'Waiting time: not recorded' : `Waiting ${shown(waited)}, since ${friendlyTime(card.createdAt, asOf)}`;
   const status = cardStatusOf(card, asOf);
@@ -385,10 +397,13 @@ function cardBlock(card: core.DecisionCard, asOf: string): string {
   const refs = card.sourceRef.evidenceRefs;
   const evidence = refs.length === 0 ? '' : `<p class="ev">Evidence recorded, not opened or verified: ${refs.map((r) => `<code>${shown(r)}</code>`).join(' ')}</p>`;
   // No decision preview for a card whose exact thing cannot be shown in full (UI-1 item B9), and none for a card whose id is not valid.
+  // The phone copy names the card and sends the reader to the computer; it never shows a terminal command.
   const commands = !payload.exact
     ? ''
     : CARD_ID.test(card.id)
-      ? decisionPreview(card.id)
+      ? phone
+        ? `<p class="muted">Decide at your computer: card ${shown(card.id)}</p>`
+        : decisionPreview(card.id)
       : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
   const kind = kindTagOf(card.category);
   return [
@@ -435,6 +450,62 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
     p.note === '' ? '' : `<p class="muted">${shown(p.note)}</p>`,
     '</article>',
   ].join('');
+}
+
+/**
+ * "Approved, waiting to be carried out" (UI-5a): approved cards that have not expired. Absent when there are none. A backup copy
+ * shows its carry-out command on the ordinary page only; the phone copy says it is carried out at the computer.
+ */
+function approvedBlock(cards: readonly core.DecisionCard[], asOf: string, phone: boolean): string {
+  const live = cards.filter((c) => c.state === 'approved' && !core.isExpired(c, asOf)).sort(bySoonestExpiry);
+  if (live.length === 0) return '';
+  const items = live.map((c) => {
+    let command = '';
+    if (c.kind === BACKUP_KIND) {
+      command = phone
+        ? '<p class="muted">Carried out at your computer.</p>'
+        : CARD_ID.test(c.id)
+          ? preBlock('cmd', `projectos inbox carry-out --id ${c.id}`)
+          : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
+    }
+    return `<article class="card"><h3>${shown(c.what)}</h3><p class="muted">Project: ${shown(c.project)}</p><p>${shown(expiryText(c, asOf))}</p>${command}</article>`;
+  });
+  return `<section id="approved"><h2>Approved, waiting to be carried out</h2><div class="cards">${items.join('')}</div></section>`;
+}
+
+/** What the newest backup-copy card says of itself, in words that never claim a backup is current (UI-5a). */
+function backupStateText(c: core.DecisionCard, asOf: string): string {
+  switch (cardStatusOf(c, asOf).key) {
+    case 'done':
+      return 'done. No carry-out time is recorded on the card';
+    case 'approved':
+      return 'approved, not yet carried out';
+    case 'approved-expired':
+    case 'expired':
+      return 'expired without being carried out';
+    case 'failed':
+      return 'failed';
+    case 'waiting':
+      return 'waiting for your decision';
+    case 'rejected':
+      return 'not approved';
+    case 'returned':
+      return 'sent back with feedback';
+    case 'void':
+      return 'withdrawn';
+    default:
+      return 'state not recognised';
+  }
+}
+
+/** The one backup line, for the newest backup-copy card (UI-5a). Cards only: it is not a check of the backup itself. */
+function backupLineOf(cards: readonly core.DecisionCard[], integrityOk: boolean, asOf: string): string {
+  if (!integrityOk) return '<p class="muted">Safety copy: not read, because the inbox is unavailable.</p>';
+  const newest = cards
+    .filter((c) => c.kind === BACKUP_KIND)
+    .reduce<core.DecisionCard | null>((best, c) => (best === null || c.createdAt > best.createdAt || (c.createdAt === best.createdAt && c.id > best.id) ? c : best), null);
+  const said = newest === null ? 'none recorded' : backupStateText(newest, asOf);
+  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This reflects the inbox cards only. It is not a check of the backup itself.</p>`;
 }
 
 /**
@@ -581,7 +652,7 @@ function notesBlock(notes: NotesOutcome): string {
 function noteBoxOf(view: PageView): string {
   // UI-4: a read-only instance shows no note form. Its refusal of every note POST is in the server, not here.
   if (view.readOnlyName !== undefined) {
-    return '<div class="notebox preview"><p class="muted">To read this page from your phone, first set up Tailscale Serve. To add a note, use the ordinary page on your computer.</p></div>';
+    return '<div class="notebox preview"><p class="muted">This page is read-only on your phone. To add a note, use the ordinary page on your computer.</p></div>';
   }
   if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
     return [
@@ -654,6 +725,8 @@ function footerSentenceOf(view: PageView): string {
 /** The whole page. `view.asOf` is the only clock. */
 export function renderPage(view: PageView): string {
   const asOf = view.asOf;
+  // The phone copy is the read-only instance (UI-4): it has no terminal commands, refreshes itself, and reads the time first.
+  const phone = view.readOnlyName !== undefined;
   const stop = stopStateOf(view.stop);
   const banners: string[] = [stopBanner(view.stop)];
   if (!view.integrity.ok) {
@@ -709,7 +782,11 @@ export function renderPage(view: PageView): string {
   } else {
     const n = batch.cards.length;
     const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
-    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
+    // The count of waiting decisions that expire within 24 hours (UI-5a): a line only when there is one. Inclusive at 24 hours.
+    const nowMs = Date.parse(asOf);
+    const expiringSoon = batch.cards.filter((c) => expiryMs(c) - nowMs <= DAY_MS).length;
+    const soonLine = expiringSoon > 0 ? `<p>${shown(plural(expiringSoon, 'decision'))} ${expiringSoon === 1 ? 'expires' : 'expire'} within 24 hours.</p>` : '';
+    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${soonLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
   }
 
   let decisions: string;
@@ -718,9 +795,10 @@ export function renderPage(view: PageView): string {
   } else if (batch.cards.length === 0) {
     decisions = '<p class="muted">No decision cards are waiting.</p>';
   } else {
-    const listed = batch.cards.slice(0, cap);
+    // Soonest expiry first (UI-5a); the count shown is still the one count taken before the display cap.
+    const listed = [...batch.cards].sort(bySoonestExpiry).slice(0, cap);
     const more = batch.cards.length > listed.length ? `<p class="muted">Showing ${listed.length} of ${batch.cards.length} decisions.</p>` : '';
-    decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf)).join('')}</div>${more}`;
+    decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf, phone)).join('')}</div>${more}`;
   }
 
   let projects: string;
@@ -795,6 +873,8 @@ export function renderPage(view: PageView): string {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="referrer" content="same-origin">',
     '<meta name="color-scheme" content="light dark">',
+    // The phone copy reloads itself every 60 seconds (a meta refresh, not a script; the page CSP does not govern it).
+    ...(phone ? ['<meta http-equiv="refresh" content="60">'] : []),
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="ProjectOS">',
     '<title>ProjectOS decision inbox</title>',
@@ -812,6 +892,7 @@ export function renderPage(view: PageView): string {
     '<p class="rule">Money, client messages and anything that can\'t be undone always wait for you.</p>',
     '</aside>',
     '<main class="main">',
+    phone ? `<p class="muted read-line">Page read at ${exactTime(asOf)}.</p>` : '',
     `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
     '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
@@ -827,9 +908,11 @@ export function renderPage(view: PageView): string {
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,
     '</section>',
+    approvedBlock(view.integrity.ok ? view.cards : [], asOf, phone),
     notesBlock(view.notes ?? { ok: false, reason: NOTES_UNREADABLE }),
     '<section id="status"><h2>Status</h2>',
     projects,
+    backupLineOf(view.cards, view.integrity.ok, asOf),
     runBlock(view.run),
     '</section>',
     '<section id="projects"><h2>My projects</h2>',
@@ -838,7 +921,7 @@ export function renderPage(view: PageView): string {
     '<section id="history"><h2>Recent decisions</h2>',
     historyBlock,
     '</section>',
-    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. ${footerSentenceOf(view)}</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
+    `<footer class="foot"><p class="muted">${phone ? '' : `Page read at ${exactTime(asOf)}. `}${footerSentenceOf(view)}</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
     '</main>',
     '</div>',
     '<nav class="bottom" aria-label="Main">',
