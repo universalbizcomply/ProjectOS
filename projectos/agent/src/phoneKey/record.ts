@@ -7,8 +7,9 @@
  *
  * The file is written once, create-only, by recordWrite.ts: an existing file is never replaced. This module only reads.
  */
-import { readFileSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import * as platformPath from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { MAX_CREDENTIAL_ID_BYTES, p256KeyOf, SPKI_P256_BYTES, strictBase64Url } from './verify.js';
 
 export const PHONE_KEY_RECORD_VERSION = 1;
@@ -76,21 +77,75 @@ export function phoneKeyRecordText(record: PhoneKeyRecord): string {
   )}\n`;
 }
 
+const INSIDE_CHECKOUT = '--phone-key-file must be outside this checkout: the file names your private network name and must never be committed';
+
+/** The path functions of one platform. The real ones are the default; a test passes `path.win32` or `path.posix`. */
+export type PathRules = Pick<typeof platformPath, 'isAbsolute' | 'relative' | 'resolve' | 'sep'>;
+
+/**
+ * True when `file` is outside `root`, by the two spellings alone. Outside means: the way from the root to the file starts by
+ * going UP a folder (`..` alone, or `..` then a separator; a name that merely begins with two dots, such as `..private`, is
+ * inside), or the file is on another drive (the way is then a full path).
+ */
+function outsideOf(root: string, file: string, p: PathRules): boolean {
+  const rel = p.relative(p.resolve(root), p.resolve(file));
+  return rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel);
+}
+
 /**
  * Why a `--phone-key-file` path is refused, or null. It must be an absolute path, and it must NOT lie inside the checkout:
  * the record names the private network name, and the checkout may be a public repository. The path is never echoed.
+ *
+ * THIS IS THE RULE ON THE SPELLING ONLY: it reads no disk, so it can run before anything else. A spelling outside the checkout
+ * can still lead inside it through a link or a junction; phoneKeyRealPathProblem below is the rule on where the path really
+ * leads, and both must pass.
  */
-export function phoneKeyPathProblem(path: unknown, checkoutRoot: string): string | null {
+export function phoneKeyPathProblem(path: unknown, checkoutRoot: string, p: PathRules = platformPath): string | null {
   if (typeof path !== 'string' || path.length === 0) return '--phone-key-file needs a file path';
-  if (path.includes('\0') || !isAbsolute(path)) return '--phone-key-file must be a full path, starting from the drive or the root folder';
-  const rel = relative(resolve(checkoutRoot), resolve(path));
-  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return '--phone-key-file must be outside this checkout: the file names your private network name and must never be committed';
+  if (path.includes('\0') || !p.isAbsolute(path)) return '--phone-key-file must be a full path, starting from the drive or the root folder';
+  // PK1-G1: a network or device path (two leading slashes, which covers the Windows long-path form) is refused outright,
+  // because such a spelling of a folder inside the checkout does not compare as inside it.
+  if (/^[\\/]{2}/.test(path) || /^[\\/]{2}/.test(checkoutRoot)) return '--phone-key-file must be an ordinary path on a drive, not a network or device path';
+  if (!outsideOf(checkoutRoot, path, p)) return INSIDE_CHECKOUT;
   return null;
+}
+
+/**
+ * PK1-G1 / PR131-01: the same rule on where the path REALLY leads. The checkout root and the folder the file is in are each
+ * resolved on disk (links and junctions followed, by the operating system), and the resolved file location must be outside the
+ * resolved checkout. So a folder outside the checkout that is a link or a junction INTO it is refused. When the file itself is
+ * there (the read at `ui serve`), its own resolved location is checked as well. A folder that cannot be resolved is refused:
+ * nothing is assumed about a path that cannot be looked at. The path is never echoed.
+ *
+ * It is a look at one moment. The enrol command looks again immediately before it writes; between that look and the write
+ * there is no further check (a program running as the owner could swap a folder in that moment, which is PK1-R3).
+ */
+export function phoneKeyRealPathProblem(path: string, checkoutRoot: string): string | null {
+  const unchecked = 'the folder for the phone key file could not be checked';
+  let root: string;
+  let folder: string;
+  try {
+    root = realpathSync.native(checkoutRoot);
+    folder = realpathSync.native(dirname(resolve(path)));
+  } catch {
+    return unchecked;
+  }
+  if (!outsideOf(root, join(folder, basename(resolve(path))), platformPath)) return INSIDE_CHECKOUT;
+  let file: string;
+  try {
+    file = realpathSync.native(path);
+  } catch (error) {
+    // No file there yet (enrolment): the folder rule above is the whole rule. Any other failure is not assumed to be safe.
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : unchecked;
+  }
+  return outsideOf(root, file, platformPath) ? null : INSIDE_CHECKOUT;
 }
 
 export function phoneKeyFileExists(path: string): boolean {
   try {
-    readFileSync(path, { flag: 'r' });
+    // PK1-G4: the entry itself is looked at, not what it points to and not its contents. A link that points nowhere is still
+    // something at that path, and a large file is not read.
+    lstatSync(path);
     return true;
   } catch (error) {
     // Anything other than "there is no such file" is treated as "something is there": enrolment must not write over it.
@@ -98,10 +153,18 @@ export function phoneKeyFileExists(path: string): boolean {
   }
 }
 
-/** Read and check a record file. A missing, oversized or unreadable file is a refusal with a plain reason. */
+/**
+ * Read and check a record file. A missing, oversized or unreadable file, or something at the path that is not an ordinary
+ * file, is a refusal with a plain reason.
+ */
 export function readPhoneKeyRecord(path: string): RecordRead {
   let bytes: Buffer;
   try {
+    // PK1-G4 / PR131-09: the entry itself is looked at before anything is read. Only an ordinary file is read: a folder, a
+    // link (whatever it points to), a device or a pipe is refused. Then the size, still before the file is read.
+    const entry = lstatSync(path);
+    if (!entry.isFile()) return { ok: false, reason: 'the phone key file is not an ordinary file' };
+    if (entry.size > MAX_RECORD_BYTES) return { ok: false, reason: 'the phone key file is too large to be a phone key record' };
     bytes = readFileSync(path);
   } catch {
     return { ok: false, reason: 'the phone key file could not be read (set the phone key up first: projectos ui enrol-phone)' };

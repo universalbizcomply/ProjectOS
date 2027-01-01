@@ -78,6 +78,11 @@ export class ChallengeTable {
     return w !== undefined && w.purpose === purpose && this.clock() < w.expiresAt;
   }
 
+  /** PR131-06: drop every waiting challenge made for one purpose. They can then never be spent. */
+  dropAll(purpose: ChallengePurpose): void {
+    for (const [k, w] of this.waiting) if (w.purpose === purpose) this.waiting.delete(k);
+  }
+
   size(): number {
     return this.waiting.size;
   }

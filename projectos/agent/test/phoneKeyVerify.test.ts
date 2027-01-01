@@ -3,6 +3,7 @@
  * here starts from an input that PASSES and changes exactly one thing, so the named check is the one that refuses it.
  */
 import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { posix, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ChallengeTable, challengeBytes, CHALLENGE_LIFE_MS, CHALLENGES_WAITING_MAX, PURPOSE_CHECK, PURPOSE_ENROL_CREATE, PURPOSE_ENROL_PROOF } from '../src/phoneKey/challenges.js';
 import { fingerprintDigits, fingerprintMatches, fingerprintShown } from '../src/phoneKey/fingerprint.js';
@@ -104,6 +105,27 @@ describe('a get result is verified in full', () => {
     expect(problemOf(phone, { flags: UP | UV | BE | BS | ED, trailing: Buffer.from([0xa0]) })).toBe('ok');
   });
 
+  it('the extension flag with NO bytes after the 37 is refused, though the phone signed it (PK1-G6)', () => {
+    expect(problemOf(phone, { flags: UP | UV | BE | BS | ED, trailing: Buffer.from([0xa0]) })).toBe('ok');
+    expect(problemOf(phone, { flags: UP | UV | BE | BS | ED })).toBe('auth-data-length');
+  });
+
+  it('crossOrigin may be left out or be exactly false; null and the text "false" are refused, though signed (PR131-07)', () => {
+    const raw = (extra: string): Buffer => Buffer.from(`{"type":"webauthn.get","challenge":"${b64(challenge)}","origin":"https://${NAME}"${extra}}`, 'utf8');
+    expect(problemOf(phone, { noCrossOrigin: true })).toBe('ok');
+    expect(problemOf(phone, { clientDataRaw: raw('') })).toBe('ok');
+    expect(problemOf(phone, { clientDataRaw: raw(',"crossOrigin":false') })).toBe('ok');
+    expect(problemOf(phone, { clientDataRaw: raw(',"crossOrigin":null') })).toBe('cross-origin');
+    expect(problemOf(phone, { clientDataRaw: raw(',"crossOrigin":"false"') })).toBe('cross-origin');
+    expect(problemOf(phone, { clientDataRaw: raw(',"crossOrigin":0') })).toBe('cross-origin');
+  });
+
+  it('client data that starts with a byte order mark is refused, though signed: stricter than the standard (PR131-07)', () => {
+    const plain = phone.clientData('webauthn.get', challenge, {});
+    expect(problemOf(phone, { clientDataRaw: plain })).toBe('ok');
+    expect(problemOf(phone, { clientDataRaw: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), plain]) })).toBe('client-data');
+  });
+
   it('backed up without backup eligible is refused, whatever the record says', () => {
     const bound = new SoftPhone(NAME, UP | UV);
     expect(problemOf(bound, {})).toBe('ok');
@@ -186,6 +208,64 @@ describe('a create result is verified', () => {
   it('attested data cut short is refused', () => {
     const c = phone.creation(made);
     expect(verifyCreation({ rpId: NAME, challenge: made }, { ...c, authenticatorData: c.authenticatorData.subarray(0, 37 + 10) })).toEqual({ ok: false, problem: 'auth-data-length' });
+  });
+
+  describe('the credential id inside the attested data (PK1-G2, PR131-05)', () => {
+    const cut = (bytes: number): string => {
+      const c = phone.creation(made);
+      const r = verifyCreation({ rpId: NAME, challenge: made }, { ...c, authenticatorData: c.authenticatorData.subarray(0, bytes) });
+      return r.ok ? 'ok' : r.problem;
+    };
+    // The head is 37 bytes, then 16 of model id and 2 of length: the id starts at byte 55 and is 20 bytes long.
+    const ID_START = 37 + 18;
+
+    it('the software phone writes a real ES256 key after the id', () => {
+      const c = phone.creation(made);
+      const key = c.authenticatorData.subarray(ID_START + 20);
+      expect(key.length).toBe(77);
+      expect(key.subarray(0, 10).toString('hex')).toBe('a5010203262001215820');
+      expect(Buffer.concat([key.subarray(10, 42), key.subarray(45, 77)]).equals(phone.spki.subarray(27))).toBe(true);
+      expect(c.authenticatorData.length).toBe(ID_START + 20 + 77);
+    });
+
+    it('cut inside the id is refused as a length, not compared', () => {
+      expect(cut(ID_START + 20 + 77)).toBe('ok');
+      expect(cut(ID_START + 12)).toBe('auth-data-length');
+    });
+
+    it('the whole id with not one byte of key after it is refused; one byte of key is enough to reach the comparison', () => {
+      expect(cut(ID_START + 20)).toBe('auth-data-length');
+      expect(cut(ID_START + 21)).toBe('ok');
+    });
+
+    it('a stated length larger than what is there is refused as a length', () => {
+      // 20 bytes of id and 77 of key are there: a stated 97 leaves no byte of key, and a stated 98 runs past the end.
+      expect(createOf({ attestedIdLength: 96 })).toBe('credential-id');
+      expect(createOf({ attestedIdLength: 97 })).toBe('auth-data-length');
+      expect(createOf({ attestedIdLength: 98 })).toBe('auth-data-length');
+      // The attack the check is for: the id sent is the id PLUS everything after it, so a read to the end would compare equal.
+      const c = phone.creation(made, { attestedIdLength: 97 });
+      const padded = c.authenticatorData.subarray(ID_START);
+      expect(padded.length).toBe(97);
+      expect(verifyCreation({ rpId: NAME, challenge: made }, { ...c, credentialId: padded })).toEqual({ ok: false, problem: 'auth-data-length' });
+    });
+
+    it('a stated length smaller than the real id does not match the id sent', () => {
+      expect(createOf({ attestedIdLength: 19 })).toBe('credential-id');
+    });
+
+    it('a stated length of zero is refused as a length', () => {
+      expect(createOf({ attestedIdLength: 0 })).toBe('auth-data-length');
+    });
+
+    it('a stated length over 1023 is refused as a length, though every byte of it is there', () => {
+      const long = Buffer.alloc(MAX_CREDENTIAL_ID_BYTES + 1, 9);
+      expect(createOf({ attestedId: long })).toBe('auth-data-length');
+      // One byte shorter is a length an id can have: it reaches the comparison, and does not match the id sent.
+      expect(createOf({ attestedId: long.subarray(1) })).toBe('credential-id');
+      const whole = phone.creation(made, { attestedId: long.subarray(1), credentialId: long.subarray(1) });
+      expect(verifyCreation({ rpId: NAME, challenge: made }, whole)).toEqual({ ok: true, backupEligible: true });
+    });
   });
 });
 
@@ -347,6 +427,42 @@ describe('the candidate record', () => {
   it('the canonical key check takes only the one 91-byte form', () => {
     expect(p256KeyOf(phone.spki)).not.toBeNull();
     expect(p256KeyOf(Buffer.concat([phone.spki, Buffer.from([0])]))).toBeNull();
+  });
+
+  describe('the path rule on the spelling (PK1-G1, PR131-01)', () => {
+    const ROOT = 'C:\\work\\checkout';
+    const INSIDE = '--phone-key-file must be outside this checkout: the file names your private network name and must never be committed';
+    const NETWORK = '--phone-key-file must be an ordinary path on a drive, not a network or device path';
+
+    it('a folder inside the checkout whose name begins with two dots is INSIDE', () => {
+      expect(phoneKeyPathProblem('C:\\work\\checkout\\..private\\key.json', ROOT, win32)).toBe(INSIDE);
+      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\checkout\\key.json', ROOT, win32)).toBe(INSIDE);
+      expect(phoneKeyPathProblem('/work/checkout/..private/key.json', '/work/checkout', posix)).toBe(INSIDE);
+      expect(phoneKeyPathProblem('/work/checkout/..', '/work/checkout', posix)).toBeNull();
+    });
+
+    it('up a folder from the checkout is outside, however it is spelt', () => {
+      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\keys\\phone.json', ROOT, win32)).toBeNull();
+      expect(phoneKeyPathProblem('C:\\work\\keys\\phone.json', ROOT, win32)).toBeNull();
+      expect(phoneKeyPathProblem('C:\\work\\checkout-keys\\phone.json', ROOT, win32)).toBeNull();
+      expect(phoneKeyPathProblem('/work/checkout/../keys/phone.json', '/work/checkout', posix)).toBeNull();
+    });
+
+    it('another drive is outside', () => {
+      expect(phoneKeyPathProblem('D:\\keys\\phone.json', ROOT, win32)).toBeNull();
+      expect(phoneKeyPathProblem('D:\\work\\checkout\\phone.json', ROOT, win32)).toBeNull();
+      // The same drive in the other letter case is the same drive.
+      expect(phoneKeyPathProblem('c:\\WORK\\Checkout\\phone.json', ROOT, win32)).toBe(INSIDE);
+    });
+
+    it('a network or device spelling is refused outright, for the file and for the checkout', () => {
+      for (const bad of ['\\\\?\\C:\\work\\checkout\\phone.json', '\\\\?\\C:\\keys\\phone.json', '//server/share/phone.json', '\\\\server\\share\\phone.json', '\\\\.\\C:\\keys\\phone.json']) {
+        expect(phoneKeyPathProblem(bad, ROOT, win32), bad).toBe(NETWORK);
+      }
+      expect(phoneKeyPathProblem('C:\\keys\\phone.json', '\\\\?\\C:\\work\\checkout', win32)).toBe(NETWORK);
+      expect(phoneKeyPathProblem('//server/share/phone.json', '/work/checkout', posix)).toBe(NETWORK);
+      expect(phoneKeyPathProblem('C:\\keys\\phone.json', ROOT, win32)).toBeNull();
+    });
   });
 
   it('the file path must be a full path outside the checkout, and the reason never repeats the path', () => {

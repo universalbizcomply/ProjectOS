@@ -47,6 +47,10 @@ export interface Tweak {
   readonly signature?: Buffer;
   /** The credential id written INSIDE the attested data (creation only). */
   readonly attestedId?: Buffer;
+  /** The id length STATED inside the attested data, in place of the real length of the id written there (creation only). */
+  readonly attestedIdLength?: number;
+  /** Leave the `crossOrigin` field out of the client data. */
+  readonly noCrossOrigin?: boolean;
   readonly publicKey?: Buffer;
 }
 
@@ -83,7 +87,7 @@ export class SoftPhone {
   clientData(type: string, challenge: Buffer, t: Tweak): Buffer {
     if (t.clientDataRaw !== undefined) return t.clientDataRaw;
     const data: Record<string, unknown> = { type: t.type ?? type, challenge: t.challengeText ?? b64(challenge), origin: t.origin ?? `https://${this.rpId}` };
-    data['crossOrigin'] = t.crossOrigin ?? false;
+    if (t.noCrossOrigin !== true) data['crossOrigin'] = t.crossOrigin ?? false;
     if (t.topOrigin !== undefined) data['topOrigin'] = t.topOrigin;
     return Buffer.from(JSON.stringify(data), 'utf8');
   }
@@ -105,11 +109,20 @@ export class SoftPhone {
     const clientDataJSON = this.clientData('webauthn.create', challenge, t);
     const id = t.attestedId ?? this.credentialId;
     const idLength = Buffer.alloc(2);
-    idLength.writeUInt16BE(id.length);
-    // The COSE key a phone writes here is not read by the verifier; a fixed placeholder of the right length stands in for it.
-    const attested = Buffer.concat([Buffer.alloc(16), idLength, id, Buffer.alloc(77, 0xa5)]);
+    idLength.writeUInt16BE(t.attestedIdLength ?? id.length);
+    const attested = Buffer.concat([Buffer.alloc(16), idLength, id, this.coseKey()]);
     const authenticatorData = Buffer.concat([this.head(this.baseFlags | AT, t), attested, t.trailing ?? Buffer.alloc(0)]);
     return { credentialId: t.credentialId ?? this.credentialId, clientDataJSON, authenticatorData, publicKeySpki: t.publicKey ?? this.spki };
+  }
+
+  /**
+   * The key as a phone writes it inside the attested data: a COSE key for ES256, 77 bytes. A CBOR map of five entries: key type
+   * 2 (EC2), algorithm -7 (ES256), curve 1 (P-256), then X and Y as two 32-byte strings. The verifier does not read it.
+   */
+  coseKey(): Buffer {
+    const x = this.spki.subarray(27, 59);
+    const y = this.spki.subarray(59, 91);
+    return Buffer.concat([Buffer.from('a5010203262001215820', 'hex'), x, Buffer.from('225820', 'hex'), y]);
   }
 
   record(): PhoneKeyRecord {

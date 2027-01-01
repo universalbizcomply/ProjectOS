@@ -5,29 +5,39 @@
  *   projectos ui enrol-phone --port N --tailnet-name <name> --tailnet-owner <login> --phone-key-file <path>
  *
  * All four options are required. BEFORE anything listens, the command refuses when: an option is missing or malformed; the
- * file path is not a full path outside this checkout; the platform stop is on; there is no interactive terminal; something
- * is already at the file path; or the folder for the file is not there. A port already in use is refused when it is opened.
+ * file path is not a full path outside this checkout, by its spelling or by where it really leads (a link or a junction into
+ * the checkout is refused); the platform stop is on; there is no interactive terminal; something is already at the file path;
+ * or the folder for the file is not there. A port already in use is refused when it is opened.
  *
  * Then it serves ONLY the enrol routes (src/phoneKey/routes.ts), on this computer only, in the same request order as the
  * read-only page (the owner's Tailscale identity or the printed password, then the Host, then the route). These routes never
  * exist in `ui serve`. The run is open for at most ten minutes and takes ONE enrolment.
  *
- * THE LAST STEP IS AT THE COMPUTER. The phone shows a fingerprint of the new key. This command asks the owner to type it and
- * NEVER prints it, in any form, so what is typed can only have come from the phone's screen. On a match the candidate record
- * is written, create-only. Otherwise nothing is written. Limit: a program running as the same user can drive a terminal, so
- * this step ties the record to the phone that is in the owner's hand; it is not a defence against programs on this computer.
+ * THE LAST STEP IS AT THE COMPUTER. The phone shows a fingerprint of the new key. This command asks the owner to type it. It
+ * NEVER prints it, in any form, and the typing itself is not shown (PR131-02: the terminal is read key by key with echo off,
+ * and nothing is printed for a key). Immediately before writing, the command looks again at where the file path really leads
+ * and at the ten-minute limit (PR131-01, PR131-03); past the limit nothing is written, even when the number matches. On a
+ * match inside the limit the candidate record is published, create-only and all at once (recordWrite.ts).
+ *
+ * WHAT A MATCH SHOWS: the number typed is the fingerprint of the candidate key, that is, of the public key a client supplied
+ * and proved it holds the private key for. It does NOT show which device made the key. A person who reads the number from
+ * their own phone's screen ties the record to that phone; a program running as the same user can start this command, supply a
+ * key of its own and drive the terminal, so this step is not a defence against programs on this computer (PK1-R3).
  */
-import { createInterface } from 'node:readline';
+import { performance } from 'node:perf_hooks';
 import type { CommandContext } from '../context.js';
 import { platformStopDirOf, platformStopRefusal } from '../loop/platformStop.js';
 import { ownerLoginProblem, startUiServer, TAILNET_NAME_PATTERN, type UiApp, type UiHandle } from '../ui/server.js';
 import { fingerprintMatches } from './fingerprint.js';
-import { phoneKeyFileExists, phoneKeyFolderExists, phoneKeyPathProblem } from './record.js';
-import { writeCandidateRecord } from './recordWrite.js';
+import { phoneKeyFileExists, phoneKeyFolderExists, phoneKeyPathProblem, phoneKeyRealPathProblem } from './record.js';
+import { writeCandidateRecord, type RecordFiles } from './recordWrite.js';
 import { createPhoneEnrol, ENROL_PAGE_PATH, type ProvedCandidate } from './routes.js';
 
 export const ENROL_OPEN_MS = 10 * 60 * 1000;
 export const ENROL_FINGERPRINT_TRIES = 3;
+export const ENROL_PROMPT = 'Type the number the phone shows, then press Enter. The number will not show as you type: ';
+/** The longest line the hidden reader keeps. The number is sixteen digits; further keys are dropped. */
+export const HIDDEN_LINE_MAX = 64;
 
 export const ENROL_USAGE: readonly string[] = [
   'Usage:',
@@ -39,14 +49,22 @@ export interface EnrolTerminal {
   /** True only when both the keyboard and the screen are a real terminal. */
   readonly interactive: boolean;
   print(line: string): void;
-  /** One typed line, or null when the terminal closed or the time ran out. */
+  /** One typed line, read WITHOUT showing it, or null when the terminal closed, the typing was cancelled or the time ran out. */
   ask(prompt: string, withinMs: number): Promise<string | null>;
 }
 
 export interface EnrolDeps {
   readonly terminal: EnrolTerminal;
   readonly clock?: () => number;
+  /**
+   * PR131-03: the clock the ten-minute limit is measured on, in milliseconds. The default is the process's monotonic clock,
+   * which a change to the computer's date and time does not move. `clock` above is the date and time, used for the record's
+   * `createdAt` and by the routes. Tests pass their own.
+   */
+  readonly monotonic?: () => number;
   readonly random?: (bytes: number) => Buffer;
+  /** The file system calls the record writer makes. Tests pass their own to make one fail; the default is the real ones. */
+  readonly files?: RecordFiles;
   /** The sign-in password. Tests pass one; the command makes a new one per run. */
   readonly key?: string;
   /** How long the run stays open. Tests shorten it. */
@@ -116,6 +134,9 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
   if (!terminal.interactive) return refuse('ui enrol-phone needs an interactive terminal: the last step is typed at this computer. Run it in a terminal window, not from a script or a scheduled task');
   if (phoneKeyFileExists(file)) return refuse('a phone key file is already there, and it was not changed. This command never replaces one');
   if (!phoneKeyFolderExists(file)) return refuse('the folder for the phone key file is not there. Make the folder first');
+  // PK1-G1 / PR131-01: where the path really leads, with links and junctions followed. Looked at again before the write.
+  const leads = phoneKeyRealPathProblem(file, ctx.root);
+  if (leads !== null) return refuse(leads);
 
   const clock = deps.clock ?? (() => Date.now());
   const openMs = deps.openMs ?? ENROL_OPEN_MS;
@@ -133,8 +154,11 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
     if (code === 'EADDRINUSE') return refuse(`port ${port} is in use. Stop the read-only page on that port first, then run this again`);
     return refuse(error instanceof Error ? error.message : 'the set-up page could not start');
   }
-  const started = clock();
-  const left = (): number => Math.max(0, openMs - (clock() - started));
+  const monotonic = deps.monotonic ?? ((): number => performance.now());
+  const started = monotonic();
+  const left = (): number => Math.max(0, openMs - (monotonic() - started));
+  /** True from the exact end of the open time onwards. */
+  const expired = (): boolean => monotonic() - started >= openMs;
   let timer: NodeJS.Timeout | undefined;
   try {
     terminal.print(`Phone key set-up is open on this computer only, port ${handle.port}, for ten minutes.`);
@@ -152,9 +176,16 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
     if (candidate === null) return refuse('no phone finished the set-up in ten minutes. Nothing was saved');
     terminal.print('A phone made a key and showed that it holds it.');
     for (let attempt = 1; attempt <= ENROL_FINGERPRINT_TRIES; attempt += 1) {
-      const typed = await terminal.ask('Type the number the phone shows, then press Enter: ', left());
-      if (typed === null) return refuse('the time ran out, or the terminal closed, before the number was typed. Nothing was saved');
-      if (fingerprintMatches(typed, candidate.publicKeySpki)) {
+      const typed = await terminal.ask(ENROL_PROMPT, left());
+      if (typed === null) return refuse('the number was not typed: the time ran out, the terminal closed, or the typing was cancelled. Nothing was saved');
+      const matches = fingerprintMatches(typed, candidate.publicKeySpki);
+      // PR131-01: immediately before a write, where the path really leads is looked at again.
+      const moved = matches ? phoneKeyRealPathProblem(file, ctx.root) : null;
+      // PR131-03: the limit is looked at AFTER the typing returned and immediately before the write: the terminal is not
+      // relied on to stop at the limit. At the limit or past it nothing is written, whatever was typed.
+      if (expired()) return refuse('the ten minutes ran out before the number was checked. Nothing was saved. Delete the unused key on the phone (Settings, Passwords) and start again');
+      if (moved !== null) return refuse(`${moved}. Nothing was saved`);
+      if (matches) {
         const written = writeCandidateRecord(file, {
           version: 1,
           status: 'candidate',
@@ -163,10 +194,12 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
           rpId: tailnetName,
           backupEligible: candidate.backupEligible,
           createdAt: new Date(clock()).toISOString(),
-        });
-        if (!written.ok) return refuse(`${written.reason}. Nothing was saved`);
+        }, deps.files);
+        // PR131-04: "Nothing was saved" is said only when that is what the writer reports.
+        if (!written.ok) return refuse(written.left === 'nothing' ? `${written.reason}. Nothing was saved` : written.reason);
         terminal.print('The number matches. The phone key is saved as a candidate. A candidate can approve nothing.');
         terminal.print('Start the read-only page again with --phone-key-file to use Check my phone key.');
+        if (written.spareLeft) terminal.print('A temporary copy could not be removed. It is beside the phone key file, its name ends in .tmp, it holds the same record, and it can be deleted.');
         return { code: 0 };
       }
       if (attempt < ENROL_FINGERPRINT_TRIES) terminal.print('That is not the number for the key that was set up. Read it from the phone and try again.');
@@ -178,6 +211,80 @@ export async function enrolPhone(ctx: CommandContext, flags: Readonly<Record<str
   }
 }
 
+/** What the hidden reader needs of a keyboard: a stream of keys, and the switch that turns the terminal's own echo off. */
+export type HiddenInput = NodeJS.ReadableStream & { setRawMode?: (on: boolean) => unknown };
+export interface HiddenOutput {
+  write(text: string): unknown;
+}
+
+/**
+ * PR131-02: one line from the keyboard, read WITHOUT showing it. The terminal is put in raw mode, so it echoes nothing and
+ * hands over each key; NOTHING is printed for a key (no star, no dot), so neither the number nor its length is on the screen.
+ * Enter ends the line. Backspace removes the last key. Ctrl+C and Ctrl+D cancel (null). The time limit, and a keyboard that
+ * closes, also give null. Arrow and function keys are ignored. Whatever the ending, the terminal's own mode is restored, the
+ * keyboard is released, and one line break is printed.
+ *
+ * A keyboard whose echo cannot be turned off (no raw mode) is not read at all: the answer is null.
+ */
+export function readHiddenLine(input: HiddenInput, output: HiddenOutput, prompt: string, withinMs: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (typeof input.setRawMode !== 'function') {
+      resolve(null);
+      return;
+    }
+    const setRaw = input.setRawMode.bind(input);
+    let line = '';
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      input.removeListener('data', onData);
+      input.removeListener('end', onClosed);
+      input.removeListener('close', onClosed);
+      input.removeListener('error', onClosed);
+      try {
+        setRaw(false);
+      } catch {
+        // The terminal has gone; there is no mode left to restore.
+      }
+      input.pause();
+      output.write('\n');
+      resolve(value);
+    };
+    const onClosed = (): void => finish(null);
+    const onData = (chunk: Buffer | string): void => {
+      const keys = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      // An arrow or function key arrives as one chunk that starts with the escape character: none of it is part of the line.
+      if (keys.startsWith('\u001b')) return;
+      for (const key of keys) {
+        if (key === '\r' || key === '\n') return finish(line);
+        if (key === '\u0003' || key === '\u0004') return finish(null);
+        if (key === '\u007f' || key === '\b') {
+          line = line.slice(0, -1);
+          continue;
+        }
+        if (key < ' ') continue;
+        if (line.length < HIDDEN_LINE_MAX) line += key;
+      }
+    };
+    output.write(prompt);
+    try {
+      setRaw(true);
+    } catch {
+      finish(null);
+      return;
+    }
+    input.on('data', onData);
+    input.on('end', onClosed);
+    input.on('close', onClosed);
+    input.on('error', onClosed);
+    timer = setTimeout(() => finish(null), withinMs);
+    input.resume();
+  });
+}
+
 /** The real terminal: the keyboard and the screen of the window the command was started in. */
 export function realTerminal(): EnrolTerminal {
   return {
@@ -185,20 +292,6 @@ export function realTerminal(): EnrolTerminal {
     print: (line: string): void => {
       console.log(line);
     },
-    ask: (prompt: string, withinMs: number): Promise<string | null> =>
-      new Promise((resolve) => {
-        const rl = createInterface({ input: process.stdin, output: process.stdout });
-        let settled = false;
-        const done = (value: string | null): void => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          rl.close();
-          resolve(value);
-        };
-        const timer = setTimeout(() => done(null), withinMs);
-        rl.once('close', () => done(null));
-        rl.question(prompt, (answer) => done(answer));
-      }),
+    ask: (prompt: string, withinMs: number): Promise<string | null> => readHiddenLine(process.stdin, process.stdout, prompt, withinMs),
   };
 }

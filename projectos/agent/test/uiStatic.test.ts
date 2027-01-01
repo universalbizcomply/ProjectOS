@@ -28,6 +28,7 @@ const MUTATING_STORE = ['decideStoredCard', 'submitCard', 'raiseCard', 'expireDu
 const WRITE_API = [
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'mkdir', 'mkdirSync', 'rm', 'rmSync', 'rmdir', 'unlink', 'unlinkSync',
   'rename', 'renameSync', 'copyFile', 'copyFileSync', 'truncate', 'createWriteStream', 'openSync', 'writeSync', 'symlink', 'symlinkSync', 'chmod', 'chmodSync',
+  'link', 'linkSync',
 ];
 const SYSTEM_WRITERS = ['writeText', 'createExclusive', 'createExclusiveChecked', 'renameFile', 'removeFile', 'appendText', 'syncFile'];
 const SPAWNERS = ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork', 'exec'];
@@ -228,12 +229,16 @@ describe('PK-1: the phone key code cannot reach the inbox, and only the enrol co
     }
   });
 
-  it('one phone key file names a write API, it names only the create-only write, and only the enrol command imports it', () => {
+  it('one phone key file names a write API, it names only the create-only publication, and only the enrol command imports it', () => {
     const writers = PHONE_FILES.filter((f) => factsOf(f).identifiers.some((i) => WRITE_API.includes(i))).map(rel);
     expect(writers).toEqual(['phoneKey/recordWrite.ts']);
     const write = factsOf(join(src, 'phoneKey', 'recordWrite.ts'));
-    expect([...new Set(write.identifiers.filter((i) => WRITE_API.includes(i)))]).toEqual(['writeFileSync']);
+    // PR131-04: a create-only temporary file, a second name for it (which never replaces), and the removal of the temporary
+    // name; plus the create-only direct write where there are no hard links. No rename, no copy, no truncate, no append.
+    expect([...new Set(write.identifiers.filter((i) => WRITE_API.includes(i)))].sort()).toEqual(['linkSync', 'openSync', 'unlinkSync', 'writeFileSync']);
     expect(write.strings).toContain('wx');
+    // Every open and every write-by-path in the writer is create-only: no other open flag is named.
+    expect(write.strings.filter((s) => /^(w|a|r\+|wx\+|ax|as|rs)\+?$/.test(s) && s !== 'wx')).toEqual([]);
     const all = readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.ts')).map((f) => join(src, f));
     const importers = all.filter((f) => factsOf(f).imports.some((i) => resolveImport(f, i.from) === join(src, 'phoneKey', 'recordWrite.ts'))).map(rel);
     expect(importers).toEqual(['phoneKey/enrolCommand.ts']);

@@ -3,7 +3,8 @@
  * the command line is put into them, so there is nothing to escape. The scripts know only the fixed routes. They write to the
  * page with `textContent` alone, start the phone's key prompt only from a tap, and never reload or redirect the page.
  *
- * The pages are served with their own policy (PHONE_PAGE_CSP in src/ui/server.ts), which allows the one same-origin script.
+ * The pages are served with their own policy (PHONE_PAGE_CSP in src/ui/server.ts), which allows same-origin scripts; the
+ * route table serves exactly one fixed script for each page, and no other script path exists.
  * The main page is not touched by any of this and stays free of script.
  */
 

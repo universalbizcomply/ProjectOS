@@ -5,13 +5,13 @@
  */
 import { Script } from 'node:vm';
 import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../src/cli.js';
 import { serveUi, uiServeOptions } from '../src/commands/ui.js';
 import { fingerprintDigits, fingerprintShown } from '../src/phoneKey/fingerprint.js';
 import { CHECK_PAGE, CHECK_SCRIPT, ENROL_PAGE, ENROL_SCRIPT } from '../src/phoneKey/pages.js';
-import { phoneKeyRecordText } from '../src/phoneKey/record.js';
+import { MAX_RECORD_BYTES, phoneKeyFileExists, phoneKeyRecordText, readPhoneKeyRecord } from '../src/phoneKey/record.js';
 import { writeCandidateRecord } from '../src/phoneKey/recordWrite.js';
 import { CHECK_BEGIN_PATH, CHECK_FINISH_PATH, createPhoneCheck, createPhoneEnrol, ENROL_BEGIN_PATH } from '../src/phoneKey/routes.js';
 import { MAX_PHONE_JSON_BYTES, PHONE_PAGE_CSP, startUiServer, UI_SECURITY_HEADERS, type UiApp, type UiHandle } from '../src/ui/server.js';
@@ -46,7 +46,7 @@ const sharedWorld = (): Checkout => (shared ??= checkoutWithInbox());
 
 async function serve(withKey: boolean, world: Checkout = sharedWorld(), phone: SoftPhone = new SoftPhone()): Promise<Served> {
   const file = join(world.keyDir, `phone-${(fileNumber += 1)}.json`);
-  if (withKey) expect(writeCandidateRecord(file, phone.record())).toEqual({ ok: true });
+  if (withKey) expect(writeCandidateRecord(file, phone.record())).toEqual({ ok: true, spareLeft: false });
   const served = await serveUi(world.ctx, flagsOf(withKey ? file : undefined));
   if (served.handle === undefined) throw new Error(`the page did not start: ${served.lines.join(' | ')}`);
   open.push(served.handle);
@@ -106,7 +106,7 @@ describe('the switch: --phone-key-file', () => {
     writeFileSync(active, phoneKeyRecordText(phone.record()).replace('"candidate"', '"active"'));
     const other = join(world.keyDir, 'other.json');
     const elsewhere = new SoftPhone(OTHER_NAME);
-    expect(writeCandidateRecord(other, elsewhere.record())).toEqual({ ok: true });
+    expect(writeCandidateRecord(other, elsewhere.record())).toEqual({ ok: true, spareLeft: false });
     for (const file of [missing, broken, active, other]) {
       const served = await serveUi(world.ctx, flagsOf(file));
       if (served.handle !== undefined) open.push(served.handle);
@@ -116,6 +116,70 @@ describe('the switch: --phone-key-file', () => {
       expect(text).toMatch(/^REFUSED: /);
       for (const secret of [file, world.keyDir, OWNER, NAME, OTHER_NAME, b64(phone.spki), fingerprintDigits(phone.spki), fingerprintShown(phone.spki)]) expect(text).not.toContain(secret);
     }
+  });
+
+  it('a path that is not an ordinary file is refused on read: a folder, and a link even to a good record (PK1-G4, PR131-09)', async (ctx) => {
+    const world = checkoutWithInbox();
+    const phone = new SoftPhone();
+    const good = join(world.keyDir, 'good.json');
+    expect(writeCandidateRecord(good, phone.record())).toEqual({ ok: true, spareLeft: false });
+    expect(readPhoneKeyRecord(good).ok).toBe(true);
+    const folder = join(world.keyDir, 'a-folder.json');
+    mkdirSync(folder);
+    expect(readPhoneKeyRecord(folder)).toEqual({ ok: false, reason: 'the phone key file is not an ordinary file' });
+    const served = await serveUi(world.ctx, flagsOf(folder));
+    if (served.handle !== undefined) open.push(served.handle);
+    expect(served.handle).toBeUndefined();
+    expect(served.lines).toEqual(['REFUSED: the phone key file is not an ordinary file']);
+    // A folder link is not a file either.
+    const door = join(world.keyDir, 'door.json');
+    symlinkSync(world.keyDir, door, 'junction');
+    expect(readPhoneKeyRecord(door)).toEqual({ ok: false, reason: 'the phone key file is not an ordinary file' });
+    // Something is there in each case, so a set-up would not write over it.
+    for (const path of [good, folder, door]) expect(phoneKeyFileExists(path)).toBe(true);
+    expect(phoneKeyFileExists(join(world.keyDir, 'nothing-here.json'))).toBe(false);
+    // A link to the good record: what it points to is a valid record, and it is still refused, because the entry is a link.
+    const link = join(world.keyDir, 'link.json');
+    try {
+      symlinkSync(good, link, 'file');
+    } catch {
+      // A file link needs a right this account may not have on Windows. The folder and folder-link cases above ran.
+      ctx.skip();
+      return;
+    }
+    expect(readPhoneKeyRecord(link)).toEqual({ ok: false, reason: 'the phone key file is not an ordinary file' });
+    // A link that points nowhere is still something at the path.
+    const dangling = join(world.keyDir, 'dangling.json');
+    symlinkSync(join(world.keyDir, 'never-made.json'), dangling, 'file');
+    expect(phoneKeyFileExists(dangling)).toBe(true);
+  });
+
+  it('a file over the size limit is refused by its size, and one at the limit is read', () => {
+    const world = sharedWorld();
+    const big = join(world.keyDir, 'big.json');
+    writeFileSync(big, `${' '.repeat(MAX_RECORD_BYTES - phoneKeyRecordText(new SoftPhone().record()).length + 1)}${phoneKeyRecordText(new SoftPhone().record())}`);
+    expect(readPhoneKeyRecord(big)).toEqual({ ok: false, reason: 'the phone key file is too large to be a phone key record' });
+    const full = join(world.keyDir, 'full.json');
+    const text = phoneKeyRecordText(new SoftPhone().record());
+    writeFileSync(full, `${' '.repeat(MAX_RECORD_BYTES - text.length)}${text}`);
+    expect(readPhoneKeyRecord(full).ok).toBe(true);
+  });
+
+  it('a path that leads into the checkout through a folder link refuses the start, and the line names no path (PK1-G1, PR131-01)', async () => {
+    const world = checkoutWithInbox();
+    const phone = new SoftPhone();
+    // A valid record INSIDE the checkout, reached by a spelling that is outside it.
+    const inside = join(world.root, 'phone-inside.json');
+    writeFileSync(inside, phoneKeyRecordText(phone.record()));
+    const door = join(world.keyDir, 'door');
+    symlinkSync(world.root, door, 'junction');
+    const file = join(door, 'phone-inside.json');
+    expect(readPhoneKeyRecord(file).ok).toBe(true);
+    const served = await serveUi(world.ctx, flagsOf(file));
+    if (served.handle !== undefined) open.push(served.handle);
+    expect(served.handle).toBeUndefined();
+    expect(served.code).toBe(1);
+    expect(served.lines).toEqual(['REFUSED: --phone-key-file must be outside this checkout: the file names your private network name and must never be committed']);
   });
 
   it('the start-up lines say the check is on, and print no path, login, key, credential id or fingerprint', async () => {
@@ -339,6 +403,46 @@ describe('the POST guard: each refusal differs from a passing request in one res
     expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { 'Sec-Fetch-Site': null })).status).toBe(200);
     expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { 'Content-Type': 'application/json; charset=utf-8' })).status).toBe(200);
     expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { 'Content-Type': 'Application/JSON;charset=UTF-8' })).status).toBe(200);
+  });
+
+  it('the Host may be the name alone or the name with :443, and no other port (PR131-07)', async () => {
+    const s = await serve(true);
+    expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { Host: NAME })).status).toBe(200);
+    expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { Host: `${NAME}:443` })).status).toBe(200);
+    // With :443 on the Host, the Origin is still the name with no port: a browser leaves the default port out.
+    expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { Host: `${NAME}:443`, Origin: `${ORIGIN}:443` })).status).toBe(403);
+    // Any other form is refused. By the password sign-in the Host rule is what refuses it (403); by the identity sign-in the
+    // identity is not taken for such a Host at all, so the answer is the sign-in's (401). Neither reaches the route.
+    const key: Headers = { 'Tailscale-User-Login': null, Authorization: basicOf(s.handle.key) };
+    expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { ...key, Host: `${NAME}:443` })).status).toBe(200);
+    for (const host of [`${NAME}:80`, `${NAME}:8443`, `${NAME}:${s.port}`, `${NAME}:`, `${NAME}.`]) {
+      expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { ...key, Host: host })).status, host).toBe(403);
+      expect((await phonePost(s.port, CHECK_BEGIN_PATH, {}, { Host: host })).status, host).toBe(401);
+    }
+    // A whole check with the :443 form.
+    const challenge = (await phonePost(s.port, CHECK_BEGIN_PATH, {}, { Host: `${NAME}:443` })).json['challenge'] as string;
+    const done = await phonePost(s.port, CHECK_FINISH_PATH, fieldsOfAssertion(challenge, s.phone.assertion(bytesOf(challenge))), { Host: `${NAME}:443` });
+    expect(done.json).toMatchObject({ ok: true, decided: false });
+  });
+
+  it('two Content-Type headers are refused, whichever comes first, sent as raw bytes on the socket (PK1-G3)', async () => {
+    const s = await serve(true);
+    const body = '{}';
+    const request = (types: readonly string[]): string =>
+      ['POST /phone/check/begin HTTP/1.1', `Host: ${NAME}`, `Tailscale-User-Login: ${OWNER}`, `Origin: ${ORIGIN}`, 'Sec-Fetch-Site: same-origin', ...types.map((t) => `Content-Type: ${t}`), `Content-Length: ${body.length}`, 'Connection: close', '', body].join('\r\n');
+    // One header, sent the same raw way, passes: so a refusal below is for the second header and nothing else.
+    expect((await rawRequest(s.port, request(['application/json']), 5_000)).status).toBe(200);
+    for (const types of [
+      ['application/json', 'text/plain'],
+      ['text/plain', 'application/json'],
+      ['application/json', 'application/json'],
+      ['application/json', 'application/x-www-form-urlencoded'],
+    ]) {
+      const answered = await rawRequest(s.port, request(types), 5_000);
+      expect(answered.status, types.join(' + ')).toBe(403);
+      expect(answered.ms).toBeLessThan(3_000);
+    }
+    expect((await rawRequest(s.port, request([]), 5_000)).status).toBe(403);
   });
 
   it('the loopback form of the Host is refused for a phone POST, though the page answers to it with the password', async () => {

@@ -60,8 +60,10 @@ function fieldsOf<K extends string>(body: Readonly<Record<string, unknown>>, cap
 }
 
 /**
- * THE CHECK. `begin` makes a challenge (on POST only) and says which credential to use. `finish` spends the challenge FIRST,
- * then verifies. The last counter seen is held in memory only, so it is lost on restart, like the challenges.
+ * THE CHECK. `begin` makes a challenge (on POST only) and says which credential to use. `finish` reads the five fields; a body
+ * with a missing, malformed or oversized field is refused there and spends nothing (it names no usable challenge). Otherwise
+ * the challenge is spent BEFORE anything is verified, whatever the verification then says. The last counter seen is held in
+ * memory only, so it is lost on restart, like the challenges.
  */
 export function createPhoneCheck(record: PhoneKeyRecord, opts: PhoneRouteClock = {}): PhoneRoutes {
   const table = new ChallengeTable({ ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.random ? { random: opts.random } : {}) });
@@ -86,7 +88,7 @@ export function createPhoneCheck(record: PhoneKeyRecord, opts: PhoneRouteClock =
         signature: MAX_SIGNATURE_BYTES,
       });
       if (got === null) return refused('size');
-      // Spent before anything is verified: a challenge is answered once, whatever the answer turns out to be.
+      // Spent before anything is verified: a well-formed answer uses its challenge up, whatever the answer turns out to be.
       if (!table.spend(got.challenge, PURPOSE_CHECK)) return refused('challenge');
       const result = verifyAssertion(
         { publicKeySpki: record.publicKeySpki, credentialId: record.credentialId, rpId: record.rpId, challenge: got.challenge, backupEligible: record.backupEligible, lastSignCount },
@@ -123,9 +125,17 @@ export interface PhoneEnrol {
 }
 
 /**
- * ENROLMENT. `begin` makes the create challenge. `created` spends it, checks what the phone reports about the new key, holds
+ * ENROLMENT. `begin` makes the create challenge. `created` spends it, checks what the client reports about the new key, holds
  * the key as PENDING and makes the proof challenge. `proved` spends that, verifies a signature by the pending key over it, and
- * only then is there a candidate. The fingerprint goes to the phone, which is where the owner reads it.
+ * only then is there a candidate: a public key a client supplied and proved it holds the private key for. The fingerprint goes
+ * back to that client, which is where the owner reads it.
+ *
+ * In both, as in the check: a body with a missing, malformed or oversized field is refused first and spends nothing; otherwise
+ * the challenge is spent BEFORE anything is verified.
+ *
+ * PR131-06: an accepted `created` drops EVERY proof challenge still waiting before it makes its own. So at any moment the
+ * only proof challenge that can be spent is the one made for the key that is pending now; a proof challenge handed out for an
+ * earlier key is dead, whoever holds it.
  */
 export function createPhoneEnrol(rpId: string, opts: PhoneRouteClock & { readonly onProved?: (candidate: ProvedCandidate) => void } = {}): PhoneEnrol {
   const table = new ChallengeTable({ ...(opts.clock ? { clock: opts.clock } : {}), ...(opts.random ? { random: opts.random } : {}) });
@@ -160,6 +170,7 @@ export function createPhoneEnrol(rpId: string, opts: PhoneRouteClock & { readonl
         );
         if (!result.ok) return refused(result.problem);
         pending = { credentialId: got.credentialId, publicKeySpki: got.publicKey, backupEligible: result.backupEligible };
+        table.dropAll(PURPOSE_ENROL_PROOF);
         return { status: 200, json: { ok: true, challenge: text(table.mint(PURPOSE_ENROL_PROOF)), credentialId: text(got.credentialId) } };
       }
       if (path !== ENROL_PROVED_PATH) return refused('route', 404);

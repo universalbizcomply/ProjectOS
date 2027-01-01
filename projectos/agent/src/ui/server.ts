@@ -25,7 +25,7 @@
  *      owner login (a read-only instance). They are reached after steps 1 to 3, never before. A GET or HEAD of one of the fixed
  *      phone paths answers a fixed page or a fixed script. A POST to one of the fixed phone paths passes its own guard BEFORE
  *      any body is read: the Host in the tailnet name form, exactly one `Origin` equal to `https://<tailnet name>`,
- *      `Sec-Fetch-Site` (when sent, once) exactly `same-origin`, a JSON content type, then a body of at most 16 KiB with the
+ *      `Sec-Fetch-Site` (when sent, once) exactly `same-origin`, exactly one JSON content type, then a body of at most 16 KiB with the
  *      read time limit, which must be one JSON object. Any failure: 403, nothing done. The phone routes write no file and
  *      reach no inbox function; what a route does with a passing request is in src/phoneKey. Without phone routes this file
  *      behaves exactly as before: a read-only instance has no script and refuses every POST.
@@ -61,9 +61,10 @@ export const UI_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.free
 });
 
 /**
- * PK-1: the policy of a phone key page, and of nothing else. It allows the ONE same-origin script file and same-origin calls
- * from it. No form may be posted, no image or font is loaded, and the page may not be framed. The main page keeps
- * UI_SECURITY_HEADERS unchanged and so stays free of script.
+ * PK-1: the policy of a phone key page, and of nothing else. It allows scripts from this same origin (any path on it) and
+ * same-origin calls from them. That there is only ONE script per page is not the policy's doing: the route table serves one
+ * fixed script for each phone page and no other script path exists. No form may be posted, no image or font is loaded, and
+ * the page may not be framed. The main page keeps UI_SECURITY_HEADERS unchanged and so stays free of script.
  */
 export const PHONE_PAGE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /** PK-1: the largest JSON body a phone route reads. */
@@ -521,8 +522,13 @@ export function parseJsonObject(body: Buffer): Readonly<Record<string, unknown>>
 /**
  * PK-1, THE PHONE POST GUARD. Every check is made BEFORE any body is read, in this order: the Host is the tailnet name form
  * (never the loopback form); exactly one `Origin` header, equal to `https://<tailnet name>`; `Sec-Fetch-Site` sent at most
- * once and, when sent, exactly `same-origin`; a JSON content type. Then the body: at most MAX_PHONE_JSON_BYTES, within the
+ * once and, when sent, exactly `same-origin`; exactly one content type header, and it JSON. Then the body: at most MAX_PHONE_JSON_BYTES, within the
  * read time limit, one JSON object. Any failure is 403 with no detail, and the route is not called.
+ *
+ * WHAT PASSING SHOWS: the request satisfies these checks on its headers and body. A browser sets `Origin` and
+ * `Sec-Fetch-Site` itself and a page cannot forge them, so this stops other sites' pages. A client that is not a browser can
+ * send any headers it likes; for that client the guard shows nothing, and what holds is the sign-in before it and the
+ * signature check after it.
  */
 async function postPhone(req: IncomingMessage, res: ServerResponse, path: string, phone: PhoneRoutes, tailnetName: string): Promise<void> {
   const refuse = (): void => {
@@ -536,8 +542,9 @@ async function postPhone(req: IncomingMessage, res: ServerResponse, path: string
   const sites = rawHeaderValues(req, 'sec-fetch-site');
   if (sites.length > 1) return refuse();
   if (sites.length === 1 && sites[0] !== 'same-origin') return refuse();
-  const type = req.headers['content-type'];
-  if (typeof type !== 'string' || !JSON_TYPE.test(type.trim())) return refuse();
+  // PK1-G3: exactly one Content-Type, read from the raw headers like the two above (Node keeps only the first of several).
+  const types = rawHeaderValues(req, 'content-type');
+  if (types.length !== 1 || !JSON_TYPE.test((types[0] ?? '').trim())) return refuse();
   const bytes = await readBody(req, MAX_PHONE_JSON_BYTES);
   if (bytes === null) return refuse();
   const body = parseJsonObject(bytes);

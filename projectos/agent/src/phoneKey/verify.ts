@@ -3,10 +3,13 @@
  * function of its arguments, so each check can be tested by changing exactly one thing.
  *
  * WHAT A PASSING RESULT SHOWS: the private key of the enrolled credential signed this exact challenge, for this exact origin,
- * with "user present" and "user verified" reported by the phone. It does NOT show what the phone's screen displayed (PH-R1),
- * nor which unlock was used (face or passcode), nor that the key sits on one phone only (a passkey may be synced).
+ * with "user present" and "user verified" set in the signed data. It does NOT show what the phone's screen displayed (PH-R1),
+ * nor which unlock was used (face or passcode), nor that the key sits on one phone only (a passkey may be synced), nor that
+ * the signer is a phone at all: any client that holds the private key can produce it.
  *
- * No new dependency: the signature is ES256, checked with node:crypto. Nothing here parses an attestation.
+ * No new dependency: the signature is ES256, checked with node:crypto. Nothing here parses an attestation, the key written
+ * inside the attested data, or extension data: extension data is covered by the signature (it is part of the signed bytes)
+ * but its contents are not read.
  */
 import { createHash, createPublicKey, timingSafeEqual, verify as verifySignature, type KeyObject } from 'node:crypto';
 
@@ -29,7 +32,6 @@ const FLAG_ED = 0x80;
 /** Why a check failed. A short fixed word, never any part of what was sent. */
 export type PhoneKeyProblem =
   | 'size'
-  | 'encoding'
   | 'client-data'
   | 'type'
   | 'challenge'
@@ -97,11 +99,16 @@ export interface ClientDataExpectation {
 /**
  * The client data, read from the RAW bytes the phone sent (the same bytes the signature covers): strict UTF-8, one JSON
  * object, then type, challenge, origin, and the two cross-origin fields. Keys a browser adds beyond these are allowed.
+ *
+ * `crossOrigin` may be absent (older browsers leave it out) or exactly the JSON value `false`. Anything else, `null` and the
+ * text `"false"` included, is refused. A leading byte order mark is refused: the WebAuthn standard has a verifier strip one
+ * before parsing, so this is STRICTER than the standard, on purpose (no browser is known to send one).
  */
 export function clientDataProblem(raw: Buffer, want: ClientDataExpectation): PhoneKeyProblem | null {
   if (raw.length === 0 || raw.length > MAX_CLIENT_DATA_BYTES) return 'size';
   let text: string;
   try {
+    // `ignoreBOM: true` KEEPS a byte order mark in the text (the name is the platform's), so the JSON parse below refuses it.
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
   } catch {
     return 'client-data';
@@ -210,6 +217,8 @@ export function verifyAssertion(want: AssertionExpectation, got: AssertionInput)
   // An assertion carries no attested credential data. With no extension flag there is nothing after the 37-byte head.
   if (a.attested) return no('attested-flag');
   if (!a.extensions && a.rest.length !== 0) return no('auth-data-length');
+  // PK1-G6: and with the extension flag set, extension data must follow. What follows is not parsed (see the file header).
+  if (a.extensions && a.rest.length === 0) return no('auth-data-length');
   const headProblem = authHeadProblem(a, want.rpId);
   if (headProblem !== null) return no(headProblem);
   if (a.backupEligible !== want.backupEligible) return no('backup-eligible');
@@ -222,7 +231,8 @@ export function verifyAssertion(want: AssertionExpectation, got: AssertionInput)
     signed = false;
   }
   if (!signed) return no('signature');
-  // The counter: a passkey that syncs reports 0 every time, which is allowed. Once either side is not 0 it must rise.
+  // The counter: an authenticator that keeps no counter reports 0 every time (synced passkeys usually do), which is allowed.
+  // Once either side is not 0 it must rise. A counter of 0 therefore shows nothing about copies of the key.
   if ((a.signCount !== 0 || want.lastSignCount !== 0) && a.signCount <= want.lastSignCount) return no('counter');
   return { ok: true, facts: { userVerified: a.userVerified, backupEligible: a.backupEligible, backupState: a.backupState, signCount: a.signCount } };
 }
@@ -242,11 +252,12 @@ export interface CreationInput {
 export type CreationResult = { readonly ok: true; readonly backupEligible: boolean } | { readonly ok: false; readonly problem: PhoneKeyProblem };
 
 /**
- * One `create` result. The public key is the one the browser hands over; no attestation is read, so nothing here shows the
- * make of the phone or that the key is hardware-held. That the phone HOLDS the key is shown by the proof that must follow
- * (verifyAssertion with this key). Checked here: sizes; client data for `webauthn.create`; authenticator data head (network
- * name hash, user present, user verified, backup flags); the attested flag set, and the credential id inside the attested
- * data equal to the one sent; the public key a canonical P-256 key.
+ * One `create` result. The public key is the one the client hands over; no attestation is read, so nothing here shows the
+ * make of the phone or that the key is hardware-held. That the client HOLDS the matching private key is shown by the proof
+ * that must follow (verifyAssertion with this key). Checked here: sizes; client data for `webauthn.create`; authenticator data
+ * head (network name hash, user present, user verified, backup flags); the attested flag set; the credential id length
+ * stated inside the attested data from 1 to 1023 and wholly present, with at least one byte of key after it; that id equal to
+ * the one sent; the public key a canonical P-256 key.
  */
 export function verifyCreation(want: CreationExpectation, got: CreationInput): CreationResult {
   const no = (problem: PhoneKeyProblem): CreationResult => ({ ok: false, problem });
@@ -263,7 +274,11 @@ export function verifyCreation(want: CreationExpectation, got: CreationInput): C
   // is not parsed here (the browser's own copy is used), so only the id is compared.
   if (a.rest.length < 18) return no('auth-data-length');
   const idLength = a.rest.readUInt16BE(16);
-  // One comparison covers the length too: a different length, or attested data cut short, is a different byte string.
+  // PK1-G2 / PR131-05: the stated length must be one a credential id can have (1 to 1023), and the id, with at least one byte
+  // of the key that follows it, must really be there. Without the second check a cut-short block with a larger stated length
+  // would be read to its end and compare equal.
+  if (idLength === 0 || idLength > MAX_CREDENTIAL_ID_BYTES) return no('auth-data-length');
+  if (a.rest.length < 18 + idLength + 1) return no('auth-data-length');
   if (!sameBytes(a.rest.subarray(18, 18 + idLength), got.credentialId)) return no('credential-id');
   if (p256KeyOf(got.publicKeySpki) === null) return no('public-key');
   return { ok: true, backupEligible: a.backupEligible };

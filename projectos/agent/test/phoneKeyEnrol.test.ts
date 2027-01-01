@@ -4,7 +4,9 @@
  * record, and that the inbox is byte for byte what it was after an enrolment and several checks.
  */
 import { createServer, type Server } from 'node:net';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { PassThrough } from 'node:stream';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { inbox as core } from '@projectos/core';
@@ -13,10 +15,11 @@ import { inbox } from '../src/commands/inbox.js';
 import { serveUi } from '../src/commands/ui.js';
 import { loadAllCards } from '../src/inboxStore.js';
 import { engagePlatformStop } from '../src/loop/platformStop.js';
-import { ENROL_FINGERPRINT_TRIES, ENROL_OPEN_MS, enrolPhone, enrolPhoneOptions, type EnrolTerminal } from '../src/phoneKey/enrolCommand.js';
+import { ENROL_FINGERPRINT_TRIES, ENROL_OPEN_MS, ENROL_PROMPT, enrolPhone, enrolPhoneOptions, HIDDEN_LINE_MAX, readHiddenLine, type EnrolTerminal, type HiddenInput } from '../src/phoneKey/enrolCommand.js';
 import { fingerprintDigits, fingerprintShown } from '../src/phoneKey/fingerprint.js';
 import { ENROL_PAGE, ENROL_SCRIPT } from '../src/phoneKey/pages.js';
-import { parsePhoneKeyRecord } from '../src/phoneKey/record.js';
+import { parsePhoneKeyRecord, phoneKeyPathProblem, phoneKeyRealPathProblem } from '../src/phoneKey/record.js';
+import type { RecordFiles } from '../src/phoneKey/recordWrite.js';
 import { CHECK_BEGIN_PATH, CHECK_FINISH_PATH, createPhoneEnrol, ENROL_BEGIN_PATH, ENROL_CREATED_PATH, ENROL_PROVED_PATH } from '../src/phoneKey/routes.js';
 import { PHONE_PAGE_CSP, type UiHandle } from '../src/ui/server.js';
 import { nodeSystem } from '../src/system.js';
@@ -81,7 +84,7 @@ interface Run {
 }
 
 /** One whole run: the command, the phone enrolling as soon as the routes listen, and the answers typed at the terminal. */
-async function enrolRun(phone: SoftPhone, typed: (shown: string, asked: number) => string | null, opts: { readonly file?: string; readonly world?: Checkout; readonly phoneActs?: (handle: UiHandle) => Promise<unknown>; readonly openMs?: number } = {}): Promise<Run> {
+async function enrolRun(phone: SoftPhone, typed: (shown: string, asked: number) => string | null, opts: { readonly file?: string; readonly world?: Checkout; readonly phoneActs?: (handle: UiHandle) => Promise<unknown>; readonly openMs?: number; readonly monotonic?: () => number; readonly files?: RecordFiles } = {}): Promise<Run> {
   const w = opts.world ?? world();
   const file = opts.file ?? newFile(w);
   let shown: unknown;
@@ -93,6 +96,8 @@ async function enrolRun(phone: SoftPhone, typed: (shown: string, asked: number) 
   const result = await enrolPhone(w.ctx, flagsOf(file, String(await freePort())), ['enrol-phone'], {
     terminal,
     ...(opts.openMs === undefined ? {} : { openMs: opts.openMs }),
+    ...(opts.monotonic === undefined ? {} : { monotonic: opts.monotonic }),
+    ...(opts.files === undefined ? {} : { files: opts.files }),
     onListening: (handle) => {
       acted = (opts.phoneActs ?? (async (h: UiHandle) => {
         shown = (await phoneEnrols(h.port, phone)).fingerprint;
@@ -248,7 +253,8 @@ describe('one enrolment', () => {
     expect(read.record.publicKeySpki.equals(phone.spki)).toBe(true);
     expect(read.record.credentialId.equals(phone.credentialId)).toBe(true);
     expect(Number.isNaN(Date.parse(read.record.createdAt))).toBe(false);
-    expect(r.terminal.prompts).toEqual(['Type the number the phone shows, then press Enter: ']);
+    expect(r.terminal.prompts).toEqual(['Type the number the phone shows, then press Enter. The number will not show as you type: ']);
+    expect(ENROL_PROMPT).toBe(r.terminal.prompts[0]);
     expect(r.terminal.lines.at(-2)).toBe('The number matches. The phone key is saved as a candidate. A candidate can approve nothing.');
   });
 
@@ -356,6 +362,366 @@ describe('one enrolment', () => {
     expect(r.code).toBe(1);
     expect(readFileSync(file, 'utf8')).toBe('put there meanwhile');
     expect(r.terminal.lines.at(-1)).toMatch(/^REFUSED: a phone key file is already there, and it was not changed/);
+  });
+});
+
+/** A folder link into `target`: a junction on Windows (no special right needed), a symbolic link elsewhere. */
+const linkFolder = (target: string, at: string): void => symlinkSync(target, at, 'junction');
+
+describe('where the file path really leads (PK1-G1, PR131-01)', () => {
+  it('a folder outside the checkout that is a link into it is refused, though its spelling is outside', () => {
+    const w = world();
+    const door = join(w.keyDir, 'door-1');
+    linkFolder(w.root, door);
+    const file = join(door, 'phone.json');
+    expect(phoneKeyPathProblem(file, w.root)).toBeNull();
+    expect(phoneKeyRealPathProblem(file, w.root)).toBe('--phone-key-file must be outside this checkout: the file names your private network name and must never be committed');
+    // A link into a folder INSIDE the checkout too.
+    const deep = join(w.keyDir, 'door-2');
+    linkFolder(join(w.root, '.projectops'), deep);
+    expect(phoneKeyRealPathProblem(join(deep, 'phone.json'), w.root)).not.toBeNull();
+    // An ordinary folder outside is accepted, and so is a link that leads to one.
+    expect(phoneKeyRealPathProblem(join(w.keyDir, 'phone.json'), w.root)).toBeNull();
+    const real = join(w.keyDir, 'real-folder');
+    mkdirSync(real);
+    const fine = join(w.keyDir, 'door-3');
+    linkFolder(real, fine);
+    expect(phoneKeyRealPathProblem(join(fine, 'phone.json'), w.root)).toBeNull();
+  });
+
+  it('a folder that is not there cannot be checked, and is refused', () => {
+    const w = world();
+    expect(phoneKeyRealPathProblem(join(w.keyDir, 'no-such-folder', 'phone.json'), w.root)).toBe('the folder for the phone key file could not be checked');
+    expect(phoneKeyRealPathProblem(join(w.keyDir, 'phone.json'), join(w.keyDir, 'no-such-checkout'))).toBe('the folder for the phone key file could not be checked');
+  });
+
+  it('a file that is there is checked by its own location too: a link to a file in the checkout is refused', (ctx) => {
+    const w = world();
+    const target = join(w.root, '.projectops', 'current-state.json');
+    const link = join(w.keyDir, 'file-link.json');
+    try {
+      symlinkSync(target, link, 'file');
+    } catch {
+      // A file link needs a right this account may not have on Windows. The folder cases above do not.
+      ctx.skip();
+      return;
+    }
+    expect(phoneKeyRealPathProblem(link, w.root)).toBe('--phone-key-file must be outside this checkout: the file names your private network name and must never be committed');
+  });
+
+  it('the set-up refuses such a path before anything listens, prints no path, and writes nothing in the checkout', async () => {
+    const w = world();
+    const door = join(w.keyDir, 'door-4');
+    linkFolder(w.root, door);
+    const file = join(door, 'phone.json');
+    let listened = false;
+    const terminal = terminalOf(() => null);
+    const result = await enrolPhone(w.ctx, flagsOf(file, String(await freePort())), ['enrol-phone'], { terminal, onListening: () => (listened = true) });
+    expect(result.code).toBe(1);
+    expect(listened).toBe(false);
+    expect(terminal.lines).toEqual(['REFUSED: --phone-key-file must be outside this checkout: the file names your private network name and must never be committed']);
+    expect(existsSync(join(w.root, 'phone.json'))).toBe(false);
+  });
+
+  it('it is looked at AGAIN immediately before the write: a folder swapped for a link into the checkout while the run is open is refused', async () => {
+    const w = world();
+    const folder = join(w.keyDir, 'swap-1');
+    mkdirSync(folder);
+    const file = join(folder, 'phone.json');
+    const phone = new SoftPhone();
+    const r = await enrolRun(phone, (shown) => {
+      rmdirSync(folder);
+      linkFolder(w.root, folder);
+      return shown;
+    }, { file, world: w });
+    expect(r.code).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: --phone-key-file must be outside this checkout: the file names your private network name and must never be committed. Nothing was saved');
+    expect(existsSync(join(w.root, 'phone.json'))).toBe(false);
+    expect(readdirSync(w.root).filter((n) => n.includes('phone'))).toEqual([]);
+    // The same run without the swap writes the record: the swap is what refused it.
+    const plainFolder = join(w.keyDir, 'swap-2');
+    mkdirSync(plainFolder);
+    expect((await enrolRun(new SoftPhone(), (shown) => shown, { file: join(plainFolder, 'phone.json'), world: w })).code).toBe(0);
+  });
+
+  it('a wrong number is told as a wrong number, not as a path problem, when the folder was swapped', async () => {
+    const w = world();
+    const folder = join(w.keyDir, 'swap-3');
+    mkdirSync(folder);
+    const r = await enrolRun(new SoftPhone(), (_shown, asked) => {
+      if (asked === 1) {
+        rmdirSync(folder);
+        linkFolder(w.root, folder);
+      }
+      return '1111 2222 3333 4444';
+    }, { file: join(folder, 'phone.json'), world: w });
+    expect(r.code).toBe(1);
+    expect(r.terminal.prompts.length).toBe(3);
+    expect(r.terminal.lines.at(-1)).toMatch(/^REFUSED: the number did not match in three tries/);
+  });
+});
+
+describe('the ten-minute limit is looked at after the typing returns, immediately before the write (PR131-03)', () => {
+  /** The run's own clock, moved by the test while the owner is "typing". The terminal here does not stop at the limit. */
+  async function typedAt(elapsedMs: number, answer: (shown: string) => string = (shown) => shown): Promise<Run> {
+    const mono = { t: 5_000 };
+    return enrolRun(new SoftPhone(), (shown) => {
+      mono.t = 5_000 + elapsedMs;
+      return answer(shown);
+    }, { monotonic: () => mono.t });
+  }
+
+  it('one millisecond before the limit the record is written', async () => {
+    const r = await typedAt(ENROL_OPEN_MS - 1);
+    expect(r.code).toBe(0);
+    expect(parsePhoneKeyRecord(readFileSync(r.file, 'utf8')).ok).toBe(true);
+  });
+
+  it.each([
+    ['exactly at the limit', ENROL_OPEN_MS],
+    ['one millisecond after', ENROL_OPEN_MS + 1],
+    ['long after', ENROL_OPEN_MS * 3],
+  ] as const)('%s the right number is refused and no file is written', async (_name, elapsed) => {
+    const r = await typedAt(elapsed);
+    expect(r.code).toBe(1);
+    expect(existsSync(r.file)).toBe(false);
+    expect(readdirSync(world().keyDir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    expect(r.terminal.prompts.length).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the ten minutes ran out before the number was checked. Nothing was saved. Delete the unused key on the phone (Settings, Passwords) and start again');
+  });
+
+  it('a wrong number typed past the limit is not asked for again', async () => {
+    const r = await typedAt(ENROL_OPEN_MS, () => '1111 2222 3333 4444');
+    expect(r.code).toBe(1);
+    expect(r.terminal.prompts.length).toBe(1);
+    expect(r.terminal.lines.at(-1)).toMatch(/^REFUSED: the ten minutes ran out/);
+  });
+
+  it('the limit is measured on the run clock, not on the date and time', async () => {
+    // The date-and-time clock jumps a day ahead while the run clock has moved one second: the record is written.
+    const w = world();
+    const file = newFile(w);
+    const phone = new SoftPhone();
+    let shown: unknown;
+    let acted: Promise<unknown> = Promise.resolve();
+    const wall = { t: Date.parse(NOW) };
+    const mono = { t: 0 };
+    const terminal = terminalOf(async () => {
+      await acted;
+      wall.t += 24 * 60 * 60 * 1000;
+      mono.t += 1_000;
+      return String(shown);
+    });
+    const result = await enrolPhone(w.ctx, flagsOf(file, String(await freePort())), ['enrol-phone'], {
+      terminal,
+      clock: () => wall.t,
+      monotonic: () => mono.t,
+      onListening: (h) => {
+        acted = (async () => {
+          shown = (await phoneEnrols(h.port, phone)).fingerprint;
+        })();
+      },
+    });
+    await acted;
+    expect(result.code).toBe(0);
+    expect(existsSync(file)).toBe(true);
+  });
+});
+
+describe('what the command says about the file is true in each case (PR131-04)', () => {
+  const real = (): RecordFiles => ({ openSync: fs.openSync, writeFileSync: fs.writeFileSync as RecordFiles['writeFileSync'], fsyncSync: fs.fsyncSync, closeSync: fs.closeSync, linkSync: fs.linkSync, unlinkSync: fs.unlinkSync, lstatSync: fs.lstatSync });
+  const fail = (code: string): never => {
+    throw Object.assign(new Error(code), { code });
+  };
+
+  it('a write that fails before the record has its name: "Nothing was saved", and nothing is there', async () => {
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { files: { ...real(), fsyncSync: () => fail('EIO') } });
+    expect(r.code).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the phone key file could not be written. Nothing was saved');
+    expect(existsSync(r.file)).toBe(false);
+    expect(readdirSync(world().keyDir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('no hard links, and the direct write fails part-way: it does NOT say nothing was saved', async () => {
+    const files: RecordFiles = {
+      ...real(),
+      linkSync: () => fail('EPERM'),
+      writeFileSync: (target, text, options) => {
+        if (typeof target === 'number') return fs.writeFileSync(target, text);
+        fs.writeFileSync(target, text.slice(0, 20), options);
+        return fail('ENOSPC');
+      },
+    };
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { files });
+    expect(r.code).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the phone key file may be incomplete: delete it and start again');
+    expect(r.terminal.lines.join('\n')).not.toContain('Nothing was saved');
+    expect(readFileSync(r.file, 'utf8').length).toBe(20);
+    expect(parsePhoneKeyRecord(readFileSync(r.file, 'utf8')).ok).toBe(false);
+  });
+
+  it('the temporary copy cannot be removed: the record is saved, and the command says a copy was left', async () => {
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { files: { ...real(), unlinkSync: () => fail('EBUSY') } });
+    expect(r.code).toBe(0);
+    expect(parsePhoneKeyRecord(readFileSync(r.file, 'utf8')).ok).toBe(true);
+    expect(r.terminal.lines.at(-1)).toBe('A temporary copy could not be removed. It is beside the phone key file, its name ends in .tmp, it holds the same record, and it can be deleted.');
+    const spare = readdirSync(world().keyDir).filter((n) => n.endsWith('.tmp'));
+    expect(spare.length).toBe(1);
+    fs.unlinkSync(join(world().keyDir, spare[0] as string));
+  });
+
+  it('an ordinary run leaves exactly the record: no temporary copy, and no line about one', async () => {
+    const w = checkoutWithInbox();
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { world: w });
+    expect(r.code).toBe(0);
+    expect(readdirSync(w.keyDir)).toEqual([basename(r.file)]);
+    expect(r.terminal.lines.at(-1)).toBe('Start the read-only page again with --phone-key-file to use Check my phone key.');
+  });
+});
+
+describe('the number is typed without being shown (PR131-02)', () => {
+  /** A keyboard and a screen that are not a real terminal: the keys a test sends, and everything the reader prints. */
+  function desk(): { readonly input: PassThrough & { setRawMode: (on: boolean) => unknown }; readonly raw: boolean[]; readonly screen: () => string; readonly output: { write(text: string): boolean } } {
+    const raw: boolean[] = [];
+    const input = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => raw.push(on) });
+    let shown = '';
+    return { input, raw, screen: () => shown, output: { write: (text: string) => ((shown += text), true) } };
+  }
+  const DIGITS = '4821 0937 5566 1204';
+  const keys = async (d: ReturnType<typeof desk>, text: string): Promise<void> => {
+    for (const key of text) {
+      d.input.write(key);
+      await new Promise((done) => setImmediate(done));
+    }
+  };
+
+  /** The answer, when it comes within a second; otherwise the words "still waiting". The reader's own limit is far longer. */
+  const soon = (line: Promise<string | null>): Promise<string | null> => {
+    let timer: NodeJS.Timeout | undefined;
+    const waiting = new Promise<string>((done) => {
+      timer = setTimeout(() => done('still waiting'), 1_000);
+    });
+    return Promise.race([line, waiting]).finally(() => clearTimeout(timer));
+  };
+  const LONG_MS = 30_000;
+
+  it('Enter ends the line; what was typed is returned and is never on the screen, in whole or in part', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, ENROL_PROMPT, 5_000);
+    await keys(d, `${DIGITS}\r`);
+    expect(await line).toBe(DIGITS);
+    // The screen holds the prompt and one line break, and nothing else: no digit, no mark for a key.
+    expect(d.screen()).toBe(`${ENROL_PROMPT}\n`);
+    expect(d.screen()).not.toMatch(/\d/);
+    expect(d.raw).toEqual([true, false]);
+    expect(d.input.isPaused()).toBe(true);
+    expect(d.input.listenerCount('data')).toBe(0);
+  });
+
+  it('a pasted line, and a line ended by a line feed, are read the same way', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write(`${DIGITS}\nignored after the line`);
+    expect(await line).toBe(DIGITS);
+    expect(d.screen()).toBe('p: \n');
+  });
+
+  it('Backspace removes the last key, in both of its forms, and shows nothing', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    await keys(d, '\u007f12\u007f3\b45\r');
+    expect(await line).toBe('145');
+    expect(d.screen()).toBe('p: \n');
+  });
+
+  it('arrow keys and other control keys are not part of the line', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write('12');
+    await new Promise((done) => setImmediate(done));
+    d.input.write('\u001b[A');
+    await new Promise((done) => setImmediate(done));
+    d.input.write('\t3\u0001\r');
+    expect(await line).toBe('123');
+  });
+
+  it.each([
+    ['Ctrl+C', '\u0003'],
+    ['Ctrl+D', '\u0004'],
+  ] as const)('%s cancels: nothing is returned, and the terminal is put back', async (_name, key) => {
+    const d = desk();
+    // The answer comes at once, from the key: the time limit is thirty seconds away.
+    const line = readHiddenLine(d.input, d.output, ENROL_PROMPT, LONG_MS);
+    await keys(d, `4821${key}`);
+    expect(await soon(line)).toBeNull();
+    expect(d.raw).toEqual([true, false]);
+    expect(d.input.isPaused()).toBe(true);
+    expect(d.input.listenerCount('data')).toBe(0);
+    expect(d.screen()).toBe(`${ENROL_PROMPT}\n`);
+  });
+
+  it('the time limit ends it: nothing is returned, what was typed so far is dropped, and the terminal is put back', async () => {
+    const d = desk();
+    const started = Date.now();
+    const line = readHiddenLine(d.input, d.output, ENROL_PROMPT, 80);
+    await keys(d, '4821');
+    expect(await line).toBeNull();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+    expect(d.raw).toEqual([true, false]);
+    expect(d.input.isPaused()).toBe(true);
+    expect(d.screen()).toBe(`${ENROL_PROMPT}\n`);
+  });
+
+  it('a keyboard that closes ends it, and the terminal is put back', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', LONG_MS);
+    await keys(d, '48');
+    d.input.end();
+    expect(await soon(line)).toBeNull();
+    expect(d.raw).toEqual([true, false]);
+  });
+
+  it('a keyboard that is torn down with an error ends it too', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', LONG_MS);
+    await keys(d, '48');
+    d.input.destroy(new Error('the terminal went away'));
+    expect(await soon(line)).toBeNull();
+    expect(d.raw).toEqual([true, false]);
+  });
+
+  it('a keyboard whose echo cannot be turned off is not read at all', async () => {
+    const plain = new PassThrough();
+    let shown = '';
+    const line = readHiddenLine(plain as HiddenInput, { write: (t) => (shown += t) }, ENROL_PROMPT, 5_000);
+    plain.write(`${DIGITS}\r`);
+    expect(await line).toBeNull();
+    expect(shown).toBe('');
+    // And when turning it off fails.
+    const d = desk();
+    const broken = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => {
+      if (on) throw new Error('not a terminal');
+      return undefined;
+    } });
+    const second = readHiddenLine(broken, d.output, 'p: ', 5_000);
+    broken.write(`${DIGITS}\r`);
+    expect(await second).toBeNull();
+    expect(broken.listenerCount('data')).toBe(0);
+  });
+
+  it('a line is kept to a fixed length', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write(`${'7'.repeat(HIDDEN_LINE_MAX + 40)}\r`);
+    expect((await line)?.length).toBe(HIDDEN_LINE_MAX);
+  });
+
+  it('the command passes the prompt that says so, and refuses with nothing saved when the typing is cancelled', async () => {
+    const r = await enrolRun(new SoftPhone(), () => null);
+    expect(r.terminal.prompts).toEqual([ENROL_PROMPT]);
+    expect(ENROL_PROMPT).toContain('The number will not show as you type');
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the number was not typed: the time ran out, the terminal closed, or the typing was cancelled. Nothing was saved');
+    expect(existsSync(r.file)).toBe(false);
   });
 });
 
@@ -540,9 +906,55 @@ describe('the enrol checks: each refusal differs from an accepted enrolment in o
     const second = new SoftPhone();
     const c = s.enrol.routes.post(ENROL_BEGIN_PATH, {}).json['challenge'] as string;
     const secondProof = s.enrol.routes.post(ENROL_CREATED_PATH, fieldsOfCreation(c, second.creation(bytesOf(c)))).json['challenge'] as string;
-    // The first phone's proof no longer matches the pending key.
-    expect(proved(s, firstProof)).toEqual({ ok: false, problem: 'credential-id' });
+    // PR131-06: the first phone's proof challenge was dropped when the second key was created, so it is refused as a challenge.
+    expect(proved(s, firstProof)).toEqual({ ok: false, problem: 'challenge' });
     expect(proved(s, secondProof, {}, second)).toEqual({ ok: true, fingerprint: fingerprintShown(second.spki) });
+  });
+
+  it('a new creation kills every proof challenge made before it, whoever answers and whichever key signs (PR131-06)', () => {
+    // Without a second creation, the first proof challenge works: this is what the second creation takes away.
+    const plain = start();
+    expect(proved(plain, created(plain)['challenge'] as string)).toMatchObject({ ok: true });
+
+    const s = start();
+    const firstProof = created(s)['challenge'] as string;
+    const second = new SoftPhone();
+    const c = s.enrol.routes.post(ENROL_BEGIN_PATH, {}).json['challenge'] as string;
+    const secondProof = s.enrol.routes.post(ENROL_CREATED_PATH, fieldsOfCreation(c, second.creation(bytesOf(c)))).json['challenge'] as string;
+    // The SECOND phone, whose key is the pending one, answers the FIRST proof challenge with a good signature. Before
+    // PR131-06 that was accepted. It is refused as a challenge, and nothing is a candidate.
+    expect(proved(s, firstProof, {}, second)).toEqual({ ok: false, problem: 'challenge' });
+    expect(s.enrol.proved()).toBeUndefined();
+    // The newest proof challenge is untouched by that, and still works once.
+    expect(proved(s, secondProof, {}, second)).toEqual({ ok: true, fingerprint: fingerprintShown(second.spki) });
+  });
+
+  it('a creation drops proof challenges only: a create challenge that was waiting still works afterwards (PR131-06)', () => {
+    const s = start();
+    const first = s.enrol.routes.post(ENROL_BEGIN_PATH, {}).json['challenge'] as string;
+    const spare = s.enrol.routes.post(ENROL_BEGIN_PATH, {}).json['challenge'] as string;
+    expect(created(s, {}, first)).toMatchObject({ ok: true });
+    const second = new SoftPhone();
+    const made = s.enrol.routes.post(ENROL_CREATED_PATH, fieldsOfCreation(spare, second.creation(bytesOf(spare)))).json;
+    expect(made).toMatchObject({ ok: true });
+    expect(proved(s, made['challenge'] as string, {}, second)).toEqual({ ok: true, fingerprint: fingerprintShown(second.spki) });
+  });
+
+  it('a creation that is refused kills nothing: the pending key and its proof challenge stand (PR131-06)', () => {
+    const s = start();
+    const firstProof = created(s)['challenge'] as string;
+    expect(created(s, { origin: `https://${OTHER_NAME}` })).toEqual({ ok: false, problem: 'origin' });
+    expect(proved(s, firstProof)).toEqual({ ok: true, fingerprint: fingerprintShown(s.phone.spki) });
+  });
+
+  it('a malformed body spends no challenge; a well-formed one spends it before it is verified', () => {
+    const s = start();
+    const c = s.enrol.routes.post(ENROL_BEGIN_PATH, {}).json['challenge'] as string;
+    const fields = fieldsOfCreation(c, s.phone.creation(bytesOf(c)));
+    expect(s.enrol.routes.post(ENROL_CREATED_PATH, { ...fields, publicKey: undefined } as Record<string, unknown>).json).toEqual({ ok: false, problem: 'size' });
+    // Well formed, but for the wrong origin: refused, and the challenge is gone.
+    expect(created(s, { origin: `https://${OTHER_NAME}` }, c)).toEqual({ ok: false, problem: 'origin' });
+    expect(s.enrol.routes.post(ENROL_CREATED_PATH, fields).json).toEqual({ ok: false, problem: 'challenge' });
   });
 });
 

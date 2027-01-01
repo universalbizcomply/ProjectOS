@@ -34,7 +34,7 @@ import type { CommandContext } from '../context.js';
 import { tenantSourceOf } from '../governedContext.js';
 import { platformStopDirOf } from '../loop/platformStop.js';
 import { isProjectId } from '@projectos/core';
-import { readPhoneKeyRecord, phoneKeyPathProblem } from '../phoneKey/record.js';
+import { readPhoneKeyRecord, phoneKeyPathProblem, phoneKeyRealPathProblem } from '../phoneKey/record.js';
 import { createPhoneCheck } from '../phoneKey/routes.js';
 import { createPage } from '../ui/page.js';
 import { maskedOwnerLogin, ownerLoginProblem, startUiServer, TAILNET_NAME_PATTERN, type UiHandle } from '../ui/server.js';
@@ -150,6 +150,9 @@ export async function serveUi(ctx: CommandContext, flags: Readonly<Record<string
   // check routes exist only with a valid record. The reason names no path, no name and nothing from the file.
   let phone: ReturnType<typeof createPhoneCheck> | undefined;
   if (parsed.phoneKeyFile !== undefined && parsed.tailnetName !== undefined) {
+    // PK1-G1 / PR131-01: where the path really leads, with links and junctions followed, must also be outside the checkout.
+    const leads = phoneKeyRealPathProblem(parsed.phoneKeyFile, ctx.root);
+    if (leads !== null) return { code: 1, lines: [`REFUSED: ${leads}`] };
     const read = readPhoneKeyRecord(parsed.phoneKeyFile);
     if (!read.ok) return { code: 1, lines: [`REFUSED: ${read.reason}`] };
     if (read.record.rpId !== parsed.tailnetName) {
