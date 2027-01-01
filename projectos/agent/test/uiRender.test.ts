@@ -539,6 +539,36 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     expect(backupLineText(foreign)).toBe('Safety copy, last recorded: none recorded.');
   });
 
+  it('the backup line says the inbox is not read when the inbox fails its own check, with the checkout set up', () => {
+    const newer = backup('card_bkp00002', 'approved', '2026-12-26T08:00:00Z', at(30, 0));
+    expect(backupLineText(renderPage(snap({ integrity: { ok: false, reason: 'x' }, cards: [newer] })))).toBe('Safety copy: not read, because the inbox is unavailable.');
+  });
+
+  it('the waiting cards keep the core batch order, even when a later card expires sooner', () => {
+    // A money card (first in the batch) expires in 120 hours; an internal card expires in 2 hours. The batch order stays.
+    const money = card({ id: 'card_money0001', what: 'Money later' }, { category: 'money', cost: { amountPence: 100, display: '£1.00' }, exactPayload: { type: 'payment', amountPence: 100, payeeDisplay: 'Acme' }, expiresAt: at(120, 0) });
+    const soon = card({ id: 'card_soon0001', what: 'Internal sooner', expiresAt: at(2, 0) });
+    const html = renderPage(snap({ cards: [soon, money] }));
+    const batch = core.assembleBatch([soon, money], TENANT, NOW).cards.map((c) => c.id);
+    expect(batch).toEqual(['card_money0001', 'card_soon0001']);
+    expect(html.indexOf('Money later')).toBeLessThan(html.indexOf('Internal sooner'));
+    // The count line still counts the one that expires within 24 hours; it does not reorder.
+    expect(html).toContain('1 decision expires within 24 hours.');
+  });
+
+  it('counts the waiting decisions that expire within 24 hours, inclusive at exactly 24 hours, and says nothing when none', () => {
+    const wait = (id: string, expiresAt: string) => card({ id, what: `Item ${id}`, expiresAt });
+    const exactly = renderPage(snap({ cards: [wait('card_edge0001', at(24, 0))] }));
+    expect(exactly).toContain('1 decision expires within 24 hours.');
+    const two = renderPage(snap({ cards: [wait('card_edge0001', at(1, 0)), wait('card_edge0002', at(24, 0)), wait('card_far00001', at(25, 0))] }));
+    expect(two).toContain('2 decisions expire within 24 hours.');
+    const justOver = renderPage(snap({ cards: [wait('card_edge0001', at(24, 1 / 60))] }));
+    expect(justOver).not.toContain('within 24 hours');
+    const nowExact = renderPage(snap({ cards: [wait('card_edge0001', NOW)] }));
+    expect(nowExact).not.toContain('within 24 hours');
+    expect(renderPage(snap({ cards: [] }))).not.toContain('within 24 hours');
+  });
+
   it('when approvals wait and nothing else does, the calm headline says no decision is needed and names them', () => {
     const calm = renderPage(snap({ notes: { ok: true, newest: [], total: 0 }, cards: [liveBackup('card_bkp00001')] }));
     expect(calm).toContain('<h2>Nothing needs a decision.</h2><p>1 approved card waiting to be carried out.</p>');
