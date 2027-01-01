@@ -7,7 +7,7 @@ import { createServer, type Server } from 'node:net';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { inbox as core } from '@projectos/core';
 import { parseArgs, run } from '../src/cli.js';
@@ -18,7 +18,7 @@ import { engagePlatformStop } from '../src/loop/platformStop.js';
 import { ENROL_FINGERPRINT_TRIES, ENROL_OPEN_MS, ENROL_PROMPT, enrolPhone, enrolPhoneOptions, HIDDEN_LINE_MAX, readHiddenLine, type EnrolTerminal, type HiddenInput } from '../src/phoneKey/enrolCommand.js';
 import { fingerprintDigits, fingerprintShown } from '../src/phoneKey/fingerprint.js';
 import { ENROL_PAGE, ENROL_SCRIPT } from '../src/phoneKey/pages.js';
-import { parsePhoneKeyRecord, phoneKeyPathProblem, phoneKeyRealPathProblem } from '../src/phoneKey/record.js';
+import { parsePhoneKeyRecord, phoneKeyPathProblem, phoneKeyRealLocation, phoneKeyRealPathProblem } from '../src/phoneKey/record.js';
 import type { RecordFiles } from '../src/phoneKey/recordWrite.js';
 import { CHECK_BEGIN_PATH, CHECK_FINISH_PATH, createPhoneEnrol, ENROL_BEGIN_PATH, ENROL_CREATED_PATH, ENROL_PROVED_PATH } from '../src/phoneKey/routes.js';
 import { PHONE_PAGE_CSP, type UiHandle } from '../src/ui/server.js';
@@ -461,6 +461,94 @@ describe('where the file path really leads (PK1-G1, PR131-01)', () => {
   });
 });
 
+describe('one location is checked and written to (PR131-10, PK1-G7)', () => {
+  const STEP_UP = '--phone-key-file must be spelt without a step up a folder (..): give the full path of the file itself';
+
+  it('the second seat\'s reproduction: a folder link followed by a step up is refused by both rules, on a real link', () => {
+    const w = world();
+    // door-up is outside the checkout and leads to a folder INSIDE it; "door-up/.." is then the checkout itself to an
+    // operating system that follows the link first, and the keys folder to one that removes the step first.
+    const door = join(w.keyDir, 'door-up');
+    linkFolder(join(w.root, '.projectops'), door);
+    const file = `${door}${sep}..${sep}phone.json`;
+    expect(phoneKeyPathProblem(file, w.root)).toBe(STEP_UP);
+    expect(phoneKeyRealLocation(file, w.root)).toEqual({ ok: false, reason: STEP_UP });
+    expect(phoneKeyRealPathProblem(file, w.root)).toBe(STEP_UP);
+  });
+
+  it('the set-up refuses it before anything listens, and nothing is written on either reading of the path', async () => {
+    const w = world();
+    const door = join(w.keyDir, 'door-up-2');
+    linkFolder(join(w.root, '.projectops'), door);
+    let listened = false;
+    const terminal = terminalOf(() => null);
+    const result = await enrolPhone(w.ctx, flagsOf(`${door}${sep}..${sep}phone-up.json`, String(await freePort())), ['enrol-phone'], { terminal, onListening: () => (listened = true) });
+    expect(result.code).toBe(1);
+    expect(listened).toBe(false);
+    expect(terminal.lines[0]).toBe(`REFUSED: ${STEP_UP}`);
+    expect(existsSync(join(w.root, 'phone-up.json'))).toBe(false);
+    expect(existsSync(join(w.keyDir, 'phone-up.json'))).toBe(false);
+  });
+
+  it('the location that is answered is the folder as the system resolves it, then the file name', () => {
+    const w = world();
+    const real = join(w.keyDir, 'loc-real');
+    mkdirSync(real);
+    const door = join(w.keyDir, 'loc-door');
+    linkFolder(real, door);
+    const direct = phoneKeyRealLocation(join(real, 'phone.json'), w.root);
+    const through = phoneKeyRealLocation(join(door, 'phone.json'), w.root);
+    expect(direct.ok && through.ok && through.file === direct.file).toBe(true);
+    expect(direct.ok && basename(direct.file)).toBe('phone.json');
+    expect(direct.ok && direct.file.includes('loc-door')).toBe(false);
+  });
+
+  it('the record is written to that resolved location, and a file already there is seen through a link', async () => {
+    const w = world();
+    const real = join(w.keyDir, 'write-real');
+    mkdirSync(real);
+    const door = join(w.keyDir, 'write-door');
+    linkFolder(real, door);
+    const opened: string[] = [];
+    const files: RecordFiles = { openSync: (path, flags) => {
+      opened.push(path);
+      return fs.openSync(path, flags);
+    }, writeFileSync: fs.writeFileSync as RecordFiles['writeFileSync'], fsyncSync: fs.fsyncSync, closeSync: fs.closeSync, linkSync: fs.linkSync, unlinkSync: fs.unlinkSync };
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { file: join(door, 'phone.json'), world: w, files });
+    expect(r.code).toBe(0);
+    const where = phoneKeyRealLocation(join(real, 'phone-other.json'), w.root);
+    expect(where.ok && opened.length === 1 && dirname(opened[0] as string) === dirname(where.file)).toBe(true);
+    expect(opened[0]?.includes('write-door')).toBe(false);
+    expect(parsePhoneKeyRecord(readFileSync(join(real, 'phone.json'), 'utf8')).ok).toBe(true);
+    // A second run through the link is refused: the file is there.
+    let listened = false;
+    const terminal = terminalOf(() => null);
+    const again = await enrolPhone(w.ctx, flagsOf(join(door, 'phone.json'), String(await freePort())), ['enrol-phone'], { terminal, onListening: () => (listened = true) });
+    expect(again.code).toBe(1);
+    expect(listened).toBe(false);
+    expect(terminal.lines).toEqual(['REFUSED: a phone key file is already there, and it was not changed. This command never replaces one']);
+  });
+
+  it('a folder that leads to ANOTHER place outside the checkout by the time of the write is refused too: it is not the location that was checked', async () => {
+    const w = world();
+    const first = join(w.keyDir, 'moved-first');
+    const second = join(w.keyDir, 'moved-second');
+    mkdirSync(first);
+    mkdirSync(second);
+    const door = join(w.keyDir, 'moved-door');
+    linkFolder(first, door);
+    const r = await enrolRun(new SoftPhone(), (shown) => {
+      rmdirSync(door);
+      linkFolder(second, door);
+      return shown;
+    }, { file: join(door, 'phone.json'), world: w });
+    expect(r.code).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the folder for the phone key file now leads somewhere else. Nothing was saved');
+    expect(readdirSync(first)).toEqual([]);
+    expect(readdirSync(second)).toEqual([]);
+  });
+});
+
 describe('the ten-minute limit is looked at after the typing returns, immediately before the write (PR131-03)', () => {
   /** The run's own clock, moved by the test while the owner is "typing". The terminal here does not stop at the limit. */
   async function typedAt(elapsedMs: number, answer: (shown: string) => string = (shown) => shown): Promise<Run> {
@@ -528,8 +616,8 @@ describe('the ten-minute limit is looked at after the typing returns, immediatel
   });
 });
 
-describe('what the command says about the file is true in each case (PR131-04)', () => {
-  const real = (): RecordFiles => ({ openSync: fs.openSync, writeFileSync: fs.writeFileSync as RecordFiles['writeFileSync'], fsyncSync: fs.fsyncSync, closeSync: fs.closeSync, linkSync: fs.linkSync, unlinkSync: fs.unlinkSync, lstatSync: fs.lstatSync });
+describe('what the command says about the file is true in each case (PR131-04, PR131-11)', () => {
+  const real = (): RecordFiles => ({ openSync: fs.openSync, writeFileSync: fs.writeFileSync as RecordFiles['writeFileSync'], fsyncSync: fs.fsyncSync, closeSync: fs.closeSync, linkSync: fs.linkSync, unlinkSync: fs.unlinkSync });
   const fail = (code: string): never => {
     throw Object.assign(new Error(code), { code });
   };
@@ -542,22 +630,27 @@ describe('what the command says about the file is true in each case (PR131-04)',
     expect(readdirSync(world().keyDir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   });
 
-  it('no hard links, and the direct write fails part-way: it does NOT say nothing was saved', async () => {
-    const files: RecordFiles = {
-      ...real(),
-      linkSync: () => fail('EPERM'),
-      writeFileSync: (target, text, options) => {
-        if (typeof target === 'number') return fs.writeFileSync(target, text);
-        fs.writeFileSync(target, text.slice(0, 20), options);
-        return fail('ENOSPC');
-      },
-    };
-    const r = await enrolRun(new SoftPhone(), (shown) => shown, { files });
+  it('a disk with no second names: refused in words that say why, nothing is written at the record path, and there is no other way of writing', async () => {
+    const w = checkoutWithInbox();
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { world: w, files: { ...real(), linkSync: () => fail('EPERM') } });
     expect(r.code).toBe(1);
-    expect(r.terminal.lines.at(-1)).toBe('REFUSED: the phone key file may be incomplete: delete it and start again');
+    expect(r.terminal.lines.at(-1)).toBe('REFUSED: this disk cannot save the phone key file safely (it cannot give a file a second name). Use a folder on an ordinary disk of this computer. Nothing was saved');
+    expect(readdirSync(w.keyDir)).toEqual([]);
+  });
+
+  it.each([
+    ['the flush fails', (): Partial<RecordFiles> => ({ fsyncSync: () => fail('EIO') }), 'the phone key file could not be written'],
+    ['the disk has no second names', (): Partial<RecordFiles> => ({ linkSync: () => fail('EPERM') }), 'this disk cannot save the phone key file safely (it cannot give a file a second name). Use a folder on an ordinary disk of this computer'],
+  ] as const)('%s AND the temporary copy cannot be removed: it does NOT say nothing was saved, it says a copy may be left, and one is', async (_name, broken, reason) => {
+    const w = checkoutWithInbox();
+    const r = await enrolRun(new SoftPhone(), (shown) => shown, { world: w, files: { ...real(), ...broken(), unlinkSync: () => fail('EBUSY') } });
+    expect(r.code).toBe(1);
+    expect(r.terminal.lines.at(-1)).toBe(`REFUSED: ${reason}. No phone key file was saved, but a temporary copy could not be removed. It is in the folder chosen for the phone key file, its name ends in .tmp, it may hold the record, and it can be deleted`);
     expect(r.terminal.lines.join('\n')).not.toContain('Nothing was saved');
-    expect(readFileSync(r.file, 'utf8').length).toBe(20);
-    expect(parsePhoneKeyRecord(readFileSync(r.file, 'utf8')).ok).toBe(false);
+    expect(existsSync(r.file)).toBe(false);
+    const left = readdirSync(w.keyDir);
+    expect(left.length).toBe(1);
+    expect(left[0]?.endsWith('.tmp')).toBe(true);
   });
 
   it('the temporary copy cannot be removed: the record is saved, and the command says a copy was left', async () => {
@@ -583,10 +676,21 @@ describe('the number is typed without being shown (PR131-02)', () => {
   /** A keyboard and a screen that are not a real terminal: the keys a test sends, and everything the reader prints. */
   function desk(): { readonly input: PassThrough & { setRawMode: (on: boolean) => unknown }; readonly raw: boolean[]; readonly screen: () => string; readonly output: { write(text: string): boolean } } {
     const raw: boolean[] = [];
-    const input = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => raw.push(on) });
     let shown = '';
-    return { input, raw, screen: () => shown, output: { write: (text: string) => ((shown += text), true) } };
+    // PR131-12: the order of the two is kept. `order` holds each change of mode and each thing printed, as they happened.
+    const order: string[] = [];
+    const input = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => {
+      order.push(`raw ${String(on)}`);
+      return raw.push(on);
+    } });
+    ORDER.set(input, order);
+    return { input, raw, screen: () => shown, output: { write: (text: string) => {
+      order.push(`print ${JSON.stringify(text)}`);
+      shown += text;
+      return true;
+    } } };
   }
+  const ORDER = new WeakMap<object, string[]>();
   const DIGITS = '4821 0937 5566 1204';
   const keys = async (d: ReturnType<typeof desk>, text: string): Promise<void> => {
     for (const key of text) {
@@ -707,6 +811,95 @@ describe('the number is typed without being shown (PR131-02)', () => {
     broken.write(`${DIGITS}\r`);
     expect(await second).toBeNull();
     expect(broken.listenerCount('data')).toBe(0);
+  });
+
+  it('PR131-12: the echo is off BEFORE the prompt is printed, and it goes back on after the line break', async () => {
+    const d = desk();
+    const line = readHiddenLine(d.input, d.output, ENROL_PROMPT, 5_000);
+    // Typed at once, with no wait for anything: the second seat's reproduction sent the number the moment the prompt appeared.
+    d.input.write(`${DIGITS}\r`);
+    expect(await line).toBe(DIGITS);
+    expect(ORDER.get(d.input)).toEqual(['raw true', `print ${JSON.stringify(ENROL_PROMPT)}`, 'raw false', 'print "\\n"']);
+  });
+
+  it('PR131-12: at the moment the prompt is printed the listeners are already in place and the mode is already raw', async () => {
+    const raw: boolean[] = [];
+    const input = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => raw.push(on) });
+    const seen: { raw: boolean[]; listeners: number }[] = [];
+    const line = readHiddenLine(input, { write: (text) => {
+      if (text === ENROL_PROMPT) seen.push({ raw: [...raw], listeners: input.listenerCount('data') });
+      return true;
+    } }, ENROL_PROMPT, 5_000);
+    input.write('1\r');
+    expect(await line).toBe('1');
+    expect(seen).toEqual([{ raw: [true], listeners: 1 }]);
+  });
+
+  it('PR131-12: when the echo cannot be turned off, no prompt is shown and nothing at all is printed', async () => {
+    const shown: string[] = [];
+    const broken = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => {
+      if (on) throw new Error('not a terminal');
+      return undefined;
+    } });
+    const line = readHiddenLine(broken, { write: (t) => shown.push(t) }, ENROL_PROMPT, 5_000);
+    broken.write(`${DIGITS}\r`);
+    expect(await line).toBeNull();
+    expect(shown).toEqual([]);
+    expect(broken.listenerCount('data')).toBe(0);
+  });
+
+  it('PR131-13: the terminal is put back in the mode it was in on entry, raw or not', async () => {
+    const raw: boolean[] = [];
+    const wasRaw = Object.assign(new PassThrough(), { isRaw: true, setRawMode: (on: boolean): unknown => raw.push(on) });
+    const line = readHiddenLine(wasRaw, { write: () => true }, 'p: ', 5_000);
+    wasRaw.write('12\r');
+    expect(await line).toBe('12');
+    expect(raw).toEqual([true, true]);
+    // The second seat's check: a terminal that was NOT raw on entry is left not raw.
+    const d = desk();
+    const second = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write('12\r');
+    await second;
+    expect(d.raw).toEqual([true, false]);
+  });
+
+  it('PR131-13: a line feed that follows a carriage return in a later chunk is not an empty answer to the next question', async () => {
+    const d = desk();
+    const first = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write('wrong\r');
+    expect(await first).toBe('wrong');
+    const second = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write('\n');
+    await new Promise((done) => setImmediate(done));
+    d.input.write(`${DIGITS}\r`);
+    expect(await second).toBe(DIGITS);
+    // Only that one line feed is passed over: a line feed that comes first with no carriage return before it ends the line.
+    const third = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    d.input.write('\n');
+    await new Promise((done) => setImmediate(done));
+    d.input.write('\n');
+    expect(await third).toBe('');
+  });
+
+  it('a screen that throws does not keep the answer back, and the terminal is still put back', async () => {
+    const raw: boolean[] = [];
+    const input = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => raw.push(on) });
+    const line = readHiddenLine(input, { write: (text) => {
+      if (text === '\n') throw new Error('the screen went away');
+      return true;
+    } }, 'p: ', 5_000);
+    input.write('77\r');
+    expect(await line).toBe('77');
+    expect(raw).toEqual([true, false]);
+    // And when the screen throws on the prompt itself: no answer, the mode put back, nothing left listening.
+    const raw2: boolean[] = [];
+    const input2 = Object.assign(new PassThrough(), { setRawMode: (on: boolean): unknown => raw2.push(on) });
+    const none = readHiddenLine(input2, { write: () => {
+      throw new Error('no screen');
+    } }, 'p: ', 5_000);
+    expect(await none).toBeNull();
+    expect(raw2).toEqual([true, false]);
+    expect(input2.listenerCount('data')).toBe(0);
   });
 
   it('a line is kept to a fixed length', async () => {

@@ -8,36 +8,39 @@
  * record's name either does not exist or names the complete text: a failure part-way leaves no half-written record, and an
  * existing file is never replaced.
  *
- * Where the file system has no hard links, the record is written directly, create-only. That one path can leave an incomplete
- * file if the write fails part-way, and the result then says so instead of saying that nothing was saved.
+ * PR131-11, NO OTHER WAY IN. Where the file system cannot give a file a second name, the record is NOT written: there is no
+ * second, weaker way of writing it. And every result, success or failure, says whether the temporary file was removed.
  */
 import { randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import { parsePhoneKeyRecord, phoneKeyRecordText, type PhoneKeyRecord } from './record.js';
 
 /** The file system calls the writer makes. The real ones are the default; a test passes its own to make one of them fail. */
 export interface RecordFiles {
   openSync(path: string, flags: 'wx'): number;
-  writeFileSync(target: number | string, text: string, options?: { readonly flag: 'wx'; readonly encoding: 'utf8' }): void;
+  writeFileSync(fd: number, text: string): void;
   fsyncSync(fd: number): void;
   closeSync(fd: number): void;
   linkSync(existing: string, created: string): void;
   unlinkSync(path: string): void;
-  lstatSync(path: string): unknown;
 }
 
-const REAL_FILES: RecordFiles = { openSync, writeFileSync, fsyncSync, closeSync, linkSync, unlinkSync, lstatSync };
+const REAL_FILES: RecordFiles = { openSync, writeFileSync, fsyncSync, closeSync, linkSync, unlinkSync };
 
+/**
+ * What happened. `ok: false` always means that THIS CALL put nothing at the record's own path (the name is made in one step or
+ * not at all). `spareLeft` is in every result: true when the temporary file this call made beside the record could not be
+ * removed, so it may still be there and may hold the record's text (public material only).
+ */
 export type RecordWritten =
-  /** The record is at its path, complete. `spareLeft`: the temporary copy beside it could not be removed. */
   | { readonly ok: true; readonly spareLeft: boolean }
-  /** `left` says what is at the record's path now: `nothing` this call put there, or a file that `may-be-incomplete`. */
-  | { readonly ok: false; readonly reason: string; readonly left: 'nothing' | 'may-be-incomplete' };
+  | { readonly ok: false; readonly reason: string; readonly spareLeft: boolean };
 
 const EXISTS = 'a phone key file is already there, and it was not changed';
 const NOT_WRITTEN = 'the phone key file could not be written';
-/** The link errors that mean "this file system, or this folder, has no hard links", and nothing else. */
+/** The link errors that mean "this file system, or this folder, cannot give a file a second name". Used for the wording only. */
 const NO_HARD_LINKS = ['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'];
+const NO_SECOND_NAME = 'this disk cannot save the phone key file safely (it cannot give a file a second name). Use a folder on an ordinary disk of this computer';
 
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code;
 
@@ -46,7 +49,10 @@ const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoExc
  * before it is written, so a record this program could not read back is never written.
  */
 export function writeCandidateRecord(path: string, record: PhoneKeyRecord, files: RecordFiles = REAL_FILES, random: (bytes: number) => Buffer = randomBytes): RecordWritten {
-  const nothing = (reason: string): RecordWritten => ({ ok: false, reason, left: 'nothing' });
+  /** A refusal before any temporary file was made, or after a create-only open failed: this call left nothing anywhere. */
+  const nothing = (reason: string): RecordWritten => ({ ok: false, reason, spareLeft: false });
+  /** A refusal after the temporary file was made: it is removed, and the result says whether that worked. */
+  const failed = (reason: string): RecordWritten => ({ ok: false, reason, spareLeft: !removeSpare() });
   const text = phoneKeyRecordText(record);
   const back = parsePhoneKeyRecord(text);
   if (!back.ok) return nothing(back.reason);
@@ -77,44 +83,20 @@ export function writeCandidateRecord(path: string, record: PhoneKeyRecord, files
     } catch {
       // The write already failed; the temporary file is removed next either way.
     }
-    removeSpare();
-    return nothing(NOT_WRITTEN);
+    return failed(NOT_WRITTEN);
   }
   try {
     files.closeSync(fd);
   } catch {
-    removeSpare();
-    return nothing(NOT_WRITTEN);
+    return failed(NOT_WRITTEN);
   }
   try {
     files.linkSync(spare, path);
   } catch (error) {
-    removeSpare();
     const code = codeOf(error);
-    if (code === 'EEXIST') return nothing(EXISTS);
-    if (code === undefined || !NO_HARD_LINKS.includes(code)) return nothing(NOT_WRITTEN);
-    return writeDirect(path, text, files);
+    if (code === 'EEXIST') return failed(EXISTS);
+    // PR131-11: no second way of writing. A disk with no second names is refused, in words that say why.
+    return failed(code !== undefined && NO_HARD_LINKS.includes(code) ? NO_SECOND_NAME : NOT_WRITTEN);
   }
   return { ok: true, spareLeft: !removeSpare() };
-}
-
-/**
- * The fallback for a file system with no hard links: one create-only write at the record's own path. If it fails, the path is
- * looked at: when nothing is there, nothing was saved; when something is there, it may be part of a record, and the result
- * says so. It is not removed here: after a failure this program cannot be sure the file is its own.
- */
-function writeDirect(path: string, text: string, files: RecordFiles): RecordWritten {
-  try {
-    files.writeFileSync(path, text, { flag: 'wx', encoding: 'utf8' });
-    return { ok: true, spareLeft: false };
-  } catch (error) {
-    if (codeOf(error) === 'EEXIST') return { ok: false, reason: EXISTS, left: 'nothing' };
-    let gone = false;
-    try {
-      files.lstatSync(path);
-    } catch (look) {
-      gone = codeOf(look) === 'ENOENT';
-    }
-    return gone ? { ok: false, reason: NOT_WRITTEN, left: 'nothing' } : { ok: false, reason: 'the phone key file may be incomplete: delete it and start again', left: 'may-be-incomplete' };
-  }
 }

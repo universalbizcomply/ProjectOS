@@ -436,16 +436,27 @@ describe('the candidate record', () => {
 
     it('a folder inside the checkout whose name begins with two dots is INSIDE', () => {
       expect(phoneKeyPathProblem('C:\\work\\checkout\\..private\\key.json', ROOT, win32)).toBe(INSIDE);
-      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\checkout\\key.json', ROOT, win32)).toBe(INSIDE);
       expect(phoneKeyPathProblem('/work/checkout/..private/key.json', '/work/checkout', posix)).toBe(INSIDE);
-      expect(phoneKeyPathProblem('/work/checkout/..', '/work/checkout', posix)).toBeNull();
     });
 
-    it('up a folder from the checkout is outside, however it is spelt', () => {
-      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\keys\\phone.json', ROOT, win32)).toBeNull();
+    it('a folder beside the checkout is outside', () => {
       expect(phoneKeyPathProblem('C:\\work\\keys\\phone.json', ROOT, win32)).toBeNull();
       expect(phoneKeyPathProblem('C:\\work\\checkout-keys\\phone.json', ROOT, win32)).toBeNull();
-      expect(phoneKeyPathProblem('/work/checkout/../keys/phone.json', '/work/checkout', posix)).toBeNull();
+      expect(phoneKeyPathProblem('/work/keys/phone.json', '/work/checkout', posix)).toBeNull();
+    });
+
+    it('PK1-G7: a step up a folder is refused wherever it stands, inside or outside the checkout', () => {
+      const STEP_UP = '--phone-key-file must be spelt without a step up a folder (..): give the full path of the file itself';
+      // The reproduction: /keys/door is a link into the checkout; the spelling collapses to /keys/phone.json, POSIX writes inside.
+      expect(phoneKeyPathProblem('/keys/door/../phone.json', '/work/checkout', posix)).toBe(STEP_UP);
+      expect(phoneKeyPathProblem('/work/checkout/../keys/phone.json', '/work/checkout', posix)).toBe(STEP_UP);
+      expect(phoneKeyPathProblem('/work/checkout/..', '/work/checkout', posix)).toBe(STEP_UP);
+      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\keys\\phone.json', ROOT, win32)).toBe(STEP_UP);
+      expect(phoneKeyPathProblem('C:\\work\\checkout\\..\\checkout\\key.json', ROOT, win32)).toBe(STEP_UP);
+      expect(phoneKeyPathProblem('C:/keys/door/../phone.json', ROOT, win32)).toBe(STEP_UP);
+      // A name that only begins with, ends with or contains two dots is not a step up.
+      expect(phoneKeyPathProblem('C:\\keys\\..private\\a..b\\phone..json', ROOT, win32)).toBeNull();
+      expect(phoneKeyPathProblem('/keys/..private/phone.json', '/work/checkout', posix)).toBeNull();
     });
 
     it('another drive is outside', () => {

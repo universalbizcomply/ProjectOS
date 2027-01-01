@@ -77,6 +77,7 @@ export function phoneKeyRecordText(record: PhoneKeyRecord): string {
   )}\n`;
 }
 
+const NO_STEP_UP = '--phone-key-file must be spelt without a step up a folder (..): give the full path of the file itself';
 const INSIDE_CHECKOUT = '--phone-key-file must be outside this checkout: the file names your private network name and must never be committed';
 
 /** The path functions of one platform. The real ones are the default; a test passes `path.win32` or `path.posix`. */
@@ -106,37 +107,60 @@ export function phoneKeyPathProblem(path: unknown, checkoutRoot: string, p: Path
   // PK1-G1: a network or device path (two leading slashes, which covers the Windows long-path form) is refused outright,
   // because such a spelling of a folder inside the checkout does not compare as inside it.
   if (/^[\\/]{2}/.test(path) || /^[\\/]{2}/.test(checkoutRoot)) return '--phone-key-file must be an ordinary path on a drive, not a network or device path';
+  // PK1-G7: a step up a folder (`..`) is refused wherever it stands. Where a path passes through a link and then steps up,
+  // the spelling and the operating system disagree about where it leads (the spelling removes the step before the link is
+  // followed; POSIX follows the link first), so the two rules here would look at one place and the write would go to another.
+  if (path.split(/[\\/]/).includes('..')) return NO_STEP_UP;
   if (!outsideOf(checkoutRoot, path, p)) return INSIDE_CHECKOUT;
   return null;
 }
 
 /**
- * PK1-G1 / PR131-01: the same rule on where the path REALLY leads. The checkout root and the folder the file is in are each
- * resolved on disk (links and junctions followed, by the operating system), and the resolved file location must be outside the
- * resolved checkout. So a folder outside the checkout that is a link or a junction INTO it is refused. When the file itself is
- * there (the read at `ui serve`), its own resolved location is checked as well. A folder that cannot be resolved is refused:
+ * PK1-G1 / PR131-01 / PR131-10: the same rule on where the path REALLY leads, and the ONE location to use from then on. The
+ * checkout root and the folder the file is in are each resolved on disk (links and junctions followed, by the operating
+ * system), and the file's resolved location (that folder, then the file's own name) must be outside the resolved checkout. So
+ * a folder outside the checkout that is a link or a junction INTO it is refused. A folder that cannot be resolved is refused:
  * nothing is assumed about a path that cannot be looked at. The path is never echoed.
  *
- * It is a look at one moment. The enrol command looks again immediately before it writes; between that look and the write
- * there is no further check (a program running as the owner could swap a folder in that moment, which is PK1-R3).
+ * PR131-10, ONE INTERPRETATION. A path with a step up a folder is refused here too, so what is resolved is the folder exactly
+ * as it was spelt. And the answer carries the resolved location: the enrol command checks, looks for a file at, and writes to
+ * THAT location, never the spelling it was given, so the check and the write cannot read the path two ways.
+ *
+ * It is a look at one moment. The enrol command looks again immediately before it writes and refuses if the answer is not the
+ * same location; between that look and the write there is no further check (a program running as the owner could swap a
+ * folder in that moment, which is PK1-R3).
  */
-export function phoneKeyRealPathProblem(path: string, checkoutRoot: string): string | null {
+export function phoneKeyRealLocation(path: string, checkoutRoot: string): { readonly ok: true; readonly file: string } | { readonly ok: false; readonly reason: string } {
   const unchecked = 'the folder for the phone key file could not be checked';
+  if (path.split(/[\\/]/).includes('..')) return { ok: false, reason: NO_STEP_UP };
   let root: string;
   let folder: string;
   try {
     root = realpathSync.native(checkoutRoot);
-    folder = realpathSync.native(dirname(resolve(path)));
+    folder = realpathSync.native(dirname(path));
   } catch {
-    return unchecked;
+    return { ok: false, reason: unchecked };
   }
-  if (!outsideOf(root, join(folder, basename(resolve(path))), platformPath)) return INSIDE_CHECKOUT;
+  const file = join(folder, basename(path));
+  if (!outsideOf(root, file, platformPath)) return { ok: false, reason: INSIDE_CHECKOUT };
+  return { ok: true, file };
+}
+
+/**
+ * Why a path is refused by where it really leads, or null. The rule above, and one more for a file that is already there (the
+ * read at `ui serve`): the file's own resolved location, which follows a link at the file's own name, must be outside too.
+ */
+export function phoneKeyRealPathProblem(path: string, checkoutRoot: string): string | null {
+  const where = phoneKeyRealLocation(path, checkoutRoot);
+  if (!where.ok) return where.reason;
+  let root: string;
   let file: string;
   try {
+    root = realpathSync.native(checkoutRoot);
     file = realpathSync.native(path);
   } catch (error) {
     // No file there yet (enrolment): the folder rule above is the whole rule. Any other failure is not assumed to be safe.
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : unchecked;
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'the folder for the phone key file could not be checked';
   }
   return outsideOf(root, file, platformPath) ? null : INSIDE_CHECKOUT;
 }
