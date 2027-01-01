@@ -24,7 +24,8 @@
  *
  * Every response carries `Cache-Control: no-store`. The key is never in a response, a redirect or a log line. UI-5c: every
  * response a READ-ONLY instance writes also carries `Cross-Origin-Resource-Policy: same-origin` (the ordinary instance is
- * unchanged). A reply Node itself writes for a request it cannot parse (400) never reaches this file and carries neither.
+ * unchanged). A reply Node itself writes before this file is reached (a request it cannot parse, headers too large, a request
+ * that timed out) carries neither.
  * The app (page.ts) decides what a page or a note says; this file decides only whether a request may reach it.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -247,7 +248,9 @@ function ownerSignedIn(req: IncomingMessage, ctx: Ctx): boolean {
  *     `Sec-Fetch-Mode` is exactly `navigate` AND `Sec-Fetch-Dest` is exactly `document`. That one exception is a link to the
  *     page followed from another site or another app, which opens it as the top-level page and must keep working.
  *
- * So an image, script, style, fetch, frame or form that another site points at this page gets 403 and builds nothing.
+ * So an image, script, style, fetch or frame that another site points at this page gets 403 and builds nothing. A form on
+ * another site that opens this page as the top-level page is a navigation, so it is NOT refused here: a GET gets the page,
+ * which the other site cannot read, and a POST is refused by the later steps (405, or 403 for a note), as before UI-5c.
  * `same-site` is refused with `cross-site` because another machine on the same tailnet is the same site, not the same origin.
  * These headers are set by the browser and a page cannot change them; a program that is not a browser can send anything, and
  * this rule is not a defence against one (that is UI5B-R1).

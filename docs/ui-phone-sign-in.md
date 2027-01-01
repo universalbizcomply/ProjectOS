@@ -12,7 +12,7 @@ The read-only copy of the page (UI-4) already needs the printed password on ever
 
 Any other request goes to the password check exactly as before. A request that signs in this way does not count toward the wrong-password lockout, so a phone that reaches the page through the tailnet name is not locked out by someone else's wrong passwords. This holds only for requests that arrive through the tailnet name. A browser on the owner's own computer that opens the read-only copy by its loopback address uses the password, and is locked out with everyone else. The option changes nothing else: the note box stays off on the read-only copy, and the ordinary page never reads the header at all.
 
-One kind of signed-in request is refused (UI-5c). When the browser reports that another website made the request, and it is not the owner opening the page as a page, the answer is 403 and nothing is built. A link to the page followed from another site or app still opens it. The page's own fonts and its timed refresh are not affected. Every response from the read-only copy also tells the browser not to hand it to another site as a resource (`Cross-Origin-Resource-Policy: same-origin`).
+One kind of signed-in request is refused (UI-5c). When the browser reports that another website made the request, and it is not the owner opening the page as a page, the answer is 403 and nothing is built. A link to the page followed from another site or app still opens it. The page's own fonts and its timed refresh are not affected. Every response the page's own code writes on the read-only copy also tells the browser not to hand it to another site as a resource (`Cross-Origin-Resource-Policy: same-origin`). A reply the web server writes by itself, before the page's code sees the request (a request it cannot parse, headers that are too large, a request that timed out), does not carry that header.
 
 The printed password still works on every device, and the start-up lines say so.
 
@@ -21,7 +21,7 @@ The printed password still works on every device, and the start-up lines say so.
 - A device that is not signed in to Tailscale as the owner cannot reach the page with this option, because Tailscale Serve sets the header and replaces any copy that a tailnet client sends itself. This was checked on the owner's machine: a forged copy sent by a tailnet client was replaced.
 - Someone on the tailnet who is not the owner gets no page without the password.
 - The option does not lower the lockout for anyone else. Wrong passwords from other devices still lock the password path for a minute at a time (UI4-RES-1 is answered only for signed-in requests through the tailnet name, see below).
-- A website the owner visits cannot use the owner's device to make the page do work in the background. Before UI-5c such a request was answered with the page, which the other site still could not read or change. It is now refused. This rests on headers the browser sets; it is not a defence against a program that is not a browser.
+- A website the owner visits cannot use the owner's device to make the page do work in the background. Before UI-5c such a request was answered with the page, which the other site still could not read or change. It is now refused, when the browser says so. This rests on headers the browser sets: a browser too old to send them is answered as before UI-5c, and it is not a defence against a program that is not a browser.
 
 ## What it does not protect against
 
@@ -40,7 +40,7 @@ projectos ui serve --port <port> --tailnet-name <device-name>.<tailnet>.ts.net -
 
 - `--tailnet-owner` is refused unless `--tailnet-name` is given, and the login must contain exactly one `@` with text on both sides. It is at most 254 characters. It is made of plain visible characters only: no spaces, no commas, no control characters, and no accented or non-English letters.
 - Write the login after a space, as shown. The form with an equals sign (`--tailnet-owner=<owner-login>`) is refused, and the refusal does not print it.
-- The start-up lines show the login masked (the first character, three stars, then the `@` and the domain), so a log of the output does not carry the full login. A login that already has that shape is shown with no first character. A refusal never prints the login either.
+- The start-up lines show the login masked (the first character, three stars, then the `@` and the domain), so a log of the output does not carry the full login. A login that already has that shape is shown with no first character. A refusal of the `ui serve` options does not print the login either: an option in a form the command does not read, and any stray word on the command line, is counted and not shown.
 - The start-at-log-in task is expected to run the same command with the owner's values, inside the owner's own Windows session. This repository does not set that task up. Check the task's action when the computer restarts.
 - The password changes every time the command starts, and it is printed once. A device signed in as the owner does not need it.
 

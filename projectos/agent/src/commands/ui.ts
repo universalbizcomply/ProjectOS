@@ -44,7 +44,7 @@ export type UiServeOptions =
 
 const refusedOptions = (reason: string): UiServeOptions => ({ ok: false, lines: [`REFUSED: ${reason}`, ...UI_USAGE] });
 
-/** A flag name that is safe to print back: lower-case letters, digits and inner hyphens, at most 40 characters. */
+/** A flag name that is safe to print back: a lower-case letter, then lower-case letters, digits and hyphens, at most 40 characters in all. */
 const PLAIN_FLAG_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
@@ -57,7 +57,7 @@ function unknownFlagsReason(extra: readonly string[]): string {
   const hidden = extra.length - plain.length;
   const only = 'the page is served on 127.0.0.1 from this computer only, and --port, --status, --tailnet-name and --tailnet-owner are the only options';
   if (hidden === 0) return `${plain.map((k) => `--${k}`).join(', ')} is not offered: ${only}`;
-  const unread = `${hidden === 1 ? 'one option is' : `${hidden} options are`} written in a form this command does not read, and ${hidden === 1 ? 'it is' : 'they are'} not shown here: write each value after a space (--port 4318), never after an equals sign`;
+  const unread = `${hidden === 1 ? 'one option is' : `${hidden} options are`} written in a form this command does not read, and ${hidden === 1 ? 'it is' : 'they are'} not shown here: write each option as --name, a space, then its value (--port 4318)`;
   if (plain.length === 0) return `${unread}. ${only[0]?.toUpperCase() ?? ''}${only.slice(1)}`;
   return `${unread}. Also, ${plain.map((k) => `--${k}`).join(', ')} is not offered: ${only}`;
 }
@@ -74,7 +74,11 @@ export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>
     return refusedOptions(unknownFlagsReason(extra));
   }
   if (positionals.length !== 1 || positionals[0] !== 'serve') {
-    return refusedOptions(`unexpected words after serve: ${positionals.slice(1).map((p) => `"${p}"`).join(' ') || '(none expected)'}`);
+    // UI-5c (UI5C-G1): the stray words are counted, never printed. A login written as `--tailnet-owner = <login>` or after
+    // `-tailnet-owner` (one hyphen) arrives here as a stray word, so printing the words would print the login.
+    const stray = positionals[0] === 'serve' ? positionals.length - 1 : positionals.length;
+    const what = stray === 1 ? 'one unexpected word' : `${stray} unexpected words`;
+    return refusedOptions(`${what} on the command line, not shown here: the command is ui serve, followed only by options, each written as --name, a space, then its value (--port 4318)`);
   }
   const tailnet = flags['tailnet-name'];
   if (tailnet !== undefined) {

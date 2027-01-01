@@ -144,7 +144,7 @@ describe('UI-5c (UI5B-1): a login written with an equals sign is never printed b
     if (parsed.ok) throw new Error('expected a refusal');
     const text = parsed.lines.join('\n');
     expect(parsed.lines[0]?.startsWith('REFUSED: one option is written in a form this command does not read')).toBe(true);
-    expect(text).toContain('write each value after a space');
+    expect(text).toContain('write each option as --name, a space, then its value');
     expect(text).not.toContain(OWNER);
     expect(text).not.toContain('desk.owner');
     expect(text).not.toContain('example.com is not offered');
@@ -185,6 +185,43 @@ describe('UI-5c (UI5B-1): a login written with an equals sign is never printed b
     expect(mix.lines.join('\n')).not.toContain('example.com is');
     expect(mix.lines.join('\n')).not.toContain('desk.owner');
     expect(mix.lines.join('\n')).not.toContain('other.user');
+  });
+});
+
+describe('UI-5c (UI5C-G1): a login that arrives as a stray word is never printed back', () => {
+  const cases: ReadonlyArray<readonly [string, readonly string[], string]> = [
+    ['spaces around an equals sign', ['--tailnet-owner', '=', OWNER], 'REFUSED: one unexpected word on the command line, not shown here'],
+    ['one hyphen instead of two', ['-tailnet-owner', OWNER], 'REFUSED: 2 unexpected words on the command line, not shown here'],
+    ['one hyphen and an equals sign', [`-tailnet-owner=${OWNER}`], 'REFUSED: one unexpected word on the command line, not shown here'],
+    ['the login alone, with no option name', [OWNER], 'REFUSED: one unexpected word on the command line, not shown here'],
+  ];
+  for (const [title, tail, first] of cases) {
+    it(`${title}: refused, and no part of the login or of the stray words is in any line`, async () => {
+      const { flags, positionals } = parseArgs(['ui', 'serve', '--port', '0', '--tailnet-name', NAME, ...tail]);
+      const parsed = uiServeOptions(flags, positionals);
+      expect(parsed.ok).toBe(false);
+      if (parsed.ok) throw new Error('expected a refusal');
+      const text = parsed.lines.join('\n');
+      expect(parsed.lines[0]?.startsWith(first)).toBe(true);
+      expect(text).not.toContain(OWNER);
+      expect(text).not.toContain('desk.owner');
+      expect(text).not.toContain('-tailnet-owner=');
+      expect(text).not.toContain('"');
+      const w = await world();
+      const served = await serveUi(ctxFor(w.root, w.inst), flags, positionals);
+      expect(served.code).toBe(1);
+      expect(served.handle).toBeUndefined();
+      expect(served.lines.join('\n')).not.toContain(OWNER);
+    });
+  }
+
+  it('a word in place of serve is counted too, and not printed', () => {
+    const parsed = uiServeOptions({}, ['start', 'now']);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) throw new Error('expected a refusal');
+    expect(parsed.lines[0]?.startsWith('REFUSED: 2 unexpected words on the command line, not shown here')).toBe(true);
+    expect(parsed.lines.join('\n')).not.toContain('start');
+    expect(parsed.lines.join('\n')).not.toContain('now');
   });
 });
 
