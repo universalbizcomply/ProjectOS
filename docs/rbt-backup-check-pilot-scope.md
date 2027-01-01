@@ -411,3 +411,11 @@ this scope, or schedule a follow-up phase.
 A `late-finding` under P9 is handled the same way. It is a defect inside this scope that was found
 after the conformance review, not a new class. It stays in the review record for the gatekeeper and
 the owner; the implementer is not asked to act on it in that run.
+
+## F75 revision, slice 2
+
+- **P3 (supported repositories).** A checkout may now enable `extensions.worktreeConfig` with a git boolean value, and its `config.worktree` file, when present, is read and checked on its own with the same allow-list. `core.repositoryformatversion` 1 is supported with no extension or with this one. Every other extension stays unsupported. Linked worktrees and submodules stay not read: their `.git` pointer is never followed.
+- **T09 (unsupported arrangements).** The new refusals are exercised, each with the file and key it names: link, layout, unreadable, oversize, invalid UTF-8, an extension or format version in `config.worktree`, include, core.worktree, a key not on the list, and a partial clone in either file. Every refused checkout still gets no checkout-dependent git call.
+- **P7 residual 8** (a repository deliberately prepared to redirect Git). The per-working-copy settings file of a supported checkout is now inspected, so it no longer falls in this residual. It still applies to what is not read: linked worktree admin folders, and anything a `.git` pointer names.
+- **P7 residual 9** (git features and settings grammars outside S1). `extensions.worktreeConfig` and format version 1 are now inside S1, with the rules above. Every other extension, and every settings grammar form S1 does not classify, stays outside and stays refused.
+- **Still unread after this revision:** linked worktrees and submodules (a `.git` file, not followed), checkouts with object alternates, and shallow clones. A run over the same roots is still INCOMPLETE and names each of these.

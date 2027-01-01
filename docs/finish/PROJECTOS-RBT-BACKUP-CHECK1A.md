@@ -703,3 +703,7 @@ would otherwise have had.
 | Run 19 | 14 | 7 HIGH, 7 MEDIUM | Text kept for all 14 |
 | Run 20 | 5 | 5 MEDIUM | Ids and severity only |
 | **Total** | **27** | | |
+
+## Note, 2027-01-01: F75 slice 2 (per-working-copy settings)
+
+The backup check now reads checkouts whose settings enable `extensions.worktreeConfig` (the only extension it accepts), with format version 1 allowed, and it reads a plain `config.worktree` file in the git folder under the same allow-list and byte bound. Linked worktrees and submodules are still not read: no `.git` pointer is followed, so no worktree admin folder is ever used as a git folder. Checkouts with object alternates and shallow clones are still not read. The adoption and the "not to be run" status of this phase are unchanged. This note does not change the phase record.

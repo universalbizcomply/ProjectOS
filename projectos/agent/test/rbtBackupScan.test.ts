@@ -38,6 +38,7 @@ import {
   S1_ALLOWED_SETTINGS,
   SELECTION_STATEMENT,
   STATUS_STATEMENT,
+  PREVIOUS_SUPPORTED_STATEMENT,
   SUPPORTED_STATEMENT,
   UNRESOLVED_PREFIX,
   buildReport,
@@ -75,6 +76,7 @@ import {
   type BackupFiles,
   type BackupLimits,
   type BackupReport,
+  type NotRead,
 } from '../src/rbt/backupScan.js';
 
 /**
@@ -1112,8 +1114,9 @@ describe('rbt backup-check over real checkouts', () => {
       expected['r-commondir'] = 'layout';
       writeFileSync(join(make('r-shallow').git, 'shallow'), `${'a'.repeat(40)}\n`);
       expected['r-shallow'] = 'layout';
+      // F75 slice 2: a plain config.worktree is READ, so its own refused key (not a layout refusal) names it.
       writeFileSync(join(make('r-worktree-config').git, 'config.worktree'), '[core]\n\tsparsecheckout = true\n');
-      expected['r-worktree-config'] = 'layout';
+      expected['r-worktree-config'] = 'setting-not-allowed';
       writeFileSync(join(make('r-alternates').git, 'objects', 'info', 'alternates'), `\\\\${UNC}\\objects\n`);
       expected['r-alternates'] = 'layout';
       // SEC-05: an entry of spaces alone is still an entry (a path may be spaces), and so is a blank line.
@@ -1139,7 +1142,8 @@ describe('rbt backup-check over real checkouts', () => {
       make('u-attributes', `${PLAIN_CONFIG}\tattributesFile = attrs\n`);
       expected['u-attributes'] = 'excludes-or-attributes';
       // format.
-      make('v-format-version', PLAIN_CONFIG.replace('repositoryformatversion = 0', 'repositoryformatversion = 1'));
+      // F75 slice 2: version 1 with no extension is read; version 2 is refused.
+      make('v-format-version', PLAIN_CONFIG.replace('repositoryformatversion = 0', 'repositoryformatversion = 2'));
       expected['v-format-version'] = 'format';
       make('v-bare', PLAIN_CONFIG.replace('bare = false', 'bare = true'));
       expected['v-bare'] = 'format';
@@ -1655,6 +1659,172 @@ describe('rbt backup-check over real checkouts', () => {
     },
     T,
   );
+});
+
+/**
+ * F75 SLICE 2: the per-working-copy settings extension (extensions.worktreeConfig) and config.worktree. S1 judges a
+ * hand-made checkout with NO git call, so each case is cheap; the real-git cases are at the end.
+ */
+describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by S1 with no git call', () => {
+  const V1 = '[core]\n\trepositoryformatversion = 1\n\tfilemode = false\n\tbare = false\n';
+  const WT = '[extensions]\n\tworktreeConfig = true\n';
+  /** S1 on a hand-made checkout: its main settings, and an optional config.worktree. */
+  function s1Of(config: string, worktree?: string | Buffer): NotRead | null {
+    const dir = tmp('projectos-rbt-s1-');
+    handRepo(dir, config);
+    if (worktree !== undefined) writeFileSync(join(dir, '.git', 'config.worktree'), worktree);
+    return supportedCheckoutProblem(nodeBackupFiles, dir);
+  }
+  const categoryOf = (config: string, worktree?: string | Buffer): string | null => s1Of(config, worktree)?.category ?? null;
+
+  it('reads extensions.worktreeConfig when it has no subsection and a git boolean value, and with no config.worktree file', () => {
+    for (const line of ['\tworktreeConfig\n', '\tworktreeConfig = true\n', '\tworktreeconfig = FALSE\n', '\tworktreeConfig = 0\n', '\tworktreeConfig = \n']) {
+      expect([line, s1Of(`${V1}[extensions]\n${line}`)]).toEqual([line, null]);
+    }
+    expect(settingsVerdict(`${V1}${WT}`)).toBeNull();
+  });
+
+  it('refuses extensions.worktreeConfig with a subsection, or with a value git does not read as yes or no', () => {
+    for (const bad of ['[extensions "x"]\n\tworktreeConfig = true\n', '[extensions]\n\tworktreeConfig = maybe\n', '[extensions]\n\tworktreeConfig = 0x\n']) {
+      expect([bad, categoryOf(`${V1}${bad}`)]).toEqual([bad, 'format']);
+    }
+  });
+
+  it('refuses every other extension, even one set to false, with or without worktreeConfig beside it', () => {
+    for (const other of ['\tpreciousObjects = false\n', '\trelativeWorktrees = false\n', '\tobjectFormat = sha1\n', '\tworktreeConfig = true\n\tbogus = true\n', '\tnewkey = false\n']) {
+      expect([other, categoryOf(`${V1}[extensions]\n${other}`)]).toEqual([other, 'format']);
+    }
+    expect([categoryOf(`${V1}[extensions]\n\tworktreeConfig = true\n\tpreciousObjects = false\n`)]).toEqual(['format']);
+    expect(categoryOf(`${V1}[extensions "x"]\n\tworktreeConfig = false\n`)).toBe('format');
+  });
+
+  it('reads repositoryformatversion 1 with zero extensions, and with worktreeConfig; refuses 2 and any other value', () => {
+    expect(s1Of(V1)).toBeNull();
+    expect(s1Of(`${V1}${WT}`)).toBeNull();
+    expect(s1Of(PLAIN_CONFIG)).toBeNull();
+    expect(categoryOf(PLAIN_CONFIG.replace('repositoryformatversion = 0', 'repositoryformatversion = 2'))).toBe('format');
+    expect(categoryOf(PLAIN_CONFIG.replace('repositoryformatversion = 0', 'repositoryformatversion = 01'))).toBe('format');
+    // A SECOND VERSION LINE: both values are allowed, so the file is read; a second value of 2 is refused.
+    expect(s1Of(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 1\n`)).toBeNull();
+    expect(categoryOf(`${V1}[core]\n\trepositoryformatversion = 2\n`)).toBe('format');
+  });
+
+  it('judges every line before the verdict: the version and the extension are right in either order, and a bad one is refused in either order', () => {
+    const versionFirst = `${V1}${WT}`;
+    const extensionFirst = '[extensions]\n\tworktreeConfig = true\n[core]\n\trepositoryformatversion = 1\n\tbare = false\n';
+    expect([s1Of(versionFirst), s1Of(extensionFirst)]).toEqual([null, null]);
+    const badVersionFirst = `${V1.replace('= 1', '= 2')}${WT}`;
+    const badExtensionFirst = '[extensions]\n\tpreciousObjects = true\n[core]\n\trepositoryformatversion = 2\n\tbare = false\n';
+    expect([categoryOf(badVersionFirst), categoryOf(badExtensionFirst)]).toEqual(['format', 'format']);
+    // A FORMAT REFUSAL BEFORE AN ALLOW-LIST REFUSAL, either way round: the category does not depend on the line order.
+    expect(categoryOf(`${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n[core]\n\trepositoryformatversion = 2\n`)).toBe('format');
+    expect(categoryOf(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 2\n[filter "x"]\n\tclean = run-me\n`)).toBe('format');
+  });
+
+  it('reads config.worktree whenever it is a plain file, even with the extension off, and an allowed key is read', () => {
+    expect(s1Of(PLAIN_CONFIG, '[user]\n\tname = Someone\n')).toBeNull();
+    expect(s1Of(PLAIN_CONFIG, '')).toBeNull();
+    expect(s1Of(V1, '[user]\n\temail = someone@example.invalid\n')).toBeNull();
+  });
+
+  it('refuses each thing config.worktree may not hold, and names the file and the key', () => {
+    const cases: [string, string, string][] = [
+      ['[core]\n\tworktree = ..\n', 'core.worktree', 'setting-not-allowed'],
+      ['[include]\n\tpath = local.cfg\n', 'include', 'include'],
+      ['[includeIf "gitdir:x/"]\n\tpath = local.cfg\n', 'include', 'include'],
+      ['[extensions]\n\tworktreeConfig = true\n', 'extensions.worktreeConfig', 'format'],
+      ['[core]\n\trepositoryformatversion = 0\n', 'core.repositoryformatversion', 'format'],
+      ['[core]\n\trepositoryformatversion = 1\n', 'core.repositoryformatversion', 'format'],
+      ['[core]\n\tsparsecheckout = true\n', 'core.sparsecheckout', 'setting-not-allowed'],
+      ['[filter "x"]\n\tclean = run-me\n', 'filter.clean', 'setting-not-allowed'],
+      ['[core]\n\tbare = true\n', 'core.bare', 'format'],
+    ];
+    for (const [text, key, category] of cases) {
+      const v = s1Of(PLAIN_CONFIG, text);
+      expect([key, v?.category, v?.kind]).toEqual([key, category, 'unsupported']);
+      expect([key, v?.reason ?? '']).toEqual([key, expect.stringContaining('config.worktree')]);
+      expect([key, v?.reason ?? '']).toEqual([key, expect.stringContaining(key.replace(/^extensions\./, ''))]);
+    }
+    // The same key with the extension ON in config: still refused in config.worktree, which never holds an extension.
+    expect(categoryOf(`${V1}${WT}`, '[extensions]\n\tworktreeConfig = true\n')).toBe('format');
+    expect(categoryOf(V1, '[core]\n\trepositoryformatversion = 1\n')).toBe('format');
+  });
+
+  it('config.worktree as a link, a folder, an unreadable file, an oversize file and invalid UTF-8', () => {
+    // A LINK: refused by the metadata paths, which name config.worktree.
+    const linked = tmp('projectos-rbt-s1-link-');
+    handRepo(linked, PLAIN_CONFIG);
+    const linkPath = join(realpathSync.native(linked), '.git', 'config.worktree');
+    const asLink: BackupFiles = { ...nodeBackupFiles, kindOf: (p) => (p === linkPath ? 'link' : nodeBackupFiles.kindOf(p)) };
+    expect(supportedCheckoutProblem(asLink, linked)).toMatchObject({ kind: 'unsupported', category: 'link' });
+    expect(supportedCheckoutProblem(asLink, linked)?.reason).toContain('config.worktree');
+    // A FOLDER: not a plain file, so a layout refusal.
+    const folder = tmp('projectos-rbt-s1-folder-');
+    handRepo(folder, PLAIN_CONFIG);
+    mkdirSync(join(folder, '.git', 'config.worktree'));
+    expect(supportedCheckoutProblem(nodeBackupFiles, folder)).toMatchObject({ category: 'layout' });
+    // UNREADABLE through the seam: cannot-inspect, and the file is named.
+    const unreadable = tmp('projectos-rbt-s1-unreadable-');
+    handRepo(unreadable, PLAIN_CONFIG);
+    writeFileSync(join(unreadable, '.git', 'config.worktree'), '[user]\n\tname = a\n');
+    const unreadablePath = join(realpathSync.native(unreadable), '.git', 'config.worktree');
+    const cannotRead: BackupFiles = { ...nodeBackupFiles, readBounded: (p, n) => (p === unreadablePath ? { ok: false, problem: 'unreadable' } : nodeBackupFiles.readBounded(p, n)) };
+    expect(supportedCheckoutProblem(cannotRead, unreadable)).toMatchObject({ category: 'cannot-inspect' });
+    expect(supportedCheckoutProblem(cannotRead, unreadable)?.reason).toContain('its config.worktree file cannot be read');
+    // OVERSIZE: over the same byte bound as config (1 MiB), refused.
+    expect(categoryOf(PLAIN_CONFIG, Buffer.alloc(1024 * 1024 + 1, 0x23))).toBe('cannot-inspect');
+    // INVALID UTF-8: strict decoding, as for config.
+    expect(categoryOf(PLAIN_CONFIG, Buffer.from([0x5b, 0x75, 0xff, 0xfe, 0x5d, 0x0a]))).toBe('unclassifiable-settings');
+    expect(s1Of(PLAIN_CONFIG, Buffer.from([0x5b, 0x75, 0xff, 0xfe, 0x5d, 0x0a]))?.reason).toContain('config.worktree');
+  });
+
+  it('a partial-clone key inside config.worktree takes the partial-clone path, and a partial clone keeps its category over a refusal in either file', () => {
+    expect(s1Of(PLAIN_CONFIG, '[extensions]\n\tpartialClone = origin\n')).toMatchObject({ kind: 'partial-clone', category: null });
+    expect(s1Of(PLAIN_CONFIG, '[remote "origin"]\n\tpromisor = true\n')).toMatchObject({ kind: 'partial-clone', category: null });
+    expect(s1Of(PLAIN_CONFIG, '[remote "origin"]\n\tpartialclonefilter = blob:none\n')?.kind).toBe('partial-clone');
+    // config.worktree's partial clone wins over a refusal in config.
+    expect(s1Of(`${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n`, '[extensions]\n\tpartialClone = origin\n')?.kind).toBe('partial-clone');
+    // config's partial clone wins over a refusal in config.worktree.
+    expect(s1Of(`${PLAIN_CONFIG}[extensions]\n\tpartialClone = origin\n`, '[core]\n\tworktree = ..\n')?.kind).toBe('partial-clone');
+  });
+
+  it('config and config.worktree are judged on their own: a refusal in config is named as config, whatever config.worktree holds', () => {
+    const v = s1Of(`${PLAIN_CONFIG}[filter "x"]\n\tclean = run-me\n`, '[user]\n\tname = Someone\n');
+    expect(v?.reason).toContain('its settings file');
+    expect(v?.reason).not.toContain('config.worktree');
+    // And a clean config does not make a refused config.worktree clean.
+    expect(categoryOf(PLAIN_CONFIG, '[include]\n\tpath = x\n')).toBe('include');
+  });
+
+  it('a real checkout git wrote with the extension on and a per-working-copy setting is read by backup-check', () => {
+    const c = clients();
+    g(c.ahead, 'config', 'core.repositoryformatversion', '1');
+    g(c.ahead, 'config', 'extensions.worktreeConfig', 'true');
+    g(c.ahead, 'config', '--worktree', 'user.name', 'Worktree Person');
+    expect(existsSync(join(realpathSync.native(c.ahead), '.git', 'config.worktree'))).toBe(true);
+    const gov = tmp('projectos-rbt-gov-');
+    const out = join(c.base, 'out');
+    const { sys } = watched();
+    expect(check(sys, gov, ['--root', c.root, '--out', out]).code).toBe(0);
+    const report = readReport(out);
+    expect(entryOf(report, 'a-ahead')).toMatchObject({ readable: true, notReadKind: null });
+    expect(report.supportedStatement).toBe(SUPPORTED_STATEMENT);
+  }, 3 * T);
+
+  it('a report written with the statement before this slice is still accepted; the statement this slice writes is in new reports', () => {
+    const c = clients();
+    const gov = tmp('projectos-rbt-gov-');
+    const out = join(c.base, 'out');
+    const { sys } = watched();
+    expect(check(sys, gov, ['--root', c.root, '--out', out]).code).toBe(0);
+    const raw = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')) as Record<string, unknown>;
+    expect(raw['supportedStatement']).toBe(SUPPORTED_STATEMENT);
+    raw['supportedStatement'] = PREVIOUS_SUPPORTED_STATEMENT;
+    expect(reportProblem(raw, BACKUP_LIMITS)).toBeNull();
+    raw['supportedStatement'] = 'Only ordinary checkouts are read, and nothing else.';
+    expect(reportProblem(raw, BACKUP_LIMITS)).toContain('supportedStatement');
+    expect(SUPPORTED_STATEMENT).not.toBe(PREVIOUS_SUPPORTED_STATEMENT);
+  }, 3 * T);
 });
 
 describe('S3: one report contract — every limit round-trips at its boundary and is refused past it, before anything is written', () => {

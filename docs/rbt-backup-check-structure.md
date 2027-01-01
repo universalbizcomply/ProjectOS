@@ -143,3 +143,21 @@ Also required by plan v1.50, in the work as it stands after run 10:
 - It reports together every blocking finding it identified, with the threat (T01 to T20), criterion, file and lines, the defect and the evidence section P8 of the pilot scope file asks for. What may block, and when the review is finished, is set by sections P8 to P10 of that file; anything else is reported as LOW under its section G.
 - A finding that needs an arrangement this file places outside the pilot is LOW and is named as a residual for criterion 18.
 - If the review could not be finished, it says so plainly and names what was not covered.
+
+## F75 revision, slice 2: the per-working-copy settings extension
+
+This revision changes S1 only where it is named here. Nothing else in the five pieces changes.
+
+- The main settings file (`config`) may set `extensions.worktreeConfig`, and only that extension: with no subsection, and with a value git reads as yes or no. Any other `extensions.*` key is refused, even one set to false.
+- `core.repositoryformatversion` may be 0 or 1. Version 1 with no extension at all is read. Any other value is refused.
+- `config.worktree` in the git folder is inspected whenever it is present, even when the extension is off. A link is refused as `link`, a folder or other non-file as `layout`, an unreadable file as `cannot-inspect`. A plain file is read with the same byte bound and strict UTF-8 as `config`, and is parsed in a worktree-config mode that refuses every `extensions.*` key, `core.repositoryformatversion`, includes and `core.worktree`. Otherwise it uses the same allow-list.
+- `config` and `config.worktree` are judged separately and never merged. Partial-clone precedence applies to each: a partial-clone key in either file makes the checkout a partial clone, whatever the other file holds.
+- Every parsed line of a file is inspected before its verdict, so the order of the lines changes the words of a refusal, never whether it is refused.
+- Every "not read" reason names the file and the key that caused it.
+
+Still not read, and why no pointer is followed:
+
+- Linked worktrees and submodules (a `.git` file). Following the pointer would make git run with a worktree's admin folder as its git folder, and the admin folder's own `config.worktree` and other settings are not inspected. So a `.git` file stays "not read (gitdir-pointer)" and nothing it names is followed.
+- Checkouts with object alternates, shallow clones, includes, and replacement refs. These stay refused as before.
+
+The report statement changed: a new report says that an ordinary checkout may turn on the per-working-copy extension and then has its `config.worktree` read too. The report schema is unchanged (`projectos-rbt-backup-check/4`). Carry-out accepts both the statement this revision writes and the statement the earlier reports carry, so reports written before this revision still parse.

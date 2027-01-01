@@ -1169,7 +1169,10 @@ export function gitProblem(what: string, r: ExecResult): string {
 }
 
 const SHA = /^[0-9a-f]{40,64}$/;
-/** A commit id as a supported checkout names one: S1 refuses every `extensions.*` key, so the object format is SHA-1. */
+/**
+ * A commit id as a supported checkout names one: S1 refuses every `extensions.*` key but extensions.worktreeConfig,
+ * which does not change the object format, so the object format is SHA-1.
+ */
 const COMMIT_ID = /^[0-9a-f]{40}$/;
 
 /**
@@ -1265,7 +1268,8 @@ const anySub: KeyRule = Object.freeze({ sub: 'required', value: 'any' });
  * `core.sshCommand`, `core.worktree`, `url.*`, `protocol.*`, `include.*` …) are deliberately absent.
  */
 export const S1_ALLOWED_SETTINGS: Readonly<Record<string, KeyRule>> = Object.freeze({
-  'core.repositoryformatversion': { sub: 'none', value: (v) => v === '0' },
+  // 1 is allowed with no extension at all, and with extensions.worktreeConfig (the one extension S1 reads).
+  'core.repositoryformatversion': { sub: 'none', value: (v) => v === '0' || v === '1' },
   'core.bare': { sub: 'none', value: (v) => gitBool(v) === false },
   'core.filemode': anyNone,
   'core.autocrlf': anyNone,
@@ -1386,15 +1390,29 @@ function settingValueOf(v: string): string | null {
 const isPartialCloneKey = (e: SettingsLine): boolean =>
   (e.section === 'extensions' && e.key === 'partialclone') || (e.section === 'remote' && e.subsection !== null && e.key === 'partialclonefilter');
 
+/** The settings file S1 reads: the main `config`, or `config.worktree` in the git folder (read whenever present). */
+export type SettingsFileName = 'config' | 'config.worktree';
+
+/** The one extension S1 reads: `extensions.worktreeConfig`, in the main `config` only, with a git boolean. */
+const extensionName = (e: SettingsLine): string => (e.subsection === null ? `extensions.${e.key}` : `extensions "${e.subsection}".${e.key}`);
+
 /**
- * THE VERDICT ON A CHECKOUT'S OWN SETTINGS TEXT, or null when it is supported. Criterion 14's partial-clone
- * keys are looked for across the parsed settings FIRST, so a partial clone keeps its own category whatever
- * else its settings hold (`core.repositoryformatversion` 1 with `extensions.partialclone` included).
+ * THE VERDICT ON ONE SETTINGS FILE'S TEXT, or null when it is supported. Three passes over EVERY parsed line, so
+ * the order of the lines in the file changes nothing but the words:
+ *   1. partial-clone keys (criterion 14), first, so a partial clone keeps its own category whatever else its
+ *      settings hold (`core.repositoryformatversion` 1 with `extensions.partialclone` included);
+ *   2. the format and include refusals (includes, excludes and attributes files, extensions, the format version,
+ *      core.bare, core.worktree);
+ *   3. the allow-list.
+ * `config.worktree` (the worktree-config mode) refuses every `extensions.*` key and `core.repositoryformatversion`
+ * as well, and includes; it otherwise uses the same allow-list. The file is named in every reason.
  */
-export function settingsVerdict(text: string): NotRead | null {
+export function settingsVerdict(text: string, file: SettingsFileName = 'config'): NotRead | null {
   const unsupported = (category: UnsupportedCategory, reason: string): NotRead => ({ kind: 'unsupported', category, reason: `not read: unsupported arrangement (${category}): ${reason}` });
+  const where = file === 'config' ? 'its settings file' : 'its config.worktree file';
+  const worktreeMode = file === 'config.worktree';
   const lines = parseSupportedSettings(text);
-  if (lines === null) return unsupported('unclassifiable-settings', 'a line of its settings file is not in a form this check classifies with certainty');
+  if (lines === null) return unsupported('unclassifiable-settings', `a line of ${where} is not in a form this check classifies with certainty`);
   const partial: NotRead = { kind: 'partial-clone', category: null, reason: 'it is a partial clone: reading it could need objects from its remote, so it was not read' };
   // ECC-F4-01: EVERY PARSED LINE IS LOOKED AT FOR A PARTIAL-CLONE KEY BEFORE ANY OTHER VERDICT. A promisor value
   // git does not read as yes or no is noted, and decides only when no line anywhere makes it a partial clone.
@@ -1407,18 +1425,32 @@ export function settingsVerdict(text: string): NotRead | null {
       if (b === null) unclassifiablePromisor = true;
     }
   }
-  if (unclassifiablePromisor) return unsupported('unclassifiable-settings', 'its settings give a remote a promisor value git does not read as yes or no');
+  if (unclassifiablePromisor) return unsupported('unclassifiable-settings', `${where} gives a remote a promisor value git does not read as yes or no`);
+  // THE FORMAT AND INCLUDE REFUSALS, over every line, before any allow-list verdict.
   for (const e of lines) {
     const name = `${e.section}.${e.key}`;
-    if (e.section === 'include' || e.section === 'includeif') return unsupported('include', 'its settings include another settings file; nothing it names is read or followed');
-    if (e.section === 'core' && (e.key === 'excludesfile' || e.key === 'attributesfile')) return unsupported('excludes-or-attributes', `its settings name ${e.key === 'excludesfile' ? 'an excludes file' : 'an attributes file'}`);
-    if (e.section === 'extensions') return unsupported('format', `its settings set ${name}, a repository extension`);
-    if (e.section === 'core' && e.key === 'repositoryformatversion' && e.value !== '0') return unsupported('format', 'its core.repositoryformatversion is not 0');
-    if (e.section === 'core' && e.key === 'bare' && gitBool(e.value) !== false) return unsupported('format', 'its core.bare is not a value git reads as false');
+    if (e.section === 'include' || e.section === 'includeif') return unsupported('include', `${where} includes another settings file; nothing it names is read or followed`);
+    if (e.section === 'core' && (e.key === 'excludesfile' || e.key === 'attributesfile')) return unsupported('excludes-or-attributes', `${where} names ${e.key === 'excludesfile' ? 'an excludes file' : 'an attributes file'}`);
+    if (e.section === 'core' && e.key === 'worktree') return unsupported('setting-not-allowed', `${where} sets core.worktree, which names a work tree elsewhere and is not read`);
+    if (e.section === 'extensions') {
+      // ONLY extensions.worktreeConfig, with no subsection, a git boolean value, in the main config. Anything else is refused, even when false.
+      const readable = !worktreeMode && e.key === 'worktreeconfig' && e.subsection === null && gitBool(e.value) !== null;
+      if (!readable) return unsupported('format', `${where} sets ${extensionName(e)}; only extensions.worktreeConfig with a yes or no value, in the main settings file, is read`);
+    }
+    if (e.section === 'core' && e.key === 'repositoryformatversion') {
+      if (worktreeMode) return unsupported('format', `${where} sets core.repositoryformatversion, which only the main settings file may hold`);
+      if (e.value !== '0' && e.value !== '1') return unsupported('format', `${where} sets core.repositoryformatversion to a value other than 0 or 1`);
+    }
+    if (e.section === 'core' && e.key === 'bare' && gitBool(e.value) !== false) return unsupported('format', `${where} sets core.bare to a value git does not read as false`);
+  }
+  // THE ALLOW-LIST. The extensions were judged above; the allow-list holds none of them.
+  for (const e of lines) {
+    if (e.section === 'extensions') continue;
+    const name = `${e.section}.${e.key}`;
     const rule = S1_ALLOWED_SETTINGS[name];
-    if (rule === undefined) return unsupported('setting-not-allowed', `its settings set ${name}, which is not on the list of settings these tools know to be harmless`);
-    if ((rule.sub === 'none') !== (e.subsection === null)) return unsupported('setting-not-allowed', `its settings set ${name} in a form that is not on the list`);
-    if (rule.value !== 'any' && !rule.value(e.value)) return unsupported('setting-not-allowed', `its settings give ${name} a value that is not on the list`);
+    if (rule === undefined) return unsupported('setting-not-allowed', `${where} sets ${name}, which is not on the list of settings these tools know to be harmless`);
+    if ((rule.sub === 'none') !== (e.subsection === null)) return unsupported('setting-not-allowed', `${where} sets ${name} in a form that is not on the list`);
+    if (rule.value !== 'any' && !rule.value(e.value)) return unsupported('setting-not-allowed', `${where} gives ${name} a value that is not on the list`);
   }
   return null;
 }
@@ -1436,9 +1468,10 @@ function decodeUtf8(bytes: Buffer): string | null {
  * restore check before any git call whose behaviour depends on the checkout's own settings or object store.
  * It makes no git call. Supported: a non-bare checkout with an ordinary local `.git` folder, its own common
  * folder, the standard object store and ref layout, and a readable local settings file every key of which
- * is on `S1_ALLOWED_SETTINGS`. Anything else is not read, with a reason category; nothing an unsupported
- * arrangement points at is followed, resolved or validated. A failed or inconclusive inspection is "not
- * read", never absence.
+ * is on `S1_ALLOWED_SETTINGS`. A `config.worktree` plain file in the git folder, when present, is read and
+ * checked the same way on its own (worktree-config mode, see `settingsVerdict`), whether or not the extension
+ * is on. Anything else is not read, with a reason category; nothing an unsupported arrangement points at is
+ * followed, resolved or validated. A failed or inconclusive inspection is "not read", never absence.
  */
 export function supportedCheckoutProblem(files: BackupFiles, dir: string): NotRead | null {
   const unsupported = (category: UnsupportedCategory, reason: string): NotRead => ({ kind: 'unsupported', category, reason: `not read: unsupported arrangement (${category}): ${reason}` });
@@ -1473,7 +1506,9 @@ export function supportedCheckoutProblem(files: BackupFiles, dir: string): NotRe
   if (at('objects') !== 'directory' || at('refs') !== 'directory') return unsupported('layout', 'its git folder does not have the standard object store and ref layout');
   if (at('commondir') !== 'missing') return unsupported('layout', 'its git folder has a commondir entry, as a linked worktree has');
   if (at('shallow') !== 'missing') return unsupported('layout', 'its git folder has a shallow entry: it is a shallow clone');
-  if (at('config.worktree') !== 'missing') return unsupported('layout', 'its git folder has a config.worktree entry');
+  // config.worktree: missing is fine; a link or an uninspectable entry was refused above; a plain file is read below.
+  const worktreeConfig = at('config.worktree');
+  if (worktreeConfig !== 'missing' && worktreeConfig !== 'file') return unsupported('layout', 'its git folder has a config.worktree entry that is not a plain file');
   const alternates = at('objects/info/alternates');
   if (alternates === 'file') {
     const r = files.readBounded(join(marker, 'objects', 'info', 'alternates'), ALTERNATES_BYTES);
@@ -1504,7 +1539,21 @@ export function supportedCheckoutProblem(files: BackupFiles, dir: string): NotRe
   if (!settings.ok) return unsupported('cannot-inspect', `its settings file cannot be read (${settings.problem})`);
   const text = decodeUtf8(settings.bytes);
   if (text === null) return unsupported('unclassifiable-settings', 'its settings file is not valid UTF-8 text');
-  return settingsVerdict(text);
+  const mainVerdict = settingsVerdict(text, 'config');
+  // config.worktree is validated on its own, with the same byte bound and UTF-8 rule, and never merged with config.
+  let worktreeVerdict: NotRead | null = null;
+  if (worktreeConfig === 'file') {
+    const wt = files.readBounded(join(marker, 'config.worktree'), SETTINGS_BYTES);
+    if (!wt.ok) worktreeVerdict = unsupported('cannot-inspect', `its config.worktree file cannot be read (${wt.problem})`);
+    else {
+      const wtText = decodeUtf8(wt.bytes);
+      worktreeVerdict = wtText === null ? unsupported('unclassifiable-settings', 'its config.worktree file is not valid UTF-8 text') : settingsVerdict(wtText, 'config.worktree');
+    }
+  }
+  // PARTIAL-CLONE PRECEDENCE applies to both files before any other verdict; otherwise config's verdict, then config.worktree's.
+  if (mainVerdict?.kind === 'partial-clone') return mainVerdict;
+  if (worktreeVerdict?.kind === 'partial-clone') return worktreeVerdict;
+  return mainVerdict ?? worktreeVerdict;
 }
 
 /**
@@ -1978,7 +2027,17 @@ export const WALK_STATEMENT =
   'The walk goes into every folder except the git folder of each checkout, told apart by identity and not by name (node_modules included), and does not follow links; the links it found are named.';
 
 export const SUPPORTED_STATEMENT =
+  'Only checkouts with none of the arrangements below are read. An ordinary checkout may turn on the per-working-copy settings extension (extensions.worktreeConfig), and then its config.worktree file is read and checked too. A checkout with an arrangement this tool does not support (a linked worktree or submodule pointer, a link in its git folder, alternates, a shallow clone, an include, a replacement ref, or a setting not on its list) is named as not read, counted, and not copied.';
+
+/**
+ * The text reports written before the worktree-config extension was read carry (projectos-rbt-backup-check/4 is
+ * unchanged). Those reports stay valid: their text was true of what the check read when they were written, and
+ * carry-out accepts either text. A new report always writes SUPPORTED_STATEMENT.
+ */
+export const PREVIOUS_SUPPORTED_STATEMENT =
   'Only ordinary checkouts are read. A checkout with an arrangement this tool does not support (a linked worktree or submodule pointer, a link in its git folder, alternates, a shallow clone, an include, a replacement ref, or a setting not on its list) is named as not read, counted, and not copied.';
+
+const ACCEPTED_SUPPORTED_STATEMENTS: readonly string[] = [SUPPORTED_STATEMENT, PREVIOUS_SUPPORTED_STATEMENT];
 
 export interface ReportTotals {
   readonly checkouts: number;
@@ -2284,9 +2343,10 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
     ['selectionStatement', SELECTION_STATEMENT],
     ['remoteTrackingStatement', REMOTE_TRACKING_STATEMENT],
     ['walkStatement', WALK_STATEMENT],
-    ['supportedStatement', SUPPORTED_STATEMENT],
   ];
   for (const [k, words] of fixed) if (raw[k] !== words) return `the report's ${k} is not in the words this check uses`;
+  const supported = raw['supportedStatement'];
+  if (typeof supported !== 'string' || !ACCEPTED_SUPPORTED_STATEMENTS.includes(supported)) return "the report's supportedStatement is not in the words this check uses";
   const destination = raw['destination'];
   if (destination !== null) {
     if (!textOk(destination)) return `the report names a backup folder longer than ${limits.maxTextLength} characters (maxTextLength)`;
