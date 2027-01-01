@@ -68,6 +68,11 @@ import type { ExecResult, System } from '../system.js';
 
 /** Folders one backup-check visits at most, over all its roots. */
 export const MAX_SCAN_FOLDERS = 200_000;
+/**
+ * The highest folder limit an owner may choose with `--max-folders` (F75 slice 1), and the highest a report may
+ * declare as its `limits.maxFolders`. Well under the runtime's Map capacity (2^24): the walk keeps one entry per folder.
+ */
+export const MAX_SCAN_FOLDERS_CEILING = 2_000_000;
 /** How deep below a root the walk goes; a root is depth 0. */
 export const MAX_SCAN_DEPTH = 64;
 /** Checkouts one report holds at most: backup-check stops at this many and carry-out refuses more. */
@@ -1714,10 +1719,15 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
   // identity and the entry's listed name, never by which visit saw it, so a listing that fails only when the folder is
   // walked again is still named, and one that fails both times is named once.
   const disclosed = new Set<string>();
+  // F75 SLICE 1: A LIST THAT REACHES maxListEntries STOPS THE WALK, named as a scan limit, at once. A list is never grown past
+  // its limit, so the report is written whole and is INCOMPLETE (no card), instead of being refused at the end with nothing written.
+  const listName = `maxListEntries (${limits.maxListEntries})`;
+  let listFull = false;
   const disclose = (list: string[], kind: 'u' | 'l', key: string, path: string): void => {
-    if (disclosed.has(`${kind}:${key}`)) return;
+    if (listFull || disclosed.has(`${kind}:${key}`)) return;
     disclosed.add(`${kind}:${key}`);
     list.push(path);
+    if (unlisted.length >= limits.maxListEntries || links.length >= limits.maxListEntries) listFull = true;
   };
   const cutIds = new Set<string>();
   let cutUnusable = false;
@@ -1768,10 +1778,15 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
       const names = files.listDir(dir);
       if (names === null) {
         disclose(unlisted, 'u', dirKey, dir);
+        if (listFull) {
+          reached.add(listName);
+          break scan;
+        }
         continue;
       }
       const children: string[] = [];
       for (const name of [...names].sort()) {
+        if (listFull) break;
         const child = join(dir, name);
         const kind = files.kindOf(child);
         if (kind === 'link') {
@@ -1802,6 +1817,10 @@ export function findCheckouts(files: BackupFiles, roots: readonly string[], limi
           continue;
         }
         children.push(child);
+      }
+      if (listFull) {
+        reached.add(listName);
+        break scan;
       }
       for (let i = children.length - 1; i >= 0; i -= 1) pending.push({ dir: children[i] as string, depth: depth + 1 });
     }
@@ -2275,8 +2294,19 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   if (core.canonicalJson(raw['shown']) !== core.canonicalJson(reportShownLines(totals))) return 'the report’s shown counts are not the ones its totals give';
   // F05 / T14: EACH SCAN LIMIT NAMED IS EXACTLY ONE THE LIMITS GIVE (the declared limits are checked equal to these
   // below), and each is named once. The scan itself names each limit once, from a set.
-  const declaredLimitNames = new Set<string>([`maxFolders (${limits.maxFolders})`, `maxDepth (${limits.maxDepth})`, `maxCheckouts (${limits.maxCheckouts})`]);
-  if (reached.some((l) => !declaredLimitNames.has(l))) return 'the report names a scan limit this check never names';
+  // F75 SLICE 1: THE ONE LIMIT AN OWNER CHOOSES is the report's own `limits.maxFolders`: a whole number from 1 to the ceiling.
+  // The names built from it are that value's, so a scan limit naming any other maxFolders value is refused.
+  const declared = raw['limits'];
+  if (!isObj(declared)) return 'the report does not name its limits';
+  const declaredFolders = declared['maxFolders'];
+  if (typeof declaredFolders !== 'number' || !Number.isSafeInteger(declaredFolders) || declaredFolders < 1 || declaredFolders > MAX_SCAN_FOLDERS_CEILING) {
+    return `the report's maxFolders is not a whole number from 1 to ${MAX_SCAN_FOLDERS_CEILING} (maxFolders)`;
+  }
+  const declaredLimitNames = new Set<string>([`maxFolders (${declaredFolders})`, `maxDepth (${limits.maxDepth})`, `maxCheckouts (${limits.maxCheckouts})`, `maxListEntries (${limits.maxListEntries})`]);
+  if (reached.some((l) => !declaredLimitNames.has(l))) {
+    if (reached.some((l) => l.startsWith('maxFolders ('))) return `the report names a scan limit this check never names: a maxFolders that is not its own declared maxFolders (${declaredFolders})`;
+    return 'the report names a scan limit this check never names';
+  }
   if (new Set(reached).size !== reached.length) return 'the report names a scan limit twice';
   for (const k of Object.keys(raw)) if (!REPORT_KEYS.has(k)) return `the report holds a field the check never writes (${k.slice(0, 40)})`;
   const fixed: [string, string][] = [
@@ -2299,10 +2329,9 @@ export function reportProblem(raw: unknown, limits: BackupLimits): string | null
   if (!textList(roots, limits.maxRoots)) return `the report has a root that is not text within ${limits.maxTextLength} characters (maxTextLength)`;
   if (roots.some((r) => localAbsoluteProblem(r) !== null)) return 'the report has a root that is not a full local path';
   if (!textOk(raw['createdAt'])) return `the report has no time within ${limits.maxTextLength} characters (maxTextLength)`;
-  if (!isObj(raw['limits'])) return 'the report does not name its limits';
-  // F05: THE DECLARED LIMITS ARE THE CONTRACT'S, every one of them and nothing else. Checked last, so a
-  // report past one limit is refused by that limit's name first.
-  if (core.canonicalJson(raw['limits']) !== core.canonicalJson(limitsRecordOf(limits))) return 'the report declares limits that are not the ones this check and carry-out share';
+  // F05: THE DECLARED LIMITS ARE THE CONTRACT'S, every one of them and nothing else, with maxFolders the report's own
+  // (checked above). Checked last, so a report past one limit is refused by that limit's name first.
+  if (core.canonicalJson(declared) !== core.canonicalJson(limitsRecordOf({ ...limits, maxFolders: declaredFolders }))) return 'the report declares limits that are not the ones this check and carry-out share';
   return null;
 }
 

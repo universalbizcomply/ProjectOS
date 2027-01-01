@@ -1,7 +1,7 @@
 /**
  * `projectos rbt` — RBT Systems tools (PROJECTOS-RBT-BACKUP-CHECK1A).
  *
- *   projectos rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>]
+ *   projectos rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>] [--max-folders N]
  *
  * READ-ONLY TOWARDS EVERY CHECKOUT IT LOOKS AT (see rbt/backupScan.ts). It writes exactly one new file,
  * `report.json`, into `--out`, and with `--card` one card input file for `projectos inbox create --file`.
@@ -30,6 +30,8 @@ import type { CommandContext, CommandResult } from '../context.js';
 import {
   BACKUP_LIMITS,
   IDENTITY_NOT_READ,
+  MAX_SCAN_FOLDERS,
+  MAX_SCAN_FOLDERS_CEILING,
   Ledger,
   MARKER_NOT_INSPECTED,
   REPORT_FILE,
@@ -60,9 +62,10 @@ import { dirname, join } from 'node:path';
 
 export const RBT_USAGE: readonly string[] = [
   'Usage:',
-  '  projectos rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>]',
+  '  projectos rbt backup-check --root <dir> [--root <dir> ...] --out <dir> [--card <file> --dest <dir>] [--max-folders N]',
   '      Read the git checkouts under each root (read-only) and write report.json to --out.',
   '      With --card, also write the card input for `projectos inbox create --file`, naming --dest as the backup folder.',
+  `      --max-folders N: folders the walk may visit, a whole number from 1 to ${MAX_SCAN_FOLDERS_CEILING} with no sign, space or leading zero (default ${MAX_SCAN_FOLDERS}).`,
   '      Every path is a full local path: a network share or a device is refused.',
 ];
 
@@ -94,9 +97,13 @@ interface BackupArgs {
   readonly out: string;
   readonly card: string | null;
   readonly dest: string | null;
+  /** The folder limit the owner chose, or null for the contract's default (F75 slice 1). */
+  readonly maxFolders: number | null;
 }
 
-const KNOWN = ['root', 'out', 'card', 'dest'];
+const KNOWN = ['root', 'out', 'card', 'dest', 'max-folders'];
+/** A strict positive decimal: no sign, no space, no leading zero. Checked before any value is used. */
+const WHOLE_FOLDERS = /^[1-9][0-9]*$/;
 
 /** `--root` may repeat; every other flag is given once, and every flag needs a value. */
 function parseBackupArgs(argv: readonly string[]): { ok: true; args: BackupArgs } | { ok: false; problem: string } {
@@ -119,7 +126,14 @@ function parseBackupArgs(argv: readonly string[]): { ok: true; args: BackupArgs 
   const card = once['card'] ?? null;
   const dest = once['dest'] ?? null;
   if ((card === null) !== (dest === null)) return { ok: false, problem: '--card and --dest go together: the card names the folder the copies are written to' };
-  return { ok: true, args: { roots, out, card, dest } };
+  const folders = once['max-folders'];
+  let maxFolders: number | null = null;
+  if (folders !== undefined) {
+    if (!WHOLE_FOLDERS.test(folders)) return { ok: false, problem: `--max-folders takes a whole number of folders from 1 to ${MAX_SCAN_FOLDERS_CEILING}, with no sign, space or leading zero` };
+    maxFolders = Number(folders);
+    if (maxFolders > MAX_SCAN_FOLDERS_CEILING) return { ok: false, problem: `--max-folders is more than the ceiling of ${MAX_SCAN_FOLDERS_CEILING} folders` };
+  }
+  return { ok: true, args: { roots, out, card, dest, maxFolders } };
 }
 
 /**
@@ -164,7 +178,9 @@ function backupCheckIn(ctx: CommandContext, argv: readonly string[], deps: RbtCo
   const a = parsed.args;
   const given = givenPathProblem(a);
   if (given !== null) return refused(`${given}; nothing was read`);
-  const { files, limits } = deps;
+  const { files } = deps;
+  // F75 SLICE 1: THE FOLDER LIMIT THE OWNER CHOSE (default: the contract's), recorded in the report as `limits.maxFolders`.
+  const limits: BackupLimits = a.maxFolders === null ? deps.limits : { ...deps.limits, maxFolders: a.maxFolders };
   // THE REPORT CONTRACT'S ROOT LIMIT (S3), before anything is read.
   if (a.roots.length > limits.maxRoots) return refused(`more than ${limits.maxRoots} roots were named (maxRoots); nothing was read`);
   const governedPlace = placeOf(files, ctx.root);
