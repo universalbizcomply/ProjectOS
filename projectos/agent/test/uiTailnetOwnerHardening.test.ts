@@ -81,8 +81,12 @@ interface Raw {
   readonly body: string;
 }
 
-/** Every response in the bytes a socket returned, in order. Each one's body is cut by its Content-Length. */
-function parseResponses(text: string): Raw[] {
+/**
+ * Every response in the bytes a socket returned, in order. Each one's body is cut by its Content-Length. With `whole`, a
+ * response counts only once every byte of its declared body has arrived (UI-5d, PR128-04): a head with part of its body is
+ * not yet a response. `whole` is for GET replies only, since a HEAD reply declares a length and sends no body.
+ */
+function parseResponses(text: string, whole = false): Raw[] {
   const out: Raw[] = [];
   let rest = text;
   while (rest.length > 0) {
@@ -96,6 +100,7 @@ function parseResponses(text: string): Raw[] {
       if (colon > 0) headers[line.slice(0, colon).toLowerCase()] = line.slice(colon + 1).trim();
     }
     const length = Number(headers['content-length'] ?? '0');
+    if (whole && rest.length < split + 4 + length) break;
     out.push({ status, headers, body: rest.slice(split + 4, split + 4 + length) });
     rest = rest.slice(split + 4 + length);
   }
@@ -533,13 +538,14 @@ describe('UI-5c: each request on a reused connection is judged on its own', () =
       let sentSecond = false;
       sock.on('data', (chunk: Buffer) => {
         text += chunk.toString('latin1');
-        if (!sentSecond && parseResponses(text).length === 1) {
+        // The second request goes out only when the WHOLE first reply is in: its head and every byte of its declared body.
+        if (!sentSecond && parseResponses(text, true).length === 1) {
           sentSecond = true;
           sock.write(last(keyless));
         }
       });
       sock.on('error', () => undefined);
-      sock.on('close', () => resolve(parseResponses(text).map((r) => r.status)));
+      sock.on('close', () => resolve(parseResponses(text, true).map((r) => r.status)));
     });
     expect(statuses).toEqual([200, 401]);
     expect(c.html).toBe(1);
@@ -682,5 +688,95 @@ describe('UI-5c: a real checkout takes no note from a signed-in owner', () => {
     expect(page.headers[CORP]).toBe('same-origin');
     expect(page.body).not.toContain('<form');
     expect(page.body).not.toContain(OWNER);
+  });
+});
+
+describe('UI-5d (PR128-04): the reply reader, a 500 the page writes, and font requests to a real font path', () => {
+  const FONT = '/fonts/public-sans-400.woff2';
+
+  it('the whole-body reader does not count a reply whose declared body has not all arrived', () => {
+    const head = 'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n';
+    expect(parseResponses(`${head}12345`, true)).toEqual([]);
+    expect(parseResponses(`${head}123456789`, true)).toEqual([]);
+    expect(parseResponses(`${head}1234567890`, true).map((r) => r.body)).toEqual(['1234567890']);
+    expect(parseResponses(`${head}1234567890${head}123`, true).map((r) => r.body)).toEqual(['1234567890']);
+    // Without the flag the old reading stands: a head alone is taken as a reply (this is what a HEAD reply looks like).
+    expect(parseResponses(`${head}12345`).map((r) => r.status)).toEqual([200]);
+  });
+
+  async function failing(tailnet: boolean): Promise<UiHandle> {
+    const app: UiApp = {
+      html: async () => {
+        throw new Error('the page cannot be built in this test');
+      },
+      review: async () => ({ status: 200, html: '' }),
+      send: async () => ({ status: 303, location: '/' }),
+      refuse: () => undefined,
+    };
+    const h = await startUiServer({ port: 0, app, ...(tailnet ? { tailnetName: NAME, tailnetOwner: OWNER } : {}) });
+    open.push(h);
+    return h;
+  }
+
+  it('a 500 the read-only copy writes carries the resource-policy header, by identity and by key', async () => {
+    const h = await failing(true);
+    const byIdentity = await raw(h.port, 'GET / HTTP/1.1', idLines());
+    expect(byIdentity.status).toBe(500);
+    expect(byIdentity.body).toBe('The page could not be built.');
+    expect(byIdentity.headers['cross-origin-resource-policy']).toBe('same-origin');
+    const byKey = await raw(h.port, 'GET / HTTP/1.1', [`Host: ${NAME}`, `Authorization: ${basicOf(h.key)}`]);
+    expect(byKey.status).toBe(500);
+    expect(byKey.headers['cross-origin-resource-policy']).toBe('same-origin');
+  });
+
+  it('a 500 the ordinary copy writes does not carry it', async () => {
+    const h = await failing(false);
+    const r = await raw(h.port, 'GET / HTTP/1.1', [`Host: 127.0.0.1:${h.port}`, `Authorization: ${basicOf(h.key)}`]);
+    expect(r.status).toBe(500);
+    expect(r.headers['cross-origin-resource-policy']).toBeUndefined();
+  });
+
+  it.each([
+    ['cors', 'font'],
+    ['no-cors', 'font'],
+  ])('the page\'s own font request (same-origin, %s, %s) to a real font path is answered with the font', async (mode, dest) => {
+    const { h, c } = await readOnly();
+    const r = await raw(h.port, `GET ${FONT} HTTP/1.1`, idLines(fetchLines('same-origin', mode, dest)));
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('font/woff2');
+    expect(r.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(Number(r.headers['content-length'])).toBeGreaterThan(1000);
+    expect(r.body.length).toBe(Number(r.headers['content-length']));
+    expect(r.body.slice(0, 4)).toBe('wOF2');
+    expect(c.html).toBe(0);
+  });
+
+  it.each([
+    ['cross-site', 'cors'],
+    ['cross-site', 'no-cors'],
+    ['same-site', 'cors'],
+  ])('a font request marked %s (%s) to the same real font path is refused on the identity path, with no font bytes', async (site, mode) => {
+    const { h, c } = await readOnly();
+    const r = await raw(h.port, `GET ${FONT} HTTP/1.1`, idLines(fetchLines(site, mode, 'font')));
+    expect(r.status).toBe(403);
+    expect(r.body).toBe('Forbidden');
+    expect(r.headers['content-type']).not.toBe('font/woff2');
+    expect(r.headers['www-authenticate']).toBeUndefined();
+    expect(r.headers['cross-origin-resource-policy']).toBe('same-origin');
+    expect(c.html).toBe(0);
+  });
+
+  it('the same cross-site font request with the key and no identity is answered as before UI-5c: the rule is on the identity path only', async () => {
+    const { h } = await readOnly();
+    const r = await raw(h.port, `GET ${FONT} HTTP/1.1`, [`Host: ${NAME}`, `Authorization: ${basicOf(h.key)}`, ...fetchLines('cross-site', 'cors', 'font')]);
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('font/woff2');
+  });
+
+  it('a font request with no fetch headers at all is answered as before', async () => {
+    const { h } = await readOnly();
+    const r = await raw(h.port, `GET ${FONT} HTTP/1.1`, idLines());
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('font/woff2');
   });
 });

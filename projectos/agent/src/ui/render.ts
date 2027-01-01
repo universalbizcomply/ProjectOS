@@ -514,6 +514,11 @@ function backupStateText(c: core.DecisionCard, asOf: string): string {
   }
 }
 
+/** The sentence under the backup line when a backup-copy card was read (UI-5a). */
+const BACKUP_CARD_NOTE = "This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.";
+/** UI-5d: the same place when there is no backup-copy card among the checkout's cards. It names no card. */
+const NO_BACKUP_CARD_NOTE = 'There is no safety-copy card to read. This does not show whether a copy was made, and it is not a check of the backup itself.';
+
 /**
  * The one backup line, for the newest backup-copy card by its parsed instant (an unreadable time sorts oldest; equal instants
  * are decided by id). `cards` are the checkout's own cards. Cards only: it is not a check of the backup itself (UI-5a).
@@ -530,7 +535,9 @@ function backupLineOf(cards: readonly core.DecisionCard[], inboxOk: boolean, asO
     }, null);
   // With no readable clock no expiry can be judged, so no state is stated (the page's usual unreadable-time wording).
   const said = Number.isNaN(Date.parse(asOf)) ? 'the time could not be read' : newest === null ? 'none recorded' : backupStateText(newest, asOf);
-  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.</p>`;
+  // UI-5d: with no backup-copy card there is no card state to speak of, so the second sentence does not name one.
+  const note = newest === null ? NO_BACKUP_CARD_NOTE : BACKUP_CARD_NOTE;
+  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">${note}</p>`;
 }
 
 /**
@@ -929,7 +936,10 @@ export function renderPage(view: PageView): string {
     '<main class="main">',
     phone ? `<p class="muted read-line">Page read at ${exactTime(asOf)}.</p>` : '',
     `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
-    '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
+    // UI-5d (PR124-05): the phone copy cannot run a terminal command, so it names the computer and shows no command.
+    phone
+      ? '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. Stop everything at your computer.</p></div>'
+      : '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
     `<p class="muted read-line">${view.readOnlyName === undefined ? 'Read-only, except the note box.' : 'Read-only. Notes cannot be sent from this copy.'} <a href="/">Refresh</a></p>`,
     // PK-1: one plain link, no script. Only on the phone copy, and only when the check routes are served.

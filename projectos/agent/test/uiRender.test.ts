@@ -647,3 +647,91 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
     expect(html).not.toContain('This page is read-only on your phone.');
   });
 });
+
+describe('UI-5d: the stop hint on the phone copy, the backup line with no card, and the 24-hour edge to the millisecond', () => {
+  const ORDINARY_STOP = '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>';
+  const PHONE_STOP = '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. Stop everything at your computer.</p></div>';
+  const CARD_NOTE = "This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.";
+  const NO_CARD_NOTE = 'There is no safety-copy card to read. This does not show whether a copy was made, and it is not a check of the backup itself.';
+  const backupCard = (state: core.CardState = 'approved') =>
+    card({ id: 'card_bkp00009', what: 'Copy the notes', state, createdAt: '2026-12-26T08:00:00Z', expiresAt: at(30, 0), kind: BACKUP_CARD_KIND }, { kind: BACKUP_CARD_KIND });
+  /** An instant `ms` milliseconds after the fixed clock, as UTC text with its milliseconds. */
+  const atMs = (ms: number): string => new Date(Date.parse(NOW) + ms).toISOString();
+  const DAY = 86_400_000;
+
+  it('PR124-05: the phone copy names the computer for the stop and shows no terminal command for it', () => {
+    const phone = renderPage(snap({ readOnlyName: PHONE }));
+    expect(phone).toContain(PHONE_STOP);
+    expect(phone).not.toContain('projectos stop engage');
+    expect(phone).not.toContain('In a terminal');
+    expect(phone.split('class="stop-preview"').length).toBe(2);
+  });
+
+  it('PR124-05: the ordinary page keeps its stop preview, command included, exactly as before', () => {
+    const ordinary = renderPage(snap());
+    expect(ordinary).toContain(ORDINARY_STOP);
+    expect(ordinary).not.toContain('Stop everything at your computer.');
+    expect(ordinary.split('class="stop-preview"').length).toBe(2);
+  });
+
+  it('with no safety-copy card the second sentence names no card, on both copies', () => {
+    for (const over of [{}, { readOnlyName: PHONE }] as Array<Partial<PageView>>) {
+      const html = renderPage(snap({ cards: [card({ id: 'card_wait0002', what: 'Other' })], ...over }));
+      expect(backupLineText(html)).toBe('Safety copy, last recorded: none recorded.');
+      expect(html).toContain(`<p>Safety copy, last recorded: none recorded.</p><p class="muted">${NO_CARD_NOTE}</p>`);
+      expect(html).not.toContain("the card's recorded state");
+      const empty = renderPage(snap({ cards: [], ...over }));
+      expect(empty).toContain(NO_CARD_NOTE);
+      expect(empty).not.toContain("the card's recorded state");
+    }
+  });
+
+  it('with a safety-copy card the second sentence is the card wording, unchanged, in every state, on both copies', () => {
+    for (const state of ['waiting', 'approved', 'done', 'failed', 'rejected', 'returned', 'void', 'expired'] as core.CardState[]) {
+      for (const over of [{}, { readOnlyName: PHONE }] as Array<Partial<PageView>>) {
+        const html = renderPage(snap({ cards: [backupCard(state)], ...over }));
+        expect([state, html.includes(`.</p><p class="muted">${CARD_NOTE}</p>`)]).toEqual([state, true]);
+        expect([state, html.includes('There is no safety-copy card to read.')]).toEqual([state, false]);
+      }
+    }
+  });
+
+  it('with no safety-copy card and an unreadable clock, no card is named either', () => {
+    const html = renderPage(snap({ asOf: 'not a time', cards: [] }));
+    expect(backupLineText(html)).toBe('Safety copy, last recorded: the time could not be read.');
+    expect(html).toContain(NO_CARD_NOTE);
+    expect(html).not.toContain("the card's recorded state");
+  });
+
+  it('with the inbox unavailable the line is the unavailable one, with neither second sentence', () => {
+    const html = renderPage(snap({ integrity: { ok: false, reason: 'x' }, cards: [backupCard()] }));
+    expect(backupLineText(html)).toBe('Safety copy: not read, because the inbox is unavailable.');
+    expect(html).not.toContain(CARD_NOTE);
+    expect(html).not.toContain(NO_CARD_NOTE);
+  });
+
+  it('the 24-hour count is inclusive at exactly 24 hours: one millisecond less counts, exactly 24 hours counts, one millisecond more does not', () => {
+    const wait = (id: string, expiresAt: string) => card({ id, what: `Item ${id}`, expiresAt });
+    const soon = (expiresAt: string): boolean => renderPage(snap({ cards: [wait('card_edge0001', expiresAt)] })).includes('1 decision expires within 24 hours.');
+    const any = (expiresAt: string): boolean => renderPage(snap({ cards: [wait('card_edge0001', expiresAt)] })).includes('within 24 hours');
+    expect(atMs(DAY - 1)).toBe('2026-12-28T09:59:59.999Z');
+    expect(atMs(DAY)).toBe('2026-12-28T10:00:00.000Z');
+    expect(atMs(DAY + 1)).toBe('2026-12-28T10:00:00.001Z');
+    expect(soon(atMs(DAY - 1))).toBe(true);
+    expect(soon(atMs(DAY))).toBe(true);
+    expect(any(atMs(DAY + 1))).toBe(false);
+    // One second either side, in the form without milliseconds, agrees.
+    expect(soon('2026-12-28T09:59:59Z')).toBe(true);
+    expect(soon('2026-12-28T10:00:00Z')).toBe(true);
+    expect(any('2026-12-28T10:00:01Z')).toBe(false);
+    // Three cards astride the edge: the two at or inside 24 hours are counted, the one a millisecond over is not.
+    const three = renderPage(snap({ cards: [wait('card_edge0001', atMs(DAY - 1)), wait('card_edge0002', atMs(DAY)), wait('card_edge0003', atMs(DAY + 1))] }));
+    expect(three).toContain('2 decisions expire within 24 hours.');
+  });
+
+  it('the near edge: a card one millisecond from expiry is still counted, and a card expiring at the page time itself is not', () => {
+    const wait = (id: string, expiresAt: string) => card({ id, what: `Item ${id}`, expiresAt });
+    expect(renderPage(snap({ cards: [wait('card_edge0001', atMs(1))] }))).toContain('1 decision expires within 24 hours.');
+    expect(renderPage(snap({ cards: [wait('card_edge0001', atMs(0))] }))).not.toContain('within 24 hours');
+  });
+});
