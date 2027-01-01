@@ -3,9 +3,13 @@
  * request in this order, with nothing done before an earlier check passes:
  *
  *   1. THE OWNER'S IDENTITY (UI-5b), READ-ONLY INSTANCE ONLY: when the instance has a tailnet name AND an owner login, and the
- *      request has exactly one `tailscale-user-login` header whose value is that login, and its Host is the tailnet name form,
- *      the request is accepted WITHOUT a key. It is then judged by steps 2 to 4 as usual. Any other case falls through to step 2.
- *      A request accepted here never reaches the key guard, so it is never counted toward, or refused by, the lockout.
+ *      request has exactly one Host header, in the tailnet name form, and exactly one `tailscale-user-login` header whose value
+ *      is that login, the request is accepted WITHOUT a key. Step 2 is skipped for it, and it is then judged by steps 3 to 5 as
+ *      usual (a note POST is refused at step 4). Any other case falls through to step 2. A request accepted here never reaches
+ *      the key guard, so it is never counted toward, or refused by, the lockout. The lockout is skipped ONLY on this path: a
+ *      request to the loopback address of the same instance, from the owner's own computer, is a key request like any other.
+ *      UI-5c: a request accepted here that a browser marks as made by ANOTHER site, and that is not a top-level navigation, is
+ *      refused with 403 at once (see crossSiteSubrequest). The key is not read for it, and it is not counted by the lockout.
  *   2. THE KEY (auth.ts, N1): `Authorization: Basic` with user `owner` and the process key, for EVERY request that step 1 did not
  *      accept. Missing or wrong: 401 with an empty body. Too many wrong keys: 429 for the rest of the minute.
  *   3. THE HOST (N2): exactly one Host header, exactly `127.0.0.1:<port>`. `localhost` is refused, for reads as well. UI-4: a
@@ -18,7 +22,9 @@
  *      an optional `charset=utf-8` and nothing else; the body is read to at most 32 KiB, cut off mid-stream, with a read
  *      time limit; the form has exactly the one field its path takes. Any failure: 403, nothing written, no detail.
  *
- * Every response carries `Cache-Control: no-store`. The key is never in a response, a redirect or a log line.
+ * Every response carries `Cache-Control: no-store`. The key is never in a response, a redirect or a log line. UI-5c: every
+ * response a READ-ONLY instance writes also carries `Cross-Origin-Resource-Policy: same-origin` (the ordinary instance is
+ * unchanged). A reply Node itself writes for a request it cannot parse (400) never reaches this file and carries neither.
  * The app (page.ts) decides what a page or a note says; this file decides only whether a request may reach it.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -63,15 +69,25 @@ export const OWNER_LOGIN_MAX = 254;
 export const TAILSCALE_LOGIN_HEADER = 'tailscale-user-login';
 
 /**
+ * UI-5c (PR126-02): the only characters a login may be made of: the visible ASCII characters, U+0021 to U+007E, without the
+ * comma. So no space, no tab, no C0 or C1 control, no DEL, no comma (a comma is how two header values are joined), and nothing
+ * outside ASCII. Nothing outside ASCII is taken because Node hands a header value over one byte per character, so a login with
+ * such a character could never equal the header Tailscale sends for it, and could equal the header of a different login.
+ */
+const OWNER_LOGIN_CHARS = /^[\u0021-\u002b\u002d-\u007e]+$/;
+
+/**
  * UI-5b: why a `--tailnet-owner` value is refused, or null when it is usable. Plain words, and no part of the value is echoed.
- * Refused: not a string, empty, longer than OWNER_LOGIN_MAX, any control character or whitespace, and anything other than
+ * Refused: not a string, empty, longer than OWNER_LOGIN_MAX, any character outside OWNER_LOGIN_CHARS, and anything other than
  * exactly one `@` with a non-empty part on each side.
  */
 export function ownerLoginProblem(value: unknown): string | null {
   if (typeof value !== 'string') return '--tailnet-owner needs a login, for example owner@example.com';
   if (value.length === 0) return '--tailnet-owner must not be empty';
   if (value.length > OWNER_LOGIN_MAX) return `--tailnet-owner must be at most ${OWNER_LOGIN_MAX} characters`;
-  if (/[\u0000-\u001f\u007f]/.test(value) || /\s/.test(value)) return '--tailnet-owner must not contain spaces or control characters';
+  if (!OWNER_LOGIN_CHARS.test(value)) {
+    return '--tailnet-owner must be made of plain visible characters only: no spaces, no commas, no control characters, and no accented or non-English letters';
+  }
   const parts = value.split('@');
   if (parts.length !== 2 || (parts[0] ?? '') === '' || (parts[1] ?? '') === '') {
     return '--tailnet-owner must be a login with exactly one @, for example owner@example.com, with text on both sides';
@@ -81,11 +97,16 @@ export function ownerLoginProblem(value: unknown): string | null {
 
 /**
  * UI-5b: the login as the start-up lines may show it, because start-up output may be logged. The first character, then three
- * stars, then the domain part from the `@` on (for example `o***@example.com`). The whole login is never printed.
+ * stars, then the `@` and the domain part (for example `o***@example.com`). The whole login is never printed. UI-5c (PR126-01):
+ * a login that already has that shape (`o***@example.com`) would be printed whole, so it is shown with no first character
+ * (`***@example.com`).
  */
 export function maskedOwnerLogin(login: string): string {
   const at = login.indexOf('@');
-  return `${login.slice(0, 1)}***${at < 0 ? '' : login.slice(at)}`;
+  const domain = at < 0 ? '' : login.slice(at);
+  const masked = `${login.slice(0, 1)}***${domain}`;
+  // The second form is one character shorter than a login of the first form, so it can never be that login.
+  return masked !== login ? masked : `***${domain}`;
 }
 
 /**
@@ -214,6 +235,31 @@ function ownerSignedIn(req: IncomingMessage, ctx: Ctx): boolean {
   if (seen !== 1 || value === undefined) return false;
   return sameSecret(value, ctx.ownerLogin);
 }
+
+/**
+ * UI-5c (UI5B-2): true when a browser says this request was made by ANOTHER site and is not the owner opening the page.
+ * It is asked ONLY for a request the owner's identity has just accepted, and the exact rule is:
+ *
+ *   - `Sec-Fetch-Site` absent: false. A browser that sends no such header, and every non-browser client, is judged as before.
+ *   - `Sec-Fetch-Site` exactly `same-origin` (the page's own fonts and its timed refresh) or exactly `none` (a typed address,
+ *     a bookmark, a home-screen icon): false.
+ *   - ANY other value (`cross-site`, `same-site`, a value repeated and so joined with a comma, an unknown word): true, UNLESS
+ *     `Sec-Fetch-Mode` is exactly `navigate` AND `Sec-Fetch-Dest` is exactly `document`. That one exception is a link to the
+ *     page followed from another site or another app, which opens it as the top-level page and must keep working.
+ *
+ * So an image, script, style, fetch, frame or form that another site points at this page gets 403 and builds nothing.
+ * `same-site` is refused with `cross-site` because another machine on the same tailnet is the same site, not the same origin.
+ * These headers are set by the browser and a page cannot change them; a program that is not a browser can send anything, and
+ * this rule is not a defence against one (that is UI5B-R1).
+ */
+export function crossSiteSubrequest(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (site === undefined || site === 'same-origin' || site === 'none') return false;
+  return !(req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document');
+}
+
+/** UI-5c: the one header a read-only instance adds to every response it writes. Another site cannot load the response as a resource. */
+export const READ_ONLY_RESOURCE_POLICY: readonly [string, string] = ['Cross-Origin-Resource-Policy', 'same-origin'];
 
 function reply(res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { ...UI_SECURITY_HEADERS, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...extra });
@@ -380,7 +426,11 @@ async function answer(server: Server, req: IncomingMessage, res: ServerResponse,
 
   // 1. THE OWNER'S IDENTITY (UI-5b, read-only instance only). An accepted request skips the key guard entirely, so it is neither
   // counted nor refused by the lockout. Anything else falls through to the key, exactly as before.
-  if (!ownerSignedIn(req, ctx)) {
+  if (ownerSignedIn(req, ctx)) {
+    // UI-5c: another site's subrequest, riding on the owner's device, is refused here. Nothing is built, the key is not read
+    // (no key prompt is sent), and the key guard is not touched, so the refusal is not counted toward the lockout.
+    if (crossSiteSubrequest(req)) return reply(res, 403, TEXT, 'Forbidden', head);
+  } else {
     // 2. THE KEY, for every request. A refusal has no body and names no reason beyond the status.
     const verdict = ctx.guard.check(req.headers.authorization);
     if (verdict === 'locked') {
@@ -455,6 +505,8 @@ export function startUiServer(opts: UiServerOptions): Promise<UiHandle> {
     ownerLogin: opts.tailnetOwner,
   };
   const server: Server = createServer((req, res) => {
+    // UI-5c: set before anything is judged, so every status this instance writes carries it, a refusal included.
+    if (ctx.tailnetName !== undefined) res.setHeader(READ_ONLY_RESOURCE_POLICY[0], READ_ONLY_RESOURCE_POLICY[1]);
     countRefusals(res, ctx.app);
     answer(server, req, res, ctx).catch(() => {
       if (!res.headersSent) reply(res, 500, TEXT, 'The page could not be built.', false);

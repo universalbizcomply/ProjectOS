@@ -297,9 +297,15 @@ describe('UI-5b: the ordinary copy never reads the identity', () => {
     expect(c.html).toBe(0);
   });
 
-  it('the ordinary copy with the tailnet name and the identity header: 403, the name is not its Host', async () => {
+  it('the ordinary copy with the tailnet name and the identity header and no key: 401, the key is asked for first', async () => {
     const { h, c } = await start({});
     expect((await get(h.port, { host: NAME, identity: OWNER })).status).toBe(401);
+    expect(c.html).toBe(0);
+  });
+
+  it('the ordinary copy with the tailnet name, the identity header AND the right key: 403, the name is not its Host', async () => {
+    const { h, c } = await start({});
+    expect((await get(h.port, { host: NAME, key: h.key, identity: OWNER })).status).toBe(403);
     expect(c.html).toBe(0);
   });
 });

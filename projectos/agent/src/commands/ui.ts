@@ -7,8 +7,8 @@
  *                                                                           to Tailscale as <login> open it without the password (UI-5b)
  *
  * It is a SERVER, so it is started by the command-line entrypoint (bin/projectos.js), not by the synchronous command
- * table in cli.ts. The options are --port, --status <project> and --tailnet-name <name>: any other flag, and any word after
- * `serve`, is refused. There is no host option: every instance listens on this computer only.
+ * table in cli.ts. The options are --port, --status <project>, --tailnet-name <name> and --tailnet-owner <login>: any other
+ * flag, and any word after `serve`, is refused. There is no host option: every instance listens on this computer only.
  *
  * UI-4: --tailnet-name starts a read-only instance. It is a separate process on its own port, so --port must be given with it.
  * It answers to that one Tailscale name in the Host header, so that `tailscale serve`, set up by the owner, can proxy to it. It
@@ -35,7 +35,7 @@ export const UI_USAGE: readonly string[] = [
   'Usage:',
   '  projectos ui serve [--port N] [--status <project>]   the decision inbox, status and notes, on this computer only (http://127.0.0.1:N/)',
   '  projectos ui serve --port N --tailnet-name <name> [--status <project>]   read-only, for your phone through Tailscale serve: no notes, no note form',
-  '  projectos ui serve --port N --tailnet-name <name> --tailnet-owner <login>   the same, and devices signed in to Tailscale as <login> need no password',
+  '  projectos ui serve --port N --tailnet-name <name> --tailnet-owner <login> [--status <project>]   the same, and devices signed in to Tailscale as <login> need no password',
 ];
 
 export type UiServeOptions =
@@ -44,15 +44,34 @@ export type UiServeOptions =
 
 const refusedOptions = (reason: string): UiServeOptions => ({ ok: false, lines: [`REFUSED: ${reason}`, ...UI_USAGE] });
 
+/** A flag name that is safe to print back: lower-case letters, digits and inner hyphens, at most 40 characters. */
+const PLAIN_FLAG_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
 /**
- * The flags and words `ui serve` accepts: exactly `serve`, the flag `--port` with a number, `--status` with a project, and
- * the opt-in `--tailnet-name` with one Tailscale name, which needs `--port` too (UI-4). Anything else is refused, never ignored:
- * a `--host` or `--bind` is not a way to reach the page from another computer, so it is named and refused.
+ * UI-5c (UI5B-1): how the refusal names the flags it does not take. The argument reader takes `--name value` only, so
+ * `--tailnet-owner=<login>` arrives here as ONE flag whose name holds the login. A name is therefore printed back only when it
+ * is a plain flag name. Any other is never printed, in whole or in part: it is counted, and the line says how to write a value.
+ */
+function unknownFlagsReason(extra: readonly string[]): string {
+  const plain = extra.filter((k) => PLAIN_FLAG_NAME.test(k));
+  const hidden = extra.length - plain.length;
+  const only = 'the page is served on 127.0.0.1 from this computer only, and --port, --status, --tailnet-name and --tailnet-owner are the only options';
+  if (hidden === 0) return `${plain.map((k) => `--${k}`).join(', ')} is not offered: ${only}`;
+  const unread = `${hidden === 1 ? 'one option is' : `${hidden} options are`} written in a form this command does not read, and ${hidden === 1 ? 'it is' : 'they are'} not shown here: write each value after a space (--port 4318), never after an equals sign`;
+  if (plain.length === 0) return `${unread}. ${only[0]?.toUpperCase() ?? ''}${only.slice(1)}`;
+  return `${unread}. Also, ${plain.map((k) => `--${k}`).join(', ')} is not offered: ${only}`;
+}
+
+/**
+ * The flags and words `ui serve` accepts: exactly `serve`, the flag `--port` with a number, `--status` with a project, the
+ * opt-in `--tailnet-name` with one Tailscale name, which needs `--port` too (UI-4), and `--tailnet-owner` with a login, which
+ * needs `--tailnet-name` (UI-5b). Anything else is refused, never ignored: a `--host` or `--bind` is not a way to reach the
+ * page from another computer, so it is named and refused.
  */
 export function uiServeOptions(flags: Readonly<Record<string, string | boolean>>, positionals: readonly string[] = ['serve']): UiServeOptions {
   const extra = Object.keys(flags).filter((k) => k !== 'port' && k !== 'status' && k !== 'tailnet-name' && k !== 'tailnet-owner');
   if (extra.length > 0) {
-    return refusedOptions(`${extra.map((k) => `--${k}`).join(', ')} is not offered: the page is served on 127.0.0.1 from this computer only, and --port, --status, --tailnet-name and --tailnet-owner are the only options`);
+    return refusedOptions(unknownFlagsReason(extra));
   }
   if (positionals.length !== 1 || positionals[0] !== 'serve') {
     return refusedOptions(`unexpected words after serve: ${positionals.slice(1).map((p) => `"${p}"`).join(' ') || '(none expected)'}`);

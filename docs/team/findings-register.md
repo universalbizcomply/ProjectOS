@@ -734,7 +734,20 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 
 ## UI-5b: phone sign-in by Tailscale identity (owner option, read-only copy only)
 
-The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only). A request on the tailnet name, with exactly one `Tailscale-User-Login` header equal to that login, skips the password check and is not counted toward the lockout. Everything else is as before. Runbook: `docs/ui-phone-sign-in.md`.
+The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only). A request on the tailnet name, with exactly one `Host` header and exactly one `Tailscale-User-Login` header equal to that login, skips the password check and is not counted toward the lockout. Everything else is as before. Runbook: `docs/ui-phone-sign-in.md`.
 
 - **UI5B-R1.** The identity header can be forged by any process that can reach the loopback port on the owner's machine, including other local accounts. Accepted for the read-only page by owner Card 164a. Approve-from-phone must not rest on it.
-- **UI4-RES-1, answered for the owner's own devices only.** With the option on, devices signed in as the owner skip the password path, so they cannot be locked out by wrong passwords. A third party can still lock out password users, and the password path keeps its lockout.
+- **UI4-RES-1, answered only for signed-in requests through the tailnet name.** With the option on, a request from a device signed in as the owner that arrives through the tailnet name skips the password path, so it cannot be locked out by wrong passwords. A third party can still lock out password users, and the password path keeps its lockout. The owner's own computer, when it opens the read-only copy by its loopback address, is a password user.
+
+## UI-5c: hardening of the phone sign-in (follow-ups from the two reviews of PR #126)
+
+One change, Full tier, inside the UI-5b design. No new way in, and no write added.
+
+- **UI5B-1, closed.** An option written with an equals sign reached the refusal line as one flag name, so the line printed the login. A flag name is now printed back only when it is a plain name; any other is counted and never shown.
+- **UI5B-2, closed for browsers.** Every response from the read-only copy carries `Cross-Origin-Resource-Policy: same-origin`. A signed-in request that the browser marks as made by another site (`Sec-Fetch-Site` anything other than `same-origin` or `none`) is refused with 403 before the page is built, unless it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`). A request with no `Sec-Fetch-Site` header is judged as before. The refusal does not read the password and is not counted by the lockout.
+- **PR126-01, closed.** A login that already had the masked shape was printed whole at start-up. It is now shown with no first character.
+- **PR126-02, closed, and narrowed further than asked.** The login is made of visible ASCII characters only, without the comma. Letters outside ASCII are refused as well: the server reads a header one byte per character, so such a login could never match the header sent for it.
+- **UI5B-3 and PR126-03, closed.** The runbook, this register and the code comments now say: spaces and tabs at the edges of the header value are removed by the web server and do not count; the lockout is skipped only for requests through the tailnet name; an accepted request goes on to steps 3 to 5; the masked form is the first character, three stars, the `@` and the domain.
+- **UI5B-4 and PR126-05, closed.** The test whose title said 403 and asserted 401 is retitled, and the 403 case has its own test.
+- **PR126-04 and the test gaps listed by the first review, closed.** Tests added for a reused connection, an absolute-form request target, Host variants, header-name variants, mixed duplicate values, the note refusal against a real checkout, refusal counting, and the option passing through the real argument reader.
+- **UI5C-R1, recorded.** The other-site rule rests on headers a browser sets. A browser too old to send them is judged as before UI-5c, and a program that is not a browser can send anything (that is UI5B-R1, unchanged). A reply the web server writes itself for a request it cannot parse does not carry the new header.
