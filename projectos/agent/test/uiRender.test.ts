@@ -542,9 +542,12 @@ describe('UI-5a: approved section, backup line, order, phone copy', () => {
   it('no wording on the page claims that an approved or lapsed backup copy was not carried out: the card state cannot show it', () => {
     const live = backup('card_bkp00001', 'approved', '2026-12-26T08:00:00Z', at(30, 0));
     const lapsed = backup('card_bkp00002', 'approved', '2026-12-26T09:00:00Z', at(-1, 0));
-    for (const html of [renderPage(snap({ cards: [live] })), renderPage(snap({ cards: [lapsed] })), renderPage(snap({ cards: [live], readOnlyName: 'box.tail1234.ts.net' }))]) {
+    for (const html of [renderPage(snap({ cards: [live] })), renderPage(snap({ cards: [lapsed] })), renderPage(snap({ cards: [live], readOnlyName: 'box.tail1234.ts.net' })), renderPage(snap({ cards: [lapsed], readOnlyName: 'box.tail1234.ts.net' }))]) {
       expect(html).not.toMatch(/not yet carried out|nothing was carried out|without being carried out|waiting to be carried out/);
     }
+    // The section says what its filter is, and does not say how long a card stays (an expired approval leaves it with no outcome recorded).
+    expect(sectionOf(renderPage(snap({ cards: [live] })), 'approved')).toContain('Only unexpired approvals with no recorded outcome are shown. The work may already have been carried out.');
+    expect(renderPage(snap({ cards: [live] }))).not.toContain('A card stays here');
     expect(backupLineText(renderPage(snap({ cards: [live] })))).toBe('Safety copy, last recorded: approved; no outcome recorded on the card.');
     expect(backupLineText(renderPage(snap({ cards: [lapsed] })))).toBe('Safety copy, last recorded: approval expired; the card state does not show whether it was carried out.');
   });

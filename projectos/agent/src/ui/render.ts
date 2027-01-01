@@ -480,7 +480,7 @@ function approvedBlock(live: readonly core.DecisionCard[], asOf: string, phone: 
     }
     return `<article class="card"><h3>${shown(c.what)}</h3><p class="muted">Project: ${shown(c.project)}</p><p>${shown(expiryText(c, asOf))}</p>${command}</article>`;
   });
-  return `<section id="approved"><h2>Approved, no outcome recorded</h2><p class="muted">These are card records. A card stays here until an outcome is recorded on it, even if the work was carried out.</p><div class="cards">${items.join('')}</div></section>`;
+  return `<section id="approved"><h2>Approved, no outcome recorded</h2><p class="muted">Only unexpired approvals with no recorded outcome are shown. The work may already have been carried out.</p><div class="cards">${items.join('')}</div></section>`;
 }
 
 /** What the newest backup-copy card says of itself, in words that never claim a backup is current (UI-5a). */
