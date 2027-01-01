@@ -875,8 +875,12 @@ describe('the number is typed without being shown (PR131-02)', () => {
     expect(await second).toBe(DIGITS);
     // After that read (which also ended on a carriage return) one leading line feed is passed over again, and the next ends the line.
     const third = readHiddenLine(d.input, d.output, 'p: ', 5_000);
+    let thirdDone = false;
+    void third.then(() => (thirdDone = true));
     d.input.write('\n');
-    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setTimeout(done, 30));
+    // The first line feed was passed over: the read is still waiting.
+    expect(thirdDone).toBe(false);
     d.input.write('\n');
     expect(await third).toBe('');
     // A keyboard with no carriage return before it: a line feed that comes first ends the line (PK1-G11: this is the case the

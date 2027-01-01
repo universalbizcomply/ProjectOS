@@ -125,10 +125,11 @@ export function phoneKeyPathProblem(path: unknown, checkoutRoot: string, p: Path
  * PR131-10, ONE INTERPRETATION. A path with a step up a folder is refused here too, so what is resolved is the folder exactly
  * as it was spelt. And the answer carries the resolved location: once it has this answer the enrol command checks, looks for a
  * file at, and writes to THAT location, so the check and the write cannot read the path two ways. (Before it has the answer
- * it looks once at the path as spelt, for a file or a missing folder; those two looks only ever refuse.)
+ * it looks twice at the path as spelt, for a file and for a missing folder; those two looks only ever refuse.)
  *
  * PK1-G10 (LOW, open): a path that ends in a separator or a dot, and on Windows a path with no drive letter, is not refused
- * here by its spelling. Each was followed through and fails closed or stays on one drive; none leads into the checkout.
+ * here by its spelling. None leads into the checkout, and a drive-less path stays on one drive. A trailing separator on a
+ * path that names nothing yet is dropped by the set-up, which then writes a file of that name (see the findings register).
  *
  * It is a look at one moment. The enrol command looks again immediately before it writes and refuses if the answer is not the
  * same location; between that look and the write there is no further check (a program running as the owner could swap a
