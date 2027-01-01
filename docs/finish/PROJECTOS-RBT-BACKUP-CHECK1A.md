@@ -298,6 +298,16 @@ bundle's header and commits, the verify result, and the restored copy's refs.
 | `maxTextLength` | 32,767 characters, for every path, reason, root, time and shown line |
 | `maxOlderStashEntries` | 10,000 per checkout |
 
+Dated note (2026-12-31, F75 revision slice 1): `maxFolders` is 200,000 unless the owner passes `--max-folders N` (a whole number from 1 to 2,000,000); the report records the N it used. A list that reaches `maxListEntries` stops the walk and is named as `maxListEntries (n)`, INCOMPLETE with no card. See docs/rbt-backup-check-structure.md, S3, "F75 revision, slice 1".
+
+Repair round (same date): a list that reaches `maxListEntries` stops the whole discovery, later roots included; the entry that
+filled the list is kept; an entry already disclosed does not use up the limit again. A list at the limit must be named, and the name
+may appear only when a list is at the limit. A report written before this change, with a list at exactly `maxListEntries` and no name,
+is now refused by reportProblem, carry-out and the card builder: a deliberate, conservative change, so the owner reruns `backup-check`.
+The ceiling of 2,000,000 folders is an operational limit, not a guarantee of memory or time, and the 32 MiB report limit still applies.
+A larger `--max-folders` lets the next run inspect more folders; it still names any limit or unreadable arrangement it meets, and it
+does not promise a complete result.
+
 `reportProblem` checks a parsed report whole:
 
 - the schema;
@@ -322,17 +332,22 @@ bundle's header and commits, the verify result, and the restored copy's refs.
   remote-tracking ref;
 - every total is a safe integer;
 - `statusStatement` and `shown` are exactly what the totals give, regenerated and compared;
-- every scan limit named is in the form `maxFolders (n)`, `maxDepth (n)` or `maxCheckouts (n)`;
-- the declared `limits` are exactly the contract's. This is checked last, so a report past one limit is
-  refused by that limit's name first.
+- every scan limit named is in the form `maxFolders (n)`, `maxDepth (n)`, `maxCheckouts (n)` or
+  `maxListEntries (n)`, and `maxFolders (n)` is the report's own declared `limits.maxFolders` (F75 slice 1);
+- a list (folders not listed, links not followed) at `maxListEntries` entries names `maxListEntries (n)`, and
+  the name appears only when a list is at the limit (F75A-01);
+- the checkouts are no more than the declared `maxFolders`, since each is a folder the walk visited. The roots are not bounded this way: a stopped scan names roots it never visited, and two roots can name one folder when an identity lookup failed once (F75A-03, PR122-01);
+- the declared `limits` are the contract's, with `maxFolders` the report's own value (1 to 2,000,000, F75 slice 1).
+  The report's `maxFolders` is read and range-checked first, because the scan-limit names are built from it; the
+  whole declared record is compared last, so a report past one limit is refused by that limit's name first.
 
 backup-check refuses `--root` past `maxRoots` before anything is read. It runs `parseReport` on the exact
 text it would write, **before** it writes the report or a card. If the text fails, nothing is written, and
 the limit is named. Before ECC-04, some limits were enforced only by the reader. carry-out runs the same
 `parseReport`, with the same limits, on the bytes it read and hashed.
 
-A scan cut short by `maxFolders`, `maxDepth` or `maxCheckouts` still writes a contract-valid report. That
-report names the limit, says it is incomplete, and gets no card; carry-out refuses it.
+A scan cut short by `maxFolders`, `maxDepth`, `maxCheckouts` or `maxListEntries` still writes a contract-valid
+report. That report names the limit, says it is incomplete, and gets no card; carry-out refuses it.
 
 ## S4: one ledger (`Ledger`)
 

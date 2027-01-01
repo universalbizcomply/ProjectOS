@@ -412,6 +412,14 @@ A `late-finding` under P9 is handled the same way. It is a defect inside this sc
 after the conformance review, not a new class. It stays in the review record for the gatekeeper and
 the owner; the implementer is not asked to act on it in that run.
 
+## F75 revision, slice 1: limits (T14, F05)
+
+- **T14 (report limits).** "Report limits different from the agreed contract" now means every limit except `maxFolders`. `maxFolders` is the value the owner chose with `--max-folders N` (1 to 2,000,000, default 200,000) and the report records it in `limits.maxFolders`. The other seven limits are the contract's.
+- **F05 (declared limits and named scan limits).** The declared `limits` are the contract's except `maxFolders` as above. Each scan limit named must be one the declared limits give: `maxFolders (n)` with the report's own value, `maxDepth (n)`, `maxCheckouts (n)`, or `maxListEntries (n)`. The last is new in this revision.
+- **Scan stops.** A walk whose folders-not-listed or links-not-followed list reaches `maxListEntries` stops at once and names it. Such a report is INCOMPLETE and gets no card, as with `maxFolders`, `maxDepth` and `maxCheckouts`.
+- The detail, and what is not done in this slice, is in docs/rbt-backup-check-structure.md under S3, "F75 revision, slice 1".
+- **Repair round additions.** A list that reaches `maxListEntries` stops the whole discovery, later roots included; the entry that filled the list is kept; an entry already disclosed does not use up the limit again. A list at exactly `maxListEntries` must be named, and the name may appear only when a list is at the limit. A report written before this change with such a list and no name is now refused, deliberately and conservatively: the owner reruns `backup-check`. The ceiling of 2,000,000 folders is an operational limit, not a guarantee of memory or time, and the 32 MiB report limit still applies. A larger `--max-folders` lets the next run inspect more folders; it still names any limit or unreadable arrangement it meets, and it does not promise a complete result.
+
 ## F75 revision, slice 2
 
 - **P3 (supported repositories).** A checkout may now enable `extensions.worktreeConfig` with a git boolean value. Its `config.worktree` file, when present, is read and checked on its own with the same allow-list, whether or not the extension is on. `core.repositoryformatversion` 1 is supported with no extension or with this one. Every other extension stays unsupported. In `config.worktree` every extension and `core.repositoryformatversion` are refused, though the main list allows some of them. Linked worktrees and submodules stay not read: their `.git` pointer is never followed.

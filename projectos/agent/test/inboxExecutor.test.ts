@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { CommandContext, CommandResult } from '../src/context.js';
 import { inbox, type InboxCommandDeps } from '../src/commands/inbox.js';
 import { PLATFORM_REFUSAL, rbt as rbtCommand, type RbtCommandDeps } from '../src/commands/rbt.js';
@@ -41,13 +41,19 @@ import {
 import type { OwnerTerminal } from '../src/memory/ownerTerminalVerifier.js';
 import { nodeSystem, resolveBoundGit, type ExecOptions, type ExecResult, type System } from '../src/system.js';
 import {
+  BACKUP_CARD_EMPLOYEE,
+  BACKUP_CARD_KIND,
   BACKUP_LIMITS,
+  BACKUP_PHASE_ID,
+  BACKUP_RULE_ID,
   EMPTY_SET_SHA256,
   GIT_BASE_CONFIG,
   GIT_FIXED_ARGS,
   GIT_ISOLATION,
+  backupCardTexts,
   PREVIOUS_SUPPORTED_STATEMENT,
   buildBackupCard,
+  buildBackupPayload,
   buildReport,
   isInsidePath,
   nodeBackupFiles,
@@ -2445,6 +2451,103 @@ function snapshot(dir: string): Record<string, string> {
   walk(dir, '');
   return out;
 }
+
+describe('F75 repair: carry-out of a report with a non-default limit, and of stopped or edited reports', () => {
+  /**
+   * A backup-copy card for a report the check would refuse to put a card on, written exactly as the builder would
+   * write it, but without the builder's refusals: the only way to test what carry-out itself refuses.
+   */
+  function uncheckedCard(w: World, report: BackupReport, reportPath: string, body: string, name: string): string {
+    const sha = sha256OfText(body);
+    const texts = backupCardTexts(report.totals);
+    const card = {
+      project: 'projectos',
+      employee: BACKUP_CARD_EMPLOYEE,
+      category: 'internal',
+      kind: BACKUP_CARD_KIND,
+      what: texts.what,
+      why: texts.why,
+      cost: { amountPence: 0, display: '£0' },
+      risk: 'low',
+      reversible: true,
+      exactPayload: buildBackupPayload(report, reportPath, sha),
+      sourceRef: { phaseId: BACKUP_PHASE_ID, ruleId: BACKUP_RULE_ID, evidenceRefs: [`backup-check report sha256 ${sha}`] },
+    };
+    const file = join(w.base, `card-${name}.json`);
+    writeFileSync(file, JSON.stringify(card));
+    return file;
+  }
+  /** Links the walk does not follow: three folders named link-n, each reported as a link. */
+  function linkedFiles(w: World): BackupFiles {
+    return { ...w.files, kindOf: (p) => (basename(p).startsWith('link-') ? 'link' : w.files.kindOf(p)) };
+  }
+
+  it('carry-out accepts a report written with --max-folders 1000 and carries it out', () => {
+    const w = world();
+    const r0 = rbt(w.ctx, ['backup-check', '--root', w.root, '--out', w.out, '--card', w.cardFile, '--dest', w.dest, '--max-folders', '1000'], { identity, files: w.files, limits: BACKUP_LIMITS });
+    expect(r0.code, text(r0)).toBe(0);
+    expect(readReport(join(w.out, 'report.json')).limits.maxFolders).toBe(1000);
+    const id = created(w, w.cardFile);
+    approve(w, id);
+    const r = inboxRun(w, 'carry-out', { id });
+    expect(r.code, text(r)).toBe(0);
+    expect(text(r)).toContain(`DONE ${id}`);
+  });
+
+  it('carry-out refuses a report stopped at maxListEntries, and one stopped at a non-default maxFolders', () => {
+    const w = world();
+    for (const d of ['link-1', 'link-2', 'link-3']) mkdirSync(join(w.root, d));
+    const limits2 = { ...BACKUP_LIMITS, maxListEntries: 2 };
+    // A stopped run refuses its card (exit 2) and still writes the report; --dest goes with --card.
+    const r0 = rbt(w.ctx, ['backup-check', '--root', w.root, '--out', w.out, '--card', join(w.base, 'unused-card.json'), '--dest', w.dest], { identity, files: linkedFiles(w), limits: limits2 });
+    expect(r0.code, text(r0)).toBe(2);
+    const reportPath = join(w.out, 'report.json');
+    const listBody = readFileSync(reportPath, 'utf8');
+    expect(readReport(reportPath).scanLimitsReached).toEqual(['maxListEntries (2)']);
+    const id = created(w, uncheckedCard(w, readReport(reportPath), reportPath, listBody, 'list-stop'));
+    approve(w, id);
+    const r = inboxRun(w, 'carry-out', { id }, { backupLimits: limits2 });
+    expect(r.code).not.toBe(0);
+    expect(text(r)).toContain('a scan limit stopped the scan');
+    expect(text(r)).not.toContain(`DONE ${id}`);
+
+    const w2 = world();
+    const r1 = rbt(w2.ctx, ['backup-check', '--root', w2.root, '--out', w2.out, '--card', join(w2.base, 'unused-card.json'), '--dest', w2.dest, '--max-folders', '2'], { identity, files: w2.files, limits: BACKUP_LIMITS });
+    expect(r1.code, text(r1)).toBe(2);
+    const folderPath = join(w2.out, 'report.json');
+    const folderBody = readFileSync(folderPath, 'utf8');
+    expect(readReport(folderPath).scanLimitsReached).toEqual(['maxFolders (2)']);
+    const id2 = created(w2, uncheckedCard(w2, readReport(folderPath), folderPath, folderBody, 'folder-stop'));
+    approve(w2, id2);
+    const r2 = inboxRun(w2, 'carry-out', { id: id2 });
+    expect(r2.code).not.toBe(0);
+    expect(text(r2)).toContain('a scan limit stopped the scan');
+  });
+
+  it('carry-out refuses an edited report whose list at the limit lost its maxListEntries name', () => {
+    const w = world();
+    for (const d of ['link-1', 'link-2', 'link-3']) mkdirSync(join(w.root, d));
+    const limits2 = { ...BACKUP_LIMITS, maxListEntries: 2 };
+    // A stopped run refuses its card (exit 2) and still writes the report; --dest goes with --card.
+    const r0 = rbt(w.ctx, ['backup-check', '--root', w.root, '--out', w.out, '--card', join(w.base, 'unused-card.json'), '--dest', w.dest], { identity, files: linkedFiles(w), limits: limits2 });
+    expect(r0.code, text(r0)).toBe(2);
+    const stopped = readReport(join(w.out, 'report.json'));
+    // The stop's own lists, the name stripped, the totals and statements made to match: a report that claims to be complete.
+    const stripped = buildReport(stopped.createdAt, stopped.roots, stopped.destination, stopped.checkouts, { foldersNotListed: stopped.foldersNotListed, linksNotFollowed: stopped.linksNotFollowed, limitsReached: [] }, limits2);
+    const dir = join(w.base, 'out-stripped');
+    mkdirSync(dir);
+    const path = join(dir, 'report.json');
+    const body = reportText(stripped);
+    writeFileSync(path, body);
+    expect(buildBackupCard(stripped, path, sha256OfText(body), 'projectos').ok).toBe(false);
+    const id = created(w, uncheckedCard(w, stripped, path, body, 'stripped'));
+    approve(w, id);
+    const r = inboxRun(w, 'carry-out', { id }, { backupLimits: limits2 });
+    expect(r.code).not.toBe(0);
+    expect(text(r)).toContain('does not name that scan limit');
+    expect(text(r)).not.toContain(`DONE ${id}`);
+  });
+});
 
 /**
  * F75 SLICE 2 IN CARRY-OUT (F75B-01): the per-working-copy settings extension and config.worktree, through the
