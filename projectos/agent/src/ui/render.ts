@@ -97,6 +97,23 @@ export function cardStatusOf(card: core.DecisionCard, asOf: string): CardStatus 
 /** The expiry line for a decision card (only waiting cards are decisions, so the approved wording never applies here). */
 const expiryText = (card: core.DecisionCard, asOf: string): string => core.expiryLine(card, asOf);
 
+/** The card kind of an approved backup copy. Same value as BACKUP_CARD_KIND in rbt/backupScan.ts (a test keeps them in step). */
+const BACKUP_KIND = 'backup-copy';
+const DAY_MS = 86_400_000;
+/**
+ * An approval past its time. THE CARD'S STATE CANNOT SAY WHETHER THE WORK WAS CARRIED OUT (a carry-out may finish after the
+ * expiry, and its outcome is then kept in the card's history, not in its state), so the line says only that.
+ */
+const LAPSED_APPROVAL = 'approval expired; the card state does not show whether it was carried out';
+
+/** Soonest expiry first. A card whose expiry cannot be read sorts last. Equal expiries keep their order. */
+const expiryMs = (c: core.DecisionCard): number => core.utcInstantMs(c.expiresAt) ?? Number.POSITIVE_INFINITY;
+const bySoonestExpiry = (a: core.DecisionCard, b: core.DecisionCard): number => {
+  const x = expiryMs(a);
+  const y = expiryMs(b);
+  return x === y ? 0 : x < y ? -1 : 1;
+};
+
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** How long a thing has waited, from its real time to the fixed clock. "not recorded" whenever either time is unusable. */
@@ -377,7 +394,7 @@ function kindTagOf(category: unknown): { readonly cls: string; readonly label: s
   return { cls: 'tag-other', label: 'Other decision' };
 }
 
-function cardBlock(card: core.DecisionCard, asOf: string): string {
+function cardBlock(card: core.DecisionCard, asOf: string, phone: boolean): string {
   const waited = waitingText(card.createdAt, asOf);
   const waiting = waited === 'not recorded' ? 'Waiting time: not recorded' : `Waiting ${shown(waited)}, since ${friendlyTime(card.createdAt, asOf)}`;
   const status = cardStatusOf(card, asOf);
@@ -385,10 +402,13 @@ function cardBlock(card: core.DecisionCard, asOf: string): string {
   const refs = card.sourceRef.evidenceRefs;
   const evidence = refs.length === 0 ? '' : `<p class="ev">Evidence recorded, not opened or verified: ${refs.map((r) => `<code>${shown(r)}</code>`).join(' ')}</p>`;
   // No decision preview for a card whose exact thing cannot be shown in full (UI-1 item B9), and none for a card whose id is not valid.
+  // The phone copy names the card and sends the reader to the computer; it never shows a terminal command.
   const commands = !payload.exact
     ? ''
     : CARD_ID.test(card.id)
-      ? decisionPreview(card.id)
+      ? phone
+        ? `<p class="muted">Decide at your computer: card ${shown(card.id)}</p>`
+        : decisionPreview(card.id)
       : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
   const kind = kindTagOf(card.category);
   return [
@@ -435,6 +455,78 @@ function projectBlock(p: ProjectStatus, asOf: string): string {
     p.note === '' ? '' : `<p class="muted">${shown(p.note)}</p>`,
     '</article>',
   ].join('');
+}
+
+/**
+ * "Approved, no outcome recorded" (UI-5a): approved cards that have not expired. The heading states the record, not what happened. Absent when there are none. A backup copy
+ * shows its carry-out command on the ordinary page only; the phone copy says it is carried out at the computer.
+ */
+/** The approved cards that have not expired, soonest first. An unreadable clock makes every card expired, so none is listed. */
+const liveApprovedOf = (cards: readonly core.DecisionCard[], asOf: string): core.DecisionCard[] =>
+  cards.filter((c) => c.state === 'approved' && !core.isExpired(c, asOf)).sort(bySoonestExpiry);
+
+function approvedBlock(live: readonly core.DecisionCard[], asOf: string, phone: boolean): string {
+  if (live.length === 0) return '';
+  const items = live.map((c) => {
+    let command = '';
+    if (c.kind === BACKUP_KIND) {
+      command = phone
+        ? CARD_ID.test(c.id)
+          ? `<p class="muted">Carry out at your computer: card ${shown(c.id)}</p>`
+          : '<p class="muted">Carry out at your computer.</p>'
+        : CARD_ID.test(c.id)
+          ? preBlock('cmd', `projectos inbox carry-out --id ${c.id}`)
+          : '<p class="muted">Command not shown: the card id is not in the expected form.</p>';
+    }
+    return `<article class="card"><h3>${shown(c.what)}</h3><p class="muted">Project: ${shown(c.project)}</p><p>${shown(expiryText(c, asOf))}</p>${command}</article>`;
+  });
+  return `<section id="approved"><h2>Approved, no outcome recorded</h2><p class="muted">Only unexpired approvals with no recorded outcome are shown. The work may already have been carried out.</p><div class="cards">${items.join('')}</div></section>`;
+}
+
+/** What the newest backup-copy card says of itself, in words that never claim a backup is current (UI-5a). */
+function backupStateText(c: core.DecisionCard, asOf: string): string {
+  switch (cardStatusOf(c, asOf).key) {
+    case 'done':
+      return 'done. No carry-out time is recorded on the card';
+    case 'approved':
+      return 'approved; no outcome recorded on the card';
+    // A lapsed approval. Never "done", never "carried out", never "not carried out": the state cannot show which.
+    case 'approved-expired':
+      return LAPSED_APPROVAL;
+    case 'expired':
+      return c.decision?.action === 'approve' ? LAPSED_APPROVAL : 'expired with no approval';
+    case 'failed':
+      return 'failed';
+    case 'waiting':
+      return 'waiting for your decision';
+    case 'rejected':
+      return 'not approved';
+    case 'returned':
+      return 'sent back with feedback';
+    case 'void':
+      return 'withdrawn';
+    default:
+      return 'state not recognised';
+  }
+}
+
+/**
+ * The one backup line, for the newest backup-copy card by its parsed instant (an unreadable time sorts oldest; equal instants
+ * are decided by id). `cards` are the checkout's own cards. Cards only: it is not a check of the backup itself (UI-5a).
+ */
+function backupLineOf(cards: readonly core.DecisionCard[], inboxOk: boolean, asOf: string): string {
+  if (!inboxOk) return '<p class="muted">Safety copy: not read, because the inbox is unavailable.</p>';
+  const instant = (c: core.DecisionCard): number => core.utcInstantMs(c.createdAt) ?? Number.NEGATIVE_INFINITY;
+  const newest = cards
+    .filter((c) => c.kind === BACKUP_KIND)
+    .reduce<core.DecisionCard | null>((best, c) => {
+      if (best === null) return c;
+      const [x, y] = [instant(c), instant(best)];
+      return x > y || (x === y && c.id > best.id) ? c : best;
+    }, null);
+  // With no readable clock no expiry can be judged, so no state is stated (the page's usual unreadable-time wording).
+  const said = Number.isNaN(Date.parse(asOf)) ? 'the time could not be read' : newest === null ? 'none recorded' : backupStateText(newest, asOf);
+  return `<p>Safety copy, last recorded: ${shown(said)}.</p><p class="muted">This is the card's recorded state only. It does not show whether a copy was made, and it is not a check of the backup itself.</p>`;
 }
 
 /**
@@ -581,7 +673,7 @@ function notesBlock(notes: NotesOutcome): string {
 function noteBoxOf(view: PageView): string {
   // UI-4: a read-only instance shows no note form. Its refusal of every note POST is in the server, not here.
   if (view.readOnlyName !== undefined) {
-    return '<div class="notebox preview"><p class="muted">To read this page from your phone, first set up Tailscale Serve. To add a note, use the ordinary page on your computer.</p></div>';
+    return '<div class="notebox preview"><p class="muted">This page is read-only on your phone. To add a note, use the ordinary page on your computer.</p></div>';
   }
   if (view.checkout.ok && view.checkout.project === DESK_PROJECT) {
     return [
@@ -654,6 +746,8 @@ function footerSentenceOf(view: PageView): string {
 /** The whole page. `view.asOf` is the only clock. */
 export function renderPage(view: PageView): string {
   const asOf = view.asOf;
+  // The phone copy is the read-only instance (UI-4): it has no terminal commands, refreshes itself, and reads the time first.
+  const phone = view.readOnlyName !== undefined;
   const stop = stopStateOf(view.stop);
   const banners: string[] = [stopBanner(view.stop)];
   if (!view.integrity.ok) {
@@ -670,6 +764,10 @@ export function renderPage(view: PageView): string {
     batch = core.assembleBatch(waiting, view.checkout.tenant, asOf);
   }
   const cap = DEFAULT_LIMITS.cardsShown;
+  // The approved and backup sections read the same gate and tenant as the decisions batch (UI-5a).
+  const checkoutTenant = view.checkout.ok ? view.checkout.tenant : null;
+  const ownCards = checkoutTenant !== null && view.integrity.ok ? view.cards.filter((c) => c.tenantId === checkoutTenant) : [];
+  const liveApproved = liveApprovedOf(ownCards, asOf);
   const approvals = view.projects.reduce((n, p) => n + p.waitingTotal, 0);
   const runKey: RunKey | null = view.run.kind === 'recorded' ? view.run.run.key : null;
   // The owner is needed when the run record says so, in any state (UI-1d G4). Stated as "last recorded" wherever it is shown.
@@ -701,15 +799,22 @@ export function renderPage(view: PageView): string {
     // the stop is off, no run is blocked or waiting, the run record is readable and does not say the owner is needed, and
     // every source was read in full (statusPillOf and the inputs above). Otherwise the headline states only the count.
     const calm = pill.tone === 'green';
+    // With an approved card that has no outcome recorded, the calm headline says no decision is needed and names that card (UI-5a).
     const headline = calm
-      ? '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
+      ? liveApproved.length > 0
+        ? `<h2>Nothing needs a decision.</h2><p>${shown(plural(liveApproved.length, 'approved card'))} with no outcome recorded on the card.</p>`
+        : '<h2>Nothing needs you.</h2><p>The inbox was read in full and holds no waiting decisions.</p>'
       : '<h2>No decision cards are waiting.</h2><p>The inbox was read in full and holds no waiting decisions.</p>';
     const runLine = runNeedsOwner ? '<p>The work record says the owner is needed (last recorded). See Current run under Status.</p>' : '';
     hero = `${headline}${runLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} waiting for you, listed under Status.</p>` : ''}`;
   } else {
     const n = batch.cards.length;
     const payments = batch.paymentCount > 0 ? `${plural(batch.paymentCount, 'payment')} totalling ${shown(core.formatPounds(batch.moneyTotalPence))}. ` : '';
-    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
+    // The count of waiting decisions that expire within 24 hours (UI-5a): a line only when there is one. Inclusive at 24 hours.
+    const nowMs = Date.parse(asOf);
+    const expiringSoon = batch.cards.filter((c) => expiryMs(c) - nowMs <= DAY_MS).length;
+    const soonLine = expiringSoon > 0 ? `<p>${shown(plural(expiringSoon, 'decision'))} ${expiringSoon === 1 ? 'expires' : 'expire'} within 24 hours.</p>` : '';
+    hero = `<h2>${plural(n, 'decision')}. About ${plural(core.minutesForCards(n), 'minute')}.</h2><p>${payments}These cards wait for your decision. This page cannot decide them.</p>${soonLine}${approvals > 0 ? `<p>${shown(plural(approvals, 'project approval'))} also waiting for you, listed under Status.</p>` : ''}`;
   }
 
   let decisions: string;
@@ -718,9 +823,10 @@ export function renderPage(view: PageView): string {
   } else if (batch.cards.length === 0) {
     decisions = '<p class="muted">No decision cards are waiting.</p>';
   } else {
+    // The core batch order, unchanged (UI-5a): the count shown is the one count taken before the display cap.
     const listed = batch.cards.slice(0, cap);
     const more = batch.cards.length > listed.length ? `<p class="muted">Showing ${listed.length} of ${batch.cards.length} decisions.</p>` : '';
-    decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf)).join('')}</div>${more}`;
+    decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf, phone)).join('')}</div>${more}`;
   }
 
   let projects: string;
@@ -795,6 +901,8 @@ export function renderPage(view: PageView): string {
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="referrer" content="same-origin">',
     '<meta name="color-scheme" content="light dark">',
+    // The phone copy reloads itself every 60 seconds (a meta refresh, not a script; the page CSP does not govern it).
+    ...(phone ? ['<meta http-equiv="refresh" content="60">'] : []),
     '<meta name="apple-mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="ProjectOS">',
     '<title>ProjectOS decision inbox</title>',
@@ -812,6 +920,7 @@ export function renderPage(view: PageView): string {
     '<p class="rule">Money, client messages and anything that can\'t be undone always wait for you.</p>',
     '</aside>',
     '<main class="main">',
+    phone ? `<p class="muted read-line">Page read at ${exactTime(asOf)}.</p>` : '',
     `<header class="appbar"><h1>${greetingOf(hour)}</h1><span class="pill ${pill.tone}"><i></i>${shown(pill.text)}</span>`,
     '<div class="stop-preview"><span class="ghost" aria-hidden="true">Stop all</span><p>Preview. Not switched on yet. In a terminal: <code>projectos stop engage</code></p></div>',
     '</header>',
@@ -827,9 +936,11 @@ export function renderPage(view: PageView): string {
     '<section id="decisions"><h2>Needs your decision</h2>',
     decisions,
     '</section>',
+    approvedBlock(liveApproved, asOf, phone),
     notesBlock(view.notes ?? { ok: false, reason: NOTES_UNREADABLE }),
     '<section id="status"><h2>Status</h2>',
     projects,
+    backupLineOf(ownCards, view.checkout.ok && view.integrity.ok, asOf),
     runBlock(view.run),
     '</section>',
     '<section id="projects"><h2>My projects</h2>',
@@ -838,7 +949,7 @@ export function renderPage(view: PageView): string {
     '<section id="history"><h2>Recent decisions</h2>',
     historyBlock,
     '</section>',
-    `<footer class="foot"><p class="muted">Page read at ${exactTime(asOf)}. ${footerSentenceOf(view)}</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
+    `<footer class="foot"><p class="muted">${phone ? '' : `Page read at ${exactTime(asOf)}. `}${footerSentenceOf(view)}</p><p class="muted">${shown(refusedLine(view.refused ?? 0))}</p></footer>`,
     '</main>',
     '</div>',
     '<nav class="bottom" aria-label="Main">',
