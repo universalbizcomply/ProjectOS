@@ -751,3 +751,18 @@ One change, Full tier, inside the UI-5b design. No new way in, and no write adde
 - **UI5B-4 and PR126-05, closed.** The test whose title said 403 and asserted 401 is retitled, and the 403 case has its own test.
 - **PR126-04 and the test gaps listed by the first review, closed.** Tests added for a reused connection, an absolute-form request target, Host variants, header-name variants, mixed duplicate values, the note refusal against a real checkout, refusal counting, and the option passing through the real argument reader.
 - **UI5C-R1, recorded.** The other-site rule rests on headers a browser sets. A browser too old to send them is judged as before UI-5c, and a program that is not a browser can send anything (that is UI5B-R1, unchanged). A reply the web server writes itself for a request it cannot parse does not carry the new header.
+
+## The phone daily read and the phone sign-in: review record (PR #124, PR #126, Card 164b) (1 January)
+
+- **PR #124 (UI-5a, task F76), merged `4eec0f07`.** Standard tier. Gemini: BLOCK (1 HIGH on the wording for an approval that has expired, 3 MEDIUM, 3 LOW), one repair, then BLOCK on the confirmation read because the repair had deleted two tests and one assertion, which were restored. ChatGPT: BLOCK (2 MEDIUM on wording, 3 LOW). Loop breaker used once, as a design change: the page states the card record only and says so (issue #14 `8284185458`). A sentence the lead wrote in that change was itself untrue (PR124-06, MEDIUM) and was replaced. Final reads by both seats: PASS WITH FOLLOW-UPS. Cost: 5 repair commits, Gemini 3 reads, ChatGPT 4 reads, 2 defects introduced by repairs. Open, LOW: PR124-05 (the hint about engaging the stop control is shown on the phone copy, where it cannot be done); the phrase "the card's recorded state" is shown when there is no card; the test for the 24-hour boundary is one second wide.
+- **PR #126 (UI-5b, task F77), merged `b5904ddc`.** Full tier. Gemini: PASS WITH FOLLOW-UPS, 0 HIGH, 0 MEDIUM, 4 LOW. ChatGPT: PASS WITH FOLLOW-UPS, 0 HIGH, 0 MEDIUM, 5 LOW. No repair round. The 9 LOW findings:
+  - UI5B-1: the `--tailnet-owner=value` form echoes the value in the refusal line.
+  - UI5B-2: a cross-site request from a page the owner visits can make the status page do work, though it cannot read or change anything.
+  - UI5B-3 and PR126-03: runbook, register and comment statements wider than the code.
+  - UI5B-4 and PR126-05: a test whose title does not match its assertion.
+  - PR126-01: a masked login can equal the real one for one shape of address.
+  - PR126-02: the accepted login characters are wider than intended.
+  - PR126-04: tests missing for a reused connection, absolute-form targets, Host variants, header-name variants and mixed duplicate values.
+  These are task F78 (UI-5c; contract on issue #14 `8285476609`); how each was closed is in the UI-5c section above.
+- **Live check after PR #126, from the owner's machine (issue #14 `8285407299`).** Through the private link with no password: 200. Note POST with the owner identity: 403. Direct request to the port with no key: 401. The owner login does not appear in the page. The owner has not yet confirmed it on the phone.
+- **Card 164b carried out (issue #14 `8285407299`).** A scheduled task on the owner's machine starts the read-only page at the owner's log-in, with ordinary rights; its script and the two private values it needs are kept outside this repository. The development drive's start-up task, recorded above as failing after a restart, now retries for two minutes and falls back to a second attach method. Neither has been through a real restart yet, so both stay open until one has.
