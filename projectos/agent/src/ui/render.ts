@@ -34,6 +34,8 @@ export interface PageView extends Omit<UiSnapshot, 'notes'> {
   readonly notes?: NotesOutcome;
   /** UI-4: set only in a read-only instance, to the tailnet name it answers to. Absent: the ordinary page, unchanged. */
   readonly readOnlyName?: string | undefined;
+  /** UI-5b: true only on a read-only instance that takes owner sign-in by Tailscale identity. Never the login itself. */
+  readonly ownerSignIn?: boolean;
 }
 
 /** Why a note was not saved, or not kept, in the owner's words. Each is one plain sentence. */
@@ -740,7 +742,10 @@ export function renderNoteOutcome(outcome: Outcome, refused: number): string {
 /** The footer's first sentence. The ordinary page keeps its wording; a read-only instance says what is true for it (UI-4). */
 function footerSentenceOf(view: PageView): string {
   if (view.readOnlyName === undefined) return 'Only this computer can open this page.';
-  return `Served on this computer only. This copy is read-only and also answers to the name ${shown(view.readOnlyName)}.`;
+  const base = `Served on this computer only. This copy is read-only and also answers to the name ${shown(view.readOnlyName)}.`;
+  // UI-5b: one sentence, only when owner sign-in by identity is on. It names no login.
+  if (view.ownerSignIn !== true) return base;
+  return `${base} Devices signed in to Tailscale as the owner open it without a password; the printed password also works.`;
 }
 
 /** The whole page. `view.asOf` is the only clock. */

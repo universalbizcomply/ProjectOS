@@ -19,6 +19,8 @@ export interface PageOptions extends GatherInput {
   readonly refreshMs?: number;
   /** UI-4: set only in a read-only instance, to the tailnet name it answers to. Absent: the ordinary page, unchanged. */
   readonly readOnlyName?: string | undefined;
+  /** UI-5b: set only with readOnlyName, when owner sign-in by Tailscale identity is on. A boolean: the login is never passed here. */
+  readonly ownerSignIn?: boolean;
 }
 
 const processClock = (): number => Date.now();
@@ -97,6 +99,7 @@ export function createPage(opts: PageOptions): Page {
         notice: takeNotice ? flow.takeNotice() : null,
         refused: refusedCount,
         readOnlyName: opts.readOnlyName,
+        ownerSignIn: opts.readOnlyName !== undefined && opts.ownerSignIn === true,
       });
     },
 

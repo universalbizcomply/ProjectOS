@@ -731,3 +731,10 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 - Limits of both copies: same machine, another drive; a snapshot of 1 January; build output and dependency folders left out by the owner's choice.
 - Found on the way (UI track): the phone sign-in as built is not usable by hand. The owner could not type the 43-character key and was signed in only after the key was shown as a QR code on the computer screen. Carried to UI-5b.
 - Incident, 1 January: while sending a review request to the chat seat, text copied elsewhere on the machine was sent from the shared clipboard to a chat in a different account from the review seat. No password or secret key was in it. Cause: the lead used the shared clipboard while the machine was in use and did not confirm the signed-in account first. Changed practice: no clipboard for that seat while the machine is in use; the account is confirmed before anything is entered; a stale draft in the message box is a stop. Issue #14 comment `8283365744`.
+
+## UI-5b: phone sign-in by Tailscale identity (owner option, read-only copy only)
+
+The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only). A request on the tailnet name, with exactly one `Tailscale-User-Login` header equal to that login, skips the password check and is not counted toward the lockout. Everything else is as before. Runbook: `docs/ui-phone-sign-in.md`.
+
+- **UI5B-R1.** The identity header can be forged by any process that can reach the loopback port on the owner's machine, including other local accounts. Accepted for the read-only page by owner Card 164a. Approve-from-phone must not rest on it.
+- **UI4-RES-1, answered for the owner's own devices only.** With the option on, devices signed in as the owner skip the password path, so they cannot be locked out by wrong passwords. A third party can still lock out password users, and the password path keeps its lockout.
