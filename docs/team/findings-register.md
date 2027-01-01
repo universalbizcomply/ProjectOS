@@ -734,10 +734,26 @@ Contract: #14 `8097850265`. The Codex seat was at its subscription usage limit t
 
 ## UI-5b: phone sign-in by Tailscale identity (owner option, read-only copy only)
 
-The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only). A request on the tailnet name, with exactly one `Tailscale-User-Login` header equal to that login, skips the password check and is not counted toward the lockout. Everything else is as before. Runbook: `docs/ui-phone-sign-in.md`.
+The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only). A request on the tailnet name, with exactly one `Host` header and exactly one `Tailscale-User-Login` header equal to that login, skips the password check and is not counted toward the lockout. Everything else is as before. Runbook: `docs/ui-phone-sign-in.md`.
 
 - **UI5B-R1.** The identity header can be forged by any process that can reach the loopback port on the owner's machine, including other local accounts. Accepted for the read-only page by owner Card 164a. Approve-from-phone must not rest on it.
-- **UI4-RES-1, answered for the owner's own devices only.** With the option on, devices signed in as the owner skip the password path, so they cannot be locked out by wrong passwords. A third party can still lock out password users, and the password path keeps its lockout.
+- **UI4-RES-1, answered only for signed-in requests through the tailnet name.** With the option on, a request from a device signed in as the owner that arrives through the tailnet name skips the password path, so it cannot be locked out by wrong passwords. A third party can still lock out password users, and the password path keeps its lockout. The owner's own computer, when it opens the read-only copy by its loopback address, is a password user.
+
+## UI-5c: hardening of the phone sign-in (follow-ups from the two reviews of PR #126)
+
+One change, Full tier, inside the UI-5b design. No new way in, and no write added.
+
+- **UI5B-1, closed.** An option written with an equals sign reached the refusal line as one flag name, so the line printed the login. A flag name is now printed back only when it is a plain name; any other is counted and never shown.
+- **UI5B-2, closed for browsers.** Every response from the read-only copy carries `Cross-Origin-Resource-Policy: same-origin`. A signed-in request that the browser marks as made by another site (`Sec-Fetch-Site` anything other than `same-origin` or `none`) is refused with 403 before the page is built, unless it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`). A request with no `Sec-Fetch-Site` header is judged as before. The refusal does not read the password and is not counted by the lockout.
+- **PR126-01, closed.** A login that already had the masked shape was printed whole at start-up. See PR128-01 for how it is shown now.
+- **PR126-02, closed, and narrowed further than asked.** The login is made of visible ASCII characters only, without the comma. Letters outside ASCII are refused as well: the server reads a header one byte per character, so such a login could never match the header sent for it.
+- **UI5B-3 and PR126-03, closed.** The runbook, this register and the code comments now say: spaces and tabs at the edges of the header value are removed by the web server and do not count; the lockout is skipped only for requests through the tailnet name; an accepted request goes on to steps 3 to 5; the masked form is the first character, three stars, the `@` and the domain.
+- **UI5B-4 and PR126-05, closed.** The test whose title said 403 and asserted 401 is retitled, and the 403 case has its own test.
+- **PR126-04 and the test gaps listed by the first review, closed.** Tests added for a reused connection, an absolute-form request target, Host variants, header-name variants, mixed duplicate values, the note refusal against a real checkout, refusal counting, and the option passing through the real argument reader.
+- **UI5C-G1 (MEDIUM, first review of UI-5c), closed.** The refusal for stray words on the command line printed them, so a login written as `--tailnet-owner = <login>`, or after `-tailnet-owner` with one hyphen, was printed whole. Stray words are now counted and never shown.
+- **PR128-01 (MEDIUM, second seat's review of UI-5c), closed.** The first correction of PR126-01 compared the masked form with the login for equality only, so a login made of stars before the `@` was still shown whole inside a longer masked form. Whenever the masked form would contain the login, the start-up line now says "the owner login (not shown)" and shows no part of it.
+- **PR128-02 to PR128-05 (LOW, second seat), open.** PR128-02: the wording on requests made by other sites is wider than the gate, which acts only on the identity path and only on the headers a browser sends; a comment says non-browser clients are judged as before, while the code looks only at headers. PR128-03: a comment assumes another machine on the tailnet is always the same site; and "the password also works" holds only for a request that is not refused on the identity path. PR128-04: no test asserts the new header on a 500 reply, none sends font request headers to a font route, and the reused-connection test does not wait for the whole declared body. PR128-05: the unknown-option line counts the flags the shared argument reader kept, not every token typed.
+- **UI5C-R1, recorded.** The other-site rule rests on headers a browser sets. A browser too old to send them is judged as before UI-5c, and a program that is not a browser can send anything (that is UI5B-R1, unchanged). A reply the web server writes itself, before the page's code sees the request (a request it cannot parse, headers that are too large, a request that timed out), does not carry the new header.
 
 ## The phone daily read and the phone sign-in: review record (PR #124, PR #126, Card 164b) (1 January)
 
@@ -750,6 +766,6 @@ The read-only copy takes `--tailnet-owner <login>` (with `--tailnet-name` only).
   - PR126-01: a masked login can equal the real one for one shape of address.
   - PR126-02: the accepted login characters are wider than intended.
   - PR126-04: tests missing for a reused connection, absolute-form targets, Host variants, header-name variants and mixed duplicate values.
-  These are task F78 (UI-5c; contract on issue #14 `8285476609`).
+  These are task F78 (UI-5c; contract on issue #14 `8285476609`); how each was closed is in the UI-5c section above.
 - **Live check after PR #126, from the owner's machine (issue #14 `8285407299`).** Through the private link with no password: 200. Note POST with the owner identity: 403. Direct request to the port with no key: 401. The owner login does not appear in the page. The owner has not yet confirmed it on the phone.
 - **Card 164b carried out (issue #14 `8285407299`).** A scheduled task on the owner's machine starts the read-only page at the owner's log-in, with ordinary rights; its script and the two private values it needs are kept outside this repository. The development drive's start-up task, recorded above as failing after a restart, now retries for two minutes and falls back to a second attach method. Neither has been through a real restart yet, so both stay open until one has.
