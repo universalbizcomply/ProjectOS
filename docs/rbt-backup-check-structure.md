@@ -1,6 +1,6 @@
 # PROJECTOS-RBT-BACKUP-CHECK1A: required structure (plan v1.51)
 
-This file is part of the phase's acceptance. The phase entry in `docs/projectos-finish-phases.json` names it. The entry no longer carries a sha256 for this file or acceptance criterion 19, which a plan change reduced; its two remaining acceptance criteria are listed in the entry. S1 to S5 below are the structure the tools were read against. It lies outside the phase's write paths: the worker reads it and does not change it.
+This file was written as part of the phase's acceptance. The phase entry in `docs/projectos-finish-phases.json` names it. The entry no longer carries a sha256 for this file or acceptance criterion 19, which a plan change removed: the entry now says the phase is not to be run through the governed loop, and its two acceptance criteria are the ones that plan change put in its place. S1 to S5 below are the structure the tools were read against. It lies outside the entry's write paths.
 
 From plan v1.51 this file is read together with `docs/rbt-backup-check-pilot-scope.md`, which sets the pilot's boundary, the list of findings still to correct and the rule for when the review is finished. Where the two differ, the pilot scope file governs.
 

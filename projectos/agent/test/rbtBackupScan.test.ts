@@ -1740,6 +1740,7 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = true\n\tworktreeConfig = maybe\n`)).toBe('format');
     expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = maybe\n\tworktreeConfig = true\n`)).toBe('format');
     // The subsection form beside the plain one is refused, whichever comes first.
+    expect(categoryOf(`${V1}[extensions "x"]\n\tworktreeConfig = true\n[extensions]\n\tworktreeConfig = true\n`)).toBe('format');
     expect(categoryOf(`${V1}[extensions]\n\tworktreeConfig = true\n[extensions "x"]\n\tworktreeConfig = true\n`)).toBe('format');
     // Two version lines that are both allowed are read; a version line that is not is refused beside an allowed one.
     expect(s1Of(`${PLAIN_CONFIG}[core]\n\trepositoryformatversion = 1\n`)).toBeNull();
@@ -1846,6 +1847,7 @@ describe('F75 slice 2: extensions.worktreeConfig and config.worktree, judged by 
     expect([v2?.kind, v2?.category]).toEqual(['unsupported', 'include']);
     expect(v2?.reason).toContain('its settings file');
     // A partial clone in either file still wins over both refusals.
+    expect(s1Of(`${mainFilter}[extensions]\n\tpartialClone = origin\n`, '[include]\n\tpath = local.cfg\n')?.kind).toBe('partial-clone');
     expect(s1Of(mainFilter, '[include]\n\tpath = local.cfg\n[extensions]\n\tpartialClone = origin\n')?.kind).toBe('partial-clone');
   });
 
