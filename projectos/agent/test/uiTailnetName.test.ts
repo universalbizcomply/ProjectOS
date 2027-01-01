@@ -164,7 +164,7 @@ describe('sentence 2: the read-only instance answers to <name> and <name>:443 wi
     const byName = await get(h.port, h.key, NAME);
     expect(byName.status).toBe(200);
     expect(byName.body).toContain('Pay the supplier invoice');
-    expect(byName.body).toContain('To read this page from your phone, first set up Tailscale Serve. To add a note, use the ordinary page on your computer.');
+    expect(byName.body).toContain('This page is read-only on your phone. To add a note, use the ordinary page on your computer.');
     expect(byName.body).toContain('Read-only. Notes cannot be sent from this copy.');
     expect(byName.body).not.toContain('Read-only, except the note box.');
     expect(byName.body).not.toContain('action="/note/review"');

@@ -479,12 +479,16 @@ describe('UI-5a: approved section, backup line, expiry order, phone copy', () =>
     expect(backupLineOf(renderPage(snap({ integrity: { ok: false, reason: 'x' }, cards: [newer] })))).toBe('Safety copy: not read, because the inbox is unavailable.');
   });
 
-  it('the waiting cards are listed soonest expiry first', () => {
-    const wait = (id: string, what: string, hours: number) => card({ id, what, expiresAt: at(hours, 0) });
-    const html = renderPage(snap({ cards: [wait('card_late0001', 'Late one', 120), wait('card_soon0001', 'Soon one', 2), wait('card_mid00001', 'Middle one', 48)] }));
-    const i = (s: string) => html.indexOf(s);
-    expect(i('Soon one')).toBeLessThan(i('Middle one'));
-    expect(i('Middle one')).toBeLessThan(i('Late one'));
+  it('the waiting cards keep the core batch order, even when a later card expires sooner', () => {
+    // A money card (first in the batch) expires in 120 hours; an internal card expires in 2 hours. The batch order stays.
+    const money = card({ id: 'card_money0001', what: 'Money later' }, { category: 'money', cost: { amountPence: 100, display: '£1.00' }, exactPayload: { type: 'payment', amountPence: 100, payeeDisplay: 'Acme' }, expiresAt: at(120, 0) });
+    const soon = card({ id: 'card_soon0001', what: 'Internal sooner', expiresAt: at(2, 0) });
+    const html = renderPage(snap({ cards: [soon, money] }));
+    const batch = core.assembleBatch([soon, money], TENANT, NOW).cards.map((c) => c.id);
+    expect(batch).toEqual(['card_money0001', 'card_soon0001']);
+    expect(html.indexOf('Money later')).toBeLessThan(html.indexOf('Internal sooner'));
+    // The count line still counts the one that expires within 24 hours; it does not reorder.
+    expect(html).toContain('1 decision expires within 24 hours.');
   });
 
   it('counts the waiting decisions that expire within 24 hours, inclusive at exactly 24 hours, and says nothing when none', () => {

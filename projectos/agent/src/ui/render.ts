@@ -795,8 +795,8 @@ export function renderPage(view: PageView): string {
   } else if (batch.cards.length === 0) {
     decisions = '<p class="muted">No decision cards are waiting.</p>';
   } else {
-    // Soonest expiry first (UI-5a); the count shown is still the one count taken before the display cap.
-    const listed = [...batch.cards].sort(bySoonestExpiry).slice(0, cap);
+    // The core batch order, unchanged (UI-5a): the count shown is the one count taken before the display cap.
+    const listed = batch.cards.slice(0, cap);
     const more = batch.cards.length > listed.length ? `<p class="muted">Showing ${listed.length} of ${batch.cards.length} decisions.</p>` : '';
     decisions = `<div class="cards">${listed.map((c) => cardBlock(c, asOf, phone)).join('')}</div>${more}`;
   }
