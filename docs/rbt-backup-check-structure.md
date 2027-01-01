@@ -69,6 +69,14 @@ Round-trip rule: every report that backup-check writes is one that carry-out acc
 
 Tests: for each limit, a report at the limit round-trips and one over the limit is refused by backup-check before anything is written for the card.
 
+### F75 revision, slice 1: the folder limit and the list stop
+
+- `maxFolders` is the owner's choice for a run. `projectos rbt backup-check --max-folders N` takes a strict positive decimal: digits only, no sign, no space, no leading zero, from 1 to 2,000,000 (the ceiling). Without the flag it is 200,000, as before. A malformed or out-of-range value is refused before any filesystem or git call.
+- The report records the value used in `limits.maxFolders`. `reportProblem` accepts that one field as a safe integer from 1 to 2,000,000 and keeps the other seven limits equal to the contract. The scan-limit names it accepts are built from the report's own `maxFolders`, so a `maxFolders (n)` name with any other value is refused. Carry-out reads with the same shared parser and accepts a report written with any such N.
+- A new scan-limit name, `maxListEntries (n)`. When `foldersNotListed` or `linksNotFollowed` reaches `maxListEntries` (the list holds that many entries), the walk stops at once and names it. Such a report is INCOMPLETE and gets no card, as with every scan-limit stop. A list one entry short of the limit does not stop the walk.
+- Not changed: the walk visits the same folders in the same order for any N up to the limit, nothing is skipped by name (S5), and the other six limits are as before.
+- Not done in this slice: listing each folder with entry types in one call (`withFileTypes`) in place of one stat per entry. Dirent types are not shown to give the same link, junction and reparse-point classification as the stat on Windows, so the per-entry stat stays.
+
 ## S4. One ledger of what was created
 
 One ledger records every file and folder a command manages, as it is created, with its identity. A private staging, scratch or holding folder the command has just created may be recorded as one owned tree, including what git writes inside it; the holding folder itself is always recorded. Each entry ends in exactly one outcome: published, removed, or left behind. An entry whose outcome cannot be proven is "left behind". A copy or hash that fails leaves its entry in the ledger. A temporary folder whose identity could not be obtained, and parents made by a partly failed create, are entered with what is known.

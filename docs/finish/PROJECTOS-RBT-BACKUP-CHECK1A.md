@@ -293,6 +293,8 @@ bundle's header and commits, the verify result, and the restored copy's refs.
 | `maxTextLength` | 32,767 characters, for every path, reason, root, time and shown line |
 | `maxOlderStashEntries` | 10,000 per checkout |
 
+Dated note (2026-12-31, F75 revision slice 1): `maxFolders` is 200,000 unless the owner passes `--max-folders N` (a whole number from 1 to 2,000,000); the report records the N it used. A list that reaches `maxListEntries` stops the walk and is named as `maxListEntries (n)`, INCOMPLETE with no card. See docs/rbt-backup-check-structure.md, S3, "F75 revision, slice 1".
+
 `reportProblem` checks a parsed report whole:
 
 - the schema;
