@@ -34,6 +34,8 @@ export const GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_READ_BYTES = 1024 * 1024;
 /** The most entries one folder may hold before the listing is refused. */
 export const MAX_LISTING = 2000;
+/** The whole message of a listing refused for its size (the activity section matches this exact text, and no other). */
+export const OVER_LISTING_MESSAGE = `UNREADABLE: the folder holds more than ${MAX_LISTING} entries`;
 /** The most bytes one gather may read in all, across every file of every section (about 16 MiB). */
 export const MAX_GATHER_READ_BYTES = 16 * 1024 * 1024;
 const MAX_FILTER_DRIVERS = 32;
@@ -509,7 +511,7 @@ export function uiSystem(sys: System, allowed: readonly string[], budget: Budget
       // Bounded: at most MAX_LISTING + 1 entries are read, so a huge folder is never enumerated whole (UI-1 item R4).
       if (sys.listDirBounded === undefined) throw new Error('UNREADABLE: this system cannot list a folder without reading all of it');
       const got = sys.listDirBounded(path, MAX_LISTING);
-      if (got.kind === 'over') throw new Error(`UNREADABLE: the folder holds more than ${MAX_LISTING} entries`);
+      if (got.kind === 'over') throw new Error(OVER_LISTING_MESSAGE);
       if (got.kind === 'failed') throw new Error('UNREADABLE: the folder could not be listed');
       return got.names;
     },

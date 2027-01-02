@@ -151,11 +151,23 @@ A project whose ledger or configuration is not read in full turns the status pil
 
 **Activity** (`projectos/agent/src/ui/activity.ts`, UI-6b) lists what the records in this checkout's files say, newest first, at most 30 rows. It reads three sources and writes nothing:
 
-- gatekeeper decision records in `.projectops/gatekeeper-decisions/`, one row each: the decision value and the phase id, at the decision's UTC time;
-- governed run start records in `.projectops/execution/`, only names ending `.invocation.json` (other names there are other kinds and are ignored without a word): the phase id and the worker id, at the start's UTC time;
+- gatekeeper decision files in `.projectops/gatekeeper-decisions/`, one row each: the decision value and the phase id, at the decision's UTC time;
+- governed run start files in `.projectops/execution/`, only names ending `.invocation.json` (other names there are other kinds and are ignored without a word): the phase id and the worker id, at the start's UTC time;
 - the owner's notes, as the gather already read them (the notes folder is not read again): one row per note, "Owner note recorded.", at the note's time. A note's words are never shown.
 
-Each row is a UTC time and one fixed sentence. No free text from a record is shown: not a decision's reason, a brief, a note's words or `decidedBy`. An identifier is shown only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`; otherwise the words "an id this page cannot show" stand in for it. The section says, under its heading, that these are the records in the files of this checkout as they are on disk, that a run start record does not say how the run ended, and that a decision record does not say the work was done. A record is listed only with a canonical UTC time, of this page's project, and in the shape its writer gives it (a decision record must also carry `recordKind` "gatekeeper-decision-evidence"); any other record is counted and said. A record is read as JSON text, as it is on disk: a field written twice is read as its last value, a key written with a unicode escape is read as the key it spells, and a byte order mark or any text after the object makes the file not one JSON value, so it is counted as could not be read. The size limit is checked in bytes after the read, so a file that grows between the look and the read is refused. A source that was not read in full shows no rows at all, and says why; the other sources still show theirs. When any source is not read in full, the section says the list is not complete, and the status pill turns amber.
+Each row is a UTC time and one fixed sentence. No free text from a record is shown: not a decision's reason, a brief, a note's words or `decidedBy`, and no file name or path.
+
+**What is checked in a record, and nothing more.** A decision record is read only if its `schemaVersion` is the core's decision schema version, its `recordKind` is `gatekeeper-decision-evidence`, and each of `decisionId`, `projectId`, `phaseId`, `decision`, `reason`, `decidedBy` and `decidedAt` is a string; its `projectId` must be this page's project, and its `decidedAt` a readable time. A run start record is read only if its `schemaVersion` is `1.0.0` and each of `invocationId`, `createdAt`, `projectId`, `phaseId`, `sessionId`, `workerId` and `workerKind` is a string; its `projectId` must be this page's project, and its `createdAt` a readable time. Of a note, only its time is read here (the gather checks the rest). No other field of a record is checked, and a record is not checked against the full shape its writer gives it.
+
+**Times.** A time is read only by the core's strict helper, `utcInstantMs`: `YYYY-MM-DDTHH:MM:SS`, an optional fraction of one to three digits, then an uppercase `Z`, and a calendar date that exists. A date that does not exist (30 February, 31 April), `24:00:00`, an offset such as `+02:00`, a time without seconds, a lower-case `z` and a leading space are not readable: the record is counted as without a readable time.
+
+**Raw text.** A record is read as the bytes on disk. In a record that writes a field twice, the last value is the one read. A key written with a unicode escape is read as the key it spells. A byte order mark, or any text after the object, makes the file not one JSON value, so it is counted as could not be read. The size limit is checked in bytes after the read, so a file that grows between the look and the read is refused.
+
+An identifier is shown only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`; otherwise the words "an id this page cannot show" stand in for it. The section says, under its heading, that these are the records in the files of this checkout as they are on disk, that a run start record does not say how the run ended, and that a decision record does not say the work was done. A source that was not read in full shows no rows at all, and says why; the other sources still show theirs. An exception raised while a source is read shows no rows for that source, and its own line says so in fixed words; the exception's text is never shown. When any source is not read in full, the section says the list is not complete, and the status pill turns amber.
+
+**Counts.** Each source's count line says how many of its files were read (`Gatekeeper decision files: N read.`, `Run start files: N read.`), then one line for each kind of record left out. The notes count is the number of notes the section holds (`Owner notes: N read.`). There is no separate count of listed records: the rows are the listed records, and the limit line says how many of them are left out.
+
+**Failure lines.** Every failure line names its source: `<source>: not read: <reason>.`, or `<source>: not read in full: <reason>.` for the allowance. The source names are `Gatekeeper decision files`, `Run start files` and `Owner notes`. No path and no file name is printed.
 
 Each case has its own words on the page:
 
@@ -167,18 +179,19 @@ Each case has its own words on the page:
 | A run start record | A run start record names phase (the phase id) and worker (the worker id). |
 | An owner note | Owner note recorded. |
 | No decision folder, or no run start folder | No gatekeeper decision is recorded in this checkout. / No governed run start is recorded in this checkout. |
-| The records read from each source | Gatekeeper decision records: N read. / Run start records: N read. / Owner notes: N read. |
-| A record that is not JSON, not an object, lacks a field, has a field of the wrong type, or has another schema version | N records could not be read and are not listed. |
+| The files read from each source, and the notes held | Gatekeeper decision files: N read. / Run start files: N read. / Owner notes: N read. |
+| A record that is not JSON, not an object, lacks a field, has a field of the wrong type, or has another schema version or record kind | N records could not be read and are not listed. |
 | A record of another project | N records of another project are not listed. |
-| A record with no canonical UTC time | N records without a readable time are not listed. |
-| A decisions or run start folder whose look fails, or that is a link, a junction or a file | Not read: its folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read. |
-| A folder that cannot be listed | Not read: its folder could not be listed, so it is not read. |
-| A folder holding more than 2000 entries | Not read: its folder holds more than 2000 entries, so it is not read. |
-| More than 400 run start records | Not read: more than 400 run start records are recorded, so none is listed. |
-| A record file that is a link, has another name, is over 1 MiB, or cannot be read | Not read: a record file is a link, is shared with another name, is larger than this page reads, or could not be read, so this source shows no rows. |
-| More owner notes than the 20 the page keeps | Not read: the owner notes are more than the 20 the page keeps, so none is listed. |
-| The owner notes not read, for any reason (the gather's read failure or its allowance) | Not read: the owner notes could not be read; the reason is under "Your notes". |
-| The read allowance spent, before, during or after a look or a read | Not read in full: (the allowance's reason). |
+| A record with no readable time (the time rule above) | N records without a readable time are not listed. |
+| A decisions or run start folder whose look fails, or that is a link, a junction or a file | Gatekeeper decision files: not read: its folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read. (Run start files for the run folder.) |
+| A folder that cannot be listed | Gatekeeper decision files: not read: its folder could not be listed, so it is not read. |
+| A folder the System refuses for its size (the System's own message, matched exactly) | Gatekeeper decision files: not read: its folder holds more than 2000 entries, so it is not read. |
+| More than 400 names in the run folder end in `.invocation.json` | Run start files: not read: more than 400 names in the execution folder end in .invocation.json, so none is read. |
+| A record file not confirmed as a plain file with one name, larger than 1 MiB, or not readable | Gatekeeper decision files: not read: a record file is not confirmed as a plain file with one name, is larger than this page reads, or could not be read, so this source shows no rows. (Run start files for the run folder.) |
+| A source whose reading throws (its own exception, never shown) | Gatekeeper decision files: not read: its files could not be read, so this source shows no rows. (Likewise for the other sources.) |
+| More notes recorded than the 20 the page keeps | Owner notes: not read: more notes are recorded than the 20 the page keeps, so none is listed. |
+| The notes not read, for any reason: the gather's read failure, its allowance, or a count that does not match | Owner notes: not read: it could not be read; the reason is under "Your notes". |
+| The read allowance spent, before, during or after a look or a read | (the source's name): not read in full: (the allowance's reason). |
 | More than 30 rows | Showing 30 of N rows. M rows are left out by the limit of 30 (M is 1: "1 row is left out"). |
 | No row from the records read | No row is listed from the records read. |
 | Any source not read in full | The list is not complete: a source was not read in full, and that source shows no rows. |
