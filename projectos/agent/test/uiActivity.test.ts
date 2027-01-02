@@ -888,6 +888,8 @@ describe('clause coverage: the checks before a look, the time allowance, the ord
       },
     };
     const html = htmlOf(activityOf(root, { sys }));
+    expect(html.indexOf('for phase p1.')).toBeGreaterThan(-1);
+    expect(html.indexOf('for phase p2.')).toBeGreaterThan(-1);
     expect(html.indexOf('for phase p1.')).toBeLessThan(html.indexOf('for phase p2.'));
   });
 
