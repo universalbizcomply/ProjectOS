@@ -501,6 +501,7 @@ describe('the sections keep their words, their order and their anchors (UI-1d G9
     // Seven sidebar items (Workers, Money, Chat, Decode this, Research Centre, Files, Connectors) and the three phone-bar items.
     expect(html.match(/Not wired yet/g)?.length).toBe(10);
     const at = (s: string) => html.indexOf(s);
+    expect(at('id="decisions"')).toBeGreaterThan(-1);
     expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
     expect(at('id="status"')).toBeLessThan(at('id="costs"'));
     expect(at('id="costs"')).toBeLessThan(at('id="activity"'));
