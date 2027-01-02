@@ -40,6 +40,10 @@ export interface ParsedRecord {
   readonly turns: number | null;
   /** Whether the call succeeded, as the record says. Null when the record does not say (older or partial records). */
   readonly ok?: boolean | null;
+  /** The worker id the record names, or null when the record carries none (or not a string). Optional: a record without it is still read. */
+  readonly workerId?: string | null;
+  /** The worker kind the record names, or null when absent. Optional, as workerId. */
+  readonly kind?: string | null;
 }
 
 const isCount = (v: unknown): v is number | null => v === null || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
@@ -72,6 +76,8 @@ export function parseUsageLine(line: string): ParsedRecord | null {
     outputTokens: row['outputTokens'] as number | null,
     turns: row['turns'] as number | null,
     ok: typeof row['ok'] === 'boolean' ? row['ok'] : null,
+    workerId: typeof row['workerId'] === 'string' ? row['workerId'] : null,
+    kind: typeof row['kind'] === 'string' ? row['kind'] : null,
   };
 }
 

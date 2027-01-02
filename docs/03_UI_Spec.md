@@ -115,9 +115,9 @@ holds two radial gradients.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
 
-## 7. The page's sections, the Costs section (UI-6a), and the Activity section (UI-6b)
+## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), and the Workers section (UI-6c)
 
-The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Costs and Activity, which are in-page anchors. Every other sidebar entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs and Activity, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
 
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
@@ -198,3 +198,52 @@ Each case has its own words on the page:
 | The page could not identify its checkout | Not read: this page could not identify its checkout. |
 
 The rows are ordered by time, newest first; a tie is ordered by source (decision, then note, then run start), then by the record's own id, so the same files always give the same list. The section is the same on the owner's page and the phone copy. Nothing in it says a run finished, succeeded or completed, or that work was approved.
+
+**Workers** (`projectos/agent/src/ui/workers.ts`, UI-6c, first slice) lists the workers in this checkout's project configuration, one card each, in the file's order, at most 20. It reads, from `.projectops/project-config.json` as it is on disk (not as committed), only three things under `execution`: `workers`, which must be an array whose entries are objects with a string `workerId` and a string `kind` (any other entry is counted as unreadable); and `defaultWorkerId` and `reviewerWorkerId`, each read only when it is a string (otherwise no role is shown for it). Nothing else in the file is read or judged, and the page says nothing about the rest of it. Each card shows the id and the kind, each only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$` (otherwise the words "a worker whose id this page cannot show" or "a kind this page cannot show" stand in), the role the file gives it, and the calls recorded for that id in the usage day files the page already reads (the same read as Latest AI work and Costs, read once). A worker's `command`, `args` and `notes` are never read for display and never shown; no model name, money figure or file name is shown; and nothing says whether a worker is working, available or in use, because no liveness record exists.
+
+**The usage figures.** The usage read takes the newest seven day files of each project, at most 20,000 lines of each and a file of at most 1 MiB, checked before the read and again after it (a file over the bound after the read is excluded whole and counted as not read in full). A call figure counts this project's records with a strict UTC start time; a start that does not exist (for example 30 February) is given no date, and the record is not counted. A record with an absent, empty or non-text `workerId` counts as no usable worker id. Two records of one worker with the same start time: the first one met is kept (day files newest first, lines in file order); a later start always replaces an earlier one. "Latest call" is the record's own `ok`: "ended without an error", "ended with an error", or "how it ended is not recorded" when the record does not say. A file name that is a `.jsonl` name but not a day file up to today is counted as ignored and not read. At most 50 distinct worker ids are tracked per project: a 51st distinct id marks the project as over (no per-worker figure is shown), and a repeat of a tracked id does not.
+
+**A partial read.** A usage read is partial when a selected day file was not read in full (unreadable, a link, or over 1 MiB), a line was skipped (not a usage record, or no strict UTC time), or a line was past the 20,000-line bound. A read with no selected day file read at all says so, and does not say a lower bound. The latest call of a partial read is "Latest call found in the files read started ..."; a complete read says "Last recorded call started ...".
+
+**What is printed, for every state.** The configuration's own line comes first (no file, not read, no list, empty list); then the usage lines (the calls part), which are printed in every configuration state; then the cards, and the lines about the entries (unreadable, repeated, left out). Each line is printed once. The pill turns amber exactly when a line the section prints is flagged as saying something was not read in full or left out: no other line makes it amber. A missing section (the page did not identify its checkout) is not judged by the section: the page's own pill rule covers it, as it does for the usage section.
+
+**Amber causes, exactly.** The pill is amber when the section prints one of these: the configuration is not read (not JSON, too large, not a plain file with one name, a look or read that failed, or the allowance spent); an entry of the workers list could not be read; more than 20 workers are listed (the rest are left out); the usage read is not available for this page, its project is not read, or its usage read failed (the allowance spent or a failure inside the read); no selected day file could be read; the usage day files were read in part (a lower bound); or more than 50 worker ids appear. Not amber: no configuration file; no list; an empty list; no usage day file; ignored names; calls with no usable worker id; calls under an id the configuration does not list; repeated ids. The section is the same on the owner's page and the phone copy.
+
+Each case has its own words on the page:
+
+| Case | Words on the page |
+|---|---|
+| No configuration file | No project configuration file is recorded in this checkout. (muted; not amber) |
+| Configuration not a plain file with one name (a link, a junction, a folder, a shared name, or a look that failed) | The project configuration could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read. (amber) |
+| Configuration larger than the page reads (before or after the read) | The project configuration is larger than this page reads, so it is not read. (amber) |
+| Configuration read back as nothing, or a throw from the read | The project configuration could not be read, so its workers are not shown. (amber) |
+| Configuration not JSON, or not an object | The project configuration is not JSON, or is not an object, so its workers are not shown. (amber) |
+| No workers list, or the list is not an array | The project configuration holds no workers list. (muted; not amber) |
+| Empty list | No worker is listed in the project configuration. (muted; not amber) |
+| Allowance spent before, during or after a look or a read of the configuration | Project configuration not read in full: (the allowance's reason). (amber) |
+| Entries that are not objects, or lack a string id or kind | 1 entry in the workers list could not be read and is not shown. / N entries in the workers list could not be read and are not shown. (amber) |
+| Worker id repeated among the entries read | 1 worker id is listed more than once among the entries read. / N worker ids are listed more than once among the entries read. (muted; not amber) |
+| More than 20 workers listed | 1 worker listed past the limit of 20 is left out. / N workers listed past the limit of 20 are left out. (amber; the first 20 have cards) |
+| Id or kind not in the shape | a worker whose id this page cannot show / a kind this page cannot show (in the card heading or the kind line) |
+| Default and reviewer roles | Default builder in this file. / Configured reviewer in this file. / No role is set for it in this file. |
+| Card, calls recorded for the id (read in full or in part) | N calls recorded in the day files read. (1: "1 call recorded in the day files read.") |
+| Card, latest call, read in full | Last recorded call started (date and time, UTC); it ended without an error. (or "...ended with an error." / "...how it ended is not recorded.") |
+| Card, latest call, read in part | Latest call found in the files read started (date and time, UTC); (the same outcome words) |
+| Card, no call for the id, read in full | No call recorded in the day files read. |
+| Card, no call for the id, read in part | No call was found in the part that was read. |
+| Card, no usage day file read (no usage folder, or no day file in it) | No usage day file was read for this project. |
+| Card, no selected day file could be read | None of the N usage day files selected could be read. (1: "The one usage day file selected could not be read."; amber) |
+| Card, more than 50 worker ids | Per-worker call figures are not shown (see the note above the cards). (amber) |
+| Section: a day file read in full and another not (a lower bound) | Day files not read in full, so every call figure is a lower bound. (amber; printed once, above the cards) |
+| Section: no selected day file could be read | None of the N usage day files selected could be read. (1: "The one usage day file selected could not be read."; amber) |
+| Section: no usage day file read | No usage day file was read for this project. (muted; not amber) |
+| Section: names in the usage folder that are not day files of today or earlier | N names in its usage folder are not day files of today or earlier, so they were not read. (1: "1 name in its usage folder is not a day file of today or earlier, so it was not read."; muted; not amber; not a lower bound) |
+| Section: calls that carry no usable worker id | N calls in the day files read carry no usable worker id (none, empty, or not text). (1: "1 call in the day files read carries no usable worker id (none, empty, or not text)."; muted; not amber) |
+| Section: calls under an id that no readable entry of this file lists (configuration read, absent, or with no list; not printed when the configuration is not read or more than 50 ids appear) | N calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file. (1: "1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file."; muted; not amber) |
+| Section: more than 50 distinct worker ids in the day files | More than 50 worker ids appear in the day files, so per-worker figures are not shown. (amber) |
+| Usage read not available (the page did not identify its checkout, so the usage section is missing) | Calls not read: this page could not identify its checkout. (amber) |
+| Usage read failed, or its project not read | Calls not read: (the usage reader's reason), or Calls not read in full: (the allowance's reason). The usage reader's reasons are "no installation state folder can be established", "the page clock could not be read", "its usage folder is a link, a junction or not a folder, so it is not read", "its usage could not be read, so it is not read", "its usage folder could not be listed" and the allowance's reason; "its usage was not read" when the project is not in the read. (amber) |
+| Always | Calls made outside a project (research calls) are not in these files. |
+| The page did not identify its checkout (the section is missing) | Not read: this page could not identify its checkout. (amber in the section's own line; the pill is the page's own rule) |
+
+Two sentences are never printed together: "No call recorded" and "No call was found in the part that was read" (one per card, by whether the read was complete); "No usage day file was read for this project" and the lower bound; the "Last recorded call" and the "Latest call found in the files read" wording. A failure line always names its part ("Calls not read", "Project configuration not read in full").
