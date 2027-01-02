@@ -1047,8 +1047,8 @@ describe('UI-6c repair, item B: a lower bound only when a day file was read and 
   });
 
   it.each([
-    [1, '1 name in its usage folder is not a day file of today or earlier, so it was not read.'],
-    [2, '2 names in its usage folder are not day files of today or earlier, so they were not read.'],
+    [1, '1 name in its usage folder is not a day file of today or earlier; this page reads day files only.'],
+    [2, '2 names in its usage folder are not day files of today or earlier; this page reads day files only.'],
   ])('%i ignored name(s) alone: their own sentence, no lower bound, and the pill is not amber', (n, sentence) => {
     const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ ignored: n })) });
     expect(html(s).indexOf(sentence)).toBeGreaterThan(-1);
@@ -1061,7 +1061,7 @@ describe('UI-6c repair, item B: a lower bound only when a day file was read and 
     mkdirSync(join(stateDir, 'usage', KEY), { recursive: true });
     writeFileSync(join(stateDir, 'usage', KEY, '2099-01-01.jsonl'), '');
     const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), stateDir);
-    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier, so it was not read.');
+    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier; this page reads day files only.');
     expect(html(s)).not.toContain(LOWER_BOUND);
     expect(workersIncomplete(s)).toBe(false);
   });
@@ -1069,7 +1069,7 @@ describe('UI-6c repair, item B: a lower bound only when a day file was read and 
   it('ignored names and no day file: the no-day-file sentence and the ignored sentence, never a lower bound', () => {
     const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 0, ignored: 1 })) });
     expect(html(s)).toContain(NO_DAY_FILES);
-    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier, so it was not read.');
+    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier; this page reads day files only.');
     expect(html(s)).not.toContain(LOWER_BOUND);
   });
 });

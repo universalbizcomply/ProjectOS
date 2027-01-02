@@ -502,16 +502,31 @@ describe('each part fails on its own, with a stated reason: no usage files, and 
     expect(html).not.toContain('Builder:');
   });
 
-  it('a usage folder with only names that are not day files says those names were not read, not "no files" (UI6A-G6)', () => {
+  it('a usage folder with only names that are not day files says the names are outside the reading scope, not "no files" (UI6A-G6, UI6D-F1)', () => {
     const stateDir = scratch('costs-ignored');
     const dir = join(stateDir, 'usage', KEY);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'not-a-day.jsonl'), '');
     const one = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
-    expect(one).toContain(`${NO_USAGE_FILES} 1 name in its usage folder is not a day file of today or earlier, so it was not read.`);
+    expect(one).toContain(`${NO_USAGE_FILES} 1 name in its usage folder is not a day file of today or earlier; this page reads day files only.`);
+    expect(one).not.toContain('not read');
     writeFileSync(join(dir, '2999-01-01.jsonl'), '');
     const two = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
-    expect(two).toContain('2 names in its usage folder are not a day file of today or earlier, so they were not read.');
+    expect(two).toContain(`${NO_USAGE_FILES} 2 names in its usage folder are not day files of today or earlier; this page reads day files only.`);
+  });
+
+  it('names that are not day files beside a day file read in full are no lower bound, and the pill is not amber (UI6D-F1)', () => {
+    const stateDir = stateWithUsage([{ ts: '2026-12-27T08:00:00Z', costClass: 'subscription' }]);
+    writeFileSync(join(stateDir, 'usage', KEY, 'not-a-day.jsonl'), '');
+    const section = costsOf(wholeLedgerRoot(), stateDir);
+    const html = costsBlock(section);
+    expect(html).toContain('1 subscription');
+    // With a day file read, the names are not said at all (the sentence is for a folder with no day file); they are no lower bound.
+    expect(html).not.toContain('lower bound');
+    expect(costsIncomplete(section)).toBe(false);
+    // Positive control: the same folder with one day file over the line bound does say it is a lower bound.
+    writeFileSync(join(stateDir, 'usage', KEY, '2026-12-26.jsonl'), 'x\n'.repeat(USAGE_LINES_PER_FILE + 1));
+    expect(costsBlock(costsOf(wholeLedgerRoot(), stateDir))).toContain('Not read in full, so every figure is a lower bound.');
   });
 
   it('a usage folder holding only a name the usage read does not count (".jsonl") still says only what is true: no day file (PR133-03)', () => {
@@ -1041,6 +1056,43 @@ describe('the folder of a --status project: the allowance is said before "not bo
     expect(got.ok).toBe(false);
     if (got.ok) throw new Error('unreachable');
     expect(got.reason).toMatch(/^not read in full: the page ran out of its time allowance/);
+    expect(got.reason).not.toBe(NOT_BOUND);
+  });
+
+  it('an allowance that runs out DURING the real-folder look is said, never "not a real checkout" (UI6A-G8)', () => {
+    const w = world('plain');
+    const base = fixedClock();
+    const id = identityOf(base, w);
+    // The same trip as above, spent by the first System call that names the other folder: that call is the real-folder look itself.
+    // The look of a plain folder answers "not a real checkout" when it is not refused, so the answer alone cannot show the clock.
+    // The one clock both the System proxy and the budget read: the proxy moves it an hour on the first System call that names
+    // the other folder, which is the real-folder look (the folder is not bound or looked at before it).
+    const clock = { now: 1_000 };
+    let tripped = false;
+    const inOther = (v: unknown): boolean => typeof v === 'string' && v.toLowerCase().replace(/\\/g, '/').includes(w.other.toLowerCase().replace(/\\/g, '/'));
+    const tripping = new Proxy(base, {
+      get(target, prop, receiver): unknown {
+        const value: unknown = Reflect.get(target, prop, receiver);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]): unknown => {
+          if (args.some((a) => inOther(a) || (Array.isArray(a) && a.some(inOther)))) {
+            tripped = true;
+            clock.now += 60 * 60 * 1000;
+          }
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    // Positive control: the same folder with the clock whole is refused as not a real checkout, and no trip happens.
+    expect(rootOfProject(base, id, w.root, OTHER, new Budget(DEFAULT_LIMITS, () => 1_000))).toEqual({ ok: false, reason: NOT_REAL_CHECKOUT });
+    // The clock is spent during the look: the allowance's reason, and neither the folder sentence nor "not bound".
+    const budget = new Budget(DEFAULT_LIMITS, () => clock.now);
+    const got = rootOfProject(tripping, id, w.root, OTHER, budget);
+    expect(tripped).toBe(true);
+    expect(got.ok).toBe(false);
+    if (got.ok) throw new Error('unreachable');
+    expect(got.reason).toMatch(/^not read in full: the page ran out of its time allowance/);
+    expect(got.reason).not.toBe(NOT_REAL_CHECKOUT);
     expect(got.reason).not.toBe(NOT_BOUND);
   });
 });

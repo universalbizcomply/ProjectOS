@@ -348,12 +348,13 @@ function aiLines(ai: CostsProject['ai']): string[] {
   if (p.state === 'absent') return [NO_USAGE_FILES];
   if (p.state === 'read' && p.dayFiles === 0) {
     // The sentence is about day files only, so it is true whatever else the folder holds (PR133-03). Names the usage read
-    // counted as not a day file are said as well (UI6A-G6).
+    // counted as not a day file are said as well (UI6A-G6), outside the reading scope: not a partial read, not amber (UI6D-F1).
     if (p.ignored === 0) return [NO_USAGE_FILES];
-    return [`${NO_USAGE_FILES} ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is' : 'are'} not a day file of today or earlier, so ${p.ignored === 1 ? 'it was' : 'they were'} not read.`];
+    return [`${NO_USAGE_FILES} ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is not a day file' : 'are not day files'} of today or earlier; this page reads day files only.`];
   }
   if (p.state === 'unread') return [notReadLine(p.reason)];
-  const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
+  // Ignored names are outside the reading scope, so they do not make the figures a lower bound (UI6D-F1, as Workers).
+  const partial = p.unreadFiles + p.skipped + p.capped > 0;
   const lines: string[] = partial ? ['Not read in full, so every figure is a lower bound.'] : [];
   for (const r of p.totals) {
     if (r.calls === 0) {

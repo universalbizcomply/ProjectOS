@@ -476,7 +476,12 @@ export const rootOfProject: (sys: System, id: IdentityOk, root: string, project:
   const named = id.registries.registry.projects.find((p) => p.projectId === project);
   if (named === undefined) return { ok: false, reason: NOT_REGISTERED };
   if (named.tenant !== id.tenant) return { ok: false, reason: OTHER_TENANT };
-  if (!realRegisteredFolder(sys, named.governedRoot)) return { ok: false, reason: NOT_REAL_CHECKOUT };
+  const real = realRegisteredFolder(sys, named.governedRoot);
+  // UI6A-G8: the allowance is checked right after the look, before its answer is judged. A look that ran past the allowance
+  // may return "not a real checkout" for a reason of the clock, so the allowance's reason is said first.
+  const looked = spent();
+  if (looked !== null) return { ok: false, reason: `not read in full: ${looked}` };
+  if (!real) return { ok: false, reason: NOT_REAL_CHECKOUT };
   const target = uiSystem(sys, [named.governedRoot], budget);
   const bound = bindCheckout(target.sys, named.governedRoot, project, id.registries);
   const after = spent();

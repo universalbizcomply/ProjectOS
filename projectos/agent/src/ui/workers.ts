@@ -213,8 +213,8 @@ const noneSelected = (n: number): string => (n === 1 ? 'The one usage day file s
 /** Names in the usage folder that are not day files, counted and not read (not a lower bound: no day file was cut short). */
 const ignoredSentence = (n: number): string =>
   n === 1
-    ? '1 name in its usage folder is not a day file of today or earlier, so it was not read.'
-    : `${n} names in its usage folder are not day files of today or earlier, so they were not read.`;
+    ? '1 name in its usage folder is not a day file of today or earlier; this page reads day files only.'
+    : `${n} names in its usage folder are not day files of today or earlier; this page reads day files only.`;
 const noIdSentence = (n: number): string =>
   n === 1 ? '1 call in the day files read carries no usable worker id (none, empty, or not text).' : `${n} calls in the day files read carry no usable worker id (none, empty, or not text).`;
 const unlistedSentence = (n: number): string =>

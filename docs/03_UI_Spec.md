@@ -132,7 +132,7 @@ Each part fails on its own, in these words:
 | Case | Words on the page |
 |---|---|
 | No usage folder, or no day file in it | No usage day file is recorded for this project. |
-| No day file, and names the usage read counted as not a day file of today or earlier | No usage day file is recorded for this project. (the count of names) ... not read. |
+| No day file, and names the usage read counted as not a day file of today or earlier | No usage day file is recorded for this project. 1 name in its usage folder is not a day file of today or earlier; this page reads day files only. / 2 names in its usage folder are not day files of today or earlier; this page reads day files only. (muted; not amber; not a lower bound) |
 | The usage section itself was not read | Not read: (the usage reader's own reason, said once) |
 | No ledger file | Ledger absent: no metered spend is recorded in this checkout. |
 | An amount in the ledger is not written as plain digits | Not read: an amount in the ledger is not written as plain digits, or its characters could not be checked, so no amount is shown. |
@@ -145,10 +145,10 @@ Each part fails on its own, in these words:
 | Configuration cannot be read, or a stop is missing or not a whole exact number | Not read: the gatekeeper configuration could not be read, so its hard stops are not shown. |
 | Configuration is not version 1.0.0 | Not read: the gatekeeper configuration is not version 1.0.0, so its hard stops are not shown. |
 | Configuration is not enabled | The stops are shown, then: The gatekeeper is not enabled in that file. |
-| The read allowance is spent, before, during or after a read, or while a `--status` project's folder is being bound | Not read in full: the page ran out of its allowance ... |
+| The read allowance is spent, before, during or after a read, or while a `--status` project's folder is being looked at or bound (the allowance is said before "not a real checkout" or "not bound") | Not read in full: the page ran out of its allowance ... |
 | A `--status` project whose folder is not bound to its registry line, or is not registered | Not read: ... (the reason is the constant in `costs.ts`) |
 
-A project whose ledger or configuration is not read in full turns the status pill amber. Nothing in this section writes, and no money is converted.
+A project whose ledger or configuration is not read in full turns the status pill amber. Names in the usage folder that are not day files of today or earlier are outside the reading scope: they are stated, not amber, and they do not make the figures a lower bound. Nothing in this section writes, and no money is converted.
 
 **Activity** (`projectos/agent/src/ui/activity.ts`, UI-6b) lists what the records in this checkout's files say, newest first, at most 30 rows. It reads three sources and writes nothing:
 
@@ -239,7 +239,7 @@ Each case has its own words on the page:
 | Section: a day file read in full and another not (a lower bound) | Day files not read in full, so every call figure is a lower bound. (amber; printed once, above the cards) |
 | Section: no selected day file could be read | None of the N usage day files selected could be read. (1: "The one usage day file selected could not be read."; amber) |
 | Section: no usage day file read | No usage day file was read for this project. (muted; not amber) |
-| Section: names in the usage folder that are not day files of today or earlier | N names in its usage folder are not day files of today or earlier, so they were not read. (1: "1 name in its usage folder is not a day file of today or earlier, so it was not read."; muted; not amber; not a lower bound) |
+| Section: names in the usage folder that are not day files of today or earlier | N names in its usage folder are not day files of today or earlier; this page reads day files only. (1: "1 name in its usage folder is not a day file of today or earlier; this page reads day files only."; muted; not amber; not a lower bound) |
 | Section: calls that carry no usable worker id | N calls in the day files read carry no usable worker id (none, empty, or not text). (1: "1 call in the day files read carries no usable worker id (none, empty, or not text)."; muted; not amber) |
 | Section: calls under an id that no readable entry of the configuration lists, when the configuration is read (an empty list or only unreadable entries included; not printed when the configuration is not read or more than 50 ids appear) | N calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file. (1: "1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file."; muted; not amber) |
 | Section: the same calls, when no configuration file is recorded or the file holds no workers list (not printed when more than 50 ids appear) | N calls in the day files read are recorded under a worker id, and no workers list was read for this checkout. (1: "1 call in the day files read is recorded under a worker id, and no workers list was read for this checkout."; muted; not amber) |
