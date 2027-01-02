@@ -48,11 +48,13 @@ export const ACTIVITY_INTRO =
 export const NO_DECISIONS = 'No gatekeeper decision is recorded in this checkout.';
 export const NO_RUNS = 'No governed run start is recorded in this checkout.';
 export const NO_IDENTITY = 'this page could not identify its checkout';
-export const NOT_A_FOLDER = 'its folder is a link, a junction or not a folder, so it is not read';
+export const NOT_A_FOLDER = 'its folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
 export const NOT_LISTED = 'its folder could not be listed, so it is not read';
 export const OVER_LIMIT = `its folder holds more than ${MAX_LISTING} entries, so it is not read`;
 export const RUNS_OVER_LIMIT = `more than ${RUN_START_LIMIT} run start records are recorded, so none is listed`;
 export const FILE_NOT_READ = 'a record file is a link, is shared with another name, is larger than this page reads, or could not be read, so this source shows no rows';
+/** The notes failure, whatever the gather said: the gather's reason can carry a file name from disk, so it is never printed. */
+export const NOTES_FAILED = 'the owner notes could not be read; the reason is under "Your notes"';
 export const NOTES_NOT_KEPT = `the owner notes are more than the ${NOTES_SHOWN} the page keeps, so none is listed`;
 export const UNKNOWN_VALUE = 'a value this page does not know';
 export const UNKNOWN_ID = 'an id this page cannot show';
@@ -93,8 +95,10 @@ export const sentenceOf = (reason: string): string => (reason.startsWith(ALLOWAN
 
 const idOf = (id: string): string => (ID_SHAPE.test(id) ? id : UNKNOWN_ID);
 export const decisionSentence = (decision: string, phaseId: string): string =>
-  `Gatekeeper decision recorded: ${(GATEKEEPER_VERDICTS as readonly string[]).includes(decision) ? decision : UNKNOWN_VALUE} for phase ${idOf(phaseId)}.`;
-export const runSentence = (phaseId: string, workerId: string): string => `Governed run started: phase ${idOf(phaseId)}, worker ${idOf(workerId)}.`;
+  `A gatekeeper decision record says ${(GATEKEEPER_VERDICTS as readonly string[]).includes(decision) ? decision : UNKNOWN_VALUE} for phase ${idOf(phaseId)}.`;
+export const runSentence = (phaseId: string, workerId: string): string => `A run start record names phase ${idOf(phaseId)} and worker ${idOf(workerId)}.`;
+/** The kind the decision writer (loop/gatekeeperConfig.ts, recordGatekeeperDecisionEvidence) always writes. A test keeps them in step. */
+const DECISION_RECORD_KIND = 'gatekeeper-decision-evidence';
 
 type Source = ActivityRow['source'];
 const ORDER: Readonly<Record<Source, number>> = { decision: 0, note: 1, run: 2 };
@@ -148,7 +152,7 @@ const RUN_FIELDS = ['invocationId', 'createdAt', 'projectId', 'phaseId', 'sessio
 /** One gatekeeper decision record: the required fields with their types, then the project, then the time. */
 function judgeDecision(raw: string, projectId: string): Judged {
   const o = parseObject(raw);
-  if (o === null || o['schemaVersion'] !== GATEKEEPER_DECISION_SCHEMA_VERSION || !hasStrings(o, DECISION_FIELDS)) return MALFORMED;
+  if (o === null || o['schemaVersion'] !== GATEKEEPER_DECISION_SCHEMA_VERSION || o['recordKind'] !== DECISION_RECORD_KIND || !hasStrings(o, DECISION_FIELDS)) return MALFORMED;
   if (o['projectId'] !== projectId) return OTHER;
   const ms = timeOf(o['decidedAt']);
   if (ms === null) return UNTIMED;
@@ -213,6 +217,8 @@ function textsOf(nar: NarrowedSystem, dir: string, names: readonly string[], bud
     const afterRead = spentReason(budget);
     if (afterRead !== null) return full(afterRead);
     if (body === null) return unread(FILE_NOT_READ);
+    // The size was checked from the entry before the read; a file replaced by a larger one in between is refused here.
+    if (Buffer.byteLength(body, 'utf8') > MAX_READ_BYTES) return unread(FILE_NOT_READ);
     texts.push(body);
   }
   return { kind: 'texts', texts };
@@ -239,7 +245,7 @@ function decisionsOf(nar: NarrowedSystem, root: string, projectId: string, budge
   if (names.kind === 'unread') return notRead(names.reason);
   const got = textsOf(nar, dir, names.names, budget);
   if (got.kind === 'unread') return notRead(got.reason);
-  return sourceOf('Gatekeeper decisions', got.texts, (raw) => judgeDecision(raw, projectId));
+  return sourceOf('Gatekeeper decision records', got.texts, (raw) => judgeDecision(raw, projectId));
 }
 
 function runsOf(nar: NarrowedSystem, root: string, projectId: string, budget: Budget): SourceRead {
@@ -250,12 +256,12 @@ function runsOf(nar: NarrowedSystem, root: string, projectId: string, budget: Bu
   if (names.names.length > RUN_START_LIMIT) return notRead(RUNS_OVER_LIMIT);
   const got = textsOf(nar, dir, names.names, budget);
   if (got.kind === 'unread') return notRead(got.reason);
-  return sourceOf('Governed run starts', got.texts, (raw) => judgeRun(raw, projectId));
+  return sourceOf('Run start records', got.texts, (raw) => judgeRun(raw, projectId));
 }
 
 /** The owner's notes, as the gather read them. A list that is not the whole set is not shown as whole. */
 function notesOf(notes: ActivityNotes): SourceRead {
-  if (!notes.ok) return notRead(notes.reason);
+  if (!notes.ok) return notRead(NOTES_FAILED);
   if (notes.total > notes.newest.length) return notRead(NOTES_NOT_KEPT);
   const rows: ActivityRow[] = [];
   let untimed = 0;

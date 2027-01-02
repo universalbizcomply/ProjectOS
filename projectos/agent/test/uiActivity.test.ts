@@ -4,10 +4,11 @@
  * text reaches the page: the canaries below sit in the fields that must never be shown, and must never appear in the page.
  * "Now" is the page's own clock (NOW, set by the fixed System).
  */
-import { linkSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { GATEKEEPER_DECISION_SCHEMA_VERSION, GATEKEEPER_VERDICTS } from '@projectos/core';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { recordGatekeeperDecisionEvidence } from '../src/loop/gatekeeperConfig.js';
 import { INVOCATION_SCHEMA_VERSION } from '../src/loop/invocation.js';
 import type { NoteRecord } from '../src/notes/noteStore.js';
 import type { System } from '../src/system.js';
@@ -25,6 +26,7 @@ import {
   NO_RUNS,
   NOT_A_FOLDER,
   NOT_LISTED,
+  NOTES_FAILED,
   NOTES_NOT_KEPT,
   NOTHING_LISTED,
   OVER_LIMIT,
@@ -202,21 +204,21 @@ describe('a gatekeeper decision record is listed as one fixed sentence, with its
     decisionFile(root, 'GKDEC-one.json');
     const s = activityOf(root);
     const html = htmlOf(s);
-    expect(html).toContain('<span>27 Dec 2026, 08:00 UTC</span> Gatekeeper decision recorded: APPROVED_TO_PROCEED for phase p1.');
-    expect(s.lines).toContain('Gatekeeper decisions: 1 read.');
+    expect(html).toContain('<span>27 Dec 2026, 08:00 UTC</span> A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
+    expect(s.lines).toContain('Gatekeeper decision records: 1 read.');
   });
 
   it.each(GATEKEEPER_VERDICTS)('the known value %s is shown as itself', (verdict) => {
     const root = newRoot();
     decisionFile(root, 'GKDEC-known.json', { decision: verdict });
-    expect(htmlOf(activityOf(root))).toContain(`Gatekeeper decision recorded: ${verdict} for phase p1.`);
+    expect(htmlOf(activityOf(root))).toContain(`A gatekeeper decision record says ${verdict} for phase p1.`);
   });
 
   it('a value the page does not know is shown as the fixed words, never as the value', () => {
     const root = newRoot();
     decisionFile(root, 'GKDEC-unknown.json', { decision: 'MADE_UP_VERDICT' });
     const html = htmlOf(activityOf(root));
-    expect(html).toContain(`Gatekeeper decision recorded: ${UNKNOWN_VALUE} for phase p1.`);
+    expect(html).toContain(`A gatekeeper decision record says ${UNKNOWN_VALUE} for phase p1.`);
     expect(html).not.toContain('MADE_UP_VERDICT');
   });
 
@@ -224,7 +226,7 @@ describe('a gatekeeper decision record is listed as one fixed sentence, with its
     const root = newRoot();
     decisionFile(root, 'GKDEC-badid.json', { phaseId: 'p 1 <b>' });
     const html = htmlOf(activityOf(root));
-    expect(html).toContain(`Gatekeeper decision recorded: APPROVED_TO_PROCEED for phase ${UNKNOWN_ID}.`);
+    expect(html).toContain(`A gatekeeper decision record says APPROVED_TO_PROCEED for phase ${UNKNOWN_ID}.`);
     expect(html).not.toContain('<b>');
   });
 
@@ -255,7 +257,7 @@ describe('a gatekeeper decision record is listed as one fixed sentence, with its
     decisionFile(root, 'GKDEC-v2.json', { schemaVersion: '2.0.0' });
     const s = activityOf(root);
     expect(s.rows).toHaveLength(1);
-    expect(s.lines).toContain('Gatekeeper decisions: 2 read.');
+    expect(s.lines).toContain('Gatekeeper decision records: 2 read.');
     expect(s.lines).toContain('1 record could not be read and is not listed.');
   });
 });
@@ -266,8 +268,8 @@ describe('a governed run start record is listed as one fixed sentence: it does n
     runFile(root, 'sess-aaa001.invocation.json');
     const s = activityOf(root);
     const html = htmlOf(s);
-    expect(html).toContain('<span>27 Dec 2026, 09:00 UTC</span> Governed run started: phase p1, worker w1.');
-    expect(s.lines).toContain('Governed run starts: 1 read.');
+    expect(html).toContain('<span>27 Dec 2026, 09:00 UTC</span> A run start record names phase p1 and worker w1.');
+    expect(s.lines).toContain('Run start records: 1 read.');
     // The intro says "how the run ended" as a disclaimer; the ROWS say nothing about an outcome.
     expect(html.slice(html.indexOf('<ul>'), html.indexOf('</ul>'))).not.toMatch(/finished|ended|succeeded|failed/i);
   });
@@ -284,7 +286,7 @@ describe('a governed run start record is listed as one fixed sentence: it does n
   it('a worker id that does not match the shape is replaced by the fixed words', () => {
     const root = newRoot();
     runFile(root, 'sess-bad.invocation.json', { workerId: '../etc' });
-    expect(htmlOf(activityOf(root))).toContain(`Governed run started: phase p1, worker ${UNKNOWN_ID}.`);
+    expect(htmlOf(activityOf(root))).toContain(`A run start record names phase p1 and worker ${UNKNOWN_ID}.`);
   });
 
   it('the run record schema is the one loop/invocation.ts writes (the mirror is kept in step)', () => {
@@ -307,7 +309,7 @@ describe('a governed run start record is listed as one fixed sentence: it does n
     put(root, RUN, 'sess-x.effects.json', 'not json');
     put(root, RUN, 'sess-x.evidence.json', 'not json');
     const s = activityOf(root);
-    expect(s.lines).toContain('Governed run starts: 0 read.');
+    expect(s.lines).toContain('Run start records: 0 read.');
     expect(s.lines.join(' ')).not.toMatch(/could not be read|not read/);
     expect(s.incomplete).toBe(false);
   });
@@ -319,8 +321,8 @@ describe('a governed run start record is listed as one fixed sentence: it does n
     const s = activityOf(root);
     const html = htmlOf(s);
     expect(s.lines).toContain(sentenceOf(RUNS_OVER_LIMIT));
-    expect(html).not.toContain('Governed run started');
-    expect(html).toContain('Gatekeeper decision recorded: APPROVED_TO_PROCEED for phase p1.');
+    expect(html).not.toContain('A run start record names');
+    expect(html).toContain('A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
     expect(s.incomplete).toBe(true);
     expect(html).toContain(INCOMPLETE);
   });
@@ -329,7 +331,7 @@ describe('a governed run start record is listed as one fixed sentence: it does n
     const root = newRoot();
     for (let i = 0; i < RUN_START_LIMIT; i += 1) runFile(root, `sess-${String(i).padStart(4, '0')}.invocation.json`);
     const s = activityOf(root);
-    expect(s.lines).toContain(`Governed run starts: ${RUN_START_LIMIT} read.`);
+    expect(s.lines).toContain(`Run start records: ${RUN_START_LIMIT} read.`);
     expect(s.incomplete).toBe(false);
   });
 });
@@ -361,16 +363,28 @@ describe('a note is listed as the fixed sentence, and its words never are', () =
     expect(s.incomplete).toBe(true);
   });
 
-  it('a notes outcome that could not be read gives its own reason, and no note rows', () => {
+  it('a notes outcome that could not be read gives the one fixed reason, and no note rows', () => {
     const s = activityOf(newRoot(), { notes: { ok: false, reason: 'notes could not be read' } });
-    expect(s.lines).toContain('Not read: notes could not be read.');
+    expect(s.lines).toContain(sentenceOf(NOTES_FAILED));
+    expect(s.lines).toContain('Not read: the owner notes could not be read; the reason is under "Your notes".');
     expect(s.incomplete).toBe(true);
   });
 
-  it('a notes outcome with an allowance reason says it was not read in full', () => {
+  it('a notes outcome whose reason is an allowance one still gets the fixed reason: the gather does not separate the two (residual UI6B-R7)', () => {
     const s = activityOf(newRoot(), { notes: { ok: false, reason: 'not read in full: the page ran out of its allowance for this refresh (20 seconds)' } });
-    expect(s.lines).toContain('Not read in full: the page ran out of its allowance for this refresh (20 seconds).');
+    expect(s.lines).toContain(sentenceOf(NOTES_FAILED));
+    expect(s.lines.join(' ')).not.toContain('20 seconds');
     expect(s.incomplete).toBe(true);
+  });
+
+  it('a notes reason that names a file from disk is never printed (canary)', () => {
+    const canary = 'CANARY-FILE-7f3a';
+    for (const reason of [`notes could not be read: the file 000003.json in the notes folder is not a valid note ${canary}`, `not read in full: ${canary}`]) {
+      const s = activityOf(newRoot(), { notes: { ok: false, reason } });
+      expect(s.lines.join(' ')).not.toContain(canary);
+      expect(htmlOf(s)).not.toContain(canary);
+      expect(htmlOf(s)).not.toContain('000003.json');
+    }
   });
 });
 
@@ -383,8 +397,8 @@ describe('the list: interleaved by time, deterministic, and limited to 30 rows',
     const s = activityOf(root, { notes: { ok: true, newest: [noteOf()], total: 1 } });
     const html = htmlOf(s);
     const at = (t: string): number => html.indexOf(t);
-    expect(at('for phase p10')).toBeLessThan(at('Governed run started'));
-    expect(at('Governed run started')).toBeLessThan(at('for phase p1.'));
+    expect(at('for phase p10')).toBeLessThan(at('A run start record names'));
+    expect(at('A run start record names')).toBeLessThan(at('for phase p1.'));
     expect(at('for phase p1.')).toBeLessThan(at('Owner note recorded.'));
     expect(s.rows.map((r) => r.source)).toEqual(['decision', 'run', 'decision', 'note']);
   });
@@ -434,9 +448,9 @@ describe('a record that cannot be listed is counted and said, and never listed',
     decisionFile(root, 'GKDEC-wrongtype.json', { decision: 7 });
     const s = activityOf(root);
     expect(s.rows).toEqual([]);
-    expect(s.lines).toContain('Gatekeeper decisions: 4 read.');
+    expect(s.lines).toContain('Gatekeeper decision records: 4 read.');
     expect(s.lines).toContain('4 records could not be read and are not listed.');
-    expect(htmlOf(s)).not.toContain('Gatekeeper decision recorded');
+    expect(htmlOf(s)).not.toContain('A gatekeeper decision record says');
   });
 
   it('a run start record with a wrong type is counted as could not be read', () => {
@@ -485,7 +499,7 @@ describe('a record that cannot be listed is counted and said, and never listed',
     const root = newRoot();
     put(root, DEC, 'README.txt', 'hello');
     const s = activityOf(root);
-    expect(s.lines).toContain('Gatekeeper decisions: 0 read.');
+    expect(s.lines).toContain('Gatekeeper decision records: 0 read.');
     expect(s.lines.join(' ')).not.toMatch(/could not be read/);
   });
 });
@@ -498,7 +512,7 @@ describe('a source not read in full shows no rows, says why, and does not hide a
     runFile(root, 'sess-still.invocation.json');
     const s = activityOf(root);
     expect(s.lines).toContain(`Not read: ${NOT_A_FOLDER}.`);
-    expect(htmlOf(s)).toContain('Governed run started: phase p1, worker w1.');
+    expect(htmlOf(s)).toContain('A run start record names phase p1 and worker w1.');
     expect(s.incomplete).toBe(true);
   });
 
@@ -509,7 +523,7 @@ describe('a source not read in full shows no rows, says why, and does not hide a
     decisionFile(root, 'GKDEC-still.json');
     const s = activityOf(root);
     expect(s.lines).toContain(`Not read: ${NOT_A_FOLDER}.`);
-    expect(htmlOf(s)).toContain('Gatekeeper decision recorded');
+    expect(htmlOf(s)).toContain('A gatekeeper decision record says');
   });
 
   it('a folder that cannot be listed is not read, with its reason (listing refused by the System)', () => {
@@ -541,8 +555,8 @@ describe('a source not read in full shows no rows, says why, and does not hide a
     runFile(root, 'sess-ok.invocation.json');
     const s = activityOf(root);
     expect(s.lines).toContain(`Not read: ${FILE_NOT_READ}.`);
-    expect(htmlOf(s)).not.toContain('Gatekeeper decision recorded');
-    expect(htmlOf(s)).toContain('Governed run started');
+    expect(htmlOf(s)).not.toContain('A gatekeeper decision record says');
+    expect(htmlOf(s)).toContain('A run start record names');
   });
 
   it('a record file over the size the page reads makes its source unread, with the file reason', () => {
@@ -624,7 +638,7 @@ describe('the allowance: spent before, during the look, and during a read, for e
     const budget = new Budget();
     budget.admitRead(DEFAULT_LIMITS.readBytes + 1);
     const s = activityOf(newRoot(), { budget, notes: { ok: false, reason: 'not read in full: the page ran out of its allowance for this refresh (20 seconds)' } });
-    expect(s.lines.find((l) => l.startsWith('Not read in full: '))).toBeDefined();
+    expect(s.lines).toContain(sentenceOf(NOTES_FAILED));
     expect(s.rows).toEqual([]);
   });
 });
@@ -677,7 +691,7 @@ describe('the section never claims the work finished, and never shows free text 
     const s = activityOf(root, { notes: { ok: true, newest: [noteOf()], total: 1 } });
     const page = pageWith(s);
     for (const c of [CANARY_REASON, CANARY_DECIDER, CANARY_BRIEF, CANARY_NOTE]) expect(page).not.toContain(c);
-    expect(page).toContain('Gatekeeper decision recorded: APPROVED_TO_PROCEED for phase p1.');
+    expect(page).toContain('A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
   });
 });
 
@@ -745,10 +759,10 @@ describe('the gather: the section on the real page, read from this checkout, thr
         await h.close();
       }
       const section = activityHtml(html);
-      expect(section).toContain('Gatekeeper decision recorded: APPROVED_TO_PROCEED for phase p1.');
-      expect(section).toContain('Governed run started: phase p1, worker w1.');
-      expect(section).toContain('Gatekeeper decisions: 1 read.');
-      expect(section).toContain('Governed run starts: 1 read.');
+      expect(section).toContain('A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
+      expect(section).toContain('A run start record names phase p1 and worker w1.');
+      expect(section).toContain('Gatekeeper decision records: 1 read.');
+      expect(section).toContain('Run start records: 1 read.');
       expect(html).toContain('<li class="live"><a href="#activity">Activity</a></li>');
       expect(html).not.toContain(CANARY_REASON);
       expect(html).not.toMatch(/<script/i);
@@ -810,7 +824,7 @@ describe('clause coverage: the checks before a look, the time allowance, the ord
     };
     const s = activityOf(root, { sys, budget });
     expect(s.lines.find((l) => /^Not read in full: /.test(l))).toBeDefined();
-    expect(s.lines).not.toContain('Gatekeeper decisions: 0 read.');
+    expect(s.lines).not.toContain('Gatekeeper decision records: 0 read.');
     expect(s.incomplete).toBe(true);
   });
 
@@ -830,7 +844,7 @@ describe('clause coverage: the checks before a look, the time allowance, the ord
     };
     const s = activityOf(root, { sys, budget });
     expect(s.lines.find((l) => /^Not read in full: the page ran out of its time allowance/.test(l))).toBeDefined();
-    expect(htmlOf(s)).not.toContain('Gatekeeper decision recorded');
+    expect(htmlOf(s)).not.toContain('A gatekeeper decision record says');
     expect(s.incomplete).toBe(true);
   });
 
@@ -888,5 +902,158 @@ describe('the limits and the fixed values the page relies on', () => {
   it('the row limit is 30 and the run start limit is 400, as the contract says', () => {
     expect(ACTIVITY_ROWS).toBe(30);
     expect(RUN_START_LIMIT).toBe(400);
+  });
+});
+
+describe('a folder whose look fails is not called a plain folder; a file read after a larger replacement is refused (UI-6b review)', () => {
+  it('statWithin throws for the decisions folder: the sentence says the folder could not be confirmed, not that it is a link or a file', () => {
+    const root = newRoot();
+    decisionFile(root, 'GKDEC-look-fails.json');
+    const base = fixedClock();
+    const stat = base.statWithin as NonNullable<System['statWithin']>;
+    const sys: System = {
+      ...base,
+      statWithin: (within, p) => {
+        if (p.endsWith('gatekeeper-decisions')) throw new Error('the look failed');
+        return stat(within, p);
+      },
+    };
+    const s = activityOf(root, { sys });
+    expect(s.lines).toContain(sentenceOf(NOT_A_FOLDER));
+    expect(s.lines).toContain('Not read: its folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read.');
+    expect(htmlOf(s)).not.toContain('Gatekeeper decision');
+    expect(s.incomplete).toBe(true);
+  });
+
+  it('a record file replaced by a larger one between the look and the read is refused, with the file reason', () => {
+    const root = newRoot();
+    decisionFile(root, 'GKDEC-grow.json');
+    const base = fixedClock();
+    const padded = JSON.stringify(decisionOf({ reason: 'x'.repeat(MAX_READ_BYTES) }));
+    const sys: System = { ...base, readText: (p) => (p.endsWith('GKDEC-grow.json') ? padded : base.readText(p)) };
+    const s = activityOf(root, { sys });
+    expect(s.lines).toContain(`Not read: ${FILE_NOT_READ}.`);
+    expect(htmlOf(s)).not.toContain('A gatekeeper decision record says');
+  });
+
+  it('the size refused after a read is measured in BYTES: a text of fewer characters than the limit but more bytes is refused', () => {
+    const root = newRoot();
+    decisionFile(root, 'GKDEC-bytes.json');
+    const base = fixedClock();
+    // Each e-acute is two bytes in UTF-8: about 0.6 of the limit in characters, about 1.2 of it in bytes.
+    const text = JSON.stringify(decisionOf({ reason: '\u00e9'.repeat(Math.floor(MAX_READ_BYTES * 0.6)) }));
+    expect(text.length).toBeLessThan(MAX_READ_BYTES);
+    expect(Buffer.byteLength(text, 'utf8')).toBeGreaterThan(MAX_READ_BYTES);
+    const sys: System = { ...base, readText: (p) => (p.endsWith('GKDEC-bytes.json') ? text : base.readText(p)) };
+    expect(activityOf(root, { sys }).lines).toContain(`Not read: ${FILE_NOT_READ}.`);
+  });
+});
+
+describe('the decision record kind is the one the real decision writer writes (UI-6b review, item D)', () => {
+  it('a record written by recordGatekeeperDecisionEvidence is listed, and its recordKind is the one the page checks', () => {
+    const root = newRoot();
+    const out = recordGatekeeperDecisionEvidence(fixedClock(), root, {
+      schemaVersion: GATEKEEPER_DECISION_SCHEMA_VERSION,
+      decisionId: 'GKREQ-writer01',
+      projectId: PROJECT,
+      phaseId: 'p1',
+      subjectCommit: 'abc1234',
+      requestDigest: 'sha256:0',
+      decision: 'APPROVED_TO_PROCEED',
+      reason: CANARY_REASON,
+      allowedActions: [],
+      forbiddenActions: [],
+      ownerApprovalRequired: false,
+      decidedBy: CANARY_DECIDER,
+      decidedAt: '2026-12-27T08:00:00Z',
+    });
+    expect(out.kind).toBe('written');
+    const written = JSON.parse(readFileSync(join(root, '.projectops', 'gatekeeper-decisions', 'GKREQ-writer01.json'), 'utf8')) as Record<string, unknown>;
+    expect(written['recordKind']).toBe('gatekeeper-decision-evidence');
+    const s = activityOf(root);
+    expect(s.lines).toContain('Gatekeeper decision records: 1 read.');
+    expect(htmlOf(s)).toContain('A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
+    expect(htmlOf(s)).not.toContain(CANARY_REASON);
+  });
+
+  it('a decision-shaped record of another recordKind is counted as could not be read', () => {
+    const root = newRoot();
+    decisionFile(root, 'GKDEC-kind.json', { recordKind: 'something-else' });
+    expect(activityOf(root).lines).toContain('1 record could not be read and is not listed.');
+  });
+});
+
+/**
+ * RAW FIXTURES (UI-6b review, item F). These record texts are written BY HAND as strings, never built by JSON.stringify, so
+ * what is tested is exactly the bytes on disk: a duplicate key, an escaped key, a byte order mark, trailing text, escapes
+ * inside values, and HTML. Each gives its own expectation.
+ */
+describe('raw record text, written by hand: what the bytes on disk give (UI-6b review, item F)', () => {
+  const rawDecision = (body: string): string => body;
+  const put1 = (root: string, name: string, text: string): void => put(root, DEC, name, text);
+
+  it('a field written twice: JSON.parse keeps the LAST one, so the row shows the last value, never the first', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-dup.json', rawDecision('{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-dup","projectId":"projectos","phaseId":"p1","decision":"DO_NOT_PROCEED","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}'));
+    const html = htmlOf(activityOf(root));
+    expect(html).toContain('A gatekeeper decision record says APPROVED_TO_PROCEED for phase p1.');
+    expect(html).not.toContain('DO_NOT_PROCEED');
+  });
+
+  it('a key written with a unicode escape (phase\\u0049d) is the key phaseId once parsed, and is shown', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-esc.json', rawDecision('{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-esc","projectId":"projectos","phase\\u0049d":"p7","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}'));
+    expect(htmlOf(activityOf(root))).toContain('for phase p7.');
+  });
+
+  it('a byte order mark at the start of the file: JSON.parse refuses it, so the record is counted as could not be read, not listed', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-bom.json', '\uFEFF{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-bom","projectId":"projectos","phaseId":"p1","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}');
+    const s = activityOf(root);
+    expect(s.rows).toEqual([]);
+    expect(s.lines).toContain('1 record could not be read and is not listed.');
+  });
+
+  it('trailing text after the object: not one JSON value, so counted as could not be read', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-tail.json', '{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-tail","projectId":"projectos","phaseId":"p1","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"} and more');
+    const s = activityOf(root);
+    expect(s.rows).toEqual([]);
+    expect(s.lines).toContain('1 record could not be read and is not listed.');
+  });
+
+  it('an id with a trailing newline inside the string (an escaped \\n) is NOT an id the page can show: the shape test refuses it', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-nl.json', rawDecision('{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-nl","projectId":"projectos","phaseId":"p1\\n","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}'));
+    expect(htmlOf(activityOf(root))).toContain(`for phase ${UNKNOWN_ID}.`);
+    // Proof of the regular expression itself: in JavaScript, a dollar sign without the m flag does not match before a final newline.
+    expect(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test('p1\n')).toBe(false);
+    expect(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test('p1')).toBe(true);
+  });
+
+  it('a raw line break inside a string is not valid JSON: counted as could not be read', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-rawnl.json', '{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-rawnl","projectId":"projectos","phaseId":"p1\n","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}');
+    expect(activityOf(root).lines).toContain('1 record could not be read and is not listed.');
+  });
+
+  it('HTML in an id: the id is replaced by the fixed words, and the raw HTML never reaches the page', () => {
+    const root = newRoot();
+    put1(root, 'GKDEC-html.json', rawDecision('{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-html","projectId":"projectos","phaseId":"<img src=x onerror=alert(1)>","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}'));
+    put1(root, 'GKDEC-script.json', rawDecision('{"schemaVersion":"1.0.0","recordKind":"gatekeeper-decision-evidence","decisionId":"GKDEC-script","projectId":"projectos","phaseId":"</script><script>alert(2)</script>","decision":"APPROVED_TO_PROCEED","reason":"r","decidedBy":"d","decidedAt":"2026-12-27T08:00:00Z"}'));
+    const html = htmlOf(activityOf(root));
+    expect(html.split(`for phase ${UNKNOWN_ID}.`).length - 1).toBe(2);
+    for (const bad of ['<img', 'onerror', '<script', 'alert(', '</script']) expect(html).not.toContain(bad);
+    const page = pageWith(activityOf(root));
+    expect(page).not.toMatch(/<script/i);
+    expect(page).not.toContain('<img');
+  });
+
+  it('HTML in a worker id of a run start record: the fixed words, and no tag reaches the page', () => {
+    const root = newRoot();
+    put(root, RUN, 'sess-html.invocation.json', '{"schemaVersion":"1.0.0","invocationId":"inv-html","createdAt":"2026-12-27T09:00:00Z","projectId":"projectos","phaseId":"p1","sessionId":"sess-html","workerId":"<b>w</b>","workerKind":"claude-code"}');
+    const html = htmlOf(activityOf(root));
+    expect(html).toContain(`A run start record names phase p1 and worker ${UNKNOWN_ID}.`);
+    expect(html).not.toContain('<b>');
   });
 });
