@@ -17,10 +17,12 @@ import { deriveIdentity, realRegisteredFolder, type Identity } from './identity.
 import { bindCheckout } from '../governedContext.js';
 import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
-import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
+import { researchUsageOf, usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
 import { costsSectionOf, NOT_BOUND, NOT_REAL_CHECKOUT, NOT_REGISTERED, OTHER_TENANT, type CostsSection, type RootOf } from './costs.js';
 import { activitySectionOf, type ActivitySection } from './activity.js';
 import { workersSectionOf, type WorkersSection } from './workers.js';
+import { connectorsSectionOf, type ConnectorsSection } from './connectors.js';
+import { researchSectionOf, type ResearchSection } from './research.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -96,6 +98,10 @@ export interface UiSnapshot {
   readonly activity?: ActivitySection;
   /** The Workers section (UI-6c): the workers of this checkout's configuration on disk, with their recorded calls. */
   readonly workers?: WorkersSection;
+  /** The Connectors section (UI-6d): the connectors of this checkout's connector registry, as the file is on disk. */
+  readonly connectors?: ConnectorsSection;
+  /** The Research Centre section (UI-6d): the research call records read from the no-project usage folder, last in the gather. */
+  readonly research?: ResearchSection;
 }
 
 export interface GatherInput {
@@ -428,6 +434,11 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const activity = activitySectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, notes });
   // Workers is computed LAST, after activity (UI-6c): it reads this checkout's configuration and takes the usage read above.
   const workers = workersSectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, usage });
+  // Connectors is computed after Workers (UI-6d): it takes the installation registries read above.
+  const connectors = connectorsSectionOf({ nar: id.checkout, root: input.root, budget, registries: { actions: id.registries.actions, tenants: id.registries.registry } });
+  // Research is computed LAST (UI-6d, PR139-02): it reads the no-project folder, so it takes only the allowance the sections above left,
+  // and it can never make Costs, Activity, Workers or Connectors "not read in full".
+  const research = researchSectionOf(researchUsageOf(input.sys, input.source.stateDir, nowMs, budget));
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -441,6 +452,8 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     costs,
     activity,
     workers,
+    connectors,
+    research,
   };
 }
 

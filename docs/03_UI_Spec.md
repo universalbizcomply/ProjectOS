@@ -115,9 +115,9 @@ holds two radial gradients.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
 
-## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), and the Workers section (UI-6c)
+## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), the Workers section (UI-6c), and the Connectors and Research Centre sections (UI-6d)
 
-The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs and Activity, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "Connectors", "Research Centre", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs, Activity, Connectors and Research Centre, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
 
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
@@ -250,3 +250,48 @@ Each case has its own words on the page:
 | The page did not identify its checkout (the section is missing) | Not read: this page could not identify its checkout. (amber in the section's own line; the pill is the page's own rule) |
 
 Two sentences are never printed together: "No call recorded" and "No call was found in the part that was read" (one per card, by whether the read was complete); "No usage day file was read for this project" and the lower bound; the "Last recorded call" and the "Latest call found in the files read" wording. A failure line always names its part ("Calls not read", "Project configuration not read in full").
+
+**Connectors** (`projectos/agent/src/ui/connectors.ts`, UI-6d) lists the connectors registered in THIS checkout's connector registry, `projectos/connectors/registry.json` under the checkout root, as the file is on disk. The core reads that file nowhere in code (the committed registry is read by tests at the same relative path), so the page uses that path as the file's place in a checkout. The file is read through the page's narrowed System and the shared allowance, with the same checks as the project configuration: the allowance before the look, after the look and after the read; a plain file with one name; at most 1 MiB, checked again after the read. A throw is never shown. The text is parsed by the core's own `parseConnectorRegistry`, with the installation's action and tenant registries the gather has already read. A registry the parser refuses shows no connector, and the parser's own words are never shown.
+
+For each connector the page shows its `connectorId` and its `domain` (the registry has no kind or type field; `domain` is the closest, and it is a fixed list), each only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`; otherwise the fixed words stand in. Never shown: scopes, secret references, data categories, actions, release records, notes, or any other field. At most 20 connectors are listed; the rest are counted.
+
+| Case | Words on the page |
+|---|---|
+| No registry file | No connector registry file is recorded in this checkout. (muted; not amber) |
+| Not a plain file with one name (a link, a junction, a folder, a shared name, or a look that failed) | The connector registry could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read. (amber) |
+| Larger than the bound (before or after the read) | The connector registry is larger than this page reads, so it is not read. (amber) |
+| Read back as nothing, or a throw from the read | The connector registry could not be read, so no connector is shown. (amber) |
+| Not JSON, or refused by the core's parser | The connector registry is not in the form this page reads, so no connector is shown. (amber) |
+| Allowance spent before, during or after a look or a read | Connector registry not read in full: (the allowance's reason). (amber) |
+| Accepted, no connector | No connector is registered in this checkout's connector registry. (muted; not amber) |
+| Accepted, one connector | 1 connector is registered in this checkout's connector registry, then one line: `<connectorId>, domain <domain>.` (muted) |
+| Accepted, more than one connector | N connectors are registered in this checkout's connector registry, then one line per connector, up to 20 (muted) |
+| More than 20 connectors | N connectors past the limit of 20 are left out. / 1 connector past the limit of 20 is left out. (amber) |
+| An id or domain that does not match the shape (the parser refuses such values itself, so this is a second check) | a connector whose id this page cannot show / a domain this page cannot show, in place of the value |
+| Always | A connector listed here is registered in the file. This page does not check whether it is signed in or working. / Possible connectors that are not registered are not shown. (muted) |
+| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted here, as Workers, and the page's own rule covers it; the two Always lines are still given) |
+
+**Research Centre** (`projectos/agent/src/ui/research.ts`, UI-6d) lists the research call records in the usage day files of this installation. A research call is metered with role `researcher` and no project and no tenant (`researchCallMeta`, `usage/record.ts`), so its record sits in the usage folder keyed `no-tenant__no-project`, not in any project's folder. That folder is read LAST in the gather (`researchUsageOf`, `usage.ts`), after Costs, Activity, Workers and Connectors, with the same bounded reader as a project's folder: the newest seven day files, at most 20,000 lines of each, a file of at most 1 MiB, and the allowance checked before the look, after the look and after the read. The research read can therefore only use the allowance the other sections left, and it never makes another section "not read in full". The figures cover this installation's research folder, not only this checkout's, and the page says so. The Workers sentence "Calls made outside a project (research calls) are not in these files" is true of Workers' files and is kept as written.
+
+What is counted: records with the research role, a strict UTC start time and the no-project key. A record with another project key in that folder is left out and is not counted. The section counts records, not runs: a repeated line is a second record. The latest record is the one with the latest strict start. A later start replaces an earlier one, and an equal start keeps the record met first (the newest day file is read first). Its outcome is that record's own `ok`. Prompts, answers, session ids, worker ids, model names and money are never shown.
+
+| Case | Words on the page |
+|---|---|
+| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted for the page's pill, as Workers, and the Always lines are still given) |
+| Usage read not available (no installation state folder, or the page clock not read) | Research calls not read: (the read's reason). (amber) |
+| Research folder not a plain folder, or not read (a look, a read or a throw) | Research calls not read: (the reader's reason). (amber) |
+| Research folder not read in full (the allowance, before, during or after a look or a read) | Research calls not read in full: (the allowance's reason). (amber) |
+| Research folder listing refused by the allowance | Research calls not read: (the allowance's reason), with no "in full", as the reader words a refused listing. (amber) |
+| No usage folder for research, or no day file in it | No usage day file was read for research call records. (muted; not amber) |
+| No selected day file could be read | The one usage day file selected could not be read. / None of the N usage day files selected could be read. (amber) |
+| No record, read in full | No research call record is in the day files read. (muted) |
+| No record, read in part | No research call record was found in the day files read. (muted; the lower-bound line is amber) |
+| N records, read in full | 1 research call record is in the day files read. / N research call records are in the day files read. (muted) |
+| N records, read in part | 1 research call record found in the day files read. / N research call records found in the day files read. (muted) |
+| The latest record, read in full | Latest research call record found started (date and time, UTC); it ended without an error. / ...; it ended with an error. / ...; how it ended is not recorded. (muted) |
+| The latest record, read in part | Latest research call record found in the day files read started (date and time, UTC); (the same outcome words). (muted) |
+| A day file not read in full, or a line skipped or past the bound | Day files not read in full, so every research figure is a lower bound. (amber) |
+| A name in the folder that is not a day file of today or earlier | 1 name in that folder is not a day file of today or earlier; this page reads day files only. / N names in that folder are not day files of today or earlier; this page reads day files only. (muted; not amber, as Workers and Costs) |
+| Always | Research calls are recorded without a project or a tenant, so these figures cover this installation's research usage folder, not only this checkout's. / Only the newest 7 day files of that folder are read. / Counted: records with the research role, a strict UTC start time and no project. / This counts recorded calls only. Research questions and answers are not shown here. (muted) |
+
+**Amber causes, exactly, for the two sections.** The Connectors section is amber when it prints a registry that is not a plain file with one name, larger than the bound, unreadable, not in the form the page reads, read in part because of the allowance, or with more than 20 connectors left out. The Research Centre is amber when it prints a research read that is not available, a research folder that is not read (in full or at all, including a listing the allowance refuses), a day file that could not be read, or a lower bound. Neither section is amber for a missing file, an empty registry, a zero count read in full, or a name that is not a day file. This is invariant I2 for these two sections: a sentence that says a selected file or part was not read is amber; names outside the reading scope are stated, not amber. The page's pill turns amber on either section's flag. When a section is not identified, the page's own checkout rule covers it, as for Workers.
