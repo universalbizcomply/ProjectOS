@@ -47,6 +47,7 @@ export const DEFAULT_ROLE = 'Default builder in this file.';
 export const REVIEWER_ROLE = 'Configured reviewer in this file.';
 export const NO_ROLE = 'No role is set for it in this file.';
 export const NO_CALL = 'No call recorded in the day files read.';
+export const NO_DAY_FILES = 'No usage day file was read for this project.';
 export const NO_CALL_IN_PART = 'No call was found in the part that was read.';
 export const LOWER_BOUND = 'Day files not read in full, so every call figure is a lower bound.';
 export const TOO_MANY_IDS = `More than ${WORKER_IDS_TRACKED} worker ids appear in the day files, so per-worker figures are not shown.`;
@@ -215,6 +216,8 @@ function callLinesOf(id: string, ai: AiRead): string[] {
   const p = ai.project;
   if (p.state === 'unread') return [callsFailLine(p.reason)];
   if (p.workerIdsOver) return [FIGURES_NOT_SHOWN];
+  // No day file was read (no usage folder, or no day file in it): the card says that, and not that the files held no call.
+  if (p.state === 'absent' || p.dayFiles === 0) return [NO_DAY_FILES];
   const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
   const lead = partial ? [LOWER_BOUND] : [];
   const t = p.workers.find((w) => w.workerId === id);
@@ -246,8 +249,10 @@ function notesOf(c: Extract<ConfigRead, { kind: 'read' }>, ai: AiRead): string[]
     const p = ai.project;
     if (p.unreadFiles + p.skipped + p.capped + p.ignored > 0) out.push(LOWER_BOUND);
     const listed = new Set(c.workers.map((w) => w.workerId));
-    const unlisted = p.noWorkerId + p.workers.filter((w) => !listed.has(w.workerId)).reduce((n, w) => n + w.calls, 0);
+    const unlisted = p.workers.filter((w) => !listed.has(w.workerId)).reduce((n, w) => n + w.calls, 0);
     if (unlisted > 0) out.push(`${plural(unlisted, 'call', 'calls')} in the day files read ${unlisted === 1 ? 'is' : 'are'} recorded under a worker id that this file does not list.`);
+    // A record that names no worker id is under no id at all: it is counted on its own line, not as an id the file does not list.
+    if (p.noWorkerId > 0) out.push(`${plural(p.noWorkerId, 'call', 'calls')} in the day files read ${p.noWorkerId === 1 ? 'names' : 'name'} no worker id.`);
   }
   return out;
 }

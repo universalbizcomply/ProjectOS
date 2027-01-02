@@ -25,6 +25,7 @@ import {
   KIND_HIDDEN,
   LOWER_BOUND,
   NO_CALL,
+  NO_DAY_FILES,
   NO_CALL_IN_PART,
   NO_CONFIG,
   NO_LIST,
@@ -145,7 +146,7 @@ function projectOf(over: Partial<UsageProject>): UsageProject {
     workerIdsOver: false,
     workersOther: 0,
     noWorkerId: 0,
-    dayFiles: 0,
+    dayFiles: 1,
     today: 0,
     skipped: 0,
     capped: 0,
@@ -461,9 +462,10 @@ describe('the shape of the configuration: exactly what is read, and what is coun
 describe('the calls recorded in the day files read', () => {
   const ts = { early: '2026-12-27T07:00:00Z', late: '2026-12-27T08:05:00Z' };
 
-  it('no usage folder: no call recorded, said as a plain fact (the read was complete)', () => {
+  it('no usage folder: the card says no day file was read, and not that the files held no call', () => {
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE()));
-    expect(out.indexOf(NO_CALL)).toBeGreaterThan(-1);
+    expect(out.indexOf(NO_DAY_FILES)).toBeGreaterThan(-1);
+    expect(out).not.toContain(NO_CALL);
     expect(out).not.toContain(LOWER_BOUND);
   });
 
@@ -527,8 +529,29 @@ describe('the calls recorded in the day files read', () => {
   it('calls under no listed id are counted, with a record that names no worker id, and the count says so', () => {
     const state = stateWith([rawRecord(ts.late, 'example-gone', 'true'), rawRecord(ts.early, null, 'true'), rawRecord(ts.late, 'example-builder', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
-    expect(out.indexOf('2 calls in the day files read are recorded under a worker id that this file does not list.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id that this file does not list.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read names no worker id.')).toBeGreaterThan(-1);
     expect(out).not.toContain('example-gone');
+  });
+
+  it('two records that name no worker id: the plural sentence, and no "does not list" line', () => {
+    const state = stateWith([rawRecord(ts.late, null, 'true'), rawRecord(ts.early, null, 'true')]);
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
+    expect(out.indexOf('2 calls in the day files read name no worker id.')).toBeGreaterThan(-1);
+    expect(out).not.toContain('does not list');
+  });
+
+  it('no day file read: the card says so, and does not say the files held no call', () => {
+    const root = rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) });
+    for (const p of [projectOf({ state: 'absent', dayFiles: 0 }), projectOf({ dayFiles: 0 }), projectOf({ dayFiles: 0, ignored: 2 })]) {
+      const out = html(sectionOf(root, EMPTY_STATE(), { usage: usageOf(p) }));
+      expect(out.indexOf(NO_DAY_FILES)).toBeGreaterThan(-1);
+      expect(out).not.toContain(NO_CALL);
+      expect(out).not.toContain(NO_CALL_IN_PART);
+    }
+    const read = html(sectionOf(root, EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 1 })) }));
+    expect(read.indexOf(NO_CALL)).toBeGreaterThan(-1);
+    expect(read).not.toContain(NO_DAY_FILES);
   });
 
   it('one call under no listed id: the singular sentence', () => {
@@ -571,10 +594,11 @@ describe('the calls recorded in the day files read', () => {
     expect(out).not.toContain(NO_CALL);
   });
 
-  it('an absent usage folder: no call recorded, as a plain fact', () => {
+  it('an absent usage folder: no day file was read, as a plain fact', () => {
     const usage = usageOf(projectOf({ state: 'absent' }));
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage }));
-    expect(out.indexOf(NO_CALL)).toBeGreaterThan(-1);
+    expect(out.indexOf(NO_DAY_FILES)).toBeGreaterThan(-1);
+    expect(out).not.toContain(NO_CALL);
   });
 
   it('more than the tracked bound of worker ids: no call figure is shown, the page says why, and the pill is amber', () => {

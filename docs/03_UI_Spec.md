@@ -222,9 +222,11 @@ Each case has its own words on the page:
 | Default and reviewer roles | Default builder in this file. / Configured reviewer in this file. / No role is set for it in this file. |
 | Calls recorded for the id | N calls recorded in the day files read. (1: "1 call recorded in the day files read.") |
 | Latest call | Last recorded call started (UTC time); it ended without an error. / it ended with an error. / how it ended is not recorded. |
+| No usage folder, or no day file read in it | No usage day file was read for this project. |
 | No call for the id, all files read | No call recorded in the day files read. |
 | No call for the id, some lines or files not read | Day files not read in full, so every call figure is a lower bound. then: No call was found in the part that was read. |
-| Calls under no listed id (or with no id) | N calls in the day files read are recorded under a worker id that this file does not list. (1: "1 call in the day files read is recorded under a worker id that this file does not list.") |
+| Calls that name no worker id | N calls in the day files read name no worker id. (1: "1 call in the day files read names no worker id.") |
+| Calls under an id this file does not list | N calls in the day files read are recorded under a worker id that this file does not list. (1: "1 call in the day files read is recorded under a worker id that this file does not list.") |
 | More than 50 distinct ids in the day files | More than 50 worker ids appear in the day files, so per-worker figures are not shown. then: Per-worker call figures are not shown (see the note above the cards). |
 | Usage read not available (page not identified) | Calls not read: this page could not identify its checkout. |
 | Usage read unread, or its project unread | Calls not read: (the usage reader's reason), or Calls not read in full: (the allowance's reason). |
