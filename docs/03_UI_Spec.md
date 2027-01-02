@@ -277,7 +277,7 @@ What is counted: records with the research role, a strict UTC start time and the
 
 | Case | Words on the page |
 |---|---|
-| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted for the page's pill, as Workers, and the two Always lines are still given) |
+| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted for the page's pill, as Workers, and the Always lines are still given) |
 | Usage read not available (no installation state folder, or the page clock not read) | Research calls not read: (the read's reason). (amber) |
 | Research folder not a plain folder, or not read (a look, a read or a throw) | Research calls not read: (the reader's reason). (amber) |
 | Research folder not read in full (the allowance, before, during or after a look or a read) | Research calls not read in full: (the allowance's reason). (amber) |
