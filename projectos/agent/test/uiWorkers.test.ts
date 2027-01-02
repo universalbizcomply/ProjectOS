@@ -12,7 +12,7 @@ import { createPage } from '../src/ui/page.js';
 import { renderPage, type PageView } from '../src/ui/render.js';
 import { Budget, DEFAULT_LIMITS, MAX_READ_BYTES, uiSystem, type NarrowedSystem } from '../src/ui/narrow.js';
 import { startUiServer } from '../src/ui/server.js';
-import { usageSectionOf, USAGE_UNREADABLE, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
+import { usageSectionOf, USAGE_FOLDER_NOT_PLAIN, USAGE_UNREADABLE, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
 import {
   CONFIG_LINK,
   CONFIG_NOT_JSON,
@@ -935,9 +935,9 @@ describe('exception safety: a clock that throws in the look and again in the fal
 const TALLY = { workerId: 'example-builder', calls: 1, lastAt: Date.parse('2026-12-27T08:05:00Z'), lastOk: true };
 const STAMP = '27 Dec 2026, 08:05 UTC';
 const UNLISTED_ONE = '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.';
-/** The usage folder's look did not confirm a plain folder (PR137-07): the sentence the usage read gives, as the tests pin it. */
 const UNLISTED_NO_FILE_ONE = '1 call in the day files read is recorded under a worker id, and no workers list was read for this checkout.';
-const PLAIN_FOLDER_REASON ='the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
+/** The usage folder's look did not confirm a plain folder (PR137-07): the usage read's own sentence (its text is pinned in uiUsage.test.ts). */
+const PLAIN_FOLDER_REASON = USAGE_FOLDER_NOT_PLAIN;
 const NONE_SELECTED_TWO = 'None of the 2 usage day files selected could be read.';
 /** The fixed sentences that say something was not read in full or left out: the pill's rule, as the section's text states it. */
 const INCOMPLETE_MARKERS = [CONFIG_LINK, CONFIG_TOO_LARGE, CONFIG_UNREADABLE, CONFIG_NOT_JSON, LOWER_BOUND, TOO_MANY_IDS, FIGURES_NOT_SHOWN, 'Calls not read', 'Project configuration not read in full', 'could not be read', 'could be read', 'listed past the limit'];

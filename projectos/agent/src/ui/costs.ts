@@ -14,8 +14,9 @@
  *
  * THE LEDGER READER IS HERE, NOT THE GATEKEEPER'S. `loop/gatekeeperConfig.ts` holds the writers of that file, and the page
  * may not reach them (uiStatic.test.ts). So this file reads the same two files with its OWN checks; a test keeps the two
- * paths in step, and nothing keeps the checks in step (UI6A-R2). The ledger check is the one of `readLedgerStrict` with one
- * rule stricter: an amount must be a whole number of micro-dollars that a number holds exactly. The configuration check is
+ * paths in step, and nothing keeps the checks in step (UI6A-R2). The ledger check is the one of `readLedgerStrict` with two
+ * rules stricter: an amount must be a whole number of micro-dollars that a number holds exactly, and a time must be one the
+ * strict UTC helper reads (the gatekeeper's reader is lenient there: PF1-R1). The configuration check is
  * far NARROWER than `loadGatekeeperConfig` (the version, and the three stops), and the page says so beside the figures.
  *
  * WHAT A FIGURE PROMISES (UI6A-G1, PR133-01). A figure is shown only when the amount's OWN CHARACTERS in the file are plain
@@ -178,7 +179,7 @@ function timeOf(at: unknown): number | null {
   return typeof at === 'string' ? core.utcInstantMs(at) : null;
 }
 
-/** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost. */
+/** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost and the time to the strict UTC helper. */
 function isEntry(e: unknown): e is LedgerEntry {
   if (!isObject(e)) return false;
   const usage = e['usage'];
