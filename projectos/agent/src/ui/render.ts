@@ -21,6 +21,7 @@ import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } fr
 import { usageIncomplete, usageTile } from './usage.js';
 import { costsBlock, costsIncomplete, costsTile } from './costs.js';
 import { activityBlock, activityIncomplete } from './activity.js';
+import { workersBlock, workersIncomplete } from './workers.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends Omit<UiSnapshot, 'notes'> {
@@ -808,7 +809,9 @@ export function renderPage(view: PageView): string {
     // The Costs section: a ledger or a configuration not read in full, or a project left out (UI-6a).
     costsIncomplete(view.costs) ||
     // The Activity section: a source (decisions, run starts or notes) not read in full (UI-6b).
-    activityIncomplete(view.activity);
+    activityIncomplete(view.activity) ||
+    // The Workers section (UI-6c): the configuration not read, an entry unreadable, cards left out, or the usage not read in full.
+    workersIncomplete(view.workers);
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
@@ -907,17 +910,16 @@ export function renderPage(view: PageView): string {
       : batch.cards.length > 0
         ? `<span class="badge">${batch.cards.length}</span>`
         : '';
-  // Costs (UI-6a) and Activity (UI-6b) are live in-page links. The other entries are not wired yet.
+  // Costs (UI-6a), Activity (UI-6b) and Workers (UI-6c) are live in-page links. The other entries are not wired yet.
   const notWired = (label: string): string => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`;
   const sideItems = [
-    ...['Workers', 'Money'].map(notWired),
+    '<li class="live"><a href="#workers">Workers</a></li>',
+    ...['Money'].map(notWired),
     '<li class="live"><a href="#costs">Costs</a></li>',
     ...['Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors'].map(notWired),
     '<li class="live"><a href="#activity">Activity</a></li>',
   ].join('');
-  const bottomItems = ['Workers', 'Money', 'Chat']
-    .map((label) => `<span>${label}<small>Not wired yet</small></span>`)
-    .join('');
+  const bottomItems = ['<a href="#workers">Workers</a>', ...['Money', 'Chat'].map((label) => `<span>${label}<small>Not wired yet</small></span>`)].join('');
 
   return [
     '<!DOCTYPE html>',
@@ -976,6 +978,7 @@ export function renderPage(view: PageView): string {
     '</section>',
     costsBlock(view.costs),
     activityBlock(view.activity),
+    workersBlock(view.workers),
     '<section id="projects"><h2>My projects</h2>',
     own,
     '</section>',

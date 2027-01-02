@@ -67,6 +67,20 @@ export interface RoleTotals {
   readonly outputUnrecorded: number;
 }
 
+/** Distinct worker ids tracked per project (UI-6c). Past this, the page shows no per-worker figures at all. */
+export const WORKER_IDS_TRACKED = 50;
+
+/** What the records in the day files read say about one worker id of this project (UI-6c): calls, and the latest call. */
+export interface WorkerTally {
+  readonly workerId: string;
+  /** Records of this project with a strict UTC time that name this worker id. */
+  readonly calls: number;
+  /** The start time of the latest of those calls (UTC milliseconds). */
+  readonly lastAt: number;
+  /** The `ok` of that latest call as the record says: true, false, or null when the record does not say. */
+  readonly lastOk: boolean | null;
+}
+
 export interface UsageProject {
   readonly projectId: string;
   /** `read`: its folder was read. `absent`: no usage folder yet. `unread`: not read in full, for `reason`. */
@@ -75,6 +89,14 @@ export interface UsageProject {
   readonly last: readonly RoleLast[];
   /** The Builder and Reviewer totals over the day files read (UI-6a). */
   readonly totals: readonly RoleTotals[];
+  /** Per worker id, at most WORKER_IDS_TRACKED ids, in order of first appearance (UI-6c). */
+  readonly workers: readonly WorkerTally[];
+  /** True when more than WORKER_IDS_TRACKED distinct ids appear: then `workers` is not a full list and is not shown. */
+  readonly workerIdsOver: boolean;
+  /** Calls with a strict time whose id was not tracked (only when `workerIdsOver`): counted here so the totals stay true. */
+  readonly workersOther: number;
+  /** Calls with a strict time that name no usable worker id (absent, or not a string). */
+  readonly noWorkerId: number;
   /** Day files selected for reading (at most USAGE_DAY_FILES). Zero when the folder holds no usage day file. */
   readonly dayFiles: number;
   /** Calls whose start time is on today's UTC date. Counts only lines with a strict UTC time. */
@@ -128,6 +150,10 @@ const emptyProject = (projectId: string, state: UsageProject['state'], reason = 
   reason,
   last: ROLES.map(({ label }) => ({ label, at: null, ok: null })),
   totals: ROLES.map(({ label }) => zeroTally(label)),
+  workers: [],
+  workerIdsOver: false,
+  workersOther: 0,
+  noWorkerId: 0,
   dayFiles: 0,
   today: 0,
   skipped: 0,
@@ -188,6 +214,10 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
   let todayCount = 0;
   const latest = new Map<UsageRole, { readonly at: number; readonly ok: boolean | null }>();
   const tallies = new Map<UsageRole, Tally>(ROLES.map(({ role, label }) => [role, zeroTally(label)] as const));
+  const perWorker = new Map<string, { calls: number; at: number; ok: boolean | null }>();
+  let workersOther = 0;
+  let noWorkerId = 0;
+  let workerIdsOver = false;
   for (const name of days) {
     const again = spentReason(budget);
     if (again !== null) return unread(`not read in full: ${again}`);
@@ -229,6 +259,24 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
       if (prior === undefined || ms > prior.at) latest.set(rec.role, { at: ms, ok: rec.ok ?? null });
       const tally = tallies.get(rec.role);
       if (tally !== undefined) addToTally(tally, rec);
+      // Per worker id (UI-6c): the same record, the same strict time. A tracked id is counted; past the bound the call is
+      // counted as other, and the project is marked as over, so no per-worker figure is shown for it.
+      const id = rec.workerId ?? null;
+      if (id === null) noWorkerId += 1;
+      else {
+        const w = perWorker.get(id);
+        if (w !== undefined) {
+          w.calls += 1;
+          if (ms > w.at) {
+            w.at = ms;
+            w.ok = rec.ok ?? null;
+          }
+        } else if (perWorker.size < WORKER_IDS_TRACKED) perWorker.set(id, { calls: 1, at: ms, ok: rec.ok ?? null });
+        else {
+          workersOther += 1;
+          workerIdsOver = true;
+        }
+      }
     }
   }
   const end = spentReason(budget);
@@ -242,6 +290,10 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
       return { label, at: l?.at ?? null, ok: l?.ok ?? null };
     }),
     totals: ROLES.map(({ role, label }) => tallies.get(role) ?? zeroTally(label)),
+    workers: [...perWorker].map(([workerId, w]) => ({ workerId, calls: w.calls, lastAt: w.at, lastOk: w.ok })),
+    workerIdsOver,
+    workersOther,
+    noWorkerId,
     dayFiles: days.length,
     today: todayCount,
     skipped,

@@ -156,7 +156,7 @@ describe('no editable or active element in any state (UI-1d D8, G7, G10)', () =>
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs|activity)|\/)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs|activity|workers)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -486,8 +486,9 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
     expect(html).toContain('<strong class="word">Not read</strong><span>running cost today</span>');
     expect(html).toContain('<strong class="word">Latest AI work</strong>');
     expect(html).not.toContain('<span>workers</span>');
-    // The Workers screen itself is still not built, so its menu entries stay and still say so.
-    expect(html).toContain('<span class="lbl">Workers</span><span class="soon">Not wired yet</span>');
+    // The Workers section is live (UI-6c): its sidebar entry is a link, and it no longer says "Not wired yet".
+    expect(html).toContain('<li class="live"><a href="#workers">Workers</a></li>');
+    expect(html).not.toContain('<span class="lbl">Workers</span>');
   });
 });
 
@@ -497,8 +498,9 @@ describe('the sections keep their words, their order and their anchors (UI-1d G9
     expect(html).toContain('<li class="on"><a href="#decisions">Inbox</a>');
     expect(html).toContain('<li class="live"><a href="#projects">Projects</a></li>');
     expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
-    // Seven sidebar items (Workers, Money, Chat, Decode this, Research Centre, Files, Connectors) and the three phone-bar items.
-    expect(html.match(/Not wired yet/g)?.length).toBe(10);
+    expect(html).toContain('<li class="live"><a href="#workers">Workers</a></li>');
+    // Six sidebar items (Money, Chat, Decode this, Research Centre, Files, Connectors) and the two phone-bar items (Money, Chat).
+    expect(html.match(/Not wired yet/g)?.length).toBe(8);
     const at = (s: string) => html.indexOf(s);
     expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
     expect(at('id="status"')).toBeLessThan(at('id="costs"'));

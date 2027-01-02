@@ -20,6 +20,7 @@ import { inertPlain } from './text.js';
 import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
 import { costsSectionOf, NOT_BOUND, NOT_REAL_CHECKOUT, NOT_REGISTERED, OTHER_TENANT, type CostsSection, type RootOf } from './costs.js';
 import { activitySectionOf, type ActivitySection } from './activity.js';
+import { workersSectionOf, type WorkersSection } from './workers.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -93,6 +94,8 @@ export interface UiSnapshot {
   readonly costs?: CostsSection;
   /** The Activity section (UI-6b): the decision, run start and note records of this checkout as recorded. Absent when not identified. */
   readonly activity?: ActivitySection;
+  /** The Workers section (UI-6c): the workers of this checkout's configuration on disk, with their recorded calls. */
+  readonly workers?: WorkersSection;
 }
 
 export interface GatherInput {
@@ -423,6 +426,8 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   });
   // Activity is computed LAST, after costs (UI-6b): it takes the notes outcome above as read, and reads only this checkout.
   const activity = activitySectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, notes });
+  // Workers is computed LAST, after activity (UI-6c): it reads this checkout's configuration and takes the usage read above.
+  const workers = workersSectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, usage });
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -435,6 +440,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     usage,
     costs,
     activity,
+    workers,
   };
 }
 

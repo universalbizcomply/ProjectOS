@@ -115,9 +115,9 @@ holds two radial gradients.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
 
-## 7. The page's sections, the Costs section (UI-6a), and the Activity section (UI-6b)
+## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), and the Workers section (UI-6c)
 
-The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Costs and Activity, which are in-page anchors. Every other sidebar entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs and Activity, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
 
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
@@ -185,3 +185,37 @@ Each case has its own words on the page:
 | The page could not identify its checkout | Not read: this page could not identify its checkout. |
 
 The rows are ordered by time, newest first; a tie is ordered by source (decision, then note, then run start), then by the record's own id, so the same files always give the same list. The section is the same on the owner's page and the phone copy. Nothing in it says a run finished, succeeded or completed, or that work was approved.
+
+**Workers** (`projectos/agent/src/ui/workers.ts`, UI-6c, first slice) lists the workers in this checkout's project configuration, one card each, in the file's order, at most 20. It reads, from `.projectops/project-config.json` as it is on disk (not as committed), only three things under `execution`: `workers`, which must be an array whose entries are objects with a string `workerId` and a string `kind`; and `defaultWorkerId` and `reviewerWorkerId`, each read only when it is a string. Nothing else in the file is read or judged, and the page says nothing about the rest of it. Each card shows the id and the kind, each only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$` (otherwise the words "a worker whose id this page cannot show" or "a kind this page cannot show" stand in), the role the file gives it, and the calls recorded for that id in the usage day files the page already reads (the same read as Latest AI work and Costs, read once). A worker's `command`, `args` and `notes` are never read for display and never shown; no model name, money figure or file name is shown; and nothing says whether a worker is working, available or in use, because no liveness record exists.
+
+A call figure counts this project's records with a strict UTC start time. A start that does not exist (for example 30 February) is given no date, and the record is not counted. A duplicate id shows both cards with the same counts. The figures are per id, and at most 50 distinct worker ids are tracked: past that, no per-worker figure is shown and the page says so.
+
+Each case has its own words on the page:
+
+| Case | Words on the page |
+|---|---|
+| No configuration file | No project configuration file is recorded in this checkout. |
+| Configuration not a plain file with one name (a link, a junction, a folder, a shared name, or a look that failed) | The project configuration could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read. |
+| Configuration larger than the page reads (before or after the read) | The project configuration is larger than this page reads, so it is not read. |
+| Configuration read back as nothing | The project configuration could not be read, so its workers are not shown. |
+| Configuration not JSON, or not an object | The project configuration is not JSON, or is not an object, so its workers are not shown. |
+| No workers list, or the list is not an array | The project configuration holds no workers list. |
+| Empty list | No worker is listed in the project configuration. |
+| Allowance spent, before, during or after a look or a read | Project configuration not read in full: (the allowance's reason). |
+| Entries that are not objects, or lack a string id or kind | 1 entry in the workers list could not be read and is not shown. / N entries in the workers list could not be read and are not shown. |
+| Worker id repeated in the file | 1 worker id is listed more than once in this file. / N worker ids are listed more than once in this file. |
+| More than 20 workers listed | N workers listed past the limit of 20 are left out. (1: "1 worker listed past the limit of 20 is left out.") |
+| Id or kind not in the shape | a worker whose id this page cannot show / a kind this page cannot show |
+| Default and reviewer roles | Default builder in this file. / Configured reviewer in this file. / No role is set for it in this file. |
+| Calls recorded for the id | N calls recorded in the day files read. (1: "1 call recorded in the day files read.") |
+| Latest call | Last recorded call started (UTC time); it ended without an error. / it ended with an error. / how it ended is not recorded. |
+| No call for the id, all files read | No call recorded in the day files read. |
+| No call for the id, some lines or files not read | Day files not read in full, so every call figure is a lower bound. then: No call was found in the part that was read. |
+| Calls under no listed id (or with no id) | N calls in the day files read are recorded under a worker id that this file does not list. (1: "1 call in the day files read is recorded under a worker id that this file does not list.") |
+| More than 50 distinct ids in the day files | More than 50 worker ids appear in the day files, so per-worker figures are not shown. then: Per-worker call figures are not shown (see the note above the cards). |
+| Usage read not available (page not identified) | Calls not read: this page could not identify its checkout. |
+| Usage read unread, or its project unread | Calls not read: (the usage reader's reason), or Calls not read in full: (the allowance's reason). |
+| Always | Calls made outside a project (research calls) are not in these files. |
+| Page could not identify its checkout | Not read: this page could not identify its checkout. |
+
+The pill turns amber when the configuration is not read (a file that is unreadable, not JSON, too large or not a plain file), when an entry could not be read, when cards are left out, or when the day files are not read in full for this project. An absent configuration file or a missing workers list does not turn it amber: both are read in full, and say so. The section is the same on the owner's page and the phone copy.
