@@ -297,6 +297,33 @@ describe('the registry file: each check, and each check alone', () => {
     expect(html(s)).not.toContain(CANARY_THROWN);
   });
 
+  it('a throw from the read while the allowance is spent (the catch branch): the allowance sentence, not the unreadable one', () => {
+    const root = rootWith({ [REG_REL]: ONE_REGISTRY });
+    const clock = clockAt();
+    const budget = new Budget(DEFAULT_LIMITS, clock.read, 0);
+    const sys = hookedSys({
+      text: (p) => {
+        if (!p.endsWith('registry.json')) return null;
+        spend(clock);
+        throw new Error(CANARY_THROWN);
+      },
+    });
+    const s = sectionOf(root, { sys, budget });
+    expect(html(s)).toContain(ALLOWANCE_LEAD);
+    expect(html(s)).not.toContain(REGISTRY_UNREADABLE);
+    expect(html(s)).not.toContain(CANARY_THROWN);
+  });
+
+  it('the byte allowance refuses the read (readText returns null): the allowance sentence, checked before the null answer', () => {
+    const root = rootWith({ [REG_REL]: ONE_REGISTRY });
+    const budget = new Budget({ ...DEFAULT_LIMITS, readBytes: 10 }, () => 0, 0);
+    const s = sectionOf(root, { budget });
+    expect(html(s)).toContain(ALLOWANCE_LEAD);
+    expect(html(s)).toContain('of reads for this refresh');
+    expect(html(s)).not.toContain(REGISTRY_UNREADABLE);
+    expect(connectorsIncomplete(s)).toBe(true);
+  });
+
   it('exception safety: a clock that throws in the look and again in the recovery check gives the fixed sentence, and nothing escapes', () => {
     const root = rootWith({ [REG_REL]: ONE_REGISTRY });
     let calls = 0;
@@ -423,6 +450,11 @@ describe('the intro and the always lines, and the section when the checkout is n
   it('the section with no checkout identified: the fixed line, and the same rule as Workers (the page\'s own rule covers it)', () => {
     const h = connectorsBlock(undefined);
     expect(h).toContain(NOT_IDENTIFIED);
+    // The line is flagged (the warn class), and the two Always lines are still given after it (PR139 G2, R5).
+    expect(h).toContain(`<p class="warn">${NOT_IDENTIFIED}</p>`);
+    expect(h.indexOf(NOT_IDENTIFIED)).toBeLessThan(h.indexOf(ALWAYS_REGISTERED));
+    expect(h).toContain(ALWAYS_REGISTERED);
+    expect(h).toContain(ALWAYS_NOT_LISTED);
     expect(h).toContain('<section id="connectors"><h2>Connectors</h2>');
     expect(connectorsIncomplete(undefined)).toBe(false);
   });

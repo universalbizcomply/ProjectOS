@@ -138,8 +138,9 @@ const line = (text: string, incomplete = false): Line => ({ text, incomplete });
 /** The lines of the section, in their order. ONE function builds them, so the words and the pill's flag cannot disagree. */
 function linesOf(section: ConnectorsSection | undefined): Line[] {
   const out: Line[] = [line(CONNECTORS_INTRO)];
-  if (section === undefined) return [...out, line(NOT_IDENTIFIED, true)];
-  if (section.kind === 'absent') out.push(line(NO_REGISTRY_FILE));
+  // An unidentified checkout says so (flagged, as Workers does), and the two Always lines are still given below.
+  if (section === undefined) out.push(line(NOT_IDENTIFIED, true));
+  else if (section.kind === 'absent') out.push(line(NO_REGISTRY_FILE));
   else if (section.kind === 'unread') out.push(line(section.sentence, true));
   else if (section.total === 0) out.push(line(NONE_REGISTERED));
   else {

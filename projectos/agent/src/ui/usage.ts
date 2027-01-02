@@ -81,17 +81,6 @@ export interface WorkerTally {
   readonly lastOk: boolean | null;
 }
 
-/**
- * Research runs in one folder (UI-6d): the records of role `researcher` with a strict UTC start time. A research run is recorded
- * without a project, so only the no-project folder holds them. `lastAt` is the latest start; a tie keeps the record met first
- * (the newest day file is read first). `lastOk` is that record's own `ok`, or null when the record does not say.
- */
-export interface ResearchTally {
-  readonly calls: number;
-  readonly lastAt: number | null;
-  readonly lastOk: boolean | null;
-}
-
 export interface UsageProject {
   readonly projectId: string;
   /** `read`: its folder was read. `absent`: no usage folder yet. `unread`: not read in full, for `reason`. */
@@ -124,21 +113,26 @@ export interface UsageProject {
   readonly filesRead: number;
   /** `.jsonl` names that are not a real day file up to today (in UTC): counted, not read. */
   readonly ignored: number;
-  /** Research runs read from this folder (UI-6d). Zero in a project's folder in practice: research is recorded without a project. */
-  readonly research: ResearchTally;
 }
 
 /** The reason a project's usage is not read when the read itself fails (a throw, or the allowance). Never the exception's text. */
 export const USAGE_UNREADABLE = 'its usage could not be read, so it is not read';
 
+/** Research calls read from the no-project folder (UI-6d): the records of role `researcher` with a strict UTC start time. */
+export interface ResearchTally {
+  readonly calls: number;
+  readonly lastAt: number | null;
+  readonly lastOk: boolean | null;
+}
+/** The running tally of the research read. Only the research read passes one; a project's read never does. */
+interface ResearchCollector {
+  calls: number;
+  lastAt: number | null;
+  lastOk: boolean | null;
+}
+
 export type UsageSection =
-  | {
-      readonly ok: true;
-      readonly projects: readonly UsageProject[];
-      readonly omittedProjects: number;
-      /** The no-project folder, where research runs are recorded (UI-6d). Read in the same gather, after the projects. */
-      readonly research: UsageProject;
-    }
+  | { readonly ok: true; readonly projects: readonly UsageProject[]; readonly omittedProjects: number }
   | { readonly ok: false; readonly reason: string };
 
 type Tally = { -readonly [K in keyof RoleTotals]: RoleTotals[K] };
@@ -174,7 +168,7 @@ function addToTally(t: Tally, r: ParsedRecord): void {
  */
 export const USAGE_FOLDER_NOT_PLAIN = 'the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
 
-export const emptyProject = (projectId: string, state: UsageProject['state'], reason = ''): UsageProject => ({
+const emptyProject = (projectId: string, state: UsageProject['state'], reason = ''): UsageProject => ({
   projectId,
   state,
   reason,
@@ -192,7 +186,6 @@ export const emptyProject = (projectId: string, state: UsageProject['state'], re
   unreadFiles: 0,
   filesRead: 0,
   ignored: 0,
-  research: { calls: 0, lastAt: null, lastOk: null },
 });
 
 /** The reason the shared allowance is spent, or null. Checked before any filesystem claim. */
@@ -221,8 +214,9 @@ function dayFilesOf(names: readonly string[], today: string): { readonly days: r
   return { days: days.sort().reverse().slice(0, USAGE_DAY_FILES), ignored };
 }
 
-/** One usage folder, read within the bounds. `key` is the folder's own key: a record names another key, and is left out. */
-function readProject(nar: NarrowedSystem, dir: string, projectId: string, key: string, today: string, budget: Budget): UsageProject {
+/** One project's usage folder, read within the bounds. A spent allowance makes the project unread, never partial. */
+function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant: string | null, today: string, budget: Budget, research?: ResearchCollector): UsageProject {
+  const key = projectKeyOf(tenant, projectId);
   const unread = (why: string): UsageProject => emptyProject(projectId, 'unread', why);
   const stop = spentReason(budget);
   if (stop !== null) return unread(`not read in full: ${stop}`);
@@ -243,7 +237,6 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, key: s
   let leftOut = 0;
   let unreadFiles = 0;
   let todayCount = 0;
-  const research = { calls: 0, lastAt: null as number | null, lastOk: null as boolean | null };
   const latest = new Map<UsageRole, { readonly at: number; readonly ok: boolean | null }>();
   const tallies = new Map<UsageRole, Tally>(ROLES.map(({ role, label }) => [role, zeroTally(label)] as const));
   const perWorker = new Map<string, { calls: number; at: number; ok: boolean | null }>();
@@ -297,8 +290,9 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, key: s
         continue;
       }
       if (new Date(ms).toISOString().slice(0, 10) === today) todayCount += 1;
-      // Research (UI-6d): the same record and the same strict time. A later start replaces; an equal start keeps the first met.
-      if (rec.role === 'researcher') {
+      // Research calls (UI-6d): the same record and the same strict time. A later start replaces; an equal start keeps the first met
+      // (the newest day file is read first). Only the research read passes a collector.
+      if (research !== undefined && rec.role === 'researcher') {
         research.calls += 1;
         if (research.lastAt === null || ms > research.lastAt) {
           research.lastAt = ms;
@@ -353,7 +347,6 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, key: s
     unreadFiles,
     filesRead: days.length - unreadFiles,
     ignored,
-    research: { ...research },
   };
 }
 
@@ -399,14 +392,7 @@ export function usageSectionOf(sys: System, stateDir: string | null, targets: re
         return emptyProject(t.projectId, 'unread', failureOf(budget));
       }
     });
-    // Research runs (UI-6d) are recorded without a project, in the no-project folder: read once, after the projects, by the same reader.
-    let research: UsageProject;
-    try {
-      research = folderUsageOf(sys, nar, usageRoot, NO_PROJECT, NO_PROJECT_KEY, today, budget);
-    } catch {
-      research = emptyProject(NO_PROJECT, 'unread', failureOf(budget));
-    }
-    return { ok: true, projects, omittedProjects: ordered.length - projects.length, research };
+    return { ok: true, projects, omittedProjects: ordered.length - projects.length };
   } catch {
     const why = failureOf(budget);
     return { ok: false, reason: why.startsWith('not read') ? why : `not read: ${why}` };
@@ -416,23 +402,59 @@ export function usageSectionOf(sys: System, stateDir: string | null, targets: re
 /** One project's usage, as the section reads it. Unchanged in its reasons; the boundary above catches what it throws. */
 function projectUsageOf(sys: System, nar: NarrowedSystem, usageRoot: string, tenant: string, today: string, t: UsageTarget, budget: Budget): UsageProject {
   if (t.unread !== null) return emptyProject(t.projectId, 'unread', t.unread);
-  return folderUsageOf(sys, nar, usageRoot, t.projectId, projectKeyOf(tenant, t.projectId), today, budget);
-}
-
-/** One usage folder: the allowance and the usage root's own look first, then the folder itself. Used for a project and for the no-project folder. */
-function folderUsageOf(sys: System, nar: NarrowedSystem, usageRoot: string, label: string, key: string, today: string, budget: Budget): UsageProject {
   const stop = spentReason(budget);
-  if (stop !== null) return emptyProject(label, 'unread', `not read in full: ${stop}`);
+  if (stop !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${stop}`);
   const root = folderState(sys, usageRoot);
   const afterRoot = spentReason(budget);
-  if (afterRoot !== null) return emptyProject(label, 'unread', `not read in full: ${afterRoot}`);
-  if (root.kind === 'nothing') return emptyProject(label, 'absent');
-  if (root.kind !== 'dir') return emptyProject(label, 'unread', USAGE_FOLDER_NOT_PLAIN);
-  return readProject(nar, join(usageRoot, key), label, key, today, budget);
+  if (afterRoot !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${afterRoot}`);
+  if (root.kind === 'nothing') return emptyProject(t.projectId, 'absent');
+  if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', USAGE_FOLDER_NOT_PLAIN);
+  return readProject(nar, join(usageRoot, projectKeyOf(tenant, t.projectId)), t.projectId, tenant, today, budget);
 }
 
-/** The key of the folder research runs are recorded in: no tenant and no project. */
-const NO_PROJECT_KEY = projectKeyOf(null, null);
+/** The research read: the no-project folder's own figures and its research tally, or why it is not read (UI-6d). */
+export type ResearchUsage = { readonly ok: true; readonly project: UsageProject; readonly research: ResearchTally } | { readonly ok: false; readonly reason: string };
+
+const NO_RESEARCH: ResearchTally = { calls: 0, lastAt: null, lastOk: null };
+
+/**
+ * Research calls (UI-6d). They are recorded without a project and without a tenant, in the folder keyed `no-tenant__no-project`,
+ * so this reads that one folder with the same bounded reader as a project's folder. The gather calls it LAST (snapshot.ts), after
+ * every other section has taken its share of the allowance, so it can only use what is left: it never makes another section "not
+ * read in full". Its root checks are the same as a project's (projectUsageOf), in the same order.
+ */
+export function researchUsageOf(sys: System, stateDir: string | null, nowMs: number, budget: Budget): ResearchUsage {
+  if (stateDir === null) return { ok: false, reason: 'not read: no installation state folder can be established' };
+  if (Number.isNaN(nowMs)) return { ok: false, reason: 'not read: the page clock could not be read' };
+  try {
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    const usageRoot = join(stateDir, USAGE_SUBDIR);
+    const nar = uiSystem(sys, [usageRoot], budget);
+    const collector: ResearchCollector = { calls: 0, lastAt: null, lastOk: null };
+    let project: UsageProject;
+    try {
+      project = researchFolderOf(sys, nar, usageRoot, today, budget, collector);
+    } catch {
+      project = emptyProject(NO_PROJECT, 'unread', failureOf(budget));
+    }
+    return { ok: true, project, research: project.state === 'read' ? { ...collector } : NO_RESEARCH };
+  } catch {
+    const why = failureOf(budget);
+    return { ok: false, reason: why.startsWith('not read') ? why : `not read: ${why}` };
+  }
+}
+
+/** The no-project folder, with the same checks in the same order as projectUsageOf. */
+function researchFolderOf(sys: System, nar: NarrowedSystem, usageRoot: string, today: string, budget: Budget, collector: ResearchCollector): UsageProject {
+  const stop = spentReason(budget);
+  if (stop !== null) return emptyProject(NO_PROJECT, 'unread', `not read in full: ${stop}`);
+  const root = folderState(sys, usageRoot);
+  const afterRoot = spentReason(budget);
+  if (afterRoot !== null) return emptyProject(NO_PROJECT, 'unread', `not read in full: ${afterRoot}`);
+  if (root.kind === 'nothing') return emptyProject(NO_PROJECT, 'absent');
+  if (root.kind !== 'dir') return emptyProject(NO_PROJECT, 'unread', USAGE_FOLDER_NOT_PLAIN);
+  return readProject(nar, join(usageRoot, projectKeyOf(null, NO_PROJECT)), NO_PROJECT, null, today, budget, collector);
+}
 
 /**
  * True when the usage section is not read in full: it is not ok, a project is unread, a day file is unread, lines were

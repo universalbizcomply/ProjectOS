@@ -1,61 +1,67 @@
 /**
- * "Research Centre" on the owner's page (UI-6d, Standard tier): the research runs RECORDED in the usage files, and nothing else.
- * READ-ONLY. It takes the usage read of the same gather and makes no read of its own.
+ * "Research Centre" on the owner's page (UI-6d, Standard tier): the research call records in the usage day files, and nothing else.
+ * READ-ONLY. It takes the research read of the gather (researchUsageOf, in usage.ts), which the gather makes LAST, and makes no read
+ * of its own.
  *
- * WHERE RESEARCH RUNS ARE RECORDED. A research call is metered with role `researcher` and NO project (`researchCallMeta` in
- * usage/record.ts), so its day file sits in the usage folder keyed `no-tenant__no-project`, not in any project's folder. The usage
- * read (usage.ts) reads that folder with the same bounded reader as a project's folder, and keeps the researcher records' count and
- * latest strict UTC start. A research run is recorded without a project or a tenant, so the count is installation-wide: it covers every
- * research run recorded on this installation, whoever made it, and the page says so (NOT_TIED). It is a count, a latest start and
- * its outcome only; no content is read into the page.
+ * WHERE THE RECORDS ARE. A research call is metered with role `researcher` and NO project and NO tenant (`researchCallMeta` in
+ * usage/record.ts), so its day file sits in the folder keyed `no-tenant__no-project`, not in any project's folder. The figures
+ * therefore cover this INSTALLATION's research usage folder, not only this checkout's (INSTALLATION_SCOPE), and only the newest
+ * USAGE_DAY_FILES day files of that folder are read (newestOnly).
  *
- * WHAT IS SHOWN. A count of the records with role `researcher` and a strict UTC start; the latest such start; and that record's own
- * `ok`, or "how it ended is not recorded" when the record does not say. Prompts, answers, session ids, worker ids, model names and
- * money are never shown. A failure is never shown as a zero: each reason has its own sentence and turns the pill amber.
+ * WHAT IS COUNTED. Records with the research role, a strict UTC start time and the no-project key (COUNTED). The section counts
+ * records, not runs: a record is one line of a day file, and a repeated record is a second record. Prompts, answers, session ids,
+ * worker ids, model names and money are never shown. A failure is never shown as a zero: each reason has its own sentence and
+ * turns the pill amber.
  */
 import { shown } from './text.js';
-import { utcStamp, type UsageProject, type UsageSection } from './usage.js';
+import { USAGE_DAY_FILES, utcStamp, type ResearchTally, type ResearchUsage, type UsageProject } from './usage.js';
 
-export const RESEARCH_INTRO = 'The research runs recorded in the usage files this page reads, as the files are on disk.';
+export const RESEARCH_INTRO = 'The research call records in the usage day files this page reads, as the files are on disk.';
 export const NOT_IDENTIFIED = 'Not read: this page could not identify its checkout.';
-export const NO_DAY_FILE = 'No usage day file was read for research runs.';
-export const NO_RUN_RECORDED = 'No research run is recorded in the usage files this page reads.';
-export const NO_RUN_IN_PART = 'No research run was found in the files read.';
+export const NO_DAY_FILE = 'No usage day file was read for research call records.';
+export const NO_RUN_RECORDED = 'No research call record is in the day files read.';
+export const NO_RUN_IN_PART = 'No research call record was found in the day files read.';
 export const LOWER_BOUND = 'Day files not read in full, so every research figure is a lower bound.';
-export const NOT_TIED = "Research runs are recorded without a project or a tenant, so this counts every research run recorded on this installation, not only this checkout's.";
-export const ALWAYS_COUNTS = 'This counts recorded runs only. Research questions and answers are not shown here.';
+export const INSTALLATION_SCOPE = "Research calls are recorded without a project or a tenant, so these figures cover this installation's research usage folder, not only this checkout's.";
+export const newestOnly = (n: number): string => `Only the newest ${n} day files of that folder are read.`;
+export const COUNTED = 'Counted: records with the research role, a strict UTC start time and no project.';
+export const ALWAYS_COUNTS = 'This counts recorded calls only. Research questions and answers are not shown here.';
 
-/** The research section's state: the usage read is not available, the research folder is not read, or it is read (its own figures). */
-export type ResearchSection = { readonly kind: 'none' } | { readonly kind: 'unread'; readonly sentence: string } | { readonly kind: 'read'; readonly project: UsageProject };
+/** The research section's state: the research read is not available (or the page did not identify its checkout), or it is read. */
+export type ResearchSection =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unread'; readonly sentence: string }
+  | { readonly kind: 'read'; readonly project: UsageProject; readonly research: ResearchTally };
 
-/** The research read of the gather. The usage read failed, or it is read: then the no-project folder's own figures, or the reason they are not read. */
-export function researchSectionOf(usage: UsageSection | undefined): ResearchSection {
+/** The research section, from the research read of the gather. A read that is not available gives its failure line. */
+export function researchSectionOf(usage: ResearchUsage | undefined): ResearchSection {
   if (usage === undefined) return { kind: 'none' };
   if (!usage.ok) return { kind: 'unread', sentence: failLine(usage.reason) };
-  return { kind: 'read', project: usage.research };
+  return { kind: 'read', project: usage.project, research: usage.research };
 }
 
-/** A usage reason, as one failure line that names its part ("Research runs not read: ..."). The reader's leading "not read" is taken off once. */
+/** A read reason, as one failure line that names its part ("Research calls not read: ..."). The reader's leading "not read" is taken off once. */
 function failLine(reason: string): string {
   const full = reason.startsWith('not read in full: ');
   const rest = reason.replace(/^not read( in full)?: /, '');
-  return `Research runs not read${full ? ' in full' : ''}: ${rest}${rest.endsWith('.') ? '' : '.'}`;
+  return `Research calls not read${full ? ' in full' : ''}: ${rest}${rest.endsWith('.') ? '' : '.'}`;
 }
 
 const noneSelected = (n: number): string => (n === 1 ? 'The one usage day file selected could not be read.' : `None of the ${n} usage day files selected could be read.`);
+/** Names in the folder that are not day files: counted and stated, not amber (outside what is read, not a partial read of the day files). */
 const ignoredSentence = (n: number): string =>
   n === 1
-    ? '1 name in the usage folder that holds research runs is not a day file of today or earlier, so it was not read.'
-    : `${n} names in the usage folder that holds research runs are not day files of today or earlier, so they were not read.`;
-/** A count of the runs found: "recorded" for a complete read, "found in the files read" for a partial one (the lower bound line says so). */
+    ? '1 name in that folder is not a day file of today or earlier; this page reads day files only.'
+    : `${n} names in that folder are not day files of today or earlier; this page reads day files only.`;
+/** A count of the records found: complete, or "found in the day files read" for a partial read (the lower bound line says so). */
 const countSentence = (n: number, partial: boolean): string =>
   partial
     ? n === 1
-      ? '1 research run found in the files read.'
-      : `${n} research runs found in the files read.`
+      ? '1 research call record found in the day files read.'
+      : `${n} research call records found in the day files read.`
     : n === 1
-      ? '1 research run is recorded in the usage files this page reads.'
-      : `${n} research runs are recorded in the usage files this page reads.`;
+      ? '1 research call record is in the day files read.'
+      : `${n} research call records are in the day files read.`;
 const how = (ok: boolean | null): string => (ok === true ? 'it ended without an error' : ok === false ? 'it ended with an error' : 'how it ended is not recorded');
 
 /** One line of the section: its words, and whether it says something was not read in full or left out (the pill's rule). */
@@ -78,19 +84,18 @@ function linesOf(section: ResearchSection | undefined): Line[] {
     else if (p.filesRead === 0) out.push(line(noneSelected(p.dayFiles), true));
     else {
       const partial = p.unreadFiles + p.skipped + p.capped > 0;
-      const r = p.research;
+      const r = s.research;
       if (partial) out.push(line(LOWER_BOUND, true));
       if (r.calls === 0 || r.lastAt === null) out.push(line(partial ? NO_RUN_IN_PART : NO_RUN_RECORDED));
       else {
         out.push(line(countSentence(r.calls, partial)));
-        const lead = partial ? 'Latest research run found in the files read started' : 'Latest research run found started';
+        const lead = partial ? 'Latest research call record found in the day files read started' : 'Latest research call record found started';
         out.push(line(`${lead} ${utcStamp(r.lastAt)}; ${how(r.lastOk)}.`));
       }
     }
-    // A name that is not a day file is not a partial read of the day files, so it is not amber (as Workers and Costs).
     if (p.ignored > 0) out.push(line(ignoredSentence(p.ignored)));
   }
-  out.push(line(NOT_TIED), line(ALWAYS_COUNTS));
+  out.push(line(INSTALLATION_SCOPE), line(newestOnly(USAGE_DAY_FILES)), line(COUNTED), line(ALWAYS_COUNTS));
   return out;
 }
 

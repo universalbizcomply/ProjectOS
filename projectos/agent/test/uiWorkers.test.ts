@@ -12,7 +12,7 @@ import { createPage } from '../src/ui/page.js';
 import { renderPage, type PageView } from '../src/ui/render.js';
 import { Budget, DEFAULT_LIMITS, MAX_READ_BYTES, uiSystem, type NarrowedSystem } from '../src/ui/narrow.js';
 import { startUiServer } from '../src/ui/server.js';
-import { usageSectionOf, USAGE_FOLDER_NOT_PLAIN, USAGE_UNREADABLE, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget, emptyProject } from '../src/ui/usage.js';
+import { usageSectionOf, USAGE_FOLDER_NOT_PLAIN, USAGE_UNREADABLE, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
 import {
   CONFIG_LINK,
   CONFIG_NOT_JSON,
@@ -153,12 +153,11 @@ function projectOf(over: Partial<UsageProject>): UsageProject {
     leftOut: 0,
     unreadFiles: 0,
     ignored: 0,
-    research: { calls: 0, lastAt: null, lastOk: null },
     ...over,
   };
   return { ...base, filesRead: over.filesRead ?? base.dayFiles - base.unreadFiles };
 }
-const usageOf = (p: UsageProject): UsageSection => ({ ok: true, projects: [p], omittedProjects: 0, research: emptyProject('no-project', 'absent') });
+const usageOf = (p: UsageProject): UsageSection => ({ ok: true, projects: [p], omittedProjects: 0 });
 
 const html = (s: WorkersSection | undefined): string => workersBlock(s);
 const spend = (clock: { now: number }): void => {
@@ -604,7 +603,7 @@ describe('the calls recorded in the day files read', () => {
   });
 
   it('the project not found in the usage read: its usage was not read', () => {
-    const usage: UsageSection = { ok: true, projects: [], omittedProjects: 0, research: emptyProject('no-project', 'absent') };
+    const usage: UsageSection = { ok: true, projects: [], omittedProjects: 0 };
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage }));
     expect(out.indexOf('Calls not read: its usage was not read.')).toBeGreaterThan(-1);
   });
@@ -962,7 +961,7 @@ const CONFIGS: readonly (readonly [string, () => string])[] = [
 const USAGES: readonly (readonly [string, UsageSection | undefined])[] = [
   ['undefined', undefined],
   ['not ok', { ok: false, reason: 'not read: no installation state folder can be established' }],
-  ['project missing', { ok: true, projects: [], omittedProjects: 0, research: emptyProject('no-project', 'absent') }],
+  ['project missing', { ok: true, projects: [], omittedProjects: 0 }],
   ['project unread', usageOf(projectOf({ state: 'unread', reason: 'not read in full: the page ran out of its time allowance for this refresh (20 seconds)', dayFiles: 0 }))],
   ['project absent', usageOf(projectOf({ state: 'absent', dayFiles: 0 }))],
   ['zero day files', usageOf(projectOf({ dayFiles: 0 }))],
