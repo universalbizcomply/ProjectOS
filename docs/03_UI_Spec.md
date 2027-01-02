@@ -132,7 +132,8 @@ Each part fails on its own, in these words:
 | Case | Words on the page |
 |---|---|
 | No usage folder, or no day file in it | No usage day file is recorded for this project. |
-| No day file, and names the usage read counted as not a day file of today or earlier | No usage day file is recorded for this project. 1 name in its usage folder is not a day file of today or earlier; this page reads day files only. / 2 names in its usage folder are not day files of today or earlier; this page reads day files only. (muted; not amber; not a lower bound) |
+| No day file, and names the usage read counted as not a day file of today or earlier | No usage day file is recorded for this project. 1 name in its usage folder is not a day file of today or earlier; this page reads day files only. / 2 names in its usage folder are not day files of today or earlier; this page reads day files only. (a plain line; not amber; not a lower bound) |
+| A day file read in full, and names the usage read counted as not a day file of today or earlier | The figures are shown as usual, then: 1 name in its usage folder is not a day file of today or earlier; this page reads day files only. / 2 names ... are not day files ... (a plain line after the figures; not amber; not a lower bound; Costs' own incomplete check does not flag it) |
 | The usage section itself was not read | Not read: (the usage reader's own reason, said once) |
 | No ledger file | Ledger absent: no metered spend is recorded in this checkout. |
 | An amount in the ledger is not written as plain digits | Not read: an amount in the ledger is not written as plain digits, or its characters could not be checked, so no amount is shown. |
@@ -148,7 +149,7 @@ Each part fails on its own, in these words:
 | The read allowance is spent, before, during or after a read, or while a `--status` project's folder is being looked at or bound (the allowance is said before "not a real checkout" or "not bound") | Not read in full: the page ran out of its allowance ... |
 | A `--status` project whose folder is not bound to its registry line, or is not registered | Not read: ... (the reason is the constant in `costs.ts`) |
 
-A project whose ledger or configuration is not read in full turns the status pill amber. Names in the usage folder that are not day files of today or earlier are outside the reading scope: they are stated, not amber, and they do not make the figures a lower bound. Nothing in this section writes, and no money is converted.
+A project whose ledger or configuration is not read in full turns the status pill amber. Names in the usage folder that are not day files of today or earlier are outside the reading scope: Costs states them as a plain line, and does not count them as a lower bound. Costs' own incomplete check does not flag them. The page's status pill can still be amber for them, through the usage tile's rule (`usage.ts`, unchanged here: FU2-F1). Nothing in this section writes, and no money is converted.
 
 **Activity** (`projectos/agent/src/ui/activity.ts`, UI-6b) lists what the records in this checkout's files say, newest first, at most 30 rows. It reads three sources and writes nothing:
 

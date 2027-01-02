@@ -341,6 +341,14 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 /** A reason that was not read, as one sentence: "Not read: ..." (every reason here is a fixed wording or a not-read reason). */
 const notReadLine = (reason: string): string => (reason.startsWith('not read') ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.` : `Not read: ${reason}.`);
 
+/**
+ * The names in the usage folder that are not day files, counted and stated (UI6D-F1, PR140-01). Outside the reading scope: the
+ * line is plain, not amber, and not a lower bound. Costs' own incomplete check does not flag it; the page's pill can still be amber
+ * for it through the usage tile's rule (FU2-F1, usage.ts, unchanged).
+ */
+const ignoredLine = (n: number): string =>
+  n === 1 ? '1 name in its usage folder is not a day file of today or earlier; this page reads day files only.' : `${n} names in its usage folder are not day files of today or earlier; this page reads day files only.`;
+
 /** The AI work lines of one project, as recorded. No money figure appears here: a subscription call has no price. */
 function aiLines(ai: CostsProject['ai']): string[] {
   if (ai.kind === 'unread') return [notReadLine(ai.reason)];
@@ -348,9 +356,9 @@ function aiLines(ai: CostsProject['ai']): string[] {
   if (p.state === 'absent') return [NO_USAGE_FILES];
   if (p.state === 'read' && p.dayFiles === 0) {
     // The sentence is about day files only, so it is true whatever else the folder holds (PR133-03). Names the usage read
-    // counted as not a day file are said as well (UI6A-G6), outside the reading scope: not a partial read, not amber (UI6D-F1).
+    // counted as not a day file are said as well (UI6A-G6).
     if (p.ignored === 0) return [NO_USAGE_FILES];
-    return [`${NO_USAGE_FILES} ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is not a day file' : 'are not day files'} of today or earlier; this page reads day files only.`];
+    return [`${NO_USAGE_FILES} ${ignoredLine(p.ignored)}`];
   }
   if (p.state === 'unread') return [notReadLine(p.reason)];
   // Ignored names are outside the reading scope, so they do not make the figures a lower bound (UI6D-F1, as Workers).
@@ -370,6 +378,7 @@ function aiLines(ai: CostsProject['ai']): string[] {
     );
   }
   if (p.totals.some((r) => r.subscription > 0)) lines.push('Subscription calls have no price, so no money figure is shown for them.');
+  if (p.ignored > 0) lines.push(ignoredLine(p.ignored));
   return lines;
 }
 
