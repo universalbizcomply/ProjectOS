@@ -493,18 +493,21 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
 });
 
 describe('the sections keep their words, their order and their anchors (UI-1d G9)', () => {
-  it('Inbox, Projects and Costs are the only links, to in-page anchors; the other items say they are not wired', () => {
+  it('Inbox, Projects, Costs and Activity are the only links, to in-page anchors; the other items say they are not wired', () => {
     const html = renderPage(view());
     expect(html).toContain('<li class="on"><a href="#decisions">Inbox</a>');
     expect(html).toContain('<li class="live"><a href="#projects">Projects</a></li>');
     expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
+    expect(html).toContain('<li class="live"><a href="#activity">Activity</a></li>');
     expect(html).toContain('<li class="live"><a href="#workers">Workers</a></li>');
     // Six sidebar items (Money, Chat, Decode this, Research Centre, Files, Connectors) and the two phone-bar items (Money, Chat).
     expect(html.match(/Not wired yet/g)?.length).toBe(8);
     const at = (s: string) => html.indexOf(s);
+    expect(at('id="decisions"')).toBeGreaterThan(-1);
     expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
     expect(at('id="status"')).toBeLessThan(at('id="costs"'));
-    expect(at('id="costs"')).toBeLessThan(at('id="projects"'));
+    expect(at('id="costs"')).toBeLessThan(at('id="activity"'));
+    expect(at('id="activity"')).toBeLessThan(at('id="projects"'));
     expect(at('id="projects"')).toBeLessThan(at('id="history"'));
   });
 
