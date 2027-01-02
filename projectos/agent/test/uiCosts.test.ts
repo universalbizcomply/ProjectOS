@@ -12,8 +12,13 @@ import { renderPage, type PageView } from '../src/ui/render.js';
 import { Budget, DEFAULT_LIMITS, uiSystem } from '../src/ui/narrow.js';
 import { startUiServer } from '../src/ui/server.js';
 import {
+  AMOUNT_NOT_SHOWN,
   CAPS_ABSENT,
   CAPS_LINK,
+  CAPS_NOT_CHECKED,
+  CAPS_NOT_ENABLED,
+  CAPS_VERSION,
+  LEDGER_TOO_GREAT,
   CAPS_TOO_LARGE,
   CAPS_UNREADABLE,
   type CapsRead,
@@ -32,11 +37,15 @@ import {
   LEDGER_UNREADABLE,
   NO_METERED_TODAY,
   NO_USAGE_FILES,
+  NOT_BOUND,
+  NOT_REAL_CHECKOUT,
   NOT_REGISTERED,
   parseLedgerText,
   usdOf,
   type CostsSection,
 } from '../src/ui/costs.js';
+import { deriveIdentity, type Identity } from '../src/ui/identity.js';
+import { rootOfProject } from '../src/ui/snapshot.js';
 import { usageSectionOf, USAGE_LINES_PER_FILE, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
 import { projectKeyOf } from '../src/usage/location.js';
 import { USAGE_RECORD_SCHEMA, type UsageRole } from '../src/usage/record.js';
@@ -58,6 +67,8 @@ import {
   writeProjectConfig,
   type Installation,
 } from './support/uiWorld.js';
+
+type IdentityOk = Extract<Identity, { ok: true }>;
 
 vi.setConfig({ testTimeout: 60_000 });
 afterAll(cleanupScratch);
@@ -144,6 +155,8 @@ const entryOf = (e: EntrySpec): Record<string, unknown> => ({
 const ledgerText = (entries: readonly EntrySpec[]): string => JSON.stringify({ entries: entries.map(entryOf) });
 
 const CAPS = JSON.stringify({
+  schemaVersion: '1.0.0',
+  enabled: true,
   budget: { warnAtMicroUsd: 1_000_000, hardStopAtMicroUsd: 240_000_000, phaseHardStopAtMicroUsd: 50_000_000, dayHardStopAtMicroUsd: 10_000_000 },
 });
 
@@ -208,6 +221,19 @@ describe('money is only what the ledger records, in US dollars, exact', () => {
     expect(usdOf(1_000_000_000)).toBe('$1,000.00');
     expect(usdOf(1_500_000)).toBe('$1.50');
   });
+
+  it('formats the largest exact amounts digit for digit (UI6A-G1: no fraction is ever computed)', () => {
+    expect(usdOf(Number.MAX_SAFE_INTEGER)).toBe('$9,007,199,254.740991');
+    expect(usdOf(999_999_999_999)).toBe('$999,999.999999');
+    expect(usdOf(8_999_999_999_999_999)).toBe('$8,999,999,999.999999');
+    expect(usdOf(1_000_000)).toBe('$1.00');
+    expect(usdOf(999_999)).toBe('$0.999999');
+  });
+
+  it.each([1.5, 0.1, -1, Number.NaN, Number.POSITIVE_INFINITY, 1e21, 2 ** 53, 1e300])('an amount that is not a whole exact number (%s) is never printed as money', (bad) => {
+    expect(usdOf(bad)).toBe(AMOUNT_NOT_SHOWN);
+    expect(usdOf(bad)).not.toMatch(/[$\u221ee]\d|\d/);
+  });
 });
 
 describe('the ledger reader is strict: whole, absent, or not read with a fixed reason', () => {
@@ -220,7 +246,48 @@ describe('the ledger reader is strict: whole, absent, or not read with a fixed r
     expect(html).toContain('Recorded history of the metered route, not a running cost.');
     expect(html).toContain('2 entries (each request counted once). First entry: 3 Dec 2026, 09:00 UTC. Last entry: 27 Dec 2026, 08:05 UTC. Recorded total: $3.66.');
     expect(html).toContain('Dated today (UTC): $2.66 over 1 entry.');
-    expect(html).toContain('Hard stops in .projectops/gatekeeper.json as it is on disk: total $240.00, per phase $50.00, per day $10.00.');
+    expect(html).toContain('Hard stops written in .projectops/gatekeeper.json as it is on disk: total $240.00, per phase $50.00, per day $10.00.');
+    // The page says what it did not check, beside the figures (UI6A-G3), and does not call an enabled file "not enabled".
+    expect(html).toContain(`<p>${CAPS_NOT_CHECKED}</p>`);
+    expect(html).not.toContain(CAPS_NOT_ENABLED);
+  });
+
+  it('a repeated request id with a different amount: the first entry is the one counted, as the gatekeeper counts it', () => {
+    const root = rootWith({
+      [LEDGER]: ledgerText([
+        { requestId: 'GKREQ-dif001', at: '2026-12-27T08:00:00Z', cost: 700_000 },
+        { requestId: 'GKREQ-dif001', at: '2026-12-27T09:00:00Z', cost: 900_000 },
+      ]),
+    });
+    const s = costsOf(root, EMPTY_STATE());
+    if (!s.ok) throw new Error('section not ok');
+    expect(s.projects[0]?.ledger).toMatchObject({ kind: 'read', entries: 1, repeats: 1, totalMicro: 700_000, todayMicro: 700_000 });
+    const html = costsBlock(s);
+    expect(html).toContain('Recorded total: $0.70.');
+    expect(html).not.toContain('$0.90');
+    expect(html).not.toContain('$1.60');
+  });
+
+  it('amounts that add up past the exact range give no amount at all (UI6A-G1)', () => {
+    const root = rootWith({
+      [LEDGER]: ledgerText([
+        { requestId: 'GKREQ-big001', at: '2026-12-27T08:00:00Z', cost: Number.MAX_SAFE_INTEGER },
+        { requestId: 'GKREQ-big002', at: '2026-12-26T08:00:00Z', cost: 1 },
+      ]),
+    });
+    const s = costsOf(root, EMPTY_STATE());
+    const html = costsBlock(s);
+    expect(html).toContain(`Not read: ${LEDGER_TOO_GREAT}.`);
+    expect(html).not.toContain('Recorded total');
+    expect(html).not.toContain('$');
+    expect(costsTile(s)).toContain(`Not read: ${LEDGER_TOO_GREAT}.`);
+    expect(costsTile(s)).not.toContain('$');
+  });
+
+  it('the largest exact amount on its own is read, and printed digit for digit', () => {
+    const root = rootWith({ [LEDGER]: ledgerText([{ requestId: 'GKREQ-max001', at: '2026-12-27T08:00:00Z', cost: Number.MAX_SAFE_INTEGER }]) });
+    const html = costsBlock(costsOf(root, EMPTY_STATE()));
+    expect(html).toContain('Recorded total: $9,007,199,254.740991.');
   });
 
   it('"today" is the UTC day of the page clock: 23:59 UTC today counts, 00:00 UTC tomorrow does not, and an offset is converted first', () => {
@@ -284,6 +351,10 @@ describe('the ledger reader is strict: whole, absent, or not read with a fixed r
     ['not JSON', 'this is not json'],
     ['no entries list', JSON.stringify({ rows: [] })],
     ['an entry with a missing field', JSON.stringify({ entries: [{ requestId: 'GKREQ-bad001', at: '2026-12-27T08:00:00Z', costMicroUsd: 1 }] })],
+    ['an entry with a cost that is not a whole number', JSON.stringify({ entries: [entryOf({ requestId: 'GKREQ-frc001', at: '2026-12-27T08:00:00Z', cost: 1.5 })] })],
+    ['an entry with a cost past the exact range', JSON.stringify({ entries: [entryOf({ requestId: 'GKREQ-hug001', at: '2026-12-27T08:00:00Z', cost: 2 ** 53 })] })],
+    ['an entry with a cost written as an exponent', `{"entries":[${JSON.stringify(entryOf({ requestId: 'GKREQ-exp001', at: '2026-12-27T08:00:00Z', cost: 7 })).replace('"costMicroUsd":7', '"costMicroUsd":1e300')}]}`],
+    ['an entry with a cost no number holds', `{"entries":[${JSON.stringify(entryOf({ requestId: 'GKREQ-inf001', at: '2026-12-27T08:00:00Z', cost: 7 })).replace('"costMicroUsd":7', '"costMicroUsd":1e999')}]}`],
     ['an entry with a negative cost', JSON.stringify({ entries: [{ ...entryOf({ requestId: 'GKREQ-neg001', at: '2026-12-27T08:00:00Z', cost: -5 }) }] })],
     ['an entry with an unreadable time', JSON.stringify({ entries: [entryOf({ requestId: 'GKREQ-time01', at: '27/12/2026', cost: 5 })] })],
   ])('ledger malformed (%s): the fixed words, and no amount at all', (_name, text) => {
@@ -293,6 +364,7 @@ describe('the ledger reader is strict: whole, absent, or not read with a fixed r
     expect(html).toContain(`Not read: ${LEDGER_MALFORMED}.`);
     expect(html).not.toContain('Recorded total');
     expect(html).not.toContain('$');
+    expect(html).not.toMatch(/\u221e|e\+\d/);
     expect(costsTile(s)).toContain(`Not read: ${LEDGER_MALFORMED}.`);
   });
 
@@ -317,16 +389,99 @@ describe('the gatekeeper configuration: the three hard stops, or the fixed wordi
 
   it.each([
     ['not JSON', 'not json'],
-    ['no budget object', JSON.stringify({ policy: {} })],
-    ['a stop that is not a number', JSON.stringify({ budget: { hardStopAtMicroUsd: '240', phaseHardStopAtMicroUsd: 1, dayHardStopAtMicroUsd: 1 } })],
-    ['a stop missing', JSON.stringify({ budget: { hardStopAtMicroUsd: 1, phaseHardStopAtMicroUsd: 1 } })],
+    ['not an object', JSON.stringify(['1.0.0'])],
+    ['no budget object', JSON.stringify({ schemaVersion: '1.0.0', policy: {} })],
+    ['a stop that is not a number', JSON.stringify({ schemaVersion: '1.0.0', budget: { hardStopAtMicroUsd: '240', phaseHardStopAtMicroUsd: 1, dayHardStopAtMicroUsd: 1 } })],
+    ['a stop missing', JSON.stringify({ schemaVersion: '1.0.0', budget: { hardStopAtMicroUsd: 1, phaseHardStopAtMicroUsd: 1 } })],
+    ['a stop that is not a whole number', JSON.stringify({ schemaVersion: '1.0.0', budget: { hardStopAtMicroUsd: 1.5, phaseHardStopAtMicroUsd: 1, dayHardStopAtMicroUsd: 1 } })],
+    ['a stop past the exact range', JSON.stringify({ schemaVersion: '1.0.0', budget: { hardStopAtMicroUsd: 1, phaseHardStopAtMicroUsd: 2 ** 53, dayHardStopAtMicroUsd: 1 } })],
+    ['a stop no number holds', '{"schemaVersion":"1.0.0","budget":{"hardStopAtMicroUsd":1,"phaseHardStopAtMicroUsd":1,"dayHardStopAtMicroUsd":1e999}}'],
   ])('unreadable (%s): the fixed words, and no hard stop is shown', (_name, text) => {
     const root = rootWith({ [LEDGER]: ledgerText([{ requestId: 'GKREQ-capu01', at: '2026-12-27T08:00:00Z', cost: 1 }]), [CONFIG]: text });
     const html = costsBlock(costsOf(root, EMPTY_STATE()));
     expect(html).toContain(`Not read: ${CAPS_UNREADABLE}.`);
-    expect(html).not.toContain('Hard stops in .projectops/gatekeeper.json');
+    expect(html).not.toContain('Hard stops written in');
+    expect(html).not.toContain(CAPS_NOT_CHECKED);
     // A configuration that is unreadable does not hide the ledger (each part fails on its own).
     expect(html).toContain('Recorded total: $0.000001.');
+  });
+
+  it.each([
+    ['no version', { enabled: true }],
+    ['another version', { schemaVersion: '2.0.0', enabled: true }],
+    ['a version that is a number', { schemaVersion: 1, enabled: true }],
+  ])('a configuration the gatekeeper would refuse for its version (%s) shows no hard stop (UI6A-G3)', (_name, head) => {
+    const budget = { warnAtMicroUsd: 1, hardStopAtMicroUsd: 240_000_000, phaseHardStopAtMicroUsd: 50_000_000, dayHardStopAtMicroUsd: 10_000_000 };
+    const root = rootWith({ [CONFIG]: JSON.stringify({ ...head, budget }) });
+    const s = costsOf(root, EMPTY_STATE());
+    const html = costsBlock(s);
+    expect(html).toContain(`Not read: ${CAPS_VERSION}.`);
+    expect(html).not.toContain('$240.00');
+    expect(html).not.toContain('Hard stops written in');
+    expect(costsIncomplete(s)).toBe(true);
+  });
+
+  it.each([
+    ['false', false],
+    ['absent', undefined],
+    ['the word "true"', 'true'],
+  ])('a configuration that is not enabled (%s) shows its stops and says the gatekeeper is not enabled in that file (UI6A-G3)', (_name, enabled) => {
+    const budget = { hardStopAtMicroUsd: 240_000_000, phaseHardStopAtMicroUsd: 50_000_000, dayHardStopAtMicroUsd: 10_000_000 };
+    const root = rootWith({ [CONFIG]: JSON.stringify({ schemaVersion: '1.0.0', ...(enabled === undefined ? {} : { enabled }), budget }) });
+    const html = costsBlock(costsOf(root, EMPTY_STATE()));
+    expect(html).toContain('total $240.00, per phase $50.00, per day $10.00.');
+    expect(html).toContain(`<p>${CAPS_NOT_ENABLED}</p><p>${CAPS_NOT_CHECKED}</p>`);
+  });
+
+  it('a configuration shared with another name (a hard link) is not read', () => {
+    const root = rootWith({ [CONFIG]: CAPS });
+    linkSync(join(root, ...CONFIG_PATH), join(root, '.projectops', 'second-name.json'));
+    const html = costsBlock(costsOf(root, EMPTY_STATE()));
+    expect(html).toContain(`Not read: ${CAPS_LINK}.`);
+    expect(html).not.toContain('$240.00');
+  });
+
+  it.each([
+    ['the ledger', 'gatekeeper-ledger.json', 'Recorded total'],
+    ['the configuration', 'gatekeeper.json', 'Hard stops written in'],
+  ])('an allowance that runs out WHILE %s is being read: "not read in full", and none of its figures (UI6A-G5)', (_name, file, figure) => {
+    const base = fixedClock();
+    const budget = new Budget();
+    // The file is read, and the allowance is spent by the time the read returns (as a slow read would leave it).
+    const sys: System = {
+      ...base,
+      readText: (p) => {
+        const text = base.readText(p);
+        if (p.endsWith(file)) budget.admitRead(DEFAULT_LIMITS.readBytes + 1);
+        return text;
+      },
+    };
+    const html = costsBlock(costsOf(wholeLedgerRoot(), EMPTY_STATE(), { sys, budget }));
+    expect(html).toContain('Not read in full: the page ran out of its allowance');
+    expect(html).not.toContain(figure);
+  });
+
+  it.each([
+    ['the ledger', 'gatekeeper-ledger.json', 'Recorded total', LEDGER_ABSENT],
+    ['the configuration', 'gatekeeper.json', 'Hard stops written in', CAPS_ABSENT],
+  ])('an allowance that runs out while %s is being looked for: "not read in full", never "absent" (UI6A-G5)', (_name, file, figure, absent) => {
+    const base = fixedClock();
+    const budget = new Budget();
+    const stat = base.statWithin;
+    if (stat === undefined) throw new Error('the fixture System has no statWithin');
+    const sys: System = {
+      ...base,
+      statWithin: (within, p) => {
+        const st = stat(within, p);
+        if (p.endsWith(file)) budget.admitRead(DEFAULT_LIMITS.readBytes + 1);
+        return st;
+      },
+    };
+    // No file of that name at all: without the check after the look, this would read as "absent".
+    const html = costsBlock(costsOf(rootWith({}), EMPTY_STATE(), { sys, budget }));
+    expect(html).toContain('Not read in full: the page ran out of its allowance');
+    expect(html).not.toContain(figure);
+    expect(html).not.toContain(absent);
   });
 
   it('the caps reader names its own not-read wording (not the ledger one)', () => {
@@ -344,12 +499,30 @@ describe('each part fails on its own, with a stated reason: no usage files, and 
     expect(html).not.toContain('Builder:');
   });
 
-  it('a usage folder with only names that are not day files counts as no usage files', () => {
+  it('a usage folder with only names that are not day files says those names were not read, not "no files" (UI6A-G6)', () => {
     const stateDir = scratch('costs-ignored');
     const dir = join(stateDir, 'usage', KEY);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'not-a-day.jsonl'), '');
-    expect(costsBlock(costsOf(wholeLedgerRoot(), stateDir))).toContain(NO_USAGE_FILES);
+    const one = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
+    expect(one).toContain('No usage day file was read for this project. 1 name in its usage folder is not a day file of today or earlier, so it was not read.');
+    expect(one).not.toContain(NO_USAGE_FILES);
+    writeFileSync(join(dir, '2999-01-01.jsonl'), '');
+    const two = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
+    expect(two).toContain('2 names in its usage folder are not a day file of today or earlier, so they were not read.');
+  });
+
+  it('a usage section that could not be read says "Not read" once, with the usage reader\'s own reason (UI6A-G4)', () => {
+    const root = wholeLedgerRoot();
+    const budget = new Budget();
+    const targets: UsageTarget[] = [{ projectId: PROJECT, unread: null }];
+    // The real usage read, with no state folder: its own reason already begins "not read".
+    const usage = usageSectionOf(fixedClock(), null, targets, TENANT, TODAY_MS, budget);
+    expect(usage.ok).toBe(false);
+    const nar = uiSystem(fixedClock(), [root], budget);
+    const html = costsBlock(costsSectionOf({ targets, usage, nowMs: TODAY_MS, budget, bound: PROJECT, rootOf: () => ({ ok: true, nar, root }) }));
+    expect(html).toContain('<p>Not read: no installation state folder can be established.</p>');
+    expect(html).not.toMatch(/not read: not read/i);
   });
 
   it('a spent allowance before the ledger is read: "not read in full", with the budget reason, and no absent claim', () => {
@@ -430,6 +603,15 @@ describe('the page: the section, the tile, the sidebar link, the pill, and the p
     const html = pageWith(costsOf(wholeLedgerRoot(), EMPTY_STATE()));
     expect(html).toContain('<strong>$2.66</strong><span>running cost today</span>');
     expect(html).not.toContain('<em>Not wired yet</em>');
+  });
+
+  it('the phone copy shows the same "running cost today" tile as the owner\'s page (UI6A-G7)', () => {
+    const s = costsOf(wholeLedgerRoot(), EMPTY_STATE());
+    const owner = pageWith(s);
+    const phone = pageWith(s, { readOnlyName: 'fixture-desk.example-tailnet.ts.net' });
+    expect(costsTile(s)).toContain('<strong>$2.66</strong><span>running cost today</span>');
+    expect(owner).toContain(costsTile(s));
+    expect(phone).toContain(costsTile(s));
   });
 
   it('the phone copy shows the same Costs section, word for word', () => {
@@ -586,7 +768,7 @@ describe('clause coverage: each field the ledger reader requires, each branch of
     const nar = uiSystem(fixedClock(), [root], budget);
     const targets: UsageTarget[] = [{ projectId: PROJECT, unread: null }];
     const none = costsSectionOf({ targets, usage: undefined, nowMs: TODAY_MS, budget, bound: PROJECT, rootOf: () => ({ ok: true, nar, root }) });
-    const failed = costsSectionOf({ targets, usage: { ok: false, reason: 'the usage folder could not be listed' }, nowMs: TODAY_MS, budget, bound: PROJECT, rootOf: () => ({ ok: true, nar, root }) });
+    const failed = costsSectionOf({ targets, usage: { ok: false, reason: 'not read: the usage folder could not be listed' }, nowMs: TODAY_MS, budget, bound: PROJECT, rootOf: () => ({ ok: true, nar, root }) });
     if (!none.ok || !failed.ok) throw new Error('section not ok');
     expect(none.projects[0]?.ai).toEqual({ kind: 'unread', reason: 'not read: this page could not identify its checkout' });
     expect(failed.projects[0]?.ai).toEqual({ kind: 'unread', reason: 'not read: the usage folder could not be listed' });
@@ -730,6 +912,8 @@ describe('clause coverage: each field the ledger reader requires, each branch of
     const cfgPath = join(other, '.projectops', 'project-config.json');
     writeFileSync(cfgPath, readFileSync(cfgPath, 'utf8').replace(REPOSITORY, OTHER_REPO));
     git(other, ['remote', 'add', 'origin', `https://${OTHER_REPO}.git`]);
+    // The same ledger as the bound case below shows as "$1.50": here it must not be read (UI6A-G7).
+    writeFileSync(join(other, ...LEDGER_PATH), ledgerText([{ requestId: 'GKREQ-oth001', at: '2026-12-27T07:00:00Z', cost: 1_500_000 }]));
     const inst: Installation = makeInstallation([
       { projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) },
       { projectId: OTHER, tenant: TENANT, governedRoot: canonicalPath(other), repository: 'github.com/example/elsewhere' },
@@ -750,9 +934,91 @@ describe('clause coverage: each field the ledger reader requires, each branch of
       expect(section).toContain(`<h3>${OTHER}</h3>`);
       expect(section).toContain('Not read: its checkout is not bound to this project in the registry (the repository does not match), so it is not read.');
       expect(section).not.toContain('Recorded total: $1.50.');
+      expect(section).not.toContain('$1.50');
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the folder of a --status project: the allowance is said before "not bound" or "not a real checkout" (UI6A-G2)', () => {
+  /** Two registered projects of one tenant, and the page's identity for the first. */
+  function world(otherFolder: 'checkout' | 'plain'): { readonly root: string; readonly other: string; readonly inst: Installation } {
+    const root = makeProjectCheckout(PROJECT, { currentStatePath: '.projectops/current-state.json' });
+    let other: string;
+    if (otherFolder === 'plain') {
+      other = scratch('costs-plain');
+      mkdirSync(join(other, '.projectops'), { recursive: true });
+    } else {
+      other = makeCheckout();
+      writeProjectConfig(other, OTHER);
+      const cfgPath = join(other, '.projectops', 'project-config.json');
+      writeFileSync(cfgPath, readFileSync(cfgPath, 'utf8').replace(REPOSITORY, OTHER_REPO));
+      git(other, ['remote', 'add', 'origin', `https://${OTHER_REPO}.git`]);
+    }
+    const inst: Installation = makeInstallation([
+      { projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) },
+      { projectId: OTHER, tenant: TENANT, governedRoot: canonicalPath(other), repository: OTHER_REPO },
+    ]);
+    confirmInstallation(inst);
+    return { root, other: canonicalPath(other), inst };
+  }
+  const identityOf = (sys: System, w: { readonly root: string; readonly inst: Installation }): IdentityOk => {
+    const id = deriveIdentity({ sys, root: w.root, source: { installRoot: w.inst.root, stateDir: w.inst.stateDir } }, new Budget());
+    if (!id.ok) throw new Error(`no identity: ${id.reason}`);
+    return id;
+  };
+
+  it('with the allowance whole, the bound folder is given', () => {
+    const w = world('checkout');
+    const sys = fixedClock();
+    const got = rootOfProject(sys, identityOf(sys, w), w.root, OTHER, new Budget());
+    expect(got).toMatchObject({ ok: true, root: w.other });
+  });
+
+  it('an allowance already spent is said at once: the folder is not looked at, so it is not called "not a real checkout"', () => {
+    const w = world('plain');
+    const sys = fixedClock();
+    const id = identityOf(sys, w);
+    // With the allowance whole, this plain folder is refused as not a real checkout.
+    expect(rootOfProject(sys, id, w.root, OTHER, new Budget())).toEqual({ ok: false, reason: NOT_REAL_CHECKOUT });
+    const spent = new Budget();
+    spent.admitRead(DEFAULT_LIMITS.readBytes + 1);
+    const got = rootOfProject(sys, id, w.root, OTHER, spent);
+    expect(got.ok).toBe(false);
+    if (got.ok) throw new Error('unreachable');
+    expect(got.reason).toMatch(/^not read in full: the page ran out of its allowance/);
+  });
+
+  it('an allowance that runs out WHILE the folder is being bound is said, never "not bound"', () => {
+    const w = world('checkout');
+    const base = fixedClock();
+    const id = identityOf(base, w);
+    // The budget's own clock: it jumps past the time allowance the first time this System is asked anything about the other
+    // folder. That first happens in the real-folder look, so the allowance is whole at entry and spent by the binding.
+    let now = 1_000;
+    let tripped = false;
+    const inOther = (v: unknown): boolean => typeof v === 'string' && v.toLowerCase().replace(/\\/g, '/').includes(w.other.toLowerCase().replace(/\\/g, '/'));
+    const sys = new Proxy(base, {
+      get(target, prop, receiver): unknown {
+        const value: unknown = Reflect.get(target, prop, receiver);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]): unknown => {
+          if (args.some((a) => inOther(a) || (Array.isArray(a) && a.some(inOther)))) {
+            tripped = true;
+            now += 60 * 60 * 1000;
+          }
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+    const budget = new Budget(DEFAULT_LIMITS, () => now);
+    const got = rootOfProject(sys, id, w.root, OTHER, budget);
+    expect(tripped).toBe(true);
+    expect(got.ok).toBe(false);
+    if (got.ok) throw new Error('unreachable');
+    expect(got.reason).toMatch(/^not read in full: the page ran out of its time allowance/);
+    expect(got.reason).not.toBe(NOT_BOUND);
   });
 });
 
@@ -802,6 +1068,58 @@ describe('through the real gather: a --status project is read from its bound fol
       // The bound project has no ledger in this fixture, so its line says so.
       expect(section).toContain(LEDGER_ABSENT);
       expect(html).toContain('<strong class="word">No ledger</strong>');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a named project whose allowance runs out is "not read in full", never "not bound" (UI6A-G2)', async () => {
+    const root = makeProjectCheckout(PROJECT, { currentStatePath: '.projectops/current-state.json' });
+    const other = makeCheckout();
+    writeProjectConfig(other, OTHER);
+    const cfgPath = join(other, '.projectops', 'project-config.json');
+    writeFileSync(cfgPath, readFileSync(cfgPath, 'utf8').replace(REPOSITORY, OTHER_REPO));
+    git(other, ['remote', 'add', 'origin', `https://${OTHER_REPO}.git`]);
+    writeFileSync(join(other, ...LEDGER_PATH), ledgerText([{ requestId: 'GKREQ-oth001', at: '2026-12-27T07:00:00Z', cost: 1_500_000 }]));
+    const inst: Installation = makeInstallation([
+      { projectId: PROJECT, tenant: TENANT, governedRoot: canonicalPath(root) },
+      { projectId: OTHER, tenant: TENANT, governedRoot: canonicalPath(other), repository: OTHER_REPO },
+    ]);
+    confirmInstallation(inst);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2031-05-05T12:00:00Z'));
+    try {
+      const base = fixedClock();
+      const otherRoot = canonicalPath(other);
+      // The page's time allowance runs out the first time anything inside the named project's folder is read.
+      let tripped = false;
+      const trip = (p: string): void => {
+        if (!tripped && canonicalPath(p).startsWith(otherRoot)) {
+          tripped = true;
+          vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+        }
+      };
+      const sys: System = {
+        ...base,
+        readText: (p) => {
+          trip(p);
+          return base.readText(p);
+        },
+      };
+      const page = createPage({ sys, root, source: { installRoot: inst.root, stateDir: inst.stateDir }, refreshMs: 0, statusFor: [OTHER] });
+      const h = await startUiServer({ port: 0, app: page });
+      let html: string;
+      try {
+        html = await (await fetch(h.url, { headers: { Authorization: `Basic ${Buffer.from(`owner:${h.key}`, 'utf8').toString('base64')}` } })).text();
+      } finally {
+        await h.close();
+      }
+      expect(tripped).toBe(true);
+      const section = costsHtml(html);
+      const card = section.slice(section.indexOf(`<h3>${OTHER}</h3>`));
+      expect(card).toContain('Not read in full: the page ran out of its time allowance');
+      expect(card).not.toContain('not bound');
+      expect(card).not.toContain('$1.50');
     } finally {
       vi.useRealTimers();
     }

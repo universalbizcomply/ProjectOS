@@ -122,20 +122,26 @@ The owner's page is one server-rendered page with no script. Its sections, in or
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
 - **AI work, as recorded.** For each project the page shows usage for (this checkout, and up to five `--status` projects of the same tenant): the calls in the newest seven usage day files, split into Builder and Reviewer, with subscription and metered counts, and turns and tokens where the record carries them. A subscription call has no price, so no money figure is shown for one, zero included.
-- **Metered spend, as recorded.** From `.projectops/gatekeeper-ledger.json` in the project's checkout: the number of entries (each request counted once), the first and last entry dates, the recorded total in US dollars, and the amount dated today (UTC). From `.projectops/gatekeeper.json`: the total, per-phase and per-day hard stops. Both files are read as they are on disk, not as committed.
+- **Metered spend, as recorded.** From `.projectops/gatekeeper-ledger.json` in the project's checkout: the number of entries (each request counted once), the first and last entry dates, the recorded total in US dollars, and the amount dated today (UTC). From `.projectops/gatekeeper.json`: the total, per-phase and per-day hard stops, followed by a sentence that says what the page did not check. Both files are read as they are on disk. The gatekeeper takes its limits from the committed copy of the configuration and checks far more of it, so the page shows what the file says, not what the gatekeeper enforces.
+- **Amounts are exact or not shown.** Every amount is a whole number of micro-dollars that a number holds exactly. A ledger with any other amount, or whose amounts add up past that range, gives no amount at all. A figure is printed by whole-number division, never rounded.
 - **The tile "running cost today".** This checkout's metered amount dated today (UTC), shown only when its ledger was read whole. Otherwise the tile says why, and shows no figure.
 
 Each part fails on its own, in these words:
 
 | Case | Words on the page |
 |---|---|
-| No usage folder, or no usage day file | No usage files are recorded for this project. |
+| No usage folder, or an empty one | No usage files are recorded for this project. |
+| A usage folder with names that are not a day file of today or earlier, and no day file | No usage day file was read for this project. (the count of names) ... not read. |
+| The usage section itself was not read | Not read: (the usage reader's own reason, said once) |
 | No ledger file | Ledger absent: no metered spend is recorded in this checkout. |
 | Ledger cannot be read, is malformed, is a link or a folder, or is too large | Not read: (the reason; the fixed sentences are the constants at the top of `costs.ts`) |
 | No entry dated today | No metered spend recorded today. |
 | No configuration file | No gatekeeper configuration file is recorded, so no hard stops are shown. |
-| Configuration cannot be read | Not read: the gatekeeper configuration could not be read, so its hard stops are not shown. |
-| The read allowance is spent | Not read in full: the page ran out of its allowance ... |
+| Ledger amounts add up past the exact range | Not read: the amounts in the ledger add up to more than this page can show exactly, so no amount is shown. |
+| Configuration cannot be read, or a stop is missing or not a whole exact number | Not read: the gatekeeper configuration could not be read, so its hard stops are not shown. |
+| Configuration is not version 1.0.0 | Not read: the gatekeeper configuration is not version 1.0.0, so its hard stops are not shown. |
+| Configuration is not enabled | The stops are shown, then: The gatekeeper is not enabled in that file. |
+| The read allowance is spent, before, during or after a read, or while a `--status` project's folder is being bound | Not read in full: the page ran out of its allowance ... |
 | A `--status` project whose folder is not bound to its registry line, or is not registered | Not read: ... (the reason is the constant in `costs.ts`) |
 
 A project whose ledger or configuration is not read in full turns the status pill amber. Nothing in this section writes, and no money is converted.

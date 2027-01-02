@@ -1,7 +1,8 @@
 /**
  * "Costs" on the owner's page (UI-6a): what the checkout's files RECORD, and nothing else. READ-ONLY. It reads the usage day
- * files the usage section already names (through the usage read) and, for each of the same projects, the committed gatekeeper
- * ledger and the gatekeeper configuration, through the page's narrowed System and the shared Budget. It writes nothing.
+ * files the usage section already names (through the usage read) and, for each of the same projects, the gatekeeper ledger
+ * and the gatekeeper configuration AS THEY ARE ON DISK, through the page's narrowed System and the shared Budget. It writes
+ * nothing. The gatekeeper itself takes its limits from the committed copy; this page does not read git (UI6A-R1).
  *
  * WHAT IS SHOWN. For each project: the AI calls in the day files read (Builder and Reviewer, split into subscription and
  * metered calls, with turns and tokens where the record carries them), and the metered route's ledger as recorded (entries,
@@ -12,8 +13,13 @@
  * did not read is never shown: every failure is a fixed sentence that says what was not read.
  *
  * THE LEDGER READER IS HERE, NOT THE GATEKEEPER'S. `loop/gatekeeperConfig.ts` holds the writers of that file, and the page
- * may not reach them (uiStatic.test.ts). So this file reads the same two files with the same strict checks
- * (`readLedgerStrict`, and the caps of `loadGatekeeperConfig`); a test keeps the paths and the checks in step.
+ * may not reach them (uiStatic.test.ts). So this file reads the same two files with its OWN checks; a test keeps the two
+ * paths in step, and nothing keeps the checks in step (UI6A-R2). The ledger check is the one of `readLedgerStrict` with one
+ * rule stricter: an amount must be a whole number of micro-dollars that a number holds exactly. The configuration check is
+ * far NARROWER than `loadGatekeeperConfig` (the version, and the three stops), and the page says so beside the figures.
+ *
+ * AMOUNTS ARE EXACT OR NOT SHOWN (UI6A-G1). Every amount is a safe integer, every sum is checked to stay one, and a figure is
+ * printed by whole-number division, never through a fraction. A ledger that breaks this gives no amount at all.
  */
 import { join } from 'node:path';
 import { dedupeEntries, utcInstant, type LedgerEntry } from '@projectos/core';
@@ -21,7 +27,7 @@ import { Budget, MAX_READ_BYTES, type NarrowedSystem } from './narrow.js';
 import { orderedTargetsOf, USAGE_PROJECTS, utcStamp, type UsageProject, type UsageSection, type UsageTarget } from './usage.js';
 import { shown } from './text.js';
 
-/** The committed ledger and the configuration: the same paths as GATEKEEPER_LEDGER_REL and GATEKEEPER_CONFIG_REL. */
+/** The ledger and the configuration: the same paths as GATEKEEPER_LEDGER_REL and GATEKEEPER_CONFIG_REL. */
 export const LEDGER_PATH = ['.projectops', 'gatekeeper-ledger.json'] as const;
 export const CONFIG_PATH = ['.projectops', 'gatekeeper.json'] as const;
 
@@ -32,8 +38,14 @@ export const LEDGER_UNREADABLE = 'the ledger file exists but could not be read, 
 export const LEDGER_LINK = 'the ledger is a link, a junction, not a file, or shared with another name, so it is not read';
 export const LEDGER_TOO_LARGE = 'the ledger is larger than this page reads, so no amount is shown';
 export const LEDGER_MALFORMED = 'the ledger is malformed (not JSON, no entries list, or an entry with a missing or invalid field), so no amount is shown';
+export const LEDGER_TOO_GREAT = 'the amounts in the ledger add up to more than this page can show exactly, so no amount is shown';
 export const CAPS_ABSENT = 'No gatekeeper configuration file is recorded, so no hard stops are shown.';
 export const CAPS_UNREADABLE = 'the gatekeeper configuration could not be read, so its hard stops are not shown';
+export const CAPS_VERSION = 'the gatekeeper configuration is not version 1.0.0, so its hard stops are not shown';
+export const CAPS_NOT_CHECKED =
+  'This page checks only the version of that file and these three figures. The gatekeeper checks more, and takes its limits from the committed copy, so it may enforce other figures or refuse this file.';
+export const CAPS_NOT_ENABLED = 'The gatekeeper is not enabled in that file.';
+export const AMOUNT_NOT_SHOWN = 'amount not shown (not an exact figure)';
 export const CAPS_LINK = 'the gatekeeper configuration is a link, a junction, not a file, or shared with another name, so it is not read';
 export const CAPS_TOO_LARGE = 'the gatekeeper configuration is larger than this page reads, so its hard stops are not shown';
 export const NO_METERED_TODAY = 'No metered spend recorded today';
@@ -65,7 +77,7 @@ export type LedgerRead =
 
 /** The hard stops as the configuration records them, or why they are not read. */
 export type CapsRead =
-  | { readonly kind: 'read'; readonly totalMicro: number; readonly phaseMicro: number; readonly dayMicro: number }
+  | { readonly kind: 'read'; readonly totalMicro: number; readonly phaseMicro: number; readonly dayMicro: number; /** `enabled` is exactly true in the file. */ readonly enabled: boolean }
   | { readonly kind: 'absent' }
   | { readonly kind: 'unread'; readonly reason: string };
 
@@ -106,16 +118,26 @@ function spentReason(budget: Budget): string | null {
   return budget.spentReason();
 }
 
-/** A money figure from micro-USD, in US dollars, exact: "$3.66", "$0.041234". Never rounded, never converted. */
+/**
+ * A money figure from micro-USD, in US dollars, exact: "$3.66", "$0.041234". Never rounded, never converted. The figure is
+ * cut by whole-number division, so no fraction is ever computed. An amount that is not a whole, exact, non-negative number
+ * is not printed at all (no reader here passes one; this is the last line, not the check).
+ */
 export function usdOf(micro: number): string {
-  const [whole = '0', frac = ''] = (micro / 1_000_000).toFixed(6).split('.');
-  return `$${Number(whole).toLocaleString('en-US')}.${frac.replace(/0+$/, '').padEnd(2, '0')}`;
+  if (!isCost(micro)) return AMOUNT_NOT_SHOWN;
+  const all = BigInt(micro);
+  const whole = (all / 1_000_000n).toString().replace(/\B(?=(\d{3})+$)/g, ',');
+  const frac = (all % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '').padEnd(2, '0');
+  return `$${whole}.${frac}`;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isCost = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+/** An amount the page can show exactly: a whole number of micro-dollars, not negative, within the exact range of a number. */
+function isCost(v: unknown): v is number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+}
 
-/** One ledger entry, with the fields the page relies on. The same checks as readLedgerStrict. */
+/** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost. */
 function isEntry(e: unknown): e is LedgerEntry {
   if (!isObject(e)) return false;
   const usage = e['usage'];
@@ -133,7 +155,8 @@ function isEntry(e: unknown): e is LedgerEntry {
 
 /**
  * The ledger's text, read strictly. A file that is not JSON, has no entries list or holds one malformed entry is NOT read:
- * it gives no total at all. Repeated request ids are counted once (core's dedupe, the same rule as the gatekeeper's totals).
+ * it gives no total at all. Repeated request ids are counted once, the first one kept (core's dedupe, the same rule as the
+ * gatekeeper's totals). A sum that leaves the exact range of a number gives no total either.
  */
 export function parseLedgerText(text: string, nowMs: number): LedgerRead {
   let parsed: unknown;
@@ -156,6 +179,7 @@ export function parseLedgerText(text: string, nowMs: number): LedgerRead {
     const iso = utcInstant(e.at) ?? '';
     const ms = Date.parse(iso);
     totalMicro += e.costMicroUsd;
+    if (!isCost(totalMicro)) return unread(LEDGER_TOO_GREAT);
     firstMs = firstMs === null || ms < firstMs ? ms : firstMs;
     lastMs = lastMs === null || ms > lastMs ? ms : lastMs;
     if (iso.slice(0, 10) === today) {
@@ -173,6 +197,8 @@ export function ledgerOf(nar: NarrowedSystem, root: string, budget: Budget, nowM
   if (before !== null) return unread(`not read in full: ${before}`);
   const path = join(root, ...LEDGER_PATH);
   const st = nar.fileState(path);
+  const afterStat = spentReason(budget);
+  if (afterStat !== null) return unread(`not read in full: ${afterStat}`);
   if (st.kind === 'nothing') return { kind: 'absent' };
   if (st.kind !== 'file' || st.links !== 1) return unread(LEDGER_LINK);
   if (st.size > MAX_READ_BYTES) return unread(LEDGER_TOO_LARGE);
@@ -181,15 +207,23 @@ export function ledgerOf(nar: NarrowedSystem, root: string, budget: Budget, nowM
     const why = spentReason(budget);
     return unread(why === null ? LEDGER_UNREADABLE : `not read in full: ${why}`);
   }
+  const afterRead = spentReason(budget);
+  if (afterRead !== null) return unread(`not read in full: ${afterRead}`);
   return parseLedgerText(text, nowMs);
 }
 
-/** The hard stops of one checkout's configuration, read through its narrowed System. Only the three stops the page shows. */
+/**
+ * The hard stops of one checkout's configuration, read through its narrowed System: the file on disk, its version, and the
+ * three stops the page shows. This is NOT the gatekeeper's acceptance (`loadGatekeeperConfig` checks the transport, the
+ * prices, the owner's ceiling and the committed copy); the page prints CAPS_NOT_CHECKED beside the figures for that reason.
+ */
 export function capsOf(nar: NarrowedSystem, root: string, budget: Budget): CapsRead {
   const before = spentReason(budget);
   if (before !== null) return unread(`not read in full: ${before}`);
   const path = join(root, ...CONFIG_PATH);
   const st = nar.fileState(path);
+  const afterStat = spentReason(budget);
+  if (afterStat !== null) return unread(`not read in full: ${afterStat}`);
   if (st.kind === 'nothing') return { kind: 'absent' };
   if (st.kind !== 'file' || st.links !== 1) return unread(CAPS_LINK);
   if (st.size > MAX_READ_BYTES) return unread(CAPS_TOO_LARGE);
@@ -198,26 +232,31 @@ export function capsOf(nar: NarrowedSystem, root: string, budget: Budget): CapsR
     const why = spentReason(budget);
     return unread(why === null ? CAPS_UNREADABLE : `not read in full: ${why}`);
   }
+  const afterRead = spentReason(budget);
+  if (afterRead !== null) return unread(`not read in full: ${afterRead}`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return unread(CAPS_UNREADABLE);
   }
-  const caps = isObject(parsed) ? parsed['budget'] : undefined;
+  if (!isObject(parsed)) return unread(CAPS_UNREADABLE);
+  if (parsed['schemaVersion'] !== '1.0.0') return unread(CAPS_VERSION);
+  const caps = parsed['budget'];
   if (!isObject(caps)) return unread(CAPS_UNREADABLE);
   const total = caps['hardStopAtMicroUsd'];
   const phase = caps['phaseHardStopAtMicroUsd'];
   const day = caps['dayHardStopAtMicroUsd'];
   if (!isCost(total) || !isCost(phase) || !isCost(day)) return unread(CAPS_UNREADABLE);
-  return { kind: 'read', totalMicro: total, phaseMicro: phase, dayMicro: day };
+  return { kind: 'read', totalMicro: total, phaseMicro: phase, dayMicro: day, enabled: parsed['enabled'] === true };
 }
 
 /** The AI work of one target, from the usage read of the same gather. */
 function aiOf(t: UsageTarget, usage: UsageSection | undefined): CostsProject['ai'] {
   if (t.unread !== null) return unread(`not read: ${t.unread}`);
   if (usage === undefined) return unread(NO_IDENTITY);
-  if (!usage.ok) return unread(`not read: ${usage.reason}`);
+  // The usage section's own reason already begins "not read" (UI6A-G4): it is carried as it is, never prefixed again.
+  if (!usage.ok) return unread(usage.reason);
   const found = usage.projects.find((p) => p.projectId === t.projectId);
   if (found === undefined) return unread('not read: its usage was not read');
   return { kind: 'usage', project: found };
@@ -264,7 +303,12 @@ const notReadLine = (reason: string): string => (reason.startsWith('not read') ?
 function aiLines(ai: CostsProject['ai']): string[] {
   if (ai.kind === 'unread') return [notReadLine(ai.reason)];
   const p = ai.project;
-  if (p.state === 'absent' || (p.state === 'read' && p.dayFiles === 0)) return [NO_USAGE_FILES];
+  if (p.state === 'absent') return [NO_USAGE_FILES];
+  if (p.state === 'read' && p.dayFiles === 0) {
+    // Files that are there but were not taken as day files are said, never passed over as "no files" (UI6A-G6).
+    if (p.ignored === 0) return [NO_USAGE_FILES];
+    return [`No usage day file was read for this project. ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is' : 'are'} not a day file of today or earlier, so ${p.ignored === 1 ? 'it was' : 'they were'} not read.`];
+  }
   if (p.state === 'unread') return [notReadLine(p.reason)];
   const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
   const lines: string[] = partial ? ['Not read in full, so every figure is a lower bound.'] : [];
@@ -306,7 +350,11 @@ function meteredLines(p: CostsProject): string[] {
   const c = p.caps;
   if (c.kind === 'absent') out.push(CAPS_ABSENT);
   else if (c.kind === 'unread') out.push(notReadLine(c.reason));
-  else out.push(`Hard stops in .projectops/gatekeeper.json as it is on disk: total ${usdOf(c.totalMicro)}, per phase ${usdOf(c.phaseMicro)}, per day ${usdOf(c.dayMicro)}.`);
+  else {
+    out.push(`Hard stops written in .projectops/gatekeeper.json as it is on disk: total ${usdOf(c.totalMicro)}, per phase ${usdOf(c.phaseMicro)}, per day ${usdOf(c.dayMicro)}.`);
+    if (!c.enabled) out.push(CAPS_NOT_ENABLED);
+    out.push(CAPS_NOT_CHECKED);
+  }
   return out;
 }
 
