@@ -19,6 +19,7 @@ import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
 import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
 import { costsSectionOf, NOT_BOUND, NOT_REAL_CHECKOUT, NOT_REGISTERED, OTHER_TENANT, type CostsSection, type RootOf } from './costs.js';
+import { activitySectionOf, type ActivitySection } from './activity.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -90,6 +91,8 @@ export interface UiSnapshot {
   readonly usage?: UsageSection;
   /** The Costs section (UI-6a): the AI work and the metered ledger as recorded, per project. Absent when not identified. */
   readonly costs?: CostsSection;
+  /** The Activity section (UI-6b): the decision, run start and note records of this checkout as recorded. Absent when not identified. */
+  readonly activity?: ActivitySection;
 }
 
 export interface GatherInput {
@@ -418,6 +421,8 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     bound: id.project,
     rootOf: (project) => rootOfProject(input.sys, id, input.root, project, budget),
   });
+  // Activity is computed LAST, after costs (UI-6b): it takes the notes outcome above as read, and reads only this checkout.
+  const activity = activitySectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, notes });
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -429,6 +434,7 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     notes,
     usage,
     costs,
+    activity,
   };
 }
 

@@ -1,0 +1,303 @@
+/**
+ * "Activity" on the owner's page (UI-6b, first slice): what the records in THIS checkout's files say, as the files are on
+ * disk. READ-ONLY. Two folders are read through the page's narrowed System and the shared Budget, and writes nothing:
+ *   * the gatekeeper decision records, `.projectops/gatekeeper-decisions/<id>.json`;
+ *   * the governed run start records, `.projectops/execution/<session>.invocation.json` (other names there are other kinds,
+ *     ignored silently, and are not failures).
+ * The owner's notes are NOT read here: the gather passes in the notes outcome it already read (as costs takes the usage
+ * section), so the notes folder is read once.
+ *
+ * WHAT IS SHOWN. One list, newest first, at most ACTIVITY_ROWS rows. Each row is a UTC time and one fixed sentence. Under
+ * it: one line per source (how many records were read, or why the source was not read), and a line when rows were left out.
+ *
+ * WHAT IS NEVER SHOWN. No free text from a record: not a decision's reason, not a brief, not a note's words, not decidedBy.
+ * An identifier is shown only when it matches ID_SHAPE. A record that is not of its shape is not listed and is counted, and so
+ * is a record of another project and a record with no readable time. A source that was not read IN FULL contributes no rows
+ * at all, and says why. Nothing here says how a run ended, or that any work was done.
+ *
+ * THE RECORD KINDS ARE READ HERE, NOT BY THE WRITERS. Importing a module that writes would break uiStatic.test.ts, so the run
+ * start schema version is mirrored here and a test keeps it in step with loop/invocation.ts. The decision verdicts and the
+ * decision schema version come from @projectos/core.
+ */
+import { join } from 'node:path';
+import { GATEKEEPER_DECISION_SCHEMA_VERSION, GATEKEEPER_VERDICTS, utcInstant } from '@projectos/core';
+import type { NoteRecord } from '../notes/noteStore.js';
+import { NOTES_SHOWN } from '../notes/noteStore.js';
+import { Budget, MAX_LISTING, MAX_READ_BYTES, type NarrowedSystem } from './narrow.js';
+import { shown } from './text.js';
+import { utcStamp } from './usage.js';
+
+/** The rows the list shows, at most. */
+export const ACTIVITY_ROWS = 30;
+/** Run start records past this are not read: the source is not read in full. */
+export const RUN_START_LIMIT = 400;
+
+const DECISIONS_DIR = ['.projectops', 'gatekeeper-decisions'] as const;
+const EXECUTION_DIR = ['.projectops', 'execution'] as const;
+const DECISION_SUFFIX = '.json';
+const RUN_START_SUFFIX = '.invocation.json';
+/** Mirrors INVOCATION_SCHEMA_VERSION in loop/invocation.ts (a test keeps the two in step). */
+const RUN_START_SCHEMA = '1.0.0';
+const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+const ALLOWANCE = 'not read in full: ';
+const OVER_LISTING = /holds more than/;
+
+/** The fixed sentences. Each is the whole of its reason; none carries file text. */
+export const ACTIVITY_INTRO =
+  'These are the records in the files of this checkout, as they are on disk. A run start record does not say how the run ended. A decision record does not say the work was done.';
+export const NO_DECISIONS = 'No gatekeeper decision is recorded in this checkout.';
+export const NO_RUNS = 'No governed run start is recorded in this checkout.';
+export const NO_IDENTITY = 'this page could not identify its checkout';
+export const NOT_A_FOLDER = 'its folder is a link, a junction or not a folder, so it is not read';
+export const NOT_LISTED = 'its folder could not be listed, so it is not read';
+export const OVER_LIMIT = `its folder holds more than ${MAX_LISTING} entries, so it is not read`;
+export const RUNS_OVER_LIMIT = `more than ${RUN_START_LIMIT} run start records are recorded, so none is listed`;
+export const FILE_NOT_READ = 'a record file is a link, is shared with another name, is larger than this page reads, or could not be read, so this source shows no rows';
+export const NOTES_NOT_KEPT = `the owner notes are more than the ${NOTES_SHOWN} the page keeps, so none is listed`;
+export const UNKNOWN_VALUE = 'a value this page does not know';
+export const UNKNOWN_ID = 'an id this page cannot show';
+export const OWNER_NOTE = 'Owner note recorded.';
+export const NOTHING_LISTED = 'No row is listed from the records read.';
+export const INCOMPLETE = 'The list is not complete: a source was not read in full, and that source shows no rows.';
+
+/** One row: the time it is about, the source, the record's own id (used only to order ties), and the fixed sentence. */
+export interface ActivityRow {
+  readonly ms: number;
+  readonly source: 'decision' | 'note' | 'run';
+  readonly id: string;
+  readonly sentence: string;
+}
+
+/** The section: the rows shown (at most ACTIVITY_ROWS), the lines under them, and whether a source was not read in full. */
+export interface ActivitySection {
+  readonly rows: readonly ActivityRow[];
+  readonly lines: readonly string[];
+  readonly incomplete: boolean;
+}
+
+/** The owner's notes as the gather read them: the newest, or the one reason they could not be read in full. */
+export type ActivityNotes = { readonly ok: true; readonly newest: readonly NoteRecord[]; readonly total: number } | { readonly ok: false; readonly reason: string };
+
+export interface ActivityInput {
+  /** The page's own checkout, through its narrowed System. */
+  readonly nar: NarrowedSystem;
+  readonly root: string;
+  /** The project this page was started in: a record of another project is not listed. */
+  readonly projectId: string;
+  readonly budget: Budget;
+  readonly notes: ActivityNotes;
+}
+
+/** The sentence for one reason. An allowance reason is "Not read in full: ..."; every other reason is "Not read: ...". */
+export const sentenceOf = (reason: string): string => (reason.startsWith(ALLOWANCE) ? `Not read in full: ${reason.slice(ALLOWANCE.length)}.` : `Not read: ${reason}.`);
+
+const idOf = (id: string): string => (ID_SHAPE.test(id) ? id : UNKNOWN_ID);
+export const decisionSentence = (decision: string, phaseId: string): string =>
+  `Gatekeeper decision recorded: ${(GATEKEEPER_VERDICTS as readonly string[]).includes(decision) ? decision : UNKNOWN_VALUE} for phase ${idOf(phaseId)}.`;
+export const runSentence = (phaseId: string, workerId: string): string => `Governed run started: phase ${idOf(phaseId)}, worker ${idOf(workerId)}.`;
+
+type Source = ActivityRow['source'];
+const ORDER: Readonly<Record<Source, number>> = { decision: 0, note: 1, run: 2 };
+
+/** A record as judged: listed, or counted in the one way it is left out. */
+type Judged = { readonly kind: 'row'; readonly row: ActivityRow } | { readonly kind: 'malformed' | 'other' | 'untimed' };
+interface Tally {
+  malformed: number;
+  other: number;
+  untimed: number;
+}
+/** One source's part of the section: its rows (listed only when read in full), its lines, and whether it is incomplete. */
+interface SourceRead {
+  readonly rows: readonly ActivityRow[];
+  readonly lines: readonly string[];
+  readonly incomplete: boolean;
+}
+
+const unread = (reason: string): { readonly kind: 'unread'; readonly reason: string } => ({ kind: 'unread', reason });
+const full = (why: string): { readonly kind: 'unread'; readonly reason: string } => unread(`${ALLOWANCE}${why}`);
+const notRead = (reason: string): SourceRead => ({ rows: [], lines: [sentenceOf(reason)], incomplete: true });
+const MALFORMED: Judged = { kind: 'malformed' };
+const OTHER: Judged = { kind: 'other' };
+const UNTIMED: Judged = { kind: 'untimed' };
+
+/** The allowance's reason, checked now (the clock first, as every reader does), or null when the gather may go on. */
+function spentReason(budget: Budget): string | null {
+  budget.checkTime();
+  return budget.spentReason();
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const hasStrings = (o: Record<string, unknown>, keys: readonly string[]): boolean => keys.every((k) => typeof o[k] === 'string');
+/** A canonical UTC instant as milliseconds, or null: a record with no readable time is never listed. */
+function timeOf(at: unknown): number | null {
+  const iso = utcInstant(at);
+  return iso === null ? null : Date.parse(iso);
+}
+function parseObject(raw: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const DECISION_FIELDS = ['decisionId', 'projectId', 'phaseId', 'decision', 'reason', 'decidedBy', 'decidedAt'] as const;
+const RUN_FIELDS = ['invocationId', 'createdAt', 'projectId', 'phaseId', 'sessionId', 'workerId', 'workerKind'] as const;
+
+/** One gatekeeper decision record: the required fields with their types, then the project, then the time. */
+function judgeDecision(raw: string, projectId: string): Judged {
+  const o = parseObject(raw);
+  if (o === null || o['schemaVersion'] !== GATEKEEPER_DECISION_SCHEMA_VERSION || !hasStrings(o, DECISION_FIELDS)) return MALFORMED;
+  if (o['projectId'] !== projectId) return OTHER;
+  const ms = timeOf(o['decidedAt']);
+  if (ms === null) return UNTIMED;
+  const phaseId = String(o['phaseId']);
+  const decision = String(o['decision']);
+  return { kind: 'row', row: { ms, source: 'decision', id: String(o['decisionId']), sentence: decisionSentence(decision, phaseId) } };
+}
+
+/** One governed run start record: the schema version, the required fields with their types, then the project, then the time. */
+function judgeRun(raw: string, projectId: string): Judged {
+  const o = parseObject(raw);
+  if (o === null || o['schemaVersion'] !== RUN_START_SCHEMA || !hasStrings(o, RUN_FIELDS)) return MALFORMED;
+  if (o['projectId'] !== projectId) return OTHER;
+  const ms = timeOf(o['createdAt']);
+  if (ms === null) return UNTIMED;
+  return { kind: 'row', row: { ms, source: 'run', id: String(o['invocationId']), sentence: runSentence(String(o['phaseId']), String(o['workerId'])) } };
+}
+
+/** The lines that say what was left out of a source, each only when there is something to say. */
+function countLines(t: Tally): string[] {
+  const out: string[] = [];
+  if (t.malformed > 0) out.push(t.malformed === 1 ? '1 record could not be read and is not listed.' : `${t.malformed} records could not be read and are not listed.`);
+  if (t.other > 0) out.push(t.other === 1 ? '1 record of another project is not listed.' : `${t.other} records of another project are not listed.`);
+  if (t.untimed > 0) out.push(t.untimed === 1 ? '1 record without a readable time is not listed.' : `${t.untimed} records without a readable time are not listed.`);
+  return out;
+}
+
+/** Names of one folder's entries with the suffix, sorted. Absent is its own answer; a folder that cannot be read in full is unread. */
+function namesIn(nar: NarrowedSystem, dir: string, suffix: string, budget: Budget): { readonly kind: 'names'; readonly names: readonly string[] } | { readonly kind: 'absent' } | { readonly kind: 'unread'; readonly reason: string } {
+  const before = spentReason(budget);
+  if (before !== null) return full(before);
+  const st = nar.fileState(dir);
+  const afterStat = spentReason(budget);
+  if (afterStat !== null) return full(afterStat);
+  if (st.kind === 'nothing') return { kind: 'absent' };
+  if (st.kind !== 'dir') return unread(NOT_A_FOLDER);
+  let listed: readonly string[];
+  try {
+    listed = nar.sys.listDir(dir);
+  } catch (error) {
+    const why = spentReason(budget);
+    if (why !== null) return full(why);
+    return unread(OVER_LISTING.test(String((error as Error)?.message ?? '')) ? OVER_LIMIT : NOT_LISTED);
+  }
+  const afterList = spentReason(budget);
+  if (afterList !== null) return full(afterList);
+  return { kind: 'names', names: listed.filter((n) => n.endsWith(suffix)).sort() };
+}
+
+/** The text of every named file, each read within the allowance. One file that is not read in full makes the source unread. */
+function textsOf(nar: NarrowedSystem, dir: string, names: readonly string[], budget: Budget): { readonly kind: 'texts'; readonly texts: readonly string[] } | { readonly kind: 'unread'; readonly reason: string } {
+  const texts: string[] = [];
+  for (const name of names) {
+    const before = spentReason(budget);
+    if (before !== null) return full(before);
+    const path = join(dir, name);
+    const st = nar.fileState(path);
+    const afterLook = spentReason(budget);
+    if (afterLook !== null) return full(afterLook);
+    if (st.kind !== 'file' || st.links !== 1 || st.size > MAX_READ_BYTES) return unread(FILE_NOT_READ);
+    const body = nar.sys.readText(path);
+    const afterRead = spentReason(budget);
+    if (afterRead !== null) return full(afterRead);
+    if (body === null) return unread(FILE_NOT_READ);
+    texts.push(body);
+  }
+  return { kind: 'texts', texts };
+}
+
+/** The rows and counts of one folder's records, judged one by one. */
+function sourceOf(label: string, texts: readonly string[], judge: (raw: string) => Judged): SourceRead {
+  const tally: Tally = { malformed: 0, other: 0, untimed: 0 };
+  const rows: ActivityRow[] = [];
+  for (const raw of texts) {
+    const j = judge(raw);
+    if (j.kind === 'row') rows.push(j.row);
+    else if (j.kind === 'malformed') tally.malformed += 1;
+    else if (j.kind === 'other') tally.other += 1;
+    else tally.untimed += 1;
+  }
+  return { rows, lines: [`${label}: ${texts.length} read.`, ...countLines(tally)], incomplete: false };
+}
+
+function decisionsOf(nar: NarrowedSystem, root: string, projectId: string, budget: Budget): SourceRead {
+  const dir = join(root, ...DECISIONS_DIR);
+  const names = namesIn(nar, dir, DECISION_SUFFIX, budget);
+  if (names.kind === 'absent') return { rows: [], lines: [NO_DECISIONS], incomplete: false };
+  if (names.kind === 'unread') return notRead(names.reason);
+  const got = textsOf(nar, dir, names.names, budget);
+  if (got.kind === 'unread') return notRead(got.reason);
+  return sourceOf('Gatekeeper decisions', got.texts, (raw) => judgeDecision(raw, projectId));
+}
+
+function runsOf(nar: NarrowedSystem, root: string, projectId: string, budget: Budget): SourceRead {
+  const dir = join(root, ...EXECUTION_DIR);
+  const names = namesIn(nar, dir, RUN_START_SUFFIX, budget);
+  if (names.kind === 'absent') return { rows: [], lines: [NO_RUNS], incomplete: false };
+  if (names.kind === 'unread') return notRead(names.reason);
+  if (names.names.length > RUN_START_LIMIT) return notRead(RUNS_OVER_LIMIT);
+  const got = textsOf(nar, dir, names.names, budget);
+  if (got.kind === 'unread') return notRead(got.reason);
+  return sourceOf('Governed run starts', got.texts, (raw) => judgeRun(raw, projectId));
+}
+
+/** The owner's notes, as the gather read them. A list that is not the whole set is not shown as whole. */
+function notesOf(notes: ActivityNotes): SourceRead {
+  if (!notes.ok) return notRead(notes.reason);
+  if (notes.total > notes.newest.length) return notRead(NOTES_NOT_KEPT);
+  const rows: ActivityRow[] = [];
+  let untimed = 0;
+  for (const n of notes.newest) {
+    const ms = timeOf(n.at);
+    if (ms === null) untimed += 1;
+    else rows.push({ ms, source: 'note', id: n.ref, sentence: OWNER_NOTE });
+  }
+  return { rows, lines: [`Owner notes: ${notes.total} read.`, ...countLines({ malformed: 0, other: 0, untimed })], incomplete: false };
+}
+
+/** Newest first; ties by source, then by the record's id. The order is the same on every page. */
+const byNewest = (a: ActivityRow, b: ActivityRow): number => b.ms - a.ms || ORDER[a.source] - ORDER[b.source] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** The Activity section: the three sources read, judged, merged and limited. Each source fails on its own. */
+export function activitySectionOf(input: ActivityInput): ActivitySection {
+  const sources = [
+    decisionsOf(input.nar, input.root, input.projectId, input.budget),
+    runsOf(input.nar, input.root, input.projectId, input.budget),
+    notesOf(input.notes),
+  ];
+  const all = sources.flatMap((s) => s.rows).sort(byNewest);
+  const lines = sources.flatMap((s) => s.lines);
+  const left = all.length - ACTIVITY_ROWS;
+  if (left > 0) lines.push(`Showing ${ACTIVITY_ROWS} of ${all.length} rows. ${left} ${left === 1 ? 'row is' : 'rows are'} left out by the limit of ${ACTIVITY_ROWS}.`);
+  const incomplete = sources.some((s) => s.incomplete);
+  if (all.length === 0 && !incomplete) lines.push(NOTHING_LISTED);
+  return { rows: all.slice(0, ACTIVITY_ROWS), lines, incomplete };
+}
+
+/** True when the list is not complete: a source was not read in full. Absent (not identified) is judged by the page's own checks. */
+export function activityIncomplete(section: ActivitySection | undefined): boolean {
+  return section === undefined ? false : section.incomplete;
+}
+
+/** The Activity section. Its words are the same on the owner's page and the phone copy: the page has no other branch for it. */
+export function activityBlock(section: ActivitySection | undefined): string {
+  const head = '<section id="activity"><h2>Activity</h2>';
+  const intro = `<p class="muted">${shown(ACTIVITY_INTRO)}</p>`;
+  if (section === undefined) return `${head}${intro}<p class="muted">${shown(sentenceOf(NO_IDENTITY))}</p></section>`;
+  const list = section.rows.length === 0 ? '' : `<ul>${section.rows.map((r) => `<li><span>${shown(utcStamp(r.ms))}</span> ${shown(r.sentence)}</li>`).join('')}</ul>`;
+  const lines = section.lines.map((l) => `<p class="muted">${shown(l)}</p>`).join('');
+  const warn = section.incomplete ? `<p class="warn">${shown(INCOMPLETE)}</p>` : '';
+  return `${head}${intro}${list}${lines}${warn}</section>`;
+}

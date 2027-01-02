@@ -115,9 +115,9 @@ holds two radial gradients.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
 
-## 7. The page's sections, and the Costs section (UI-6a)
+## 7. The page's sections, the Costs section (UI-6a), and the Activity section (UI-6b)
 
-The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects and Costs, which are in-page anchors. Every other sidebar entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Costs and Activity, which are in-page anchors. Every other sidebar entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
 
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
@@ -145,3 +145,40 @@ Each part fails on its own, in these words:
 | A `--status` project whose folder is not bound to its registry line, or is not registered | Not read: ... (the reason is the constant in `costs.ts`) |
 
 A project whose ledger or configuration is not read in full turns the status pill amber. Nothing in this section writes, and no money is converted.
+
+**Activity** (`projectos/agent/src/ui/activity.ts`, UI-6b) lists what the records in this checkout's files say, newest first, at most 30 rows. It reads three sources and writes nothing:
+
+- gatekeeper decision records in `.projectops/gatekeeper-decisions/`, one row each: the decision value and the phase id, at the decision's UTC time;
+- governed run start records in `.projectops/execution/`, only names ending `.invocation.json` (other names there are other kinds and are ignored without a word): the phase id and the worker id, at the start's UTC time;
+- the owner's notes, as the gather already read them (the notes folder is not read again): one row per note, "Owner note recorded.", at the note's time. A note's words are never shown.
+
+Each row is a UTC time and one fixed sentence. No free text from a record is shown: not a decision's reason, a brief, a note's words or `decidedBy`. An identifier is shown only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`; otherwise the words "an id this page cannot show" stand in for it. The section says, under its heading, that these are the records in the files of this checkout as they are on disk, that a run start record does not say how the run ended, and that a decision record does not say the work was done. A record is listed only with a canonical UTC time, of this page's project, and in the shape its writer gives it; any other record is counted and said. A source that was not read in full shows no rows at all, and says why; the other sources still show theirs. When any source is not read in full, the section says the list is not complete, and the status pill turns amber.
+
+Each case has its own words on the page:
+
+| Case | Words on the page |
+|---|---|
+| A decision record | Gatekeeper decision recorded: (the decision value) for phase (the phase id). |
+| A decision value this page does not know | Gatekeeper decision recorded: a value this page does not know for phase (the phase id). |
+| A phase or worker id that does not match the shape | (the id replaced by) an id this page cannot show |
+| A run start record | Governed run started: phase (the phase id), worker (the worker id). |
+| An owner note | Owner note recorded. |
+| No decision folder, or no run start folder | No gatekeeper decision is recorded in this checkout. / No governed run start is recorded in this checkout. |
+| The records read from each source | Gatekeeper decisions: N read. / Governed run starts: N read. / Owner notes: N read. |
+| A record that is not JSON, not an object, lacks a field, has a field of the wrong type, or has another schema version | N records could not be read and are not listed. |
+| A record of another project | N records of another project are not listed. |
+| A record with no canonical UTC time | N records without a readable time are not listed. |
+| A decisions or run start folder that is a link, a junction or a file | Not read: its folder is a link, a junction or not a folder, so it is not read. |
+| A folder that cannot be listed | Not read: its folder could not be listed, so it is not read. |
+| A folder holding more than 2000 entries | Not read: its folder holds more than 2000 entries, so it is not read. |
+| More than 400 run start records | Not read: more than 400 run start records are recorded, so none is listed. |
+| A record file that is a link, has another name, is over 1 MiB, or cannot be read | Not read: a record file is a link, is shared with another name, is larger than this page reads, or could not be read, so this source shows no rows. |
+| More owner notes than the 20 the page keeps | Not read: the owner notes are more than the 20 the page keeps, so none is listed. |
+| The owner notes not read (the gather's reason) | Not read: (the reason) |
+| The read allowance spent, before, during or after a look or a read | Not read in full: (the allowance's reason). |
+| More than 30 rows | Showing 30 of N rows. M rows are left out by the limit of 30 (M is 1: "1 row is left out"). |
+| No row from the records read | No row is listed from the records read. |
+| Any source not read in full | The list is not complete: a source was not read in full, and that source shows no rows. |
+| The page could not identify its checkout | Not read: this page could not identify its checkout. |
+
+The rows are ordered by time, newest first; a tie is ordered by source (decision, then note, then run start), then by the record's own id, so the same files always give the same list. The section is the same on the owner's page and the phone copy. Nothing in it says a run finished, succeeded or completed, or that work was approved.
