@@ -293,17 +293,17 @@ describe('the ledger reader is strict: whole, absent, or not read with a fixed r
     expect(html).toContain('Recorded total: $9,007,199,254.740991.');
   });
 
-  it('"today" is the UTC day of the page clock: 23:59 UTC today counts, 00:00 UTC tomorrow does not, and an offset is converted first', () => {
+  it('"today" is the UTC day of the page clock: 23:59 UTC today counts, and 00:00 UTC tomorrow does not', () => {
     const root = rootWith({
       [LEDGER]: ledgerText([
         { requestId: 'GKREQ-late01', at: '2026-12-27T23:59:59Z', cost: 100_000 },
         { requestId: 'GKREQ-next01', at: '2026-12-28T00:00:00Z', cost: 200_000 },
-        { requestId: 'GKREQ-offs01', at: '2026-12-27T01:00:00+02:00', cost: 400_000 },
+        { requestId: 'GKREQ-prev01', at: '2026-12-26T23:00:00Z', cost: 400_000 },
       ]),
     });
     const s = costsOf(root, EMPTY_STATE());
     if (!s.ok) throw new Error('section not ok');
-    // 2026-12-27T01:00+02:00 is 2026-12-26T23:00Z: yesterday. Only the 23:59:59Z entry is today.
+    // Only the 23:59:59Z entry is dated today; the 26 December entry is yesterday (UI6A-G9: offsets are in the block below).
     expect(s.projects[0]?.ledger).toMatchObject({ kind: 'read', entries: 3, todayMicro: 100_000, todayEntries: 1 });
   });
 
@@ -1167,6 +1167,57 @@ describe('the ledger reader as a pure function', () => {
   it('parseLedgerText refuses a document that is not an object with an entries list', () => {
     expect(parseLedgerText('[]', TODAY_MS)).toMatchObject({ kind: 'unread' });
     expect(parseLedgerText('null', TODAY_MS)).toMatchObject({ kind: 'unread' });
+  });
+});
+
+describe('the ledger dates are read by the strict helper, as Activity reads its times (UI6A-G9)', () => {
+  // The ledger is hand-written raw JSON text, as a damaged or hand-edited file would be. `atToken` is the raw JSON token of `at`.
+  const entryWith = (requestId: string, atToken: string): string =>
+    `{"requestId":"${requestId}","projectId":"${PROJECT}","phaseId":"p1","model":"fixture-model","usage":{"inputTokens":100,"outputTokens":20},"costMicroUsd":500000,"at":${atToken}}`;
+  const ledgerWithAt = (atToken: string): string => `{"entries":[${entryWith('GKREQ-tm0001', atToken)}]}`;
+  // Each form is an unreadable time: the ledger is malformed as a whole, as an entry with an invalid field is today.
+  const unreadableTimes: ReadonlyArray<readonly [string, string]> = [
+    ['an impossible day, 30 February', '"2026-02-30T08:00:00Z"'],
+    ['an impossible day, 31 April', '"2026-04-31T08:00:00Z"'],
+    ['an impossible month', '"2026-13-01T08:00:00Z"'],
+    ['the hour 24', '"2026-01-01T24:00:00Z"'],
+    ['no Z', '"2026-01-01T08:00:00"'],
+    ['an offset', '"2026-01-01T08:00:00+02:00"'],
+    ['no seconds', '"2026-01-01T08:00Z"'],
+    ['a lower-case z', '"2026-01-01T08:00:00z"'],
+    ['four fraction digits', '"2026-01-01T08:00:00.1234Z"'],
+    ['a number', '1767254400000'],
+    ['null', 'null'],
+  ];
+  it.each(unreadableTimes)('%s: the ledger is not read, and no amount is shown', (_what, atToken) => {
+    expect(parseLedgerText(ledgerWithAt(atToken), TODAY_MS)).toEqual({ kind: 'unread', reason: LEDGER_MALFORMED });
+  });
+
+  it('an impossible time on a REPEATED request is still malformed: every entry is checked, not only the one kept (the repeat is not dropped first)', () => {
+    const repeated = `{"entries":[${entryWith('GKREQ-tm0002', '"2026-01-01T08:00:00Z"')},${entryWith('GKREQ-tm0002', '"2026-02-30T08:00:00Z"')}]}`;
+    expect(parseLedgerText(repeated, TODAY_MS)).toEqual({ kind: 'unread', reason: LEDGER_MALFORMED });
+    // Positive control: the same two entries with a readable repeat are read, and the repeat is counted once.
+    const readable = `{"entries":[${entryWith('GKREQ-tm0002', '"2026-01-01T08:00:00Z"')},${entryWith('GKREQ-tm0002', '"2026-01-02T08:00:00Z"')}]}`;
+    expect(parseLedgerText(readable, TODAY_MS)).toMatchObject({ kind: 'read', entries: 1, repeats: 1 });
+  });
+
+  it('the same impossible day, through the page: the ledger line says malformed, and no total or amount is shown', () => {
+    const root = rootWith({ [LEDGER]: ledgerWithAt('"2026-02-30T08:00:00Z"') });
+    const html = costsBlock(costsOf(root, EMPTY_STATE()));
+    expect(html).toContain(`Not read: ${LEDGER_MALFORMED}.`);
+    expect(html).not.toContain('Recorded total');
+    expect(html).not.toContain('$');
+  });
+
+  it('the readable forms are read, each at its own instant: a whole second, a fraction of one to three digits, 28 February, and a leap day', () => {
+    for (const [token, iso] of [
+      ['"2026-02-28T08:00:00Z"', '2026-02-28T08:00:00Z'],
+      ['"2026-01-01T08:00:00.5Z"', '2026-01-01T08:00:00.5Z'],
+      ['"2028-02-29T08:00:00.123Z"', '2028-02-29T08:00:00.123Z'],
+    ] as const) {
+      const r = parseLedgerText(ledgerWithAt(token), TODAY_MS);
+      expect(r).toMatchObject({ kind: 'read', entries: 1, firstMs: Date.parse(iso), lastMs: Date.parse(iso) });
+    }
   });
 });
 

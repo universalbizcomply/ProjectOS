@@ -221,6 +221,11 @@ const unlistedSentence = (n: number): string =>
   n === 1
     ? '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.'
     : `${n} calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file.`;
+/** The same calls when no configuration file was read (absent, or read with no list): there is no file to name. */
+const unlistedNoFileSentence = (n: number): string =>
+  n === 1
+    ? '1 call in the day files read is recorded under a worker id, and this checkout lists no workers.'
+    : `${n} calls in the day files read are recorded under a worker id, and this checkout lists no workers.`;
 
 /**
  * The section-level usage lines, printed for EVERY configuration state (UI-6c repair, item A). The config state only decides
@@ -241,7 +246,7 @@ function callsPart(config: ConfigRead, ai: AiRead): Line[] {
     // The listed set is the entries read; with no read list it is empty, so every recorded call is under no listed id.
     const listed = new Set(config.kind === 'read' ? config.workers.map((w) => w.workerId) : []);
     const unlisted = p.workers.filter((w) => !listed.has(w.workerId)).reduce((n, w) => n + w.calls, 0);
-    if (unlisted > 0) out.push(line(unlistedSentence(unlisted)));
+    if (unlisted > 0) out.push(line(config.kind === 'read' ? unlistedSentence(unlisted) : unlistedNoFileSentence(unlisted)));
   }
   return out;
 }
@@ -287,7 +292,8 @@ function configNotesOf(c: Extract<ConfigRead, { kind: 'read' }>): Line[] {
 /**
  * The whole Workers section, and whether it is incomplete. ONE function builds both, so the pill can never disagree with the
  * page: the section is incomplete exactly when a line it prints is flagged (a sentence that says something was not read in full
- * or left out). An absent section (the page did not identify its checkout) prints that, and is incomplete.
+ * or left out). An absent section (the page did not identify its checkout) prints NOT_IDENTIFIED_LINE, flagged as not read, but
+ * is not incomplete here: the page's own pill rule covers it (UI-6c repair, the spec's "not judged by the section" rule).
  */
 function renderWorkers(section: WorkersSection | undefined): { readonly html: string; readonly incomplete: boolean } {
   const head = '<section id="workers"><h2>Workers</h2>';

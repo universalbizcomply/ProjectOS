@@ -29,7 +29,7 @@
  * no day file was found (whatever other names the folder holds).
  */
 import { join } from 'node:path';
-import { dedupeEntries, utcInstant, type LedgerEntry } from '@projectos/core';
+import { dedupeEntries, inbox as core, type LedgerEntry } from '@projectos/core';
 import { Budget, MAX_READ_BYTES, type NarrowedSystem } from './narrow.js';
 import { orderedTargetsOf, USAGE_PROJECTS, utcStamp, type UsageProject, type UsageSection, type UsageTarget } from './usage.js';
 import { shown } from './text.js';
@@ -173,6 +173,11 @@ export function parseAmountsExact(text: string): { readonly value: unknown; read
   }
 }
 
+/** A ledger time as milliseconds: a string, read by the core's strict helper (as activity.ts reads its times), or null. */
+function timeOf(at: unknown): number | null {
+  return typeof at === 'string' ? core.utcInstantMs(at) : null;
+}
+
 /** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost. */
 function isEntry(e: unknown): e is LedgerEntry {
   if (!isObject(e)) return false;
@@ -181,7 +186,7 @@ function isEntry(e: unknown): e is LedgerEntry {
     typeof e['requestId'] === 'string' &&
     typeof e['projectId'] === 'string' &&
     typeof e['phaseId'] === 'string' &&
-    utcInstant(e['at']) !== null &&
+    timeOf(e['at']) !== null &&
     isCost(e['costMicroUsd']) &&
     isObject(usage) &&
     typeof usage['inputTokens'] === 'number' &&
@@ -210,13 +215,14 @@ export function parseLedgerText(text: string, nowMs: number): LedgerRead {
   let todayEntries = 0;
   let unresolved = 0;
   for (const e of unique) {
-    const iso = utcInstant(e.at) ?? '';
-    const ms = Date.parse(iso);
+    // isEntry has read every entry's time, so this null is not reached; it is checked so the type is a number.
+    const ms = timeOf(e.at);
+    if (ms === null) return unread(LEDGER_MALFORMED);
     totalMicro += e.costMicroUsd;
     if (!isCost(totalMicro)) return unread(LEDGER_TOO_GREAT);
     firstMs = firstMs === null || ms < firstMs ? ms : firstMs;
     lastMs = lastMs === null || ms > lastMs ? ms : lastMs;
-    if (iso.slice(0, 10) === today) {
+    if (new Date(ms).toISOString().slice(0, 10) === today) {
       todayMicro += e.costMicroUsd;
       todayEntries += 1;
     }

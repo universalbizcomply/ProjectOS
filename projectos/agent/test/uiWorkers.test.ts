@@ -561,6 +561,26 @@ describe('the calls recorded in the day files read', () => {
     expect(out.indexOf('1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
   });
 
+  it('no configuration file: the unlisted calls say "this checkout lists no workers", not "in this file" (UI6C-G9)', () => {
+    const state = stateWith([rawRecord(ts.late, 'example-gone', 'true'), rawRecord(ts.early, 'example-gone', 'true')]);
+    const out = html(sectionOf(rootWith({}), state));
+    expect(out.indexOf(NO_CONFIG)).toBeGreaterThan(-1);
+    expect(out.indexOf('2 calls in the day files read are recorded under a worker id, and this checkout lists no workers.')).toBeGreaterThan(-1);
+    expect(out).not.toContain('in this file');
+    // Positive control: the same calls under a configuration that IS read keep the "in this file" sentence.
+    const read = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
+    expect(read.indexOf('2 calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
+    expect(read).not.toContain('this checkout lists no workers');
+  });
+
+  it('a configuration with no workers list: the singular no-file sentence, and not "in this file" (UI6C-G9)', () => {
+    const state = stateWith([rawRecord(ts.late, 'example-gone', 'true')]);
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: '{"execution":{}}' }), state));
+    expect(out.indexOf(NO_LIST)).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id, and this checkout lists no workers.')).toBeGreaterThan(-1);
+    expect(out).not.toContain('in this file');
+  });
+
   it('a duplicate id: both cards show the same counts', () => {
     const state = stateWith([rawRecord(ts.late, 'example-dup', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-dup'), entry('example-dup')) }), state));
@@ -589,9 +609,10 @@ describe('the calls recorded in the day files read', () => {
   });
 
   it('a project whose usage folder is not read: its reason, in the calls line', () => {
-    const usage = usageOf(projectOf({ state: 'unread', reason: 'its usage folder is a link, a junction or not a folder, so it is not read' }));
+    const usage = usageOf(projectOf({ state: 'unread', reason: PLAIN_FOLDER_REASON }));
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage }));
-    expect(out.indexOf('Calls not read: its usage folder is a link, a junction or not a folder, so it is not read.')).toBeGreaterThan(-1);
+    expect(out.indexOf(`Calls not read: ${PLAIN_FOLDER_REASON}.`)).toBeGreaterThan(-1);
+    expect(out).not.toContain('is a link, a junction or not a folder');
     expect(out).not.toContain(NO_CALL);
   });
 
@@ -872,7 +893,7 @@ describe('the allowance after the read, and each part of the pill rule, on its o
   });
 
   it('the pill is amber when this project is not read in the usage read (the project state is unread)', () => {
-    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ state: 'unread', reason: 'its usage folder is a link, a junction or not a folder, so it is not read' })) });
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ state: 'unread', reason: PLAIN_FOLDER_REASON })) });
     expect(workersIncomplete(s)).toBe(true);
   });
 
@@ -914,6 +935,9 @@ describe('exception safety: a clock that throws in the look and again in the fal
 const TALLY = { workerId: 'example-builder', calls: 1, lastAt: Date.parse('2026-12-27T08:05:00Z'), lastOk: true };
 const STAMP = '27 Dec 2026, 08:05 UTC';
 const UNLISTED_ONE = '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.';
+/** The usage folder's look did not confirm a plain folder (PR137-07): the sentence the usage read gives, as the tests pin it. */
+const UNLISTED_NO_FILE_ONE = '1 call in the day files read is recorded under a worker id, and this checkout lists no workers.';
+const PLAIN_FOLDER_REASON ='the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
 const NONE_SELECTED_TWO = 'None of the 2 usage day files selected could be read.';
 /** The fixed sentences that say something was not read in full or left out: the pill's rule, as the section's text states it. */
 const INCOMPLETE_MARKERS = [CONFIG_LINK, CONFIG_TOO_LARGE, CONFIG_UNREADABLE, CONFIG_NOT_JSON, LOWER_BOUND, TOO_MANY_IDS, FIGURES_NOT_SHOWN, 'Calls not read', 'Project configuration not read in full', 'could not be read', 'could be read', 'listed past the limit'];
@@ -997,7 +1021,10 @@ describe('UI-6c repair, item A: the usage part for every configuration state, ag
         // The call under no listed id: said when the configuration is read and the list does not hold it (absent, nolist, empty,
         // or only unreadable entries), and never when the configuration is not read.
         const unlistedSaid = ['partial', 'complete'].includes(uName) && ['absent', 'nolist', 'empty', 'only-unreadable'].includes(cName);
-        expect(has(UNLISTED_ONE)).toBe(unlistedSaid);
+        // With no file or no list there is no file to name (UI6C-G9): the no-file sentence, and never the "in this file" one.
+        const noFile = cName === 'absent' || cName === 'nolist';
+        expect(has(noFile ? UNLISTED_NO_FILE_ONE : UNLISTED_ONE)).toBe(unlistedSaid);
+        expect(has(noFile ? UNLISTED_ONE : UNLISTED_NO_FILE_ONE)).toBe(false);
         // The pill: amber exactly when the section prints a sentence of the not-read kind, and never for the missing section.
         const configIncomplete = cName === 'unread' || cName === 'only-unreadable';
         const usageIncomplete = ['undefined', 'not ok', 'project missing', 'project unread', 'all files failed', 'partial', 'over 50 ids'].includes(uName);
