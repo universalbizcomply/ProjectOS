@@ -156,7 +156,7 @@ describe('no editable or active element in any state (UI-1d D8, G7, G10)', () =>
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects)|\/)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -480,10 +480,10 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
     expect(html).toContain('the list could not be read');
   });
 
-  it('the cost tile is a dash that says it is not wired; the workers tile is now the latest AI work (UI-3b)', () => {
+  it('the cost tile says "Not read" when the costs are not read (UI-6a); the workers tile is now the latest AI work (UI-3b)', () => {
     const html = renderPage(view());
-    expect(html.match(/<em>Not wired yet<\/em>/g)?.length).toBe(1);
-    expect(html).toContain('<strong>&mdash;</strong><span>running cost today</span>');
+    expect(html.match(/<em>Not wired yet<\/em>/g)).toBeNull();
+    expect(html).toContain('<strong class="word">Not read</strong><span>running cost today</span>');
     expect(html).toContain('<strong class="word">Latest AI work</strong>');
     expect(html).not.toContain('<span>workers</span>');
     // The Workers screen itself is still not built, so its menu entries stay and still say so.
@@ -492,14 +492,17 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
 });
 
 describe('the sections keep their words, their order and their anchors (UI-1d G9)', () => {
-  it('Inbox and Projects are the only links, to in-page anchors; the other items say they are not wired', () => {
+  it('Inbox, Projects and Costs are the only links, to in-page anchors; the other items say they are not wired', () => {
     const html = renderPage(view());
     expect(html).toContain('<li class="on"><a href="#decisions">Inbox</a>');
     expect(html).toContain('<li class="live"><a href="#projects">Projects</a></li>');
-    expect(html.match(/Not wired yet/g)?.length).toBeGreaterThanOrEqual(9);
+    expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
+    // Eight sidebar items (Workers, Money, Chat, Decode this, Research Centre, Files, Connectors, Activity) and the three phone-bar items.
+    expect(html.match(/Not wired yet/g)?.length).toBe(11);
     const at = (s: string) => html.indexOf(s);
     expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
-    expect(at('id="status"')).toBeLessThan(at('id="projects"'));
+    expect(at('id="status"')).toBeLessThan(at('id="costs"'));
+    expect(at('id="costs"')).toBeLessThan(at('id="projects"'));
     expect(at('id="projects"')).toBeLessThan(at('id="history"'));
   });
 

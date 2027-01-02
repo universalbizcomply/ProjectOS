@@ -18,7 +18,7 @@ import { inbox as core } from '@projectos/core';
 import type { System } from '../system.js';
 import { USAGE_SUBDIR, projectKeyOf } from '../usage/location.js';
 import type { UsageRole } from '../usage/record.js';
-import { parseUsageLine } from '../usage/summary.js';
+import { parseUsageLine, type ParsedRecord } from '../usage/summary.js';
 import { Budget, folderState, MAX_READ_BYTES, uiSystem, type NarrowedSystem } from './narrow.js';
 import { shown } from './text.js';
 
@@ -50,12 +50,33 @@ export interface RoleLast {
   readonly ok: boolean | null;
 }
 
+/** What the records in the day files read say about one role: calls, cost class, turns and tokens as recorded (UI-6a). */
+export interface RoleTotals {
+  readonly label: string;
+  /** Records of this project with a strict UTC time, read from the day files. */
+  readonly calls: number;
+  /** Of those calls, the ones recorded as subscription calls (no price) and as metered calls. */
+  readonly subscription: number;
+  readonly metered: number;
+  /** Sums over the records that carry the count; `...Unrecorded` counts the records that do not. */
+  readonly turns: number;
+  readonly turnsUnrecorded: number;
+  readonly inputTokens: number;
+  readonly inputUnrecorded: number;
+  readonly outputTokens: number;
+  readonly outputUnrecorded: number;
+}
+
 export interface UsageProject {
   readonly projectId: string;
   /** `read`: its folder was read. `absent`: no usage folder yet. `unread`: not read in full, for `reason`. */
   readonly state: 'read' | 'absent' | 'unread';
   readonly reason: string;
   readonly last: readonly RoleLast[];
+  /** The Builder and Reviewer totals over the day files read (UI-6a). */
+  readonly totals: readonly RoleTotals[];
+  /** Day files selected for reading (at most USAGE_DAY_FILES). Zero when the folder holds no usage day file. */
+  readonly dayFiles: number;
   /** Calls whose start time is on today's UTC date. Counts only lines with a strict UTC time. */
   readonly today: number;
   /** Lines that are not usage records, or whose time is not a strict UTC instant: skipped, and counted once. */
@@ -74,11 +95,40 @@ export type UsageSection =
   | { readonly ok: true; readonly projects: readonly UsageProject[]; readonly omittedProjects: number }
   | { readonly ok: false; readonly reason: string };
 
+type Tally = { -readonly [K in keyof RoleTotals]: RoleTotals[K] };
+const zeroTally = (label: string): Tally => ({
+  label,
+  calls: 0,
+  subscription: 0,
+  metered: 0,
+  turns: 0,
+  turnsUnrecorded: 0,
+  inputTokens: 0,
+  inputUnrecorded: 0,
+  outputTokens: 0,
+  outputUnrecorded: 0,
+});
+
+/** Add one record to its role's tally. A count the record does not carry is counted as unrecorded, never as zero. */
+function addToTally(t: Tally, r: ParsedRecord): void {
+  t.calls += 1;
+  if (r.costClass === 'subscription') t.subscription += 1;
+  else t.metered += 1;
+  if (r.turns === null) t.turnsUnrecorded += 1;
+  else t.turns += r.turns;
+  if (r.inputTokens === null) t.inputUnrecorded += 1;
+  else t.inputTokens += r.inputTokens;
+  if (r.outputTokens === null) t.outputUnrecorded += 1;
+  else t.outputTokens += r.outputTokens;
+}
+
 const emptyProject = (projectId: string, state: UsageProject['state'], reason = ''): UsageProject => ({
   projectId,
   state,
   reason,
   last: ROLES.map(({ label }) => ({ label, at: null, ok: null })),
+  totals: ROLES.map(({ label }) => zeroTally(label)),
+  dayFiles: 0,
   today: 0,
   skipped: 0,
   capped: 0,
@@ -137,6 +187,7 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
   let unreadFiles = 0;
   let todayCount = 0;
   const latest = new Map<UsageRole, { readonly at: number; readonly ok: boolean | null }>();
+  const tallies = new Map<UsageRole, Tally>(ROLES.map(({ role, label }) => [role, zeroTally(label)] as const));
   for (const name of days) {
     const again = spentReason(budget);
     if (again !== null) return unread(`not read in full: ${again}`);
@@ -176,6 +227,8 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
       if (new Date(ms).toISOString().slice(0, 10) === today) todayCount += 1;
       const prior = latest.get(rec.role);
       if (prior === undefined || ms > prior.at) latest.set(rec.role, { at: ms, ok: rec.ok ?? null });
+      const tally = tallies.get(rec.role);
+      if (tally !== undefined) addToTally(tally, rec);
     }
   }
   const end = spentReason(budget);
@@ -188,6 +241,8 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
       const l = latest.get(role);
       return { label, at: l?.at ?? null, ok: l?.ok ?? null };
     }),
+    totals: ROLES.map(({ role, label }) => tallies.get(role) ?? zeroTally(label)),
+    dayFiles: days.length,
     today: todayCount,
     skipped,
     capped,
@@ -202,12 +257,17 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
  * targets are read once; registered projects come before unregistered names; at most USAGE_PROJECTS are read, and the rest
  * are counted as omitted. A spent allowance is checked before every filesystem claim.
  */
+/** The targets, each once, registered ones first. The usage read and the costs section both take their projects from this order. */
+export function orderedTargetsOf(targets: readonly UsageTarget[]): UsageTarget[] {
+  const unique = [...new Map(targets.map((t) => [t.projectId, t] as const)).values()];
+  return [...unique.filter((t) => t.unread === null), ...unique.filter((t) => t.unread !== null)];
+}
+
 export function usageSectionOf(sys: System, stateDir: string | null, targets: readonly UsageTarget[], tenant: string, nowMs: number, budget: Budget): UsageSection {
   if (stateDir === null) return { ok: false, reason: 'not read: no installation state folder can be established' };
   if (Number.isNaN(nowMs)) return { ok: false, reason: 'not read: the page clock could not be read' };
   const today = new Date(nowMs).toISOString().slice(0, 10);
-  const unique = [...new Map(targets.map((t) => [t.projectId, t] as const)).values()];
-  const ordered = [...unique.filter((t) => t.unread === null), ...unique.filter((t) => t.unread !== null)];
+  const ordered = orderedTargetsOf(targets);
   const usageRoot = join(stateDir, USAGE_SUBDIR);
   const nar = uiSystem(sys, [usageRoot], budget);
   const projects = ordered.slice(0, USAGE_PROJECTS).map((t): UsageProject => {

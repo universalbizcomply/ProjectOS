@@ -1,0 +1,347 @@
+/**
+ * "Costs" on the owner's page (UI-6a): what the checkout's files RECORD, and nothing else. READ-ONLY. It reads the usage day
+ * files the usage section already names (through the usage read) and, for each of the same projects, the committed gatekeeper
+ * ledger and the gatekeeper configuration, through the page's narrowed System and the shared Budget. It writes nothing.
+ *
+ * WHAT IS SHOWN. For each project: the AI calls in the day files read (Builder and Reviewer, split into subscription and
+ * metered calls, with turns and tokens where the record carries them), and the metered route's ledger as recorded (entries,
+ * first and last entry, the recorded total, and the amount dated today in UTC), and the hard stops of the configuration.
+ *
+ * WHAT IS NEVER SHOWN. A subscription call has no price, so no money figure is printed for one, zero included. Money is
+ * only what the ledger says, in US dollars. No conversion, no estimate, no sample figure, no running cost. A value the page
+ * did not read is never shown: every failure is a fixed sentence that says what was not read.
+ *
+ * THE LEDGER READER IS HERE, NOT THE GATEKEEPER'S. `loop/gatekeeperConfig.ts` holds the writers of that file, and the page
+ * may not reach them (uiStatic.test.ts). So this file reads the same two files with the same strict checks
+ * (`readLedgerStrict`, and the caps of `loadGatekeeperConfig`); a test keeps the paths and the checks in step.
+ */
+import { join } from 'node:path';
+import { dedupeEntries, utcInstant, type LedgerEntry } from '@projectos/core';
+import { Budget, MAX_READ_BYTES, type NarrowedSystem } from './narrow.js';
+import { orderedTargetsOf, USAGE_PROJECTS, utcStamp, type UsageProject, type UsageSection, type UsageTarget } from './usage.js';
+import { shown } from './text.js';
+
+/** The committed ledger and the configuration: the same paths as GATEKEEPER_LEDGER_REL and GATEKEEPER_CONFIG_REL. */
+export const LEDGER_PATH = ['.projectops', 'gatekeeper-ledger.json'] as const;
+export const CONFIG_PATH = ['.projectops', 'gatekeeper.json'] as const;
+
+/** The fixed sentences. Each is the whole of its reason; none carries file text. */
+export const NO_USAGE_FILES = 'No usage files are recorded for this project.';
+export const LEDGER_ABSENT = 'Ledger absent: no metered spend is recorded in this checkout.';
+export const LEDGER_UNREADABLE = 'the ledger file exists but could not be read, so no amount is shown';
+export const LEDGER_LINK = 'the ledger is a link, a junction, not a file, or shared with another name, so it is not read';
+export const LEDGER_TOO_LARGE = 'the ledger is larger than this page reads, so no amount is shown';
+export const LEDGER_MALFORMED = 'the ledger is malformed (not JSON, no entries list, or an entry with a missing or invalid field), so no amount is shown';
+export const CAPS_ABSENT = 'No gatekeeper configuration file is recorded, so no hard stops are shown.';
+export const CAPS_UNREADABLE = 'the gatekeeper configuration could not be read, so its hard stops are not shown';
+export const CAPS_LINK = 'the gatekeeper configuration is a link, a junction, not a file, or shared with another name, so it is not read';
+export const CAPS_TOO_LARGE = 'the gatekeeper configuration is larger than this page reads, so its hard stops are not shown';
+export const NO_METERED_TODAY = 'No metered spend recorded today';
+export const NO_CLOCK = 'not read: the page clock could not be read';
+export const NO_IDENTITY = 'not read: this page could not identify its checkout';
+export const NOT_BOUND = 'not read: its checkout is not bound to this project in the registry (the repository does not match), so it is not read';
+export const NOT_REGISTERED = 'not read: no project of that name is registered for this tenant';
+export const OTHER_TENANT = 'not read: it belongs to another tenant';
+export const NOT_REAL_CHECKOUT = 'not read: its folder is not its own real checkout, so it is not read';
+
+/** The ledger as the page reads it: whole, absent, or not read, with the reason. */
+export type LedgerRead =
+  | {
+      readonly kind: 'read';
+      /** Distinct requests in the ledger (each request counted once). */
+      readonly entries: number;
+      /** Entries that repeat a request id already counted: counted once, and said. */
+      readonly repeats: number;
+      /** Distinct entries marked unresolved: a call started and no answer was recorded. Their amounts are included. */
+      readonly unresolved: number;
+      readonly totalMicro: number;
+      readonly firstMs: number | null;
+      readonly lastMs: number | null;
+      readonly todayMicro: number;
+      readonly todayEntries: number;
+    }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unread'; readonly reason: string };
+
+/** The hard stops as the configuration records them, or why they are not read. */
+export type CapsRead =
+  | { readonly kind: 'read'; readonly totalMicro: number; readonly phaseMicro: number; readonly dayMicro: number }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unread'; readonly reason: string };
+
+export interface CostsProject {
+  readonly projectId: string;
+  /** True for the project this page was started in: its ledger is the one the tile shows. */
+  readonly bound: boolean;
+  /** The AI work: the usage read for this project, or why it is not read. */
+  readonly ai: { readonly kind: 'usage'; readonly project: UsageProject } | { readonly kind: 'unread'; readonly reason: string };
+  readonly ledger: LedgerRead;
+  readonly caps: CapsRead;
+}
+
+export type CostsSection =
+  | { readonly ok: true; readonly projects: readonly CostsProject[]; readonly omittedProjects: number }
+  | { readonly ok: false; readonly reason: string };
+
+/** The narrowed folder of one project, or why its records are not read. Supplied by the gather (snapshot.ts). */
+export type RootOf = (projectId: string) => { readonly ok: true; readonly nar: NarrowedSystem; readonly root: string } | { readonly ok: false; readonly reason: string };
+
+export interface CostsInput {
+  readonly targets: readonly UsageTarget[];
+  /** The usage section of the same gather, or undefined when the page could not identify its checkout. */
+  readonly usage: UsageSection | undefined;
+  /** The page's clock, as UTC milliseconds. */
+  readonly nowMs: number;
+  readonly budget: Budget;
+  readonly rootOf: RootOf;
+  /** The project this page was started in. */
+  readonly bound: string;
+}
+
+const unread = (reason: string): { readonly kind: 'unread'; readonly reason: string } => ({ kind: 'unread', reason });
+
+/** The allowance check, with the clock read first (as the usage reader does). Null when the gather may go on. */
+function spentReason(budget: Budget): string | null {
+  budget.checkTime();
+  return budget.spentReason();
+}
+
+/** A money figure from micro-USD, in US dollars, exact: "$3.66", "$0.041234". Never rounded, never converted. */
+export function usdOf(micro: number): string {
+  const [whole = '0', frac = ''] = (micro / 1_000_000).toFixed(6).split('.');
+  return `$${Number(whole).toLocaleString('en-US')}.${frac.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isCost = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** One ledger entry, with the fields the page relies on. The same checks as readLedgerStrict. */
+function isEntry(e: unknown): e is LedgerEntry {
+  if (!isObject(e)) return false;
+  const usage = e['usage'];
+  return (
+    typeof e['requestId'] === 'string' &&
+    typeof e['projectId'] === 'string' &&
+    typeof e['phaseId'] === 'string' &&
+    utcInstant(e['at']) !== null &&
+    isCost(e['costMicroUsd']) &&
+    isObject(usage) &&
+    typeof usage['inputTokens'] === 'number' &&
+    typeof usage['outputTokens'] === 'number'
+  );
+}
+
+/**
+ * The ledger's text, read strictly. A file that is not JSON, has no entries list or holds one malformed entry is NOT read:
+ * it gives no total at all. Repeated request ids are counted once (core's dedupe, the same rule as the gatekeeper's totals).
+ */
+export function parseLedgerText(text: string, nowMs: number): LedgerRead {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unread(LEDGER_MALFORMED);
+  }
+  const list = isObject(parsed) ? parsed['entries'] : undefined;
+  if (!Array.isArray(list) || !list.every(isEntry)) return unread(LEDGER_MALFORMED);
+  const unique = dedupeEntries(list);
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  let totalMicro = 0;
+  let firstMs: number | null = null;
+  let lastMs: number | null = null;
+  let todayMicro = 0;
+  let todayEntries = 0;
+  let unresolved = 0;
+  for (const e of unique) {
+    const iso = utcInstant(e.at) ?? '';
+    const ms = Date.parse(iso);
+    totalMicro += e.costMicroUsd;
+    firstMs = firstMs === null || ms < firstMs ? ms : firstMs;
+    lastMs = lastMs === null || ms > lastMs ? ms : lastMs;
+    if (iso.slice(0, 10) === today) {
+      todayMicro += e.costMicroUsd;
+      todayEntries += 1;
+    }
+    if (e['unresolved'] === true) unresolved += 1;
+  }
+  return { kind: 'read', entries: unique.length, repeats: list.length - unique.length, unresolved, totalMicro, firstMs, lastMs, todayMicro, todayEntries };
+}
+
+/** The ledger of one checkout, read through its narrowed System within the shared allowance. */
+export function ledgerOf(nar: NarrowedSystem, root: string, budget: Budget, nowMs: number): LedgerRead {
+  const before = spentReason(budget);
+  if (before !== null) return unread(`not read in full: ${before}`);
+  const path = join(root, ...LEDGER_PATH);
+  const st = nar.fileState(path);
+  if (st.kind === 'nothing') return { kind: 'absent' };
+  if (st.kind !== 'file' || st.links !== 1) return unread(LEDGER_LINK);
+  if (st.size > MAX_READ_BYTES) return unread(LEDGER_TOO_LARGE);
+  const text = nar.sys.readText(path);
+  if (text === null) {
+    const why = spentReason(budget);
+    return unread(why === null ? LEDGER_UNREADABLE : `not read in full: ${why}`);
+  }
+  return parseLedgerText(text, nowMs);
+}
+
+/** The hard stops of one checkout's configuration, read through its narrowed System. Only the three stops the page shows. */
+export function capsOf(nar: NarrowedSystem, root: string, budget: Budget): CapsRead {
+  const before = spentReason(budget);
+  if (before !== null) return unread(`not read in full: ${before}`);
+  const path = join(root, ...CONFIG_PATH);
+  const st = nar.fileState(path);
+  if (st.kind === 'nothing') return { kind: 'absent' };
+  if (st.kind !== 'file' || st.links !== 1) return unread(CAPS_LINK);
+  if (st.size > MAX_READ_BYTES) return unread(CAPS_TOO_LARGE);
+  const text = nar.sys.readText(path);
+  if (text === null) {
+    const why = spentReason(budget);
+    return unread(why === null ? CAPS_UNREADABLE : `not read in full: ${why}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unread(CAPS_UNREADABLE);
+  }
+  const caps = isObject(parsed) ? parsed['budget'] : undefined;
+  if (!isObject(caps)) return unread(CAPS_UNREADABLE);
+  const total = caps['hardStopAtMicroUsd'];
+  const phase = caps['phaseHardStopAtMicroUsd'];
+  const day = caps['dayHardStopAtMicroUsd'];
+  if (!isCost(total) || !isCost(phase) || !isCost(day)) return unread(CAPS_UNREADABLE);
+  return { kind: 'read', totalMicro: total, phaseMicro: phase, dayMicro: day };
+}
+
+/** The AI work of one target, from the usage read of the same gather. */
+function aiOf(t: UsageTarget, usage: UsageSection | undefined): CostsProject['ai'] {
+  if (t.unread !== null) return unread(`not read: ${t.unread}`);
+  if (usage === undefined) return unread(NO_IDENTITY);
+  if (!usage.ok) return unread(`not read: ${usage.reason}`);
+  const found = usage.projects.find((p) => p.projectId === t.projectId);
+  if (found === undefined) return unread('not read: its usage was not read');
+  return { kind: 'usage', project: found };
+}
+
+/**
+ * The costs section: one entry per project the usage section names (the same order, the same limit), each read on its own.
+ * A project whose folder is not read gives its reason to both the AI part and the metered part; nothing is read for it.
+ */
+export function costsSectionOf(input: CostsInput): CostsSection {
+  if (Number.isNaN(input.nowMs)) return { ok: false, reason: NO_CLOCK };
+  const ordered = orderedTargetsOf(input.targets);
+  const picked = ordered.slice(0, USAGE_PROJECTS);
+  const projects = picked.map((t): CostsProject => {
+    const ai = aiOf(t, input.usage);
+    const bound = t.projectId === input.bound;
+    if (t.unread !== null) return { projectId: t.projectId, bound, ai, ledger: unread(`not read: ${t.unread}`), caps: unread(`not read: ${t.unread}`) };
+    const target = input.rootOf(t.projectId);
+    if (!target.ok) return { projectId: t.projectId, bound, ai, ledger: unread(target.reason), caps: unread(target.reason) };
+    return {
+      projectId: t.projectId,
+      bound,
+      ai,
+      ledger: ledgerOf(target.nar, target.root, input.budget, input.nowMs),
+      caps: capsOf(target.nar, target.root, input.budget),
+    };
+  });
+  return { ok: true, projects, omittedProjects: ordered.length - picked.length };
+}
+
+/** True when the costs are not read in full: the section, a ledger or a configuration is unread, or a project was left out. */
+export function costsIncomplete(section: CostsSection | undefined): boolean {
+  if (section === undefined) return false;
+  if (!section.ok) return true;
+  return section.omittedProjects > 0 || section.projects.some((p) => p.ledger.kind === 'unread' || p.caps.kind === 'unread');
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** A reason that was not read, as one sentence: "Not read: ..." (every reason here is a fixed wording or a not-read reason). */
+const notReadLine = (reason: string): string => (reason.startsWith('not read') ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.` : `Not read: ${reason}.`);
+
+/** The AI work lines of one project, as recorded. No money figure appears here: a subscription call has no price. */
+function aiLines(ai: CostsProject['ai']): string[] {
+  if (ai.kind === 'unread') return [notReadLine(ai.reason)];
+  const p = ai.project;
+  if (p.state === 'absent' || (p.state === 'read' && p.dayFiles === 0)) return [NO_USAGE_FILES];
+  if (p.state === 'unread') return [notReadLine(p.reason)];
+  const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
+  const lines: string[] = partial ? ['Not read in full, so every figure is a lower bound.'] : [];
+  for (const r of p.totals) {
+    if (r.calls === 0) {
+      lines.push(`${r.label}: no calls recorded in the files read.`);
+      continue;
+    }
+    const unrecorded = (n: number, what: string): string => (n > 0 ? ` (${plural(n, 'call', 'calls')} without ${what})` : '');
+    lines.push(
+      `${r.label}: ${plural(r.calls, 'call', 'calls')}, ${r.subscription} subscription and ${r.metered} metered. ` +
+        `Turns ${r.turns}${unrecorded(r.turnsUnrecorded, 'a turn count')}. ` +
+        `Input tokens ${r.inputTokens.toLocaleString('en-US')}${unrecorded(r.inputUnrecorded, 'an input count')}. ` +
+        `Output tokens ${r.outputTokens.toLocaleString('en-US')}${unrecorded(r.outputUnrecorded, 'an output count')}.`,
+    );
+  }
+  if (p.totals.some((r) => r.subscription > 0)) lines.push('Subscription calls have no price, so no money figure is shown for them.');
+  return lines;
+}
+
+/** The metered lines of one project: the ledger as recorded, what is dated today, and the hard stops. */
+function meteredLines(p: CostsProject): string[] {
+  const out: string[] = [];
+  const l = p.ledger;
+  if (l.kind === 'absent') out.push(LEDGER_ABSENT);
+  else if (l.kind === 'unread') out.push(notReadLine(l.reason));
+  else {
+    out.push('Recorded history of the metered route, not a running cost.');
+    if (l.entries === 0) out.push('The ledger holds no entries, so no metered spend is recorded.');
+    else {
+      const first = l.firstMs === null ? 'not recorded' : utcStamp(l.firstMs);
+      const last = l.lastMs === null ? 'not recorded' : utcStamp(l.lastMs);
+      out.push(`${plural(l.entries, 'entry', 'entries')} (each request counted once). First entry: ${first}. Last entry: ${last}. Recorded total: ${usdOf(l.totalMicro)}.`);
+    }
+    if (l.repeats > 0) out.push(`${plural(l.repeats, 'repeated entry', 'repeated entries')} counted once.`);
+    if (l.unresolved > 0) out.push(`${plural(l.unresolved, 'entry is', 'entries are')} marked unresolved (a call started and no answer was recorded); ${l.unresolved === 1 ? 'its amount is' : 'their amounts are'} counted.`);
+    out.push(l.todayEntries === 0 ? `${NO_METERED_TODAY}.` : `Dated today (UTC): ${usdOf(l.todayMicro)} over ${plural(l.todayEntries, 'entry', 'entries')}.`);
+  }
+  const c = p.caps;
+  if (c.kind === 'absent') out.push(CAPS_ABSENT);
+  else if (c.kind === 'unread') out.push(notReadLine(c.reason));
+  else out.push(`Hard stops in .projectops/gatekeeper.json as it is on disk: total ${usdOf(c.totalMicro)}, per phase ${usdOf(c.phaseMicro)}, per day ${usdOf(c.dayMicro)}.`);
+  return out;
+}
+
+/** The Costs section. Its words are the same on the owner's page and the phone copy: the page has no other branch for it. */
+export function costsBlock(section: CostsSection | undefined): string {
+  const head = '<section id="costs"><h2>Costs</h2>';
+  const intro =
+    '<p class="muted">What the files in each checkout record. This is not a running cost. Amounts are US dollars, as the ledger records them. A subscription call has no price, so none is shown for it.</p>';
+  if (section === undefined) return `${head}${intro}<p class="muted">${shown(notReadLine(NO_IDENTITY))}</p></section>`;
+  if (!section.ok) return `${head}${intro}<p class="warn">${shown(notReadLine(section.reason))}</p></section>`;
+  const cards = section.projects
+    .map((p) => {
+      const ai = aiLines(p.ai).map((l) => `<p>${shown(l)}</p>`).join('');
+      const metered = meteredLines(p).map((l) => `<p>${shown(l)}</p>`).join('');
+      return `<article class="card"><h3>${shown(p.projectId)}</h3><h4>AI work, as recorded</h4>${ai}<h4>Metered spend, as recorded</h4>${metered}</article>`;
+    })
+    .join('');
+  const omitted = section.omittedProjects > 0 ? `<p class="warn">${shown(`${plural(section.omittedProjects, 'project', 'projects')} past the limit of ${USAGE_PROJECTS} left out`)}.</p>` : '';
+  return `${head}${intro}${cards}${omitted}</section>`;
+}
+
+/**
+ * The page's "running cost today" tile: today's metered amount for THIS project, from its ledger, only when the ledger was read
+ * whole. Anything else says why, and shows no figure.
+ */
+export function costsTile(section: CostsSection | undefined): string {
+  const tile = (value: string, word: boolean, note: string): string =>
+    `<div class="tile"><strong${word ? ' class="word"' : ''}>${shown(value)}</strong><span>running cost today</span><span>${shown(note)}</span></div>`;
+  if (section === undefined) return tile('Not read', true, notReadLine(NO_IDENTITY));
+  if (!section.ok) return tile('Not read', true, notReadLine(section.reason));
+  const p = section.projects.find((x) => x.bound);
+  if (p === undefined) return tile('Not read', true, notReadLine(NO_IDENTITY));
+  const l = p.ledger;
+  if (l.kind === 'absent') return tile('No ledger', true, 'No ledger file in this checkout, so no metered spend is recorded.');
+  if (l.kind === 'unread') return tile('Not read', true, notReadLine(l.reason));
+  if (l.todayEntries === 0) return tile(NO_METERED_TODAY, true, 'The ledger was read in full, and has no entry dated today (UTC).');
+  return tile(usdOf(l.todayMicro), false, "Metered, from this project's ledger, dated today (UTC). Recorded, not a running cost.");
+}

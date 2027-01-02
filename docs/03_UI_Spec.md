@@ -114,3 +114,28 @@ holds two radial gradients.
 - **Unstyled class:** `os-primary` (Files tab, "Add a file") has no CSS rule.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
+
+## 7. The page's sections, and the Costs section (UI-6a)
+
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects and Costs, which are in-page anchors. Every other sidebar entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+
+**Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
+
+- **AI work, as recorded.** For each project the page shows usage for (this checkout, and up to five `--status` projects of the same tenant): the calls in the newest seven usage day files, split into Builder and Reviewer, with subscription and metered counts, and turns and tokens where the record carries them. A subscription call has no price, so no money figure is shown for one, zero included.
+- **Metered spend, as recorded.** From `.projectops/gatekeeper-ledger.json` in the project's checkout: the number of entries (each request counted once), the first and last entry dates, the recorded total in US dollars, and the amount dated today (UTC). From `.projectops/gatekeeper.json`: the total, per-phase and per-day hard stops. Both files are read as they are on disk, not as committed.
+- **The tile "running cost today".** This checkout's metered amount dated today (UTC), shown only when its ledger was read whole. Otherwise the tile says why, and shows no figure.
+
+Each part fails on its own, in these words:
+
+| Case | Words on the page |
+|---|---|
+| No usage folder, or no usage day file | No usage files are recorded for this project. |
+| No ledger file | Ledger absent: no metered spend is recorded in this checkout. |
+| Ledger cannot be read, is malformed, is a link or a folder, or is too large | Not read: (the reason; the fixed sentences are the constants at the top of `costs.ts`) |
+| No entry dated today | No metered spend recorded today. |
+| No configuration file | No gatekeeper configuration file is recorded, so no hard stops are shown. |
+| Configuration cannot be read | Not read: the gatekeeper configuration could not be read, so its hard stops are not shown. |
+| The read allowance is spent | Not read in full: the page ran out of its allowance ... |
+| A `--status` project whose folder is not bound to its registry line, or is not registered | Not read: ... (the reason is the constant in `costs.ts`) |
+
+A project whose ledger or configuration is not read in full turns the status pill amber. Nothing in this section writes, and no money is converted.
