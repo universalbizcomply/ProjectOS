@@ -679,6 +679,8 @@ describe('the page: the section, the tile, the sidebar link, the pill, and the p
     // amount, and the three stops. Every other state prints no dollar sign at all.
     const figures = (s: CostsSection): string[] => costsBlock(s).match(/\$[0-9][0-9,.]*[0-9]/g) ?? [];
     expect(figures(states[0] as CostsSection)).toEqual(['$3.66', '$2.66', '$240.00', '$50.00', '$10.00']);
+    // The pattern above needs two digits, so an invented "$5" would slip past it: the dollar signs are counted too (PR133-07).
+    expect((costsBlock(states[0] as CostsSection).match(/\$/g) ?? []).length).toBe(5);
     for (const s of states.slice(1)) expect(costsBlock(s)).not.toContain('$');
   });
 
