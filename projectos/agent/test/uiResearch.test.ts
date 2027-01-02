@@ -98,11 +98,15 @@ const sectionOf = (usage: UsageSection | undefined): ResearchSection => research
 const page = (usage: UsageSection | undefined): string => html(sectionOf(usage));
 
 /** The words that say something was not read in full or left out. The pill's rule must agree with their presence. */
-const FLAG_MARKERS = ['Research runs not read', LOWER_BOUND, 'None of the', 'The one usage day file selected', 'usage folder that holds research runs'];
+const FLAG_MARKERS = ['Research runs not read', LOWER_BOUND, 'None of the', 'The one usage day file selected'];
 /** A count sentence of runs found or recorded (the fixed intro and the always lines also say 'research runs', so they are not matched). */
 const COUNT_SENTENCE = /\d+ research runs? (is recorded|are recorded|found)/;
 
 describe('where research runs are recorded, and what is counted', () => {
+  it('the tenancy sentence says the count is installation-wide, not only this checkout', () => {
+    expect(NOT_TIED).toBe("Research runs are recorded without a project or a tenant, so this counts every research run recorded on this installation, not only this checkout's.");
+  });
+
   it('no usage folder at all: "No usage day file was read for research runs", not amber; the fixed lines stay', () => {
     const usage = usageOf(stateWith({}));
     const h = page(usage);
@@ -244,12 +248,12 @@ describe('the files read: a day file not read in full, an ignored name, and the 
     expect(page(usageOf(stateDir))).toContain('None of the 2 usage day files selected could be read.');
   });
 
-  it('a name in the folder that is not a day file up to today is counted and is amber, and the count is not changed by it', () => {
+  it('a name in the folder that is not a day file up to today is counted and is NOT amber (not a partial read of the day files), and the count is not changed by it', () => {
     const usage = usageOf(stateWith({ [`${RESEARCH_KEY}/2027-01-30.jsonl`]: day(rawLine('2027-01-30T08:05:00Z')), [`${RESEARCH_KEY}/2026-12-27.jsonl`]: day(rawLine('2026-12-27T08:05:00Z')) }));
     const h = page(usage);
     expect(h).toContain('1 name in the usage folder that holds research runs is not a day file of today or earlier, so it was not read.');
     expect(h).toContain('1 research run is recorded in the usage files this page reads.');
-    expect(researchIncomplete(sectionOf(usage))).toBe(true);
+    expect(researchIncomplete(sectionOf(usage))).toBe(false);
   });
 });
 
@@ -376,7 +380,7 @@ describe('every state combination: each state against the sentences it may carry
     ['usage not read', { ok: false, reason: 'not read: no installation state folder can be established' }, ['Research runs not read: no installation state folder can be established.'], true],
     ['research folder unread', usageWith(read({ state: 'unread', reason: 'not read in full: the page ran out of its time allowance for this refresh (20 seconds)' })), ['Research runs not read in full: '], true],
     ['research folder absent', usageWith(read({ state: 'absent', dayFiles: 0, filesRead: 0 })), [NO_DAY_FILE], false],
-    ['no day file, one name ignored', usageWith(read({ dayFiles: 0, filesRead: 0, ignored: 1 })), [NO_DAY_FILE, 'name in the usage folder'], true],
+    ['no day file, one name ignored', usageWith(read({ dayFiles: 0, filesRead: 0, ignored: 1 })), [NO_DAY_FILE, 'name in the usage folder'], false],
     ['every day file unreadable', usageWith(read({ unreadFiles: 1, filesRead: 0 })), ['The one usage day file selected could not be read.'], true],
     ['complete, no run', usageWith(read({ research: zeroCalls })), [NO_RUN_RECORDED, ALWAYS_COUNTS], false],
     ['complete, one run', usageWith(read({ research: oneCall })), ['1 research run is recorded in the usage files this page reads.', `Latest research run found started ${STAMP}; it ended without an error.`], false],
@@ -384,7 +388,7 @@ describe('every state combination: each state against the sentences it may carry
     ['partial, no run', usageWith(read({ dayFiles: 2, unreadFiles: 1, research: zeroCalls })), [NO_RUN_IN_PART, LOWER_BOUND], true],
     ['partial, a line past the bound only', usageWith(read({ capped: 1, research: oneCall })), ['1 research run found in the files read.', LOWER_BOUND], true],
     ['partial, three runs', usageWith(read({ skipped: 2, research: threeCalls })), ['3 research runs found in the files read.', LOWER_BOUND], true],
-    ['complete, one run, one name ignored', usageWith(read({ ignored: 1, research: oneCall })), ['1 research run is recorded', 'name in the usage folder'], true],
+    ['complete, one run, one name ignored', usageWith(read({ ignored: 1, research: oneCall })), ['1 research run is recorded', 'name in the usage folder'], false],
   ];
 
   it.each(STATES)('%s', (_name, usage, expected, flagged) => {

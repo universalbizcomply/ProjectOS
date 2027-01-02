@@ -5,7 +5,9 @@
  * WHERE RESEARCH RUNS ARE RECORDED. A research call is metered with role `researcher` and NO project (`researchCallMeta` in
  * usage/record.ts), so its day file sits in the usage folder keyed `no-tenant__no-project`, not in any project's folder. The usage
  * read (usage.ts) reads that folder with the same bounded reader as a project's folder, and keeps the researcher records' count and
- * latest strict UTC start. A research run is recorded without a project, so the page says it is not tied to this checkout.
+ * latest strict UTC start. A research run is recorded without a project or a tenant, so the count is installation-wide: it covers every
+ * research run recorded on this installation, whoever made it, and the page says so (NOT_TIED). It is a count, a latest start and
+ * its outcome only; no content is read into the page.
  *
  * WHAT IS SHOWN. A count of the records with role `researcher` and a strict UTC start; the latest such start; and that record's own
  * `ok`, or "how it ended is not recorded" when the record does not say. Prompts, answers, session ids, worker ids, model names and
@@ -20,7 +22,7 @@ export const NO_DAY_FILE = 'No usage day file was read for research runs.';
 export const NO_RUN_RECORDED = 'No research run is recorded in the usage files this page reads.';
 export const NO_RUN_IN_PART = 'No research run was found in the files read.';
 export const LOWER_BOUND = 'Day files not read in full, so every research figure is a lower bound.';
-export const NOT_TIED = 'Research runs are recorded without a project, so they are not tied to this checkout.';
+export const NOT_TIED = "Research runs are recorded without a project or a tenant, so this counts every research run recorded on this installation, not only this checkout's.";
 export const ALWAYS_COUNTS = 'This counts recorded runs only. Research questions and answers are not shown here.';
 
 /** The research section's state: the usage read is not available, the research folder is not read, or it is read (its own figures). */
@@ -85,7 +87,8 @@ function linesOf(section: ResearchSection | undefined): Line[] {
         out.push(line(`${lead} ${utcStamp(r.lastAt)}; ${how(r.lastOk)}.`));
       }
     }
-    if (p.ignored > 0) out.push(line(ignoredSentence(p.ignored), true));
+    // A name that is not a day file is not a partial read of the day files, so it is not amber (as Workers and Costs).
+    if (p.ignored > 0) out.push(line(ignoredSentence(p.ignored)));
   }
   out.push(line(NOT_TIED), line(ALWAYS_COUNTS));
   return out;
