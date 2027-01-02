@@ -10,9 +10,9 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { System } from '../src/system.js';
 import { createPage } from '../src/ui/page.js';
 import { renderPage, type PageView } from '../src/ui/render.js';
-import { Budget, DEFAULT_LIMITS, uiSystem, type NarrowedSystem } from '../src/ui/narrow.js';
+import { Budget, DEFAULT_LIMITS, MAX_READ_BYTES, uiSystem, type NarrowedSystem } from '../src/ui/narrow.js';
 import { startUiServer } from '../src/ui/server.js';
-import { usageSectionOf, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
+import { usageSectionOf, USAGE_UNREADABLE, WORKER_IDS_TRACKED, type UsageProject, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
 import {
   CONFIG_LINK,
   CONFIG_NOT_JSON,
@@ -134,9 +134,9 @@ function sectionOf(root: string, stateDir: string | null, over: Over = {}): Work
   return workersSectionOf({ nar, root, projectId: PROJECT, budget, usage });
 }
 
-/** A project's usage as the usage read gives it, built by hand for the states the day files cannot reach. */
+/** A project's usage as the usage read gives it, built by hand for the states the day files cannot reach. filesRead is derived. */
 function projectOf(over: Partial<UsageProject>): UsageProject {
-  return {
+  const base: Omit<UsageProject, 'filesRead'> = {
     projectId: PROJECT,
     state: 'read',
     reason: '',
@@ -155,6 +155,7 @@ function projectOf(over: Partial<UsageProject>): UsageProject {
     ignored: 0,
     ...over,
   };
+  return { ...base, filesRead: over.filesRead ?? base.dayFiles - base.unreadFiles };
 }
 const usageOf = (p: UsageProject): UsageSection => ({ ok: true, projects: [p], omittedProjects: 0 });
 
@@ -195,7 +196,7 @@ describe('the configuration file: each check, and each check alone', () => {
     expect(out.indexOf(NO_CONFIG)).toBe(-1);
   });
 
-  it('the allowance spent DURING the read: the file is not read in full, and its figures are not shown', () => {
+  it('the allowance spent DURING the look at a present file: the file is not read in full, and its figures are not shown', () => {
     const root = rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) });
     const clock = { now: 0 };
     const budget = new Budget(DEFAULT_LIMITS, () => clock.now);
@@ -442,12 +443,12 @@ describe('the shape of the configuration: exactly what is read, and what is coun
   it('a duplicate id: both cards are shown as listed, and the count of repeated ids is said', () => {
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-dup', 'example-cli'), entry('example-dup', 'example-other')) }), EMPTY_STATE()));
     expect(out.split('<h3>example-dup</h3>').length - 1).toBe(2);
-    expect(out.indexOf('1 worker id is listed more than once in this file.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 worker id is listed more than once among the entries read.')).toBeGreaterThan(-1);
   });
 
   it('two different repeated ids are counted as two', () => {
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-p'), entry('example-p'), entry('example-q'), entry('example-q')) }), EMPTY_STATE()));
-    expect(out.indexOf('2 worker ids are listed more than once in this file.')).toBeGreaterThan(-1);
+    expect(out.indexOf('2 worker ids are listed more than once among the entries read.')).toBeGreaterThan(-1);
   });
 
   it('the kind line and the fixed words: the kind is printed as listed, and the command, arguments and notes never are', () => {
@@ -529,16 +530,16 @@ describe('the calls recorded in the day files read', () => {
   it('calls under no listed id are counted, with a record that names no worker id, and the count says so', () => {
     const state = stateWith([rawRecord(ts.late, 'example-gone', 'true'), rawRecord(ts.early, null, 'true'), rawRecord(ts.late, 'example-builder', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
-    expect(out.indexOf('1 call in the day files read is recorded under a worker id that this file does not list.')).toBeGreaterThan(-1);
-    expect(out.indexOf('1 call in the day files read names no worker id.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read carries no usable worker id (none, empty, or not text).')).toBeGreaterThan(-1);
     expect(out).not.toContain('example-gone');
   });
 
   it('two records that name no worker id: the plural sentence, and no "does not list" line', () => {
     const state = stateWith([rawRecord(ts.late, null, 'true'), rawRecord(ts.early, null, 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
-    expect(out.indexOf('2 calls in the day files read name no worker id.')).toBeGreaterThan(-1);
-    expect(out).not.toContain('does not list');
+    expect(out.indexOf('2 calls in the day files read carry no usable worker id (none, empty, or not text).')).toBeGreaterThan(-1);
+    expect(out).not.toContain('no readable worker entry');
   });
 
   it('no day file read: the card says so, and does not say the files held no call', () => {
@@ -557,7 +558,7 @@ describe('the calls recorded in the day files read', () => {
   it('one call under no listed id: the singular sentence', () => {
     const state = stateWith([rawRecord(ts.late, 'example-gone', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
-    expect(out.indexOf('1 call in the day files read is recorded under a worker id that this file does not list.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
   });
 
   it('a duplicate id: both cards show the same counts', () => {
@@ -833,11 +834,11 @@ describe('the remaining rules, each on its own', () => {
     expect(out).not.toContain('..');
   });
 
-  it('a lower bound is said under the cards too, with the calls under no listed id', () => {
+  it('a lower bound is said once for the section, with the calls under no listed id', () => {
     const state = stateWith(['not a record', rawRecord('2026-12-27T08:05:00Z', 'example-gone', 'true'), rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
-    expect(out.split(LOWER_BOUND).length - 1).toBe(2);
-    expect(out.indexOf('1 call in the day files read is recorded under a worker id that this file does not list.')).toBeGreaterThan(-1);
+    expect(out.split(LOWER_BOUND).length - 1).toBe(1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
   });
 
   it('no duplicate line when every id is listed once', () => {
@@ -905,5 +906,368 @@ describe('exception safety: a clock that throws in the look and again in the fal
     expect(out).not.toContain(CANARY_THROWN);
     expect(out.indexOf(CONFIG_UNREADABLE)).toBeGreaterThan(-1);
     expect(out.indexOf(OUTSIDE_PROJECT)).toBeGreaterThan(-1);
+  });
+});
+
+// ---- UI-6c repair (review round 1: UI6C-G1..G8, PR137-01..PR137-10) -------------------------------------------------------
+
+const TALLY = { workerId: 'example-builder', calls: 1, lastAt: Date.parse('2026-12-27T08:05:00Z'), lastOk: true };
+const STAMP = '27 Dec 2026, 08:05 UTC';
+const UNLISTED_ONE = '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.';
+const NONE_SELECTED_TWO = 'None of the 2 usage day files selected could be read.';
+/** The fixed sentences that say something was not read in full or left out: the pill's rule, as the section's text states it. */
+const INCOMPLETE_MARKERS = [CONFIG_LINK, CONFIG_TOO_LARGE, CONFIG_UNREADABLE, CONFIG_NOT_JSON, LOWER_BOUND, TOO_MANY_IDS, FIGURES_NOT_SHOWN, 'Calls not read', 'Project configuration not read in full', 'could not be read', 'could be read', 'listed past the limit'];
+/** Pairs of sentences that must never be printed together. */
+const CONTRADICTIONS: readonly (readonly [string, string])[] = [
+  [NO_DAY_FILES, LOWER_BOUND],
+  [NO_CALL, NO_CALL_IN_PART],
+  ['Last recorded call started', 'Latest call found in the files read started'],
+  [NO_DAY_FILES, NONE_SELECTED_TWO],
+];
+
+const CONFIGS: readonly (readonly [string, () => string])[] = [
+  ['absent', () => rootWith({})],
+  ['unread', () => rootWith({ [CONFIG_REL]: 'not json' })],
+  ['nolist', () => rootWith({ [CONFIG_REL]: configOf('{"defaultWorkerId": "example-builder"}') })],
+  ['empty', () => rootWith({ [CONFIG_REL]: listOf() })],
+  ['only-unreadable', () => rootWith({ [CONFIG_REL]: listOf('5', '{"workerId": "example-x"}') })],
+  ['cards', () => rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) })],
+];
+
+const USAGES: readonly (readonly [string, UsageSection | undefined])[] = [
+  ['undefined', undefined],
+  ['not ok', { ok: false, reason: 'not read: no installation state folder can be established' }],
+  ['project missing', { ok: true, projects: [], omittedProjects: 0 }],
+  ['project unread', usageOf(projectOf({ state: 'unread', reason: 'not read in full: the page ran out of its time allowance for this refresh (20 seconds)', dayFiles: 0 }))],
+  ['project absent', usageOf(projectOf({ state: 'absent', dayFiles: 0 }))],
+  ['zero day files', usageOf(projectOf({ dayFiles: 0 }))],
+  ['all files failed', usageOf(projectOf({ dayFiles: 2, unreadFiles: 2, filesRead: 0 }))],
+  ['partial', usageOf(projectOf({ dayFiles: 2, unreadFiles: 1, filesRead: 1, workers: [TALLY] }))],
+  ['over 50 ids', usageOf(projectOf({ workerIdsOver: true, workersOther: 1 }))],
+  ['complete', usageOf(projectOf({ dayFiles: 1, workers: [TALLY] }))],
+];
+
+describe('UI-6c repair, item A: the usage part for every configuration state, against every usage state', () => {
+  for (const [cName, mk] of CONFIGS) {
+    for (const [uName, usage] of USAGES) {
+      it(`configuration ${cName} x usage ${uName}: the sentences agree, and the pill is amber exactly when a printed sentence says something was not read`, () => {
+        const s = sectionOf(mk(), EMPTY_STATE(), usage === undefined ? { usageAbsent: true } : { usage });
+        const out = html(s);
+        const has = (t: string): boolean => out.includes(t);
+        for (const [a, b] of CONTRADICTIONS) expect(has(a) && has(b)).toBe(false);
+        expect(has('<section id="workers">')).toBe(true);
+        expect(has(OUTSIDE_PROJECT)).toBe(true);
+        // The configuration's own line, for each state.
+        const cardsShown = cName === 'cards';
+        if (cName === 'absent') expect(has(NO_CONFIG)).toBe(true);
+        if (cName === 'unread') expect(has(CONFIG_NOT_JSON)).toBe(true);
+        if (cName === 'nolist') expect(has(NO_LIST)).toBe(true);
+        if (cName === 'empty') expect(has(NONE_LISTED)).toBe(true);
+        if (cName === 'only-unreadable') expect(has('2 entries in the workers list could not be read and are not shown.')).toBe(true);
+        if (cardsShown) expect(has('<h3>example-builder</h3>')).toBe(true);
+        // The usage part, for each usage state, with every configuration state.
+        const notRead = ['undefined', 'not ok', 'project missing', 'project unread'].includes(uName);
+        if (notRead) {
+          expect(has('Calls not read')).toBe(true);
+          expect(has(LOWER_BOUND)).toBe(false);
+          expect(has(NO_DAY_FILES)).toBe(false);
+        } else if (uName === 'project absent' || uName === 'zero day files') {
+          expect(has(NO_DAY_FILES)).toBe(true);
+          expect(has(LOWER_BOUND)).toBe(false);
+        } else if (uName === 'all files failed') {
+          expect(has(NONE_SELECTED_TWO)).toBe(true);
+          expect(has(LOWER_BOUND)).toBe(false);
+          expect(has(NO_CALL)).toBe(false);
+          expect(has(NO_CALL_IN_PART)).toBe(false);
+        } else if (uName === 'partial') {
+          expect(has(LOWER_BOUND)).toBe(true);
+          expect(has('Last recorded call started')).toBe(false);
+          expect(has('Latest call found in the files read started')).toBe(cardsShown);
+        } else if (uName === 'over 50 ids') {
+          expect(has(TOO_MANY_IDS)).toBe(true);
+          expect(has(LOWER_BOUND)).toBe(false);
+          expect(has(UNLISTED_ONE)).toBe(false);
+          if (cardsShown) expect(has(FIGURES_NOT_SHOWN)).toBe(true);
+        } else {
+          expect(has(LOWER_BOUND)).toBe(false);
+          expect(has('Calls not read')).toBe(false);
+          expect(has('Latest call found in the files read started')).toBe(false);
+          if (cardsShown) expect(has(`Last recorded call started ${STAMP}`)).toBe(true);
+        }
+        // The call under no listed id: said when the configuration is read and the list does not hold it (absent, nolist, empty,
+        // or only unreadable entries), and never when the configuration is not read.
+        const unlistedSaid = ['partial', 'complete'].includes(uName) && ['absent', 'nolist', 'empty', 'only-unreadable'].includes(cName);
+        expect(has(UNLISTED_ONE)).toBe(unlistedSaid);
+        // The pill: amber exactly when the section prints a sentence of the not-read kind, and never for the missing section.
+        const configIncomplete = cName === 'unread' || cName === 'only-unreadable';
+        const usageIncomplete = ['undefined', 'not ok', 'project missing', 'project unread', 'all files failed', 'partial', 'over 50 ids'].includes(uName);
+        expect(workersIncomplete(s)).toBe(configIncomplete || usageIncomplete);
+        expect(workersIncomplete(s)).toBe(INCOMPLETE_MARKERS.some((m) => out.includes(m)));
+      });
+    }
+  }
+});
+
+describe('UI-6c repair, item B: a lower bound only when a day file was read and another was cut short', () => {
+  it.each([
+    ['unreadFiles', { dayFiles: 2, unreadFiles: 1, filesRead: 1 }],
+    ['skipped', { skipped: 1 }],
+    ['capped', { capped: 1 }],
+  ])('%s alone: the lower-bound line, and the pill is amber', (_name, over) => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf(over)) });
+    expect(html(s).indexOf(LOWER_BOUND)).toBeGreaterThan(-1);
+    expect(workersIncomplete(s)).toBe(true);
+  });
+
+  it.each([
+    [1, '1 name in its usage folder is not a day file of today or earlier, so it was not read.'],
+    [2, '2 names in its usage folder are not day files of today or earlier, so they were not read.'],
+  ])('%i ignored name(s) alone: their own sentence, no lower bound, and the pill is not amber', (n, sentence) => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ ignored: n })) });
+    expect(html(s).indexOf(sentence)).toBeGreaterThan(-1);
+    expect(html(s)).not.toContain(LOWER_BOUND);
+    expect(workersIncomplete(s)).toBe(false);
+  });
+
+  it('an ignored name in the real usage folder is counted and said, with no lower bound', () => {
+    const stateDir = stateWith([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
+    mkdirSync(join(stateDir, 'usage', KEY), { recursive: true });
+    writeFileSync(join(stateDir, 'usage', KEY, '2099-01-01.jsonl'), '');
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), stateDir);
+    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier, so it was not read.');
+    expect(html(s)).not.toContain(LOWER_BOUND);
+    expect(workersIncomplete(s)).toBe(false);
+  });
+
+  it('ignored names and no day file: the no-day-file sentence and the ignored sentence, never a lower bound', () => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 0, ignored: 1 })) });
+    expect(html(s)).toContain(NO_DAY_FILES);
+    expect(html(s)).toContain('1 name in its usage folder is not a day file of today or earlier, so it was not read.');
+    expect(html(s)).not.toContain(LOWER_BOUND);
+  });
+});
+
+describe('UI-6c repair, item C: files selected against files read', () => {
+  it('every selected day file failed: the section and each card say so, and never "no call was found"', () => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder'), entry('example-two')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 2, unreadFiles: 2, filesRead: 0 })) });
+    const out = html(s);
+    expect(out.split(NONE_SELECTED_TWO).length - 1).toBe(3);
+    expect(out).not.toContain(NO_CALL_IN_PART);
+    expect(out).not.toContain(NO_CALL);
+    expect(workersIncomplete(s)).toBe(true);
+  });
+
+  it('one day file selected and it failed: the one-file sentence', () => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 1, unreadFiles: 1, filesRead: 0 })) });
+    expect(html(s)).toContain('The one usage day file selected could not be read.');
+    expect(html(s)).not.toContain(NONE_SELECTED_TWO);
+  });
+});
+
+describe('UI-6c repair, item E: the partial-read wording of the latest call', () => {
+  it('a partial read says "Latest call found in the files read started", and not "Last recorded call started"', () => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 2, unreadFiles: 1, filesRead: 1, workers: [TALLY] })) });
+    const out = html(s);
+    expect(out).toContain(`Latest call found in the files read started ${STAMP}; it ended without an error.`);
+    expect(out).not.toContain('Last recorded call started');
+  });
+
+  it('a complete read says "Last recorded call started", and not the partial wording', () => {
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage: usageOf(projectOf({ dayFiles: 1, workers: [TALLY] })) });
+    const out = html(s);
+    expect(out).toContain(`Last recorded call started ${STAMP}; it ended without an error.`);
+    expect(out).not.toContain('Latest call found');
+  });
+});
+
+describe('UI-6c repair, item D: the unlisted and repeated sentences say what was searched', () => {
+  it('a call under an id with no readable entry: the new wording, with "no readable worker entry"', () => {
+    const state = stateWith([rawRecord('2026-12-27T08:05:00Z', 'example-gone', 'true')]);
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
+    expect(out).toContain(UNLISTED_ONE);
+    expect(out).not.toContain('does not list');
+  });
+
+  it('a repeated id: "among the entries read"', () => {
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-dup'), entry('example-dup')) }), EMPTY_STATE()));
+    expect(out).toContain('1 worker id is listed more than once among the entries read.');
+  });
+});
+
+describe('UI-6c repair, item F: a call with no usable worker id', () => {
+  it('an empty workerId is no id: the call is counted under no id, and the sentence says so', () => {
+    const state = stateWith([rawRecord('2026-12-27T08:05:00Z', '', 'true')]);
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
+    expect(out).toContain('1 call in the day files read carries no usable worker id (none, empty, or not text).');
+    expect(out).not.toContain(UNLISTED_ONE);
+  });
+
+  it('a non-text workerId is no id: the card for the listed id does not count it, and the no-id sentence counts it', () => {
+    const line = rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true').replace('"workerId":"example-builder"', '"workerId":5');
+    const rec = parseUsageLine(line);
+    expect(rec).not.toBeNull();
+    expect(rec?.workerId).toBeNull();
+    const state = stateWith([line]);
+    const out = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
+    expect(out).toContain('1 call in the day files read carries no usable worker id (none, empty, or not text).');
+    expect(out).toContain(NO_CALL);
+    expect(out).not.toContain(UNLISTED_ONE);
+  });
+});
+
+describe('UI-6c repair, item G: a throw inside the usage read is an explicit unread outcome', () => {
+  it('a throw from the read of a day file: the project is unread with the fixed sentence, and no thrown text reaches the page', () => {
+    const stateDir = stateWith([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
+    const sys = { ...fixedClock(), readText: () => { throw new Error(CANARY_THROWN); } } as unknown as System;
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, new Budget());
+    expect(usage.ok).toBe(true);
+    if (!usage.ok) return;
+    expect(usage.projects[0]).toMatchObject({ state: 'unread', reason: USAGE_UNREADABLE });
+    const s = sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), EMPTY_STATE(), { usage });
+    const out = html(s);
+    expect(out).not.toContain(CANARY_THROWN);
+    expect(out).toContain('Calls not read: its usage could not be read, so it is not read.');
+    expect(out).toContain('<h3>example-builder</h3>');
+    expect(workersIncomplete(s)).toBe(true);
+  });
+
+  it('a clock that throws in the read and again in the recovery check: the fixed sentence stands', () => {
+    const stateDir = stateWith([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
+    let armed = false;
+    const budget = new Budget(DEFAULT_LIMITS, () => {
+      if (armed) throw new Error(CANARY_THROWN);
+      return 0;
+    });
+    const sys = { ...fixedClock(), readText: () => { armed = true; throw new Error(CANARY_THROWN); } } as unknown as System;
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, budget);
+    expect(usage.ok).toBe(true);
+    if (!usage.ok) return;
+    expect(usage.projects[0]).toMatchObject({ state: 'unread', reason: USAGE_UNREADABLE });
+    expect(JSON.stringify(usage)).not.toContain(CANARY_THROWN);
+  });
+
+  it('the allowance spent during the read of a project: its reason, not the fixed sentence', () => {
+    const stateDir = stateWith([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
+    const clock = { now: 0 };
+    const budget = new Budget(DEFAULT_LIMITS, () => clock.now);
+    const sys = hookedSys({ before: (path) => path.endsWith('.jsonl') && spend(clock) });
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, budget);
+    if (!usage.ok) throw new Error('expected a read usage section');
+    expect(usage.projects[0]?.reason).toMatch(/^not read in full: the page ran out of its time allowance/);
+  });
+});
+
+describe('UI-6c repair, item H: a day file over the bound after the read is excluded and counted unread', () => {
+  const ts = '2026-12-27T08:05:00Z';
+
+  it('an injected read over MAX_READ_BYTES: excluded whole, counted as an unread file, and its records are not counted', () => {
+    const stateDir = stateWith([rawRecord(ts, 'example-builder', 'true')]);
+    const sys = hookedSys({ text: (_path, real) => `${real ?? ''}${'x'.repeat(MAX_READ_BYTES)}` });
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, new Budget());
+    if (!usage.ok) throw new Error('expected a read usage section');
+    const p = usage.projects[0]!;
+    expect(p).toMatchObject({ state: 'read', unreadFiles: 1, filesRead: 0, workers: [] });
+  });
+
+  it('control: the same day file within the bound is read in full and counted', () => {
+    const stateDir = stateWith([rawRecord(ts, 'example-builder', 'true')]);
+    const usage = usageSectionOf(hookedSys({}), stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, new Budget());
+    if (!usage.ok) throw new Error('expected a read usage section');
+    expect(usage.projects[0]).toMatchObject({ unreadFiles: 0, filesRead: 1 });
+    expect(usage.projects[0]?.workers.map((w) => w.workerId)).toEqual(['example-builder']);
+  });
+
+  it('the allowance spent during the LOOK of a day file: the project is not read in full, and the file is not read at all', () => {
+    const stateDir = stateWith([rawRecord(ts, 'example-builder', 'true')]);
+    const clock = { now: 0 };
+    const budget = new Budget(DEFAULT_LIMITS, () => clock.now);
+    const seen: string[] = [];
+    const sys = hookedSys({ before: (path) => path.endsWith('.jsonl') && spend(clock) }, seen);
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, budget);
+    if (!usage.ok) throw new Error('expected a read usage section');
+    expect(usage.projects[0]?.state).toBe('unread');
+    expect(usage.projects[0]?.reason).toMatch(/^not read in full: /);
+    expect(seen.filter((l) => l.startsWith('read ') && l.endsWith('.jsonl'))).toEqual([]);
+  });
+
+  it('a section-level throw (a date the clock cannot give): the section says it is not read, with the fixed sentence', () => {
+    const stateDir = stateWith([rawRecord(ts, 'example-builder', 'true')]);
+    const usage = usageSectionOf(fixedClock(), stateDir, [{ projectId: PROJECT, unread: null }], TENANT, Infinity, new Budget());
+    expect(usage.ok).toBe(false);
+    if (usage.ok) return;
+    expect(usage.reason).toBe(`not read: ${USAGE_UNREADABLE}`);
+  });
+
+  it('the allowance spent during the READ of a day file: the project is not read in full', () => {
+    const stateDir = stateWith([rawRecord(ts, 'example-builder', 'true')]);
+    const clock = { now: 0 };
+    const budget = new Budget(DEFAULT_LIMITS, () => clock.now);
+    const sys = hookedSys({ text: (_path, real) => (spend(clock), real) });
+    const usage = usageSectionOf(sys, stateDir, [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, budget);
+    if (!usage.ok) throw new Error('expected a read usage section');
+    expect(usage.projects[0]?.state).toBe('unread');
+    expect(usage.projects[0]?.reason).toMatch(/^not read in full: /);
+  });
+});
+
+describe('UI-6c repair, item I: the tests the review asked for', () => {
+  const usageWorkers = (lines: readonly string[]) => {
+    const usage = usageSectionOf(fixedClock(), stateWith(lines), [{ projectId: PROJECT, unread: null }], TENANT, TODAY_MS, new Budget());
+    if (!usage.ok) throw new Error('expected a read usage section');
+    return usage.projects[0]!;
+  };
+
+  it('an earlier record read first, then a later one: the later time and its outcome are kept', () => {
+    const p = usageWorkers([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'false'), rawRecord('2026-12-27T09:00:00Z', 'example-builder', 'true')]);
+    expect(p.workers).toEqual([{ workerId: 'example-builder', calls: 2, lastAt: Date.parse('2026-12-27T09:00:00Z'), lastOk: true }]);
+  });
+
+  it('a later record read first, then an earlier one: the later time and its outcome are still kept', () => {
+    const p = usageWorkers([rawRecord('2026-12-27T09:00:00Z', 'example-builder', 'true'), rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'false')]);
+    expect(p.workers[0]).toMatchObject({ calls: 2, lastAt: Date.parse('2026-12-27T09:00:00Z'), lastOk: true });
+  });
+
+  it('equal start times: the first record met is kept (true first kept)', () => {
+    const p = usageWorkers([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true'), rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'false')]);
+    expect(p.workers[0]).toMatchObject({ lastOk: true });
+  });
+
+  it('equal start times: the first record met is kept (false first kept)', () => {
+    const p = usageWorkers([rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'false'), rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true')]);
+    expect(p.workers[0]).toMatchObject({ lastOk: false });
+  });
+
+  it('a repeat of a tracked id after the 50th distinct id does not mark the project as over', () => {
+    const lines = Array.from({ length: WORKER_IDS_TRACKED }, (_, i) => rawRecord('2026-12-27T08:05:00Z', `example-w${i + 1}`));
+    lines.push(rawRecord('2026-12-27T08:06:00Z', 'example-w1'));
+    const p = usageWorkers(lines);
+    expect(p.workerIdsOver).toBe(false);
+    expect(p.workersOther).toBe(0);
+    expect(p.workers.length).toBe(WORKER_IDS_TRACKED);
+    expect(p.workers[0]).toMatchObject({ workerId: 'example-w1', calls: 2 });
+  });
+
+  it('a non-string kind is not a reason to refuse the line', () => {
+    const line = rawRecord('2026-12-27T08:05:00Z', 'example-builder', 'true').replace('"kind":"example-cli"', '"kind":5');
+    const rec = parseUsageLine(line);
+    expect(rec).not.toBeNull();
+    expect(rec?.kind).toBeNull();
+  });
+
+  it('an empty workerId parses as the empty string, and the usage read counts it as no id', () => {
+    const line = rawRecord('2026-12-27T08:05:00Z', '', 'true');
+    expect(parseUsageLine(line)?.workerId).toBe('');
+    const p = usageWorkers([line]);
+    expect(p.noWorkerId).toBe(1);
+    expect(p.workers).toEqual([]);
+  });
+});
+
+describe('UI-6c repair, item J: the section with no checkout identified', () => {
+  it('prints the not-identified line and the outside-the-project line, and is not amber (the page rule covers it)', () => {
+    const out = workersBlock(undefined);
+    expect(out).toContain(NOT_IDENTIFIED_LINE);
+    expect(out).toContain(OUTSIDE_PROJECT);
+    expect(workersIncomplete(undefined)).toBe(false);
   });
 });

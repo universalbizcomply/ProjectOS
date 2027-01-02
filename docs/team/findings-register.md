@@ -911,3 +911,36 @@ The contract is the UI-6c note for the lead (standard tier), with the coordinato
 - **UI6C-R6, open residual.** A duplicate key in the configuration is read as JSON reads it (the last value). The page does not refuse the file for it.
 - **Checks.** `npm run typecheck:all`: exit 0. `npm run build`: exit 0. `npx vitest run` on `test/uiWorkers.test.ts` (96 tests), `test/uiLook.test.ts`, `test/uiStatic.test.ts`, `test/uiCosts.test.ts`, `test/uiActivity.test.ts`, `test/usageSummary.test.ts`, `test/uiUsage.test.ts` and every other `test/ui*.test.ts` file by explicit list: 26 files, 1182 tests, all pass. Validators that name the touched modules: `val-projectos-port-providers1a` PASS, `val-projectos-proposal-door-wiring1a` PASS, `val-projectos-provider-roles1a` PASS. `validate-all` was started and stopped before it finished, so it has no verdict. `validate-no-secrets.cjs`: PASS.
 - **Clause deletion.** 76 named rules across `workers.ts` (61), `summary.ts` (2), `usage.ts` (7), `snapshot.ts` (2) and `render.ts` (4), each deleted or inverted alone and run against the Workers test file (with the usage and look files where they apply). 74 of 76 killed. Two are equivalent: the null-text check in the configuration read (the outer catch gives the same sentence when the check is removed), and the state clause in the notes guard (an unread project has all-zero counts, so the guard cannot change the output).
+
+### UI-6c review round 1 and repair
+
+**Review round 1: both seats BLOCK at 62d42cf8.** The repair commit ("UI-6c repair") closes each finding below. Every finding has a test that fails when its rule alone is removed (the deletion table is in the repair commit's report).
+
+| Finding | Severity | Status | How it is closed |
+|---|---|---|---|
+| UI6C-G1 | HIGH | Closed | An empty list no longer short-circuits the usage part: the calls part is printed for every configuration state (item A). Table test over six configuration states and ten usage states. |
+| UI6C-G2 | HIGH | Closed | A lower bound is printed only when a day file was read and another was not read in full (unread, a line skipped, or a line capped). Ignored names have their own sentence and do not make the pill amber, as the Costs section's own rule does (item B). |
+| UI6C-G3 | HIGH | Closed | The unlisted sentence never says "does not list": it says "recorded under a worker id for which no readable worker entry was found in this file" (item D). |
+| UI6C-G4 | MEDIUM | Closed | Tests for an earlier record read after a later one, a later read after an earlier one, and equal start times (the first record met is kept; documented in the spec and the file header) (item I). |
+| UI6C-G5 | MEDIUM | Closed | With only unreadable entries and an unread usage, the calls part is still printed (item A). |
+| UI6C-G6 | MEDIUM | Closed | Single-clause tests for each of unreadFiles, skipped, capped and ignored (pill and lower bound), and for a non-string kind and a non-string or empty workerId (items B, F, I). |
+| UI6C-G7 | LOW | Closed | OUTSIDE_PROJECT is printed when the section is missing (item J); the spec's pill paragraph lists every amber cause as implemented; the usage reader's reason text is not changed, and the spec says the line reads "Calls not read:" or "Calls not read in full:" as the usage read words it (item J). |
+| UI6C-G8 | LOW | Closed | An empty-string workerId counts as no id in usage.ts; parseUsageLine's acceptance is unchanged (item F). |
+| PR137-01 | MEDIUM | Closed | The usage read has an exception boundary: a throw from the System or the clock inside the read gives an explicit unread outcome, per project and for the section (item G). On main before this repair, a throw reached `gatherSnapshot`, and `page.ts` replaced the whole page with `failedSnapshot('an internal read failed')`: the whole page was blanked, not only Workers. The repair keeps Costs and the usage tile as they were. |
+| PR137-02 | MEDIUM | Closed | The usage state is printed for every configuration state, so a usage failure or more than 50 ids shows with an empty list or no cards, and the amber pill always has its sentence (item A). |
+| PR137-03 | MEDIUM | Closed | Same wording as UI6C-G3 (item D). |
+| PR137-04 | MEDIUM | Closed | `filesRead` (files selected and read in full) is counted apart from `dayFiles`. When none could be read, the section and each card say "None of the N usage day files selected could be read." (item C). |
+| PR137-05 | MEDIUM | Closed | A day file over MAX_READ_BYTES after the read is excluded whole and counted as not read in full; the allowance is checked right after the look and right after the read (item H). |
+| PR137-06 | MEDIUM | Closed | A partial read says "Latest call found in the files read started ..."; only a complete read says "Last recorded call started ..." (item E). |
+| PR137-07 | LOW | OPEN | The usage folder sentence "is a link, a junction or not a folder" is asserted when the look only failed; it should say "could not be confirmed as a plain folder". Not changed in this repair (the lead's instruction); recorded here for a follow-up. |
+| PR137-08 | LOW | Closed | An empty or non-text workerId is "no usable worker id (none, empty, or not text)" (item F). |
+| PR137-09 | LOW | Closed | Tests for the latest-call replacement in both orders, and for equal start times (item I). |
+| PR137-10 | LOW | Closed | OUTSIDE_PROJECT is printed for the missing section too (item J). |
+
+**Decisions that this repair changes** (the earlier text above is kept for the history):
+
+- The unlisted and no-id sentences, the repeated-id sentence, the lower bound, and the "Latest call" wording are the repaired ones listed in the spec's table. "does not list" and "names no worker id" no longer appear.
+- The pill's amber rule is the one in the spec: it is computed from the same lines the section prints, so it cannot disagree with them. A missing section is not amber by the section's own rule (the page's rule covers it, as for the usage section).
+- Residuals UI6C-R1 to UI6C-R6 stand as written.
+- **Checks (repair).** `npm run typecheck:all`: exit 0. `npm run build`: exit 0. `npx vitest run` on the 25 test files that import `src/ui/` or `src/usage/summary` (explicit list, including `test/uiWorkers.test.ts` at 189 tests): 25 files, 1477 tests, all pass; `test/usageRecords.test.ts`: 13 pass. `node projectos/validators/validate-no-secrets.cjs`: PASS. `validate-all` and the full suite were not run (the coordinator runs them).
+- **Clause deletion (repair).** 42 named mutants for the new and changed rules in `workers.ts`, `usage.ts` and `summary.ts`, each deleted or inverted alone, run against the Workers test file and the usage tests. 39 killed. 3 equivalent: R2, the card lines' flags are dropped from the pill's input (each flagged card line has the same flag on a section-level line, so the pill cannot change); U5 and U6, the allowance checks right after the look and right after the read of a day file (the narrowed `readText` refuses a read once the allowance is spent, and the allowance check at the end of `readProject` returns the same sentence, so removing either check cannot change the output; the checks stay, as the written rule).

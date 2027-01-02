@@ -107,11 +107,16 @@ export interface UsageProject {
   readonly capped: number;
   /** Records in this folder that name another project: left out, and counted apart. */
   readonly leftOut: number;
-  /** Day files that could not be read in full: unreadable, a link, or over 1 MiB. */
+  /** Day files that could not be read in full: unreadable, a link, over 1 MiB, or over 1 MiB once read. */
   readonly unreadFiles: number;
+  /** Day files selected that were read in full: `dayFiles` less `unreadFiles` (UI-6c repair, PR137-04). */
+  readonly filesRead: number;
   /** `.jsonl` names that are not a real day file up to today (in UTC): counted, not read. */
   readonly ignored: number;
 }
+
+/** The reason a project's usage is not read when the read itself fails (a throw, or the allowance). Never the exception's text. */
+export const USAGE_UNREADABLE = 'its usage could not be read, so it is not read';
 
 export type UsageSection =
   | { readonly ok: true; readonly projects: readonly UsageProject[]; readonly omittedProjects: number }
@@ -160,6 +165,7 @@ const emptyProject = (projectId: string, state: UsageProject['state'], reason = 
   capped: 0,
   leftOut: 0,
   unreadFiles: 0,
+  filesRead: 0,
   ignored: 0,
 });
 
@@ -223,12 +229,22 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
     if (again !== null) return unread(`not read in full: ${again}`);
     const path = join(dir, name);
     const file = nar.fileState(path);
+    // The allowance is checked after the look and after the read, as costs.ts does (UI-6c repair, PR137-05).
+    const afterLook = spentReason(budget);
+    if (afterLook !== null) return unread(`not read in full: ${afterLook}`);
     if (file.kind !== 'file' || file.links !== 1 || file.size > MAX_READ_BYTES) {
       unreadFiles += 1;
       continue;
     }
     const text = nar.sys.readText(path);
+    const afterRead = spentReason(budget);
+    if (afterRead !== null) return unread(`not read in full: ${afterRead}`);
     if (text === null) {
+      unreadFiles += 1;
+      continue;
+    }
+    // The size was checked before the read. A text over the bound after it is excluded whole, and the file is counted as unread.
+    if (Buffer.byteLength(text, 'utf8') > MAX_READ_BYTES) {
       unreadFiles += 1;
       continue;
     }
@@ -261,7 +277,8 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
       if (tally !== undefined) addToTally(tally, rec);
       // Per worker id (UI-6c): the same record, the same strict time. A tracked id is counted; past the bound the call is
       // counted as other, and the project is marked as over, so no per-worker figure is shown for it.
-      const id = rec.workerId ?? null;
+      // An absent, empty or non-text id is no usable id (UI-6c repair, PR137-08): the call is counted under no id.
+      const id = rec.workerId === undefined || rec.workerId === null || rec.workerId === '' ? null : rec.workerId;
       if (id === null) noWorkerId += 1;
       else {
         const w = perWorker.get(id);
@@ -300,40 +317,71 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
     capped,
     leftOut,
     unreadFiles,
+    filesRead: days.length - unreadFiles,
     ignored,
   };
 }
 
-/**
- * The usage section for the given targets, judged against `nowMs` (the page's own clock, as UTC milliseconds). Duplicate
- * targets are read once; registered projects come before unregistered names; at most USAGE_PROJECTS are read, and the rest
- * are counted as omitted. A spent allowance is checked before every filesystem claim.
- */
 /** The targets, each once, registered ones first. The usage read and the costs section both take their projects from this order. */
 export function orderedTargetsOf(targets: readonly UsageTarget[]): UsageTarget[] {
   const unique = [...new Map(targets.map((t) => [t.projectId, t] as const)).values()];
   return [...unique.filter((t) => t.unread === null), ...unique.filter((t) => t.unread !== null)];
 }
 
+/**
+ * The reason a read that FAILED is not read: the allowance's reason when the allowance is spent, otherwise the fixed sentence. The
+ * allowance is read here through a guard, so a clock that throws again still gives the fixed sentence (UI-6c repair, PR137-01).
+ */
+function failureOf(budget: Budget): string {
+  let why: string | null;
+  try {
+    why = spentReason(budget);
+  } catch {
+    return USAGE_UNREADABLE;
+  }
+  return why === null ? USAGE_UNREADABLE : `not read in full: ${why}`;
+}
+
+/**
+ * The usage section for the given targets, judged against `nowMs` (the page's own clock, as UTC milliseconds). Duplicate
+ * targets are read once; registered projects come before unregistered names; at most USAGE_PROJECTS are read, and the rest
+ * are counted as omitted. A spent allowance is checked before every filesystem claim. UI-6c repair (PR137-01): a throw from the
+ * System or the clock inside the read is caught per project and for the section as a whole, and the outcome is the explicit unread
+ * reason above, never the exception's text. Before the repair a throw reached gatherSnapshot, and page.ts replaced the whole page.
+ */
 export function usageSectionOf(sys: System, stateDir: string | null, targets: readonly UsageTarget[], tenant: string, nowMs: number, budget: Budget): UsageSection {
   if (stateDir === null) return { ok: false, reason: 'not read: no installation state folder can be established' };
   if (Number.isNaN(nowMs)) return { ok: false, reason: 'not read: the page clock could not be read' };
-  const today = new Date(nowMs).toISOString().slice(0, 10);
-  const ordered = orderedTargetsOf(targets);
-  const usageRoot = join(stateDir, USAGE_SUBDIR);
-  const nar = uiSystem(sys, [usageRoot], budget);
-  const projects = ordered.slice(0, USAGE_PROJECTS).map((t): UsageProject => {
-    if (t.unread !== null) return emptyProject(t.projectId, 'unread', t.unread);
-    const stop = spentReason(budget);
-    if (stop !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${stop}`);
-    const root = folderState(sys, usageRoot);
-    const afterRoot = spentReason(budget);
-    if (afterRoot !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${afterRoot}`);
-    if (root.kind === 'nothing') return emptyProject(t.projectId, 'absent');
-    if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', 'the usage folder is a link, a junction or not a folder, so it is not read');
-    return readProject(nar, join(usageRoot, projectKeyOf(tenant, t.projectId)), t.projectId, tenant, today, budget);
-  });
-  return { ok: true, projects, omittedProjects: ordered.length - projects.length };
+  try {
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    const ordered = orderedTargetsOf(targets);
+    const usageRoot = join(stateDir, USAGE_SUBDIR);
+    const nar = uiSystem(sys, [usageRoot], budget);
+    const projects = ordered.slice(0, USAGE_PROJECTS).map((t): UsageProject => {
+      try {
+        return projectUsageOf(sys, nar, usageRoot, tenant, today, t, budget);
+      } catch {
+        return emptyProject(t.projectId, 'unread', failureOf(budget));
+      }
+    });
+    return { ok: true, projects, omittedProjects: ordered.length - projects.length };
+  } catch {
+    const why = failureOf(budget);
+    return { ok: false, reason: why.startsWith('not read') ? why : `not read: ${why}` };
+  }
+}
+
+/** One project's usage, as the section reads it. Unchanged in its reasons; the boundary above catches what it throws. */
+function projectUsageOf(sys: System, nar: NarrowedSystem, usageRoot: string, tenant: string, today: string, t: UsageTarget, budget: Budget): UsageProject {
+  if (t.unread !== null) return emptyProject(t.projectId, 'unread', t.unread);
+  const stop = spentReason(budget);
+  if (stop !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${stop}`);
+  const root = folderState(sys, usageRoot);
+  const afterRoot = spentReason(budget);
+  if (afterRoot !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${afterRoot}`);
+  if (root.kind === 'nothing') return emptyProject(t.projectId, 'absent');
+  if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', 'the usage folder is a link, a junction or not a folder, so it is not read');
+  return readProject(nar, join(usageRoot, projectKeyOf(tenant, t.projectId)), t.projectId, tenant, today, budget);
 }
 
 /**

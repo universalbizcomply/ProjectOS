@@ -19,7 +19,9 @@
  *
  * WHAT THE FIGURES PROMISE. A call figure counts the records of this project's day files that carry a strict UTC start time.
  * "Last recorded call" is the latest such start; its outcome is the record's own `ok`, and "how it ended is not recorded" when
- * the record does not say. Calls made outside a project (research calls) are not in these files, and the page always says so.
+ * the record does not say. Two records of one worker with the SAME start time: the first one read is kept (the newest day file
+ * is read first), so a tie keeps the first record met. A partial read (a day file not read in full) says "Latest call found in
+ * the files read" instead. Calls made outside a project (research calls) are not in these files, and the page always says so.
  */
 import { configPath } from '../context.js';
 import { MAX_READ_BYTES, type Budget, type NarrowedSystem } from './narrow.js';
@@ -197,85 +199,133 @@ export function workersSectionOf(input: WorkersInput): WorkersSection {
   return { config: configOf(input.nar, input.root, input.budget), ai: aiOf(input.usage, input.projectId) };
 }
 
-/** True when the page cannot show every worker in full: the configuration is not read, an entry is unreadable, cards are left out, or the usage is not read in full. */
-export function workersIncomplete(section: WorkersSection | undefined): boolean {
-  if (section === undefined) return false;
-  const c = section.config;
-  if (c.kind === 'unread') return true;
-  if (c.kind !== 'read') return false;
-  if (c.unreadable > 0 || c.workers.length > WORKER_CARDS) return true;
-  const a = section.ai;
-  if (a.kind === 'unread') return true;
-  const p = a.project;
-  return p.state === 'unread' || p.workerIdsOver || p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
+/** One line of the section: its words, and whether it says something was not read in full or left out (the pill's rule). */
+interface Line {
+  readonly text: string;
+  readonly incomplete: boolean;
 }
+const line = (text: string, incomplete = false): Line => ({ text, incomplete });
 
-/** The lines about this worker's calls, as recorded in the day files read. No money, and no figure the usage read did not give. */
-function callLinesOf(id: string, ai: AiRead): string[] {
-  if (ai.kind === 'unread') return [ai.sentence];
+/** A usage part is partial when a day file was not read in full: unread, over the bound, or with lines skipped or capped. */
+const partialOf = (p: UsageProject): boolean => p.unreadFiles + p.skipped + p.capped > 0;
+/** Day files selected, none of which could be read. The one-file form is its own sentence. */
+const noneSelected = (n: number): string => (n === 1 ? 'The one usage day file selected could not be read.' : `None of the ${n} usage day files selected could be read.`);
+/** Names in the usage folder that are not day files, counted and not read (not a lower bound: no day file was cut short). */
+const ignoredSentence = (n: number): string =>
+  n === 1
+    ? '1 name in its usage folder is not a day file of today or earlier, so it was not read.'
+    : `${n} names in its usage folder are not day files of today or earlier, so they were not read.`;
+const noIdSentence = (n: number): string =>
+  n === 1 ? '1 call in the day files read carries no usable worker id (none, empty, or not text).' : `${n} calls in the day files read carry no usable worker id (none, empty, or not text).`;
+const unlistedSentence = (n: number): string =>
+  n === 1
+    ? '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.'
+    : `${n} calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file.`;
+
+/**
+ * The section-level usage lines, printed for EVERY configuration state (UI-6c repair, item A). The config state only decides
+ * whether the unlisted count is printed: it is not printed while the configuration is not read, since no listed set is established.
+ */
+function callsPart(config: ConfigRead, ai: AiRead): Line[] {
+  if (ai.kind === 'unread') return [line(ai.sentence, true)];
   const p = ai.project;
-  if (p.state === 'unread') return [callsFailLine(p.reason)];
-  if (p.workerIdsOver) return [FIGURES_NOT_SHOWN];
-  // No day file was read (no usage folder, or no day file in it): the card says that, and not that the files held no call.
-  if (p.state === 'absent' || p.dayFiles === 0) return [NO_DAY_FILES];
-  const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;
-  const lead = partial ? [LOWER_BOUND] : [];
-  const t = p.workers.find((w) => w.workerId === id);
-  if (t === undefined) return [...lead, partial ? NO_CALL_IN_PART : NO_CALL];
-  const how = t.lastOk === true ? 'it ended without an error' : t.lastOk === false ? 'it ended with an error' : 'how it ended is not recorded';
-  return [...lead, `${plural(t.calls, 'call', 'calls')} recorded in the day files read.`, `Last recorded call started ${utcStamp(t.lastAt)}; ${how}.`];
-}
-
-/** One card. The id and the kind are printed only in their own shape; every other field of the file is not printed at all. */
-function cardOf(w: ListedWorker, c: Extract<ConfigRead, { kind: 'read' }>, ai: AiRead): string {
-  const heading = ID_SHAPE.test(w.workerId) ? w.workerId : ID_HIDDEN;
-  const kind = ID_SHAPE.test(w.kind) ? w.kind : KIND_HIDDEN;
-  const roles = [w.workerId === c.defaultId ? DEFAULT_ROLE : null, w.workerId === c.reviewerId ? REVIEWER_ROLE : null].filter((r): r is string => r !== null);
-  const lines = [`Kind: ${kind}, as listed in the project configuration on disk.`, ...(roles.length > 0 ? roles : [NO_ROLE]), ...callLinesOf(w.workerId, ai)];
-  return `<article class="card"><h3>${shown(heading)}</h3>${lines.map((l) => `<p>${shown(l)}</p>`).join('')}</article>`;
-}
-
-/** The lines under the cards: what was left out, and the calls under no listed id (counted only when every tally is kept). */
-function notesOf(c: Extract<ConfigRead, { kind: 'read' }>, ai: AiRead): string[] {
-  const out: string[] = [];
-  const ids = new Map<string, number>();
-  for (const w of c.workers) ids.set(w.workerId, (ids.get(w.workerId) ?? 0) + 1);
-  const repeated = [...ids.values()].filter((n) => n > 1).length;
-  if (c.unreadable > 0) out.push(`${plural(c.unreadable, 'entry', 'entries')} in the workers list could not be read and ${c.unreadable === 1 ? 'is' : 'are'} not shown.`);
-  if (repeated > 0) out.push(`${plural(repeated, 'worker id', 'worker ids')} ${repeated === 1 ? 'is' : 'are'} listed more than once in this file.`);
-  const left = c.workers.length - WORKER_CARDS;
-  if (left > 0) out.push(`${plural(left, 'worker', 'workers')} listed past the limit of ${WORKER_CARDS} ${left === 1 ? 'is' : 'are'} left out.`);
-  if (ai.kind === 'usage' && ai.project.state === 'read' && !ai.project.workerIdsOver) {
-    const p = ai.project;
-    if (p.unreadFiles + p.skipped + p.capped + p.ignored > 0) out.push(LOWER_BOUND);
-    const listed = new Set(c.workers.map((w) => w.workerId));
+  if (p.state === 'unread') return [line(callsFailLine(p.reason), true)];
+  const out: Line[] = [];
+  if (p.state === 'absent' || p.dayFiles === 0) out.push(line(NO_DAY_FILES));
+  else if (p.filesRead === 0) out.push(line(noneSelected(p.dayFiles), true));
+  else if (partialOf(p)) out.push(line(LOWER_BOUND, true));
+  if (p.workerIdsOver) out.push(line(TOO_MANY_IDS, true));
+  if (p.ignored > 0) out.push(line(ignoredSentence(p.ignored)));
+  if (p.noWorkerId > 0) out.push(line(noIdSentence(p.noWorkerId)));
+  if (config.kind !== 'unread' && !p.workerIdsOver) {
+    // The listed set is the entries read; with no read list it is empty, so every recorded call is under no listed id.
+    const listed = new Set(config.kind === 'read' ? config.workers.map((w) => w.workerId) : []);
     const unlisted = p.workers.filter((w) => !listed.has(w.workerId)).reduce((n, w) => n + w.calls, 0);
-    if (unlisted > 0) out.push(`${plural(unlisted, 'call', 'calls')} in the day files read ${unlisted === 1 ? 'is' : 'are'} recorded under a worker id that this file does not list.`);
-    // A record that names no worker id is under no id at all: it is counted on its own line, not as an id the file does not list.
-    if (p.noWorkerId > 0) out.push(`${plural(p.noWorkerId, 'call', 'calls')} in the day files read ${p.noWorkerId === 1 ? 'names' : 'name'} no worker id.`);
+    if (unlisted > 0) out.push(line(unlistedSentence(unlisted)));
   }
   return out;
 }
 
-/** The Workers section. Its words are the same on the owner's page and the phone copy: the page has no other branch for it. */
-export function workersBlock(section: WorkersSection | undefined): string {
+/** The lines about one worker's calls. Partial: the latest call is "found in the files read"; complete: "Last recorded call". */
+function cardCallLines(id: string, ai: AiRead): Line[] {
+  if (ai.kind === 'unread') return [line(ai.sentence, true)];
+  const p = ai.project;
+  if (p.state === 'unread') return [line(callsFailLine(p.reason), true)];
+  if (p.workerIdsOver) return [line(FIGURES_NOT_SHOWN, true)];
+  if (p.state === 'absent' || p.dayFiles === 0) return [line(NO_DAY_FILES)];
+  if (p.filesRead === 0) return [line(noneSelected(p.dayFiles), true)];
+  const partial = partialOf(p);
+  const t = p.workers.find((w) => w.workerId === id);
+  if (t === undefined) return [line(partial ? NO_CALL_IN_PART : NO_CALL)];
+  const how = t.lastOk === true ? 'it ended without an error' : t.lastOk === false ? 'it ended with an error' : 'how it ended is not recorded';
+  const lead = partial ? 'Latest call found in the files read started' : 'Last recorded call started';
+  return [line(`${plural(t.calls, 'call', 'calls')} recorded in the day files read.`), line(`${lead} ${utcStamp(t.lastAt)}; ${how}.`)];
+}
+
+/** One card. The id and the kind are printed only in their own shape; every other field of the file is not printed at all. */
+function cardOf(w: ListedWorker, c: Extract<ConfigRead, { kind: 'read' }>, ai: AiRead): { readonly html: string; readonly lines: Line[] } {
+  const heading = ID_SHAPE.test(w.workerId) ? w.workerId : ID_HIDDEN;
+  const kind = ID_SHAPE.test(w.kind) ? w.kind : KIND_HIDDEN;
+  const roles = [w.workerId === c.defaultId ? DEFAULT_ROLE : null, w.workerId === c.reviewerId ? REVIEWER_ROLE : null].filter((r): r is string => r !== null);
+  const lines = [line(`Kind: ${kind}, as listed in the project configuration on disk.`), ...(roles.length > 0 ? roles : [NO_ROLE]).map((r) => line(r)), ...cardCallLines(w.workerId, ai)];
+  return { html: `<article class="card"><h3>${shown(heading)}</h3>${lines.map((l) => `<p>${shown(l.text)}</p>`).join('')}</article>`, lines };
+}
+
+/** The lines under the cards, for a configuration that is read: what was unreadable, repeated, or left out. */
+function configNotesOf(c: Extract<ConfigRead, { kind: 'read' }>): Line[] {
+  const out: Line[] = [];
+  const ids = new Map<string, number>();
+  for (const w of c.workers) ids.set(w.workerId, (ids.get(w.workerId) ?? 0) + 1);
+  const repeated = [...ids.values()].filter((n) => n > 1).length;
+  if (c.unreadable > 0) out.push(line(`${plural(c.unreadable, 'entry', 'entries')} in the workers list could not be read and ${c.unreadable === 1 ? 'is' : 'are'} not shown.`, true));
+  if (repeated > 0) out.push(line(`${plural(repeated, 'worker id', 'worker ids')} ${repeated === 1 ? 'is' : 'are'} listed more than once among the entries read.`));
+  const left = c.workers.length - WORKER_CARDS;
+  if (left > 0) out.push(line(`${plural(left, 'worker', 'workers')} listed past the limit of ${WORKER_CARDS} ${left === 1 ? 'is' : 'are'} left out.`, true));
+  return out;
+}
+
+/**
+ * The whole Workers section, and whether it is incomplete. ONE function builds both, so the pill can never disagree with the
+ * page: the section is incomplete exactly when a line it prints is flagged (a sentence that says something was not read in full
+ * or left out). An absent section (the page did not identify its checkout) prints that, and is incomplete.
+ */
+function renderWorkers(section: WorkersSection | undefined): { readonly html: string; readonly incomplete: boolean } {
   const head = '<section id="workers"><h2>Workers</h2>';
   const intro = `<p class="muted">${shown(INTRO)}</p>`;
-  if (section === undefined) return `${head}${intro}<p class="muted">${shown(NOT_IDENTIFIED_LINE)}</p></section>`;
-  const c = section.config;
-  const para = (text: string, cls: 'muted' | 'warn'): string => `<p class="${cls}">${shown(text)}</p>`;
-  let body: string;
-  if (c.kind === 'absent') body = para(NO_CONFIG, 'muted');
-  else if (c.kind === 'unread') body = para(c.sentence, 'warn');
-  else if (c.kind === 'nolist') body = para(NO_LIST, 'muted');
-  else if (c.declared === 0) body = para(NONE_LISTED, 'muted');
-  else {
-    const over = section.ai.kind === 'usage' && section.ai.project.workerIdsOver ? para(TOO_MANY_IDS, 'muted') : '';
-    const cards = c.workers
-      .slice(0, WORKER_CARDS)
-      .map((w) => cardOf(w, c, section.ai))
-      .join('');
-    body = `${over}${cards}${notesOf(c, section.ai).map((l) => para(l, 'muted')).join('')}`;
+  const render = (l: Line): string => `<p class="${l.incomplete ? 'warn' : 'muted'}">${shown(l.text)}</p>`;
+  const footer = render(line(OUTSIDE_PROJECT));
+  if (section === undefined) {
+    // The page did not identify its checkout, so it read nothing: the page's own pill rule covers that (as for the usage section),
+    // and this section says so in its own line. The line is shown as not read, but is not counted here (see the spec).
+    return { html: `${head}${intro}${render(line(NOT_IDENTIFIED_LINE, true))}${footer}</section>`, incomplete: false };
   }
-  return `${head}${intro}${body}${para(OUTSIDE_PROJECT, 'muted')}</section>`;
+  const c = section.config;
+  const ai = section.ai;
+  // The configuration's own state line, for the states with no cards. A read list has its cards and notes after the calls part.
+  let stateLines: Line[];
+  if (c.kind === 'absent') stateLines = [line(NO_CONFIG)];
+  else if (c.kind === 'unread') stateLines = [line(c.sentence, true)];
+  else if (c.kind === 'nolist') stateLines = [line(NO_LIST)];
+  else if (c.declared === 0) stateLines = [line(NONE_LISTED)];
+  else stateLines = [];
+  const calls = callsPart(c, ai);
+  let cards: { html: string; lines: Line[] }[] = [];
+  let notes: Line[] = [];
+  if (c.kind === 'read' && c.declared > 0) {
+    cards = c.workers.slice(0, WORKER_CARDS).map((w) => cardOf(w, c, ai));
+    notes = configNotesOf(c);
+  }
+  const all = [...stateLines, ...calls, ...cards.flatMap((k) => k.lines), ...notes];
+  const body = [...stateLines, ...calls].map(render).join('') + cards.map((k) => k.html).join('') + notes.map(render).join('');
+  return { html: `${head}${intro}${body}${footer}</section>`, incomplete: all.some((l) => l.incomplete) };
+}
+
+/** True when the Workers section says something was not read in full or left out (the page's amber pill). Same rule as the section's own text. */
+export function workersIncomplete(section: WorkersSection | undefined): boolean {
+  return renderWorkers(section).incomplete;
+}
+
+/** The Workers section. Its words are the same on the owner's page and the phone copy: the page has no other branch for it. */
+export function workersBlock(section: WorkersSection | undefined): string {
+  return renderWorkers(section).html;
 }
