@@ -156,7 +156,7 @@ describe('no editable or active element in any state (UI-1d D8, G7, G10)', () =>
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs)|\/)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs|activity)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -492,17 +492,19 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
 });
 
 describe('the sections keep their words, their order and their anchors (UI-1d G9)', () => {
-  it('Inbox, Projects and Costs are the only links, to in-page anchors; the other items say they are not wired', () => {
+  it('Inbox, Projects, Costs and Activity are the only links, to in-page anchors; the other items say they are not wired', () => {
     const html = renderPage(view());
     expect(html).toContain('<li class="on"><a href="#decisions">Inbox</a>');
     expect(html).toContain('<li class="live"><a href="#projects">Projects</a></li>');
     expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
-    // Eight sidebar items (Workers, Money, Chat, Decode this, Research Centre, Files, Connectors, Activity) and the three phone-bar items.
-    expect(html.match(/Not wired yet/g)?.length).toBe(11);
+    expect(html).toContain('<li class="live"><a href="#activity">Activity</a></li>');
+    // Seven sidebar items (Workers, Money, Chat, Decode this, Research Centre, Files, Connectors) and the three phone-bar items.
+    expect(html.match(/Not wired yet/g)?.length).toBe(10);
     const at = (s: string) => html.indexOf(s);
     expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
     expect(at('id="status"')).toBeLessThan(at('id="costs"'));
-    expect(at('id="costs"')).toBeLessThan(at('id="projects"'));
+    expect(at('id="costs"')).toBeLessThan(at('id="activity"'));
+    expect(at('id="activity"')).toBeLessThan(at('id="projects"'));
     expect(at('id="projects"')).toBeLessThan(at('id="history"'));
   });
 
