@@ -224,8 +224,8 @@ const unlistedSentence = (n: number): string =>
 /** The same calls when no configuration file was read (absent, or read with no list): there is no file to name. */
 const unlistedNoFileSentence = (n: number): string =>
   n === 1
-    ? '1 call in the day files read is recorded under a worker id, and this checkout lists no workers.'
-    : `${n} calls in the day files read are recorded under a worker id, and this checkout lists no workers.`;
+    ? '1 call in the day files read is recorded under a worker id, and no workers list was read for this checkout.'
+    : `${n} calls in the day files read are recorded under a worker id, and no workers list was read for this checkout.`;
 
 /**
  * The section-level usage lines, printed for EVERY configuration state (UI-6c repair, item A). The config state only decides

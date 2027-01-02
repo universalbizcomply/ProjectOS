@@ -561,23 +561,23 @@ describe('the calls recorded in the day files read', () => {
     expect(out.indexOf('1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
   });
 
-  it('no configuration file: the unlisted calls say "this checkout lists no workers", not "in this file" (UI6C-G9)', () => {
+  it('no configuration file: the unlisted calls say "no workers list was read for this checkout", not "in this file" (UI6C-G9)', () => {
     const state = stateWith([rawRecord(ts.late, 'example-gone', 'true'), rawRecord(ts.early, 'example-gone', 'true')]);
     const out = html(sectionOf(rootWith({}), state));
     expect(out.indexOf(NO_CONFIG)).toBeGreaterThan(-1);
-    expect(out.indexOf('2 calls in the day files read are recorded under a worker id, and this checkout lists no workers.')).toBeGreaterThan(-1);
+    expect(out.indexOf('2 calls in the day files read are recorded under a worker id, and no workers list was read for this checkout.')).toBeGreaterThan(-1);
     expect(out).not.toContain('in this file');
     // Positive control: the same calls under a configuration that IS read keep the "in this file" sentence.
     const read = html(sectionOf(rootWith({ [CONFIG_REL]: listOf(entry('example-builder')) }), state));
     expect(read.indexOf('2 calls in the day files read are recorded under a worker id for which no readable worker entry was found in this file.')).toBeGreaterThan(-1);
-    expect(read).not.toContain('this checkout lists no workers');
+    expect(read).not.toContain('no workers list was read for this checkout');
   });
 
   it('a configuration with no workers list: the singular no-file sentence, and not "in this file" (UI6C-G9)', () => {
     const state = stateWith([rawRecord(ts.late, 'example-gone', 'true')]);
     const out = html(sectionOf(rootWith({ [CONFIG_REL]: '{"execution":{}}' }), state));
     expect(out.indexOf(NO_LIST)).toBeGreaterThan(-1);
-    expect(out.indexOf('1 call in the day files read is recorded under a worker id, and this checkout lists no workers.')).toBeGreaterThan(-1);
+    expect(out.indexOf('1 call in the day files read is recorded under a worker id, and no workers list was read for this checkout.')).toBeGreaterThan(-1);
     expect(out).not.toContain('in this file');
   });
 
@@ -936,7 +936,7 @@ const TALLY = { workerId: 'example-builder', calls: 1, lastAt: Date.parse('2026-
 const STAMP = '27 Dec 2026, 08:05 UTC';
 const UNLISTED_ONE = '1 call in the day files read is recorded under a worker id for which no readable worker entry was found in this file.';
 /** The usage folder's look did not confirm a plain folder (PR137-07): the sentence the usage read gives, as the tests pin it. */
-const UNLISTED_NO_FILE_ONE = '1 call in the day files read is recorded under a worker id, and this checkout lists no workers.';
+const UNLISTED_NO_FILE_ONE = '1 call in the day files read is recorded under a worker id, and no workers list was read for this checkout.';
 const PLAIN_FOLDER_REASON ='the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
 const NONE_SELECTED_TWO = 'None of the 2 usage day files selected could be read.';
 /** The fixed sentences that say something was not read in full or left out: the pill's rule, as the section's text states it. */
