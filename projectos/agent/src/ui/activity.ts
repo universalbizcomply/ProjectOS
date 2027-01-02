@@ -78,6 +78,7 @@ export const FILES_FAILED = 'its files could not be read, so this source shows n
 /** The notes failure, whatever the gather said: the gather's reason can carry a file name from disk, so it is never printed. */
 export const NOTES_FAILED = 'it could not be read; the reason is under "Your notes"';
 export const NOTES_NOT_KEPT = `more notes are recorded than the ${NOTES_SHOWN} the page keeps, so none is listed`;
+export const NOTES_COUNT_MISMATCH = 'the number of notes held does not match the recorded count, so none is listed';
 export const UNKNOWN_VALUE = 'a value this page does not know';
 export const UNKNOWN_ID = 'an id this page cannot show';
 export const OWNER_NOTE = 'Owner note recorded.';
@@ -269,7 +270,13 @@ function guarded(label: string, budget: Budget, read: () => SourceRead): SourceR
   try {
     return read();
   } catch {
-    const why = spentReason(budget);
+    // The allowance is read again here, and its clock may throw again: then the fixed words stand (PR135-09, as configOf).
+    let why: string | null;
+    try {
+      why = spentReason(budget);
+    } catch {
+      why = null;
+    }
     return notRead(label, why === null ? FILES_FAILED : `${ALLOWANCE}${why}`);
   }
 }
@@ -306,7 +313,7 @@ function runsOf(nar: NarrowedSystem, root: string, projectId: string, budget: Bu
 function notesOf(notes: ActivityNotes): SourceRead {
   if (!notes.ok) return notRead(NOTES_LABEL, NOTES_FAILED);
   if (notes.total > NOTES_SHOWN) return notRead(NOTES_LABEL, NOTES_NOT_KEPT);
-  if (notes.total !== notes.newest.length) return notRead(NOTES_LABEL, NOTES_FAILED);
+  if (notes.total !== notes.newest.length) return notRead(NOTES_LABEL, NOTES_COUNT_MISMATCH);
   const rows: ActivityRow[] = [];
   let untimed = 0;
   for (const n of notes.newest) {

@@ -27,6 +27,7 @@ import {
   NO_RUNS,
   NOT_A_FOLDER,
   NOT_LISTED,
+  NOTES_COUNT_MISMATCH,
   NOTES_FAILED,
   NOTES_NOT_KEPT,
   NOTHING_LISTED,
@@ -1291,9 +1292,11 @@ describe('two failures at once: each shows under its own source name, and no lin
 });
 
 describe('the notes count is the number the section holds, and any mismatch is the fixed reason (G3)', () => {
-  it('total 5 with 1 note held: the fixed reason, and no count line', () => {
+  it('total 5 with 1 note held: its own mismatch sentence (not the "Your notes" one), and no count line', () => {
     const s = activityOf(newRoot(), { notes: { ok: true, newest: [noteOf()], total: 5 } });
-    expect(s.lines).toContain(sourceLine(NOTES_LABEL, NOTES_FAILED));
+    expect(s.lines).toContain(sourceLine(NOTES_LABEL, NOTES_COUNT_MISMATCH));
+    expect(s.lines).toContain('Owner notes: not read: the number of notes held does not match the recorded count, so none is listed.');
+    expect(s.lines).not.toContain(sourceLine(NOTES_LABEL, NOTES_FAILED));
     expect(s.lines.join(' ')).not.toMatch(/Owner notes: \d+ read/);
     expect(s.incomplete).toBe(true);
     expect(s.rows.filter((r) => r.source === 'note')).toEqual([]);
@@ -1302,7 +1305,8 @@ describe('the notes count is the number the section holds, and any mismatch is t
   it('total 1 with 2 notes held: the fixed reason, and no count line', () => {
     const second = noteOf({ seq: 2, ref: `note_${'b'.repeat(32)}` });
     const s = activityOf(newRoot(), { notes: { ok: true, newest: [noteOf(), second], total: 1 } });
-    expect(s.lines).toContain(sourceLine(NOTES_LABEL, NOTES_FAILED));
+    expect(s.lines).toContain(sourceLine(NOTES_LABEL, NOTES_COUNT_MISMATCH));
+    expect(s.lines).not.toContain(sourceLine(NOTES_LABEL, NOTES_FAILED));
     expect(s.lines.join(' ')).not.toMatch(/Owner notes: \d+ read/);
     expect(s.rows.filter((r) => r.source === 'note')).toEqual([]);
   });
@@ -1431,6 +1435,27 @@ describe('the boundary and guard checks each have a test of their own (clause-de
     expect(s.lines.find((l) => l.startsWith('Gatekeeper decision files: not read in full: the page ran out of its allowance'))).toBeDefined();
     expect(s.lines).not.toContain(sourceLine(DECISION_LABEL, FILES_FAILED));
     expect(htmlOf(s)).not.toContain(CANARY_ERR);
+  });
+
+  it('the clock throws during a read and again when the reason is read: the fixed words, no exception, no clock text (PR135-09)', () => {
+    const root = newRoot();
+    decisionFile(root, 'GKDEC-clock.json');
+    let calls = 0;
+    // The first read (the constructor's start) is fine; every read after it throws, so the reason's read throws too.
+    const budget = new Budget(DEFAULT_LIMITS, () => {
+      calls += 1;
+      if (calls > 1) throw new Error(CANARY_ERR);
+      return 0;
+    });
+    let s: ActivitySection | undefined;
+    expect(() => {
+      s = activityOf(root, { budget });
+    }).not.toThrow();
+    expect(calls).toBeGreaterThan(2);
+    expect(s?.lines).toContain(sourceLine(DECISION_LABEL, FILES_FAILED));
+    expect(s?.lines.join(' ')).not.toContain('not read in full');
+    expect(s?.incomplete).toBe(true);
+    expect(htmlOf(s as ActivitySection)).not.toContain(CANARY_ERR);
   });
 
   it('exactly 20 notes, all held and counted: they are listed as whole (the limit is "more than 20", not "20 or more")', () => {

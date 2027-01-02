@@ -149,6 +149,12 @@ function addToTally(t: Tally, r: ParsedRecord): void {
   else t.outputTokens += r.outputTokens;
 }
 
+/**
+ * The usage folder's look did not confirm a plain folder. The look returns the same `no` for a link, a junction, a file and a
+ * look that threw, so the page says only what it established (PR137-07): it could not confirm a plain folder.
+ */
+export const USAGE_FOLDER_NOT_PLAIN = 'the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read';
+
 const emptyProject = (projectId: string, state: UsageProject['state'], reason = ''): UsageProject => ({
   projectId,
   state,
@@ -205,7 +211,7 @@ function readProject(nar: NarrowedSystem, dir: string, projectId: string, tenant
   const afterStat = spentReason(budget);
   if (afterStat !== null) return unread(`not read in full: ${afterStat}`);
   if (st.kind === 'nothing') return emptyProject(projectId, 'absent');
-  if (st.kind !== 'dir') return unread('its usage folder is a link, a junction or not a folder, so it is not read');
+  if (st.kind !== 'dir') return unread(USAGE_FOLDER_NOT_PLAIN);
   let names: readonly string[];
   try {
     names = nar.sys.listDir(dir);
@@ -380,7 +386,7 @@ function projectUsageOf(sys: System, nar: NarrowedSystem, usageRoot: string, ten
   const afterRoot = spentReason(budget);
   if (afterRoot !== null) return emptyProject(t.projectId, 'unread', `not read in full: ${afterRoot}`);
   if (root.kind === 'nothing') return emptyProject(t.projectId, 'absent');
-  if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', 'the usage folder is a link, a junction or not a folder, so it is not read');
+  if (root.kind !== 'dir') return emptyProject(t.projectId, 'unread', USAGE_FOLDER_NOT_PLAIN);
   return readProject(nar, join(usageRoot, projectKeyOf(tenant, t.projectId)), t.projectId, tenant, today, budget);
 }
 

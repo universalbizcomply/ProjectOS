@@ -14,8 +14,9 @@
  *
  * THE LEDGER READER IS HERE, NOT THE GATEKEEPER'S. `loop/gatekeeperConfig.ts` holds the writers of that file, and the page
  * may not reach them (uiStatic.test.ts). So this file reads the same two files with its OWN checks; a test keeps the two
- * paths in step, and nothing keeps the checks in step (UI6A-R2). The ledger check is the one of `readLedgerStrict` with one
- * rule stricter: an amount must be a whole number of micro-dollars that a number holds exactly. The configuration check is
+ * paths in step, and nothing keeps the checks in step (UI6A-R2). The ledger check is the one of `readLedgerStrict` with two
+ * rules stricter: an amount must be a whole number of micro-dollars that a number holds exactly, and a time must be one the
+ * strict UTC helper reads (the gatekeeper's reader is lenient there: PF1-R1). The configuration check is
  * far NARROWER than `loadGatekeeperConfig` (the version, and the three stops), and the page says so beside the figures.
  *
  * WHAT A FIGURE PROMISES (UI6A-G1, PR133-01). A figure is shown only when the amount's OWN CHARACTERS in the file are plain
@@ -29,7 +30,7 @@
  * no day file was found (whatever other names the folder holds).
  */
 import { join } from 'node:path';
-import { dedupeEntries, utcInstant, type LedgerEntry } from '@projectos/core';
+import { dedupeEntries, inbox as core, type LedgerEntry } from '@projectos/core';
 import { Budget, MAX_READ_BYTES, type NarrowedSystem } from './narrow.js';
 import { orderedTargetsOf, USAGE_PROJECTS, utcStamp, type UsageProject, type UsageSection, type UsageTarget } from './usage.js';
 import { shown } from './text.js';
@@ -173,7 +174,12 @@ export function parseAmountsExact(text: string): { readonly value: unknown; read
   }
 }
 
-/** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost. */
+/** A ledger time as milliseconds: a string, read by the core's strict helper (as activity.ts reads its times), or null. */
+function timeOf(at: unknown): number | null {
+  return typeof at === 'string' ? core.utcInstantMs(at) : null;
+}
+
+/** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost and the time to the strict UTC helper. */
 function isEntry(e: unknown): e is LedgerEntry {
   if (!isObject(e)) return false;
   const usage = e['usage'];
@@ -181,7 +187,7 @@ function isEntry(e: unknown): e is LedgerEntry {
     typeof e['requestId'] === 'string' &&
     typeof e['projectId'] === 'string' &&
     typeof e['phaseId'] === 'string' &&
-    utcInstant(e['at']) !== null &&
+    timeOf(e['at']) !== null &&
     isCost(e['costMicroUsd']) &&
     isObject(usage) &&
     typeof usage['inputTokens'] === 'number' &&
@@ -210,13 +216,14 @@ export function parseLedgerText(text: string, nowMs: number): LedgerRead {
   let todayEntries = 0;
   let unresolved = 0;
   for (const e of unique) {
-    const iso = utcInstant(e.at) ?? '';
-    const ms = Date.parse(iso);
+    // isEntry has read every entry's time, so this null is not reached; it is checked so the type is a number.
+    const ms = timeOf(e.at);
+    if (ms === null) return unread(LEDGER_MALFORMED);
     totalMicro += e.costMicroUsd;
     if (!isCost(totalMicro)) return unread(LEDGER_TOO_GREAT);
     firstMs = firstMs === null || ms < firstMs ? ms : firstMs;
     lastMs = lastMs === null || ms > lastMs ? ms : lastMs;
-    if (iso.slice(0, 10) === today) {
+    if (new Date(ms).toISOString().slice(0, 10) === today) {
       todayMicro += e.costMicroUsd;
       todayEntries += 1;
     }

@@ -20,6 +20,7 @@ import {
   USAGE_PROJECTS,
   usageIncomplete,
   usageSectionOf,
+  USAGE_FOLDER_NOT_PLAIN,
   usageTile,
   utcStamp,
   type UsageSection,
@@ -401,7 +402,48 @@ describe('unreadable files and bad lines are counted, never taken for an empty l
     symlinkSync(real, join(stateDir, 'usage', KEY), 'junction');
     const p = onlyProject(sectionFor(stateDir));
     expect(p.state).toBe('unread');
-    expect(usageTile(sectionFor(stateDir))).toContain('not read (its usage folder is a link, a junction or not a folder, so it is not read)');
+    // The look cannot say which of a link, a junction or a file it is, so the page says only that it could not confirm a plain folder.
+    expect(usageTile(sectionFor(stateDir))).toContain(`not read (${USAGE_FOLDER_NOT_PLAIN})`);
+    expect(usageTile(sectionFor(stateDir))).not.toContain('is a link, a junction or not a folder, so');
+  });
+
+  it('the look of the usage folder throws: the sentence says it could not be confirmed as a plain folder, and never the exception (PR137-07)', () => {
+    const stateDir = scratch('usage-root-look-throws');
+    mkdirSync(join(stateDir, 'usage'), { recursive: true });
+    const base = fixedClock();
+    const sys: System = {
+      ...base,
+      statWithin: (root, p) => {
+        if (p.endsWith('usage')) throw new Error('CANARY-LOOK-usage-root');
+        return base.statWithin?.(root, p) ?? { kind: 'no', size: 0, links: 0 };
+      },
+    };
+    const s = sectionFor(stateDir, [PROJECT], new Budget(), sys);
+    const p = onlyProject(s);
+    expect(p.state).toBe('unread');
+    expect(p.reason).toBe(USAGE_FOLDER_NOT_PLAIN);
+    expect(usageTile(s)).toContain(`not read (${USAGE_FOLDER_NOT_PLAIN})`);
+    expect(usageTile(s)).not.toContain('is a link, a junction or not a folder, so');
+    expect(usageTile(s)).not.toContain('CANARY-LOOK-usage-root');
+  });
+
+  it('the look of one project folder throws: the same sentence for that project, read through the narrowed System (PR137-07)', () => {
+    const stateDir = scratch('usage-project-look-throws');
+    mkdirSync(join(stateDir, 'usage', KEY), { recursive: true });
+    const base = fixedClock();
+    const sys: System = {
+      ...base,
+      statWithin: (root, p) => {
+        if (p.endsWith(KEY)) throw new Error('CANARY-LOOK-project-folder');
+        return base.statWithin?.(root, p) ?? { kind: 'no', size: 0, links: 0 };
+      },
+    };
+    const s = sectionFor(stateDir, [PROJECT], new Budget(), sys);
+    const p = onlyProject(s);
+    expect(p.state).toBe('unread');
+    expect(p.reason).toBe(USAGE_FOLDER_NOT_PLAIN);
+    expect(usageTile(s)).toContain(`not read (${USAGE_FOLDER_NOT_PLAIN})`);
+    expect(usageTile(s)).not.toContain('CANARY-LOOK-project-folder');
   });
 });
 
@@ -491,5 +533,11 @@ describe('the other tenant, through the real page', () => {
     expect(html).toContain('Builder: last recorded call 27 Dec 2026, 08:05 UTC (ended with an error)');
     expect(html).not.toContain('secret');
     expect(seen.some((p) => p.includes(OTHER_TENANT) || p.includes(projectKeyOf(OTHER_TENANT, 'secret')))).toBe(false);
+  });
+});
+
+describe('the usage folder sentence, as written (FU1-G1)', () => {
+  it('says only that a plain folder could not be confirmed', () => {
+    expect(USAGE_FOLDER_NOT_PLAIN).toBe('the usage folder could not be confirmed as a plain folder (it may be a link, a junction or not a folder), so it is not read');
   });
 });
