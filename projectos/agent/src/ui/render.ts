@@ -19,6 +19,7 @@ import { DESK_PROJECT, NOTE_RECORDED_LINE, NOTES_UNREADABLE, type NoteRecord } f
 import { OWNER_NEEDED, RUN_PROVENANCE, RUN_PROVENANCE_NO_RECORD, type RunKey, type RunOutcome } from './run.js';
 import { normalisedLineBreaks, shown, UNSAFE_MULTI_TEST, UNSAFE_SINGLE_TEST } from './text.js';
 import { usageIncomplete, usageTile } from './usage.js';
+import { costsBlock, costsIncomplete, costsTile } from './costs.js';
 
 /** A snapshot with the page's clock and the stop state read for this request. */
 export interface PageView extends Omit<UiSnapshot, 'notes'> {
@@ -802,7 +803,9 @@ export function renderPage(view: PageView): string {
     // A project the owner asked for (--status) that could not be read is never green (UI-2a M11).
     view.projects.some((p) => p.problems.length > 0 || projectNoteIsReadFailure(p.note) || (p.requested === true && p.status === 'unknown')) ||
     // The latest AI work is not read in full (a file unreadable, lines skipped or past the bound, a name ignored, a project left out).
-    usageIncomplete(view.usage);
+    usageIncomplete(view.usage) ||
+    // The Costs section: a ledger or a configuration not read in full, or a project left out (UI-6a).
+    costsIncomplete(view.costs);
   const pill = statusPillOf({ stop, decisions: batch === null ? null : batch.cards.length, approvals, runKey, ownerNeeded: runNeedsOwner, incomplete });
 
   let hero: string;
@@ -901,8 +904,13 @@ export function renderPage(view: PageView): string {
       : batch.cards.length > 0
         ? `<span class="badge">${batch.cards.length}</span>`
         : '';
-  const soon = ['Workers', 'Money', 'Costs', 'Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'];
-  const sideItems = soon.map((label) => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`).join('');
+  // Costs is a live in-page link to the Costs section (UI-6a). The other entries are not wired yet.
+  const notWired = (label: string): string => `<li><span class="lbl">${label}</span><span class="soon">Not wired yet</span></li>`;
+  const sideItems = [
+    ...['Workers', 'Money'].map(notWired),
+    '<li class="live"><a href="#costs">Costs</a></li>',
+    ...['Chat', 'Decode this', 'Research Centre', 'Files', 'Connectors', 'Activity'].map(notWired),
+  ].join('');
   const bottomItems = ['Workers', 'Money', 'Chat']
     .map((label) => `<span>${label}<small>Not wired yet</small></span>`)
     .join('');
@@ -947,7 +955,7 @@ export function renderPage(view: PageView): string {
     view.notice && view.notes?.ok === true && view.notes.newest.length > 0 ? `<p class="banner ok" role="status">${shown(view.notice)}</p>` : '',
     banners.join(''),
     `<section class="hero" aria-label="Summary">${hero}</section>`,
-    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}<div class="tile"><strong>&mdash;</strong><span>running cost today</span><em>Not wired yet</em></div>${usageTile(view.usage)}</div>`,
+    `<div class="tiles">${projectsTile(view)}${runTile(view.run)}${costsTile(view.costs)}${usageTile(view.usage)}</div>`,
     '<section class="chat" aria-label="Note to the team">',
     '<div class="who"><span class="chip">Builder</span><span class="chip">Reviewer</span><span class="chip">Coordinator</span><span class="chip">Monitor</span><span class="chip">Researcher</span></div>',
     noteBoxOf(view),
@@ -962,6 +970,7 @@ export function renderPage(view: PageView): string {
     backupLineOf(ownCards, view.checkout.ok && view.integrity.ok, asOf),
     runBlock(view.run),
     '</section>',
+    costsBlock(view.costs),
     '<section id="projects"><h2>My projects</h2>',
     own,
     '</section>',

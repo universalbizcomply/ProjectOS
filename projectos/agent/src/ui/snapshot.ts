@@ -18,6 +18,7 @@ import { bindCheckout } from '../governedContext.js';
 import { runOf, type RunOutcome } from './run.js';
 import { inertPlain } from './text.js';
 import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js';
+import { costsSectionOf, NOT_BOUND, NOT_REAL_CHECKOUT, NOT_REGISTERED, OTHER_TENANT, type CostsSection, type RootOf } from './costs.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -87,6 +88,8 @@ export interface UiSnapshot {
   readonly notes: NotesOutcome;
   /** The latest recorded AI work per role, for the page's project and its same-tenant status projects (UI-3b). */
   readonly usage?: UsageSection;
+  /** The Costs section (UI-6a): the AI work and the metered ledger as recorded, per project. Absent when not identified. */
+  readonly costs?: CostsSection;
 }
 
 export interface GatherInput {
@@ -404,7 +407,17 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const run = runSection(id.checkout, input.root, id.project, limits, budget);
   const ownProjects = ownSection(input.sys, id.registries, id.tenant, limits, budget);
   const notes = notesSection(id.checkout, input.root, id.tenant, budget, input.noteTail ?? new NoteTail());
-  const usage = usageSectionOf(input.sys, input.source.stateDir, usageTargetsOf(id, input.statusFor ?? []), id.tenant, Date.parse(input.sys.now()), budget);
+  const nowMs = Date.parse(input.sys.now());
+  const targets = usageTargetsOf(id, input.statusFor ?? []);
+  const usage = usageSectionOf(input.sys, input.source.stateDir, targets, id.tenant, nowMs, budget);
+  const costs = costsSectionOf({
+    targets,
+    usage,
+    nowMs,
+    budget,
+    bound: id.project,
+    rootOf: (project) => rootOfProject(input.sys, id, input.root, project, budget),
+  });
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -415,8 +428,37 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     run,
     notes,
     usage,
+    costs,
   };
 }
+
+/**
+ * The folder the Costs section reads a project's ledger and configuration from. The page's own checkout is the narrowed System
+ * it already has. Any other project is read only from its registered folder, after that folder is bound to its registry line
+ * (the same binding as `targetStatusOf`, and the same reasons). A project of another tenant, or one not registered, is not read.
+ * The binding reads files within the shared allowance: when the allowance is spent, before or during it, the answer is the
+ * allowance's reason, never "not bound" (UI6A-G2: a folder that was not read has not been shown to be unbound).
+ * Exported for its tests only; the gather is its one caller.
+ */
+export const rootOfProject: (sys: System, id: IdentityOk, root: string, project: string, budget: Budget) => ReturnType<RootOf> = (sys, id, root, project, budget) => {
+  if (project === id.project) return { ok: true, nar: id.checkout, root };
+  const spent = (): string | null => {
+    budget.checkTime();
+    return budget.spentReason();
+  };
+  const before = spent();
+  if (before !== null) return { ok: false, reason: `not read in full: ${before}` };
+  const named = id.registries.registry.projects.find((p) => p.projectId === project);
+  if (named === undefined) return { ok: false, reason: NOT_REGISTERED };
+  if (named.tenant !== id.tenant) return { ok: false, reason: OTHER_TENANT };
+  if (!realRegisteredFolder(sys, named.governedRoot)) return { ok: false, reason: NOT_REAL_CHECKOUT };
+  const target = uiSystem(sys, [named.governedRoot], budget);
+  const bound = bindCheckout(target.sys, named.governedRoot, project, id.registries);
+  const after = spent();
+  if (after !== null) return { ok: false, reason: `not read in full: ${after}` };
+  if (!bound.ok || bound.binding.tenant !== id.tenant || bound.binding.projectId !== project) return { ok: false, reason: NOT_BOUND };
+  return { ok: true, nar: target, root: named.governedRoot };
+};
 
 /**
  * The project status section. A section that starts with the allowance spent, or that runs past it, is unavailable and says so
