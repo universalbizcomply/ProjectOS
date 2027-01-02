@@ -188,7 +188,7 @@ Each case has its own words on the page:
 | A folder the System refuses for its size (the System's own message, matched exactly) | Gatekeeper decision files: not read: its folder holds more than 2000 entries, so it is not read. |
 | More than 400 names in the run folder end in `.invocation.json` | Run start files: not read: more than 400 names in the execution folder end in .invocation.json, so none is read. |
 | A record file not confirmed as a plain file with one name, larger than 1 MiB, or not readable | Gatekeeper decision files: not read: a record file is not confirmed as a plain file with one name, is larger than this page reads, or could not be read, so this source shows no rows. (Run start files for the run folder.) |
-| A source whose reading throws (its own exception, never shown) | Gatekeeper decision files: not read: its files could not be read, so this source shows no rows. (Likewise for the other sources.) |
+| A source whose reading throws (its own exception, never shown) | Gatekeeper decision files: not read: its files could not be read, so this source shows no rows. (Run start files for the run folder.) |
 | More notes recorded than the 20 the page keeps | Owner notes: not read: more notes are recorded than the 20 the page keeps, so none is listed. |
 | The notes not read, for any reason: the gather's read failure, its allowance, or a count that does not match | Owner notes: not read: it could not be read; the reason is under "Your notes". |
 | The read allowance spent, before, during or after a look or a read | (the source's name): not read in full: (the allowance's reason). |
