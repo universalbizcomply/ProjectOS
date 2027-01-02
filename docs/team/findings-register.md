@@ -829,7 +829,7 @@ The contract is the UI-6a note for the lead (standard tier). The section is in `
 - **UI6A-G5, LOW, fixed.** The allowance is checked after the look for each file and after each read, so a file looked for with a spent allowance is never reported as absent.
 - **UI6A-G6, LOW, fixed.** A usage folder holding only names that are not day files no longer says "no usage files"; it says how many names were not read.
 - **UI6A-G7, LOW, fixed.** The unbound-folder test now has a ledger in the folder, so its "no figure" line can fail. Tests were added for amounts past the exact range, the allowance on a `--status` project, a shared-name configuration, the allowance during a read, a repeated request id with another amount, and the tile on the phone copy.
-- **UI6A-G8, LOW, open.** `rootOfProject` does not recheck the allowance after the real-folder look, so a slow look can say "not its own real checkout" instead of the allowance reason. No figure is shown either way.
+- **UI6A-G8, LOW, closed by Page follow-ups 2.** `rootOfProject` did not recheck the allowance after the real-folder look, so a slow look could say "not its own real checkout" instead of the allowance reason. No figure is shown either way. See the "Page follow-ups 2" section below.
 - **UI6A-G9, LOW, closed by Page follow-ups 1.** Costs reads the ledger's dates with the strict `utcInstantMs` after a string check, as Activity does. See the "Page follow-ups 1" section below.
 - **ChatGPT's first read, recorded.** The second seat's first attempt returned no text (only the attachments had been sent). It read the repaired head `06faee7c` and returned BLOCK. That was the second failed cycle, so the loop breaker applied: root cause and decision were recorded on the coordination issue before any code.
 - **Root cause of UI6A-G1, PR133-01, PR133-03 and PR133-04.** The page's sentences promised more than its checks established. "Exact or not shown" was a promise about the file's text, checked on a value the JSON reader had already rounded. The tests built their files with the same library, which cannot write the bad case.
@@ -978,7 +978,7 @@ The contract is the UI-6d brief (Standard tier, read-only), the lead pre-review 
   - UI6D-R2: the id and domain shape checks in `connectors.ts` cannot be reached from a registry the parser accepted (the parser refuses those forms first). They are kept as a second check and are tested through the section's own functions.
   - UI6D-R3: the registry's path (`projectos/connectors/registry.json`) is not defined in core; it is defined in `connectors.ts`.
   - UI6D-R4: the Connectors section reads the registry only when its committed action and tenant registries are in the gather. A registry the parser refuses is shown as not accepted, and no connector from it is listed.
-  - UI6D-F1 (open, LOW follow-up, not changed here): the Workers and Costs ignored-names sentences still say the names "were not read". They should take the same wording as Research ("... this page reads day files only") in a later change. Do not change them in UI-6d.
+  - UI6D-F1 (closed by Page follow-ups 2): the Workers and Costs ignored-names sentences took the Research wording ("... this page reads day files only"). Written in UI-6d as open, and not changed there.
 
 - **UI-6d review round 1 and repair (PR #139; both seats BLOCK at `28519957`).** The lead's own pre-review sentence, the installation-wide tenancy line of commit `28519957`, caused PR139-01: it said the count covers "every research run recorded on this installation" without saying that only the newest seven day files are read. Every finding id below is closed by this repair unless stated. Severity is the reviewer's.
 
@@ -999,3 +999,67 @@ The contract is the UI-6d brief (Standard tier, read-only), the lead pre-review 
 
 - **Checks.** `npm run typecheck:all` (agent): exit 0. `npm run build` (agent): exit 0. `npx vitest run $(ls test/ui*.test.ts test/usage*.test.ts) test/phoneKeyEnrol.test.ts test/phoneKeyRoutes.test.ts` (the two phone key files import the page modules): 31 files, 1697 tests, all passed. `validate-no-secrets.cjs`: PASS. `val-projectos-port-providers1a.cjs`: PASS. `val-projectos-provider-roles1a.cjs`: PASS. Line endings: all changed and new files are LF. The validators that name the connector registry (`val-projectos-connector-contract1a.cjs`, `val-projectos-port-mcp1a.cjs`) read the registry and name no file this change touches, so they were not run.
 - **Clause deletion (review round 1 repair).** Forty-five named mutants, one rule at a time, each applied to its source file and run against the test file that covers it (the find text must occur once; the file is restored after each run): 14 in `usage.ts` (the research read and its checks), 24 in `research.ts` (the sentences and the rules), 4 in `connectors.ts`, 3 in `snapshot.ts` (the research read's place in the gather). Forty-three are killed. Two are equivalent and are not killed: `usage.ts`, the research tally returned for an unread folder (the section shows only the unread line in that state, so the tally is not read); `research.ts`, the zero guard changed from `||` to `&&` (a count above zero always sets the latest start, and zero calls always leave it null). Earlier in this entry, PR139-06's claim of equivalence is withdrawn: that mutant is killed (U06).
+
+- **UI-6d merged: PR #139, merge `fa54ad7b`, report issue #14 `8309161618`.** UI6D-F1 was closed by Page follow-ups 2. UI6D-G6 and PR139-07 (the two documentation notes) were fixed in commit `3c407ce6` before the merge.
+
+## Page follow-ups 2 (2 January)
+
+The contract is the Page follow-ups 2 note for the lead (Standard tier): two items on the owner's read-only page. Branch `a9g/page-followups-2`, based on `origin/main` `fa54ad7b` (PR #139 merged). The sections are in `docs/03_UI_Spec.md`, section 7.
+
+**What changed, per item.**
+
+- **UI6D-F1, LOW, closed.** Workers and Costs say the names in the usage folder that are not day files of today or earlier in Research's wording, with their own subject phrase. Final sentences:
+  - Workers, one name: "1 name in its usage folder is not a day file of today or earlier; this page reads day files only."
+  - Workers, more than one: "N names in its usage folder are not day files of today or earlier; this page reads day files only."
+  - Costs, no day file and one name: "No usage day file is recorded for this project. 1 name in its usage folder is not a day file of today or earlier; this page reads day files only."
+  - Costs, no day file and more than one: "No usage day file is recorded for this project. N names in its usage folder are not day files of today or earlier; this page reads day files only."
+  Neither line is amber. Both are stated, not lower bounds. The spec's Costs table row, the Costs amber paragraph, the Workers table row and its "Not amber" list (which already named ignored names) say so. The Costs paragraph was reworded in the repair below.
+  - **Change beyond the sentence (deviation).** Costs also counted such names as a partial read. With one day file read in full and one name that is not a day file, it printed "Not read in full, so every figure is a lower bound.", which the check did not establish. The Costs lower bound now counts unread, skipped and capped day files only, as Workers does. `usage.ts` is unchanged: its own partial rule, which the usage tile uses, still counts ignored names.
+- **UI6A-G8, LOW, closed.** The finding matched the code. `rootOfProject` in `snapshot.ts` checked the allowance at entry and after `bindCheckout`. Between them, `realRegisteredFolder` (the real-folder look, which touches the file system) ran with no check after it. A spent allowance during the look gave "not a real checkout", which is a sentence about the folder. Change: the allowance is checked right after the look, before its answer is judged. A spent allowance then gives "not read in full: ..." with the allowance's own reason (the Costs section shows it as "Not read in full: the page ran out of its time allowance for this refresh (...)"). The spec's Costs table row for a `--status` project now names the look as well as the bind, and says the allowance is said before "not a real checkout" or "not bound".
+
+**Checks.** `npm run typecheck:all` (agent): exit 0, both configurations. `npm run build` (agent): exit 0. `npx vitest run $(ls test/ui*.test.ts test/usage*.test.ts) test/phoneKeyEnrol.test.ts test/phoneKeyRoutes.test.ts`: 31 files, 1699 tests, all passed (the two phone key files exist and are in the run). `node projectos/validators/validate-no-secrets.cjs`: PASS. No validator names the touched files (`src/ui/costs`, `workers`, `snapshot`, the spec and the register), so none was run. Line endings: all changed files are LF (`git ls-files --eol`). The full suite and `validate-all` were not run.
+
+**Tests added or changed.**
+- `test/uiCosts.test.ts`: the names-only folder sentence, singular and plural, pinned as literal text (UI6D-F1); a new test that names beside a day file read in full give no lower bound and leave `costsIncomplete` false, with a positive control (reworded in the repair below: the pill's own rule is a different check) (a day file over the line bound gives the lower bound); the UI6A-G8 test, which spends the one clock the System proxy and the budget share during the real-folder look of a plain folder, with a positive control (the same folder with a whole clock is "not a real checkout", and no clock moves).
+- `test/uiWorkers.test.ts`: the three literal sentences (singular in three places, plural in one) moved to the new wording.
+
+**Clause deletion.** Nine named mutants, one rule at a time, each applied to its source file and run against the test file that covers it (the find text occurs once; the file is restored after each run). Nine killed, none equivalent:
+- C1, `costs.ts`: the early return for no ignored names removed (uiCosts): killed.
+- C2, `costs.ts`: ignored names count in the lower-bound test again (uiCosts): killed.
+- C3, `costs.ts`: plural reads "are not a day file" (uiCosts): killed.
+- C4, `costs.ts`: old "so they were not read." wording (uiCosts): killed.
+- S1, `snapshot.ts`: the allowance check after the look removed (uiCosts): killed.
+- S2, `snapshot.ts`: the folder answer judged before the allowance check (uiCosts): killed.
+- W1, `workers.ts`: plural back to "so they were not read." (uiWorkers): killed.
+- W2, `workers.ts`: the ignored line not printed (uiWorkers): killed.
+- W3, `workers.ts`: singular back to "so it was not read." (uiWorkers): killed.
+
+**Residuals and notes.** No new residual. Research's sentence was already in the target wording and is unchanged. Not changed, for the record: when a day file is read, Costs says nothing about names that are not day files (its sentence is only for a folder with no day file). That is the existing behaviour, left as it was.
+
+### Page follow-ups 2, review round 1 and repair
+
+Review round 1 (PR #140, commit `fe9390a1`): ChatGPT BLOCK on one MEDIUM; Gemini PASS WITH FOLLOW-UPS. The repair commit ("Page follow-ups 2 repair") closes each finding below.
+
+| Id | Severity | Finding | Status | How closed |
+|---|---|---|---|---|
+| PR140-01 | MEDIUM | With one day file read in full and names that are not day files, Costs printed nothing about the names, though the spec said they "are stated". | Closed | `aiLines` in `costs.ts` prints the names line after the figures whenever the folder has names and a day file was read (the same sentence as the no-day case, singular and plural). Tests: one day file read in full with one name, and with two names: the figures are shown, the literal sentence is present, no lower bound is printed, and `costsIncomplete` is false; a positive control with a day file over the line bound. Mutants A and B (the line deleted, and inverted) are killed. |
+| PR140-02 | LOW | The task graph row F81 still listed UI6A-G8 as open. | Closed | Row F81 now says "UI6A-G8 closed by Page follow-ups 2" and keeps PR133-02 open. |
+| FU2-G1 | MEDIUM | The UI6A-G2 binding test (`an allowance that runs out WHILE the folder is being bound`) tripped the clock on the first call naming the other folder, which is now the real-folder look. The post-bind check was never reached, so removing it failed no test. | Closed | The test now moves the clock only on the System `exec` call, which is what `bindCheckout` makes. Positive controls: the look (non-`exec` calls) ran before the first `exec`, and `exec` is the call that tripped the clock. The test's name says the allowance runs out on the git read that binds the folder. Deletion of the post-bind check alone now fails this test (mutant E, killed). |
+| FU2-G2 | LOW | The Costs spec said names are "stated, not amber" and muted, but the line was printed only with no day file (PR140-01), was rendered as a plain paragraph, and the page's pill can still be amber for the names through `usage.ts`. | Closed (the spec and the code now agree; the pill's rule is FU2-F1) | The Costs spec row and paragraph say: a plain line (not muted); Costs' own incomplete check does not flag the names; the page's pill can still be amber through the usage tile's rule (`usage.ts`, unchanged, FU2-F1). |
+| FU2-G3 | LOW | The test named "the pill is not amber" checked only `costsIncomplete`, not the page's pill. | Closed | The test is renamed to say `costsIncomplete` is false, and the page-pill point is stated as FU2-F1. |
+
+**FU2-F1, LOW, open (a follow-up, not changed here).** `usage.ts` (`usageIncomplete`, the usage tile) still counts a name that is not a day file as incomplete (`p.ignored > 0`), so the page's pill is amber for such names, while Workers, Costs and Research say they are outside the reading scope and not amber. Align them in a later change. Do not change `usage.ts` in Page follow-ups 2.
+
+**Checks (repair).** `npm run typecheck:all` (agent): exit 0. `npm run build` (agent): exit 0. `npx vitest run $(ls test/ui*.test.ts test/usage*.test.ts) test/phoneKeyEnrol.test.ts test/phoneKeyRoutes.test.ts`: 31 files, 1700 tests, all passed. `validate-no-secrets.cjs`: PASS. Line endings: LF.
+
+**Deletions (repair).** Mutants run one at a time, each applied to its source file and run against the test file that covers it (the find text occurs once; the file is restored after each run):
+- A, `costs.ts`: the ignored names line deleted: killed (2 tests).
+- B, `costs.ts`: the ignored names line inverted (printed only with no ignored names): killed (2 tests).
+- C2, `costs.ts`: ignored names counted in the lower-bound condition: killed (2 tests).
+- C3, `costs.ts`: plural reads "are not a day file": killed (2 tests).
+- C4, `costs.ts`: plural old "so they were not read." wording: killed (2 tests).
+- C5, `costs.ts`: the no-day early return removed: killed (1 test).
+- S1, `snapshot.ts`: the post-look allowance check removed: killed (1 test, UI6A-G8).
+- S2, `snapshot.ts`: the folder answer judged before the post-look check: killed (1 test).
+- E, `snapshot.ts`: the post-bindCheckout allowance check removed alone: killed (1 test, UI6A-G2 binding test).
+- W1, W2, W3, `workers.ts`: the plural and singular old wording, and the ignored line not printed: killed (1, 4 and 3 tests).
