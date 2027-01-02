@@ -49,7 +49,7 @@ import {
 } from '../src/ui/costs.js';
 import { deriveIdentity, type Identity } from '../src/ui/identity.js';
 import { rootOfProject } from '../src/ui/snapshot.js';
-import { usageSectionOf, USAGE_LINES_PER_FILE, type UsageSection, type UsageTarget } from '../src/ui/usage.js';
+import { usageSectionOf, USAGE_LINES_PER_FILE, type UsageSection, type UsageTarget, emptyProject } from '../src/ui/usage.js';
 import { projectKeyOf } from '../src/usage/location.js';
 import { USAGE_RECORD_SCHEMA, type UsageRole } from '../src/usage/record.js';
 import { GATEKEEPER_CONFIG_REL, GATEKEEPER_LEDGER_REL } from '../src/loop/gatekeeperConfig.js';
@@ -873,7 +873,7 @@ describe('clause coverage: each field the ledger reader requires, each branch of
 
   it('a registered project the usage read did not return is "not read" in the AI part, with its own reason', () => {
     const budget = new Budget();
-    const usage: UsageSection = { ok: true, projects: [], omittedProjects: 0 };
+    const usage: UsageSection = { ok: true, projects: [], omittedProjects: 0, research: emptyProject('no-project', 'absent') };
     const s = costsSectionOf({ targets: [{ projectId: PROJECT, unread: null }], usage, nowMs: TODAY_MS, budget, bound: PROJECT, rootOf: () => ({ ok: false, reason: NOT_REGISTERED }) });
     if (!s.ok) throw new Error('section not ok');
     expect(s.projects[0]?.ai).toEqual({ kind: 'unread', reason: 'not read: its usage was not read' });

@@ -21,6 +21,8 @@ import { usageSectionOf, type UsageSection, type UsageTarget } from './usage.js'
 import { costsSectionOf, NOT_BOUND, NOT_REAL_CHECKOUT, NOT_REGISTERED, OTHER_TENANT, type CostsSection, type RootOf } from './costs.js';
 import { activitySectionOf, type ActivitySection } from './activity.js';
 import { workersSectionOf, type WorkersSection } from './workers.js';
+import { connectorsSectionOf, type ConnectorsSection } from './connectors.js';
+import { researchSectionOf, type ResearchSection } from './research.js';
 import { newestNotes, NOTES_UNREADABLE, NoteTail, readNotes, type NoteRecord, type NotesRead } from '../notes/noteStore.js';
 
 type IdentityOk = Extract<Identity, { readonly ok: true }>;
@@ -96,6 +98,10 @@ export interface UiSnapshot {
   readonly activity?: ActivitySection;
   /** The Workers section (UI-6c): the workers of this checkout's configuration on disk, with their recorded calls. */
   readonly workers?: WorkersSection;
+  /** The Connectors section (UI-6d): the connectors of this checkout's connector registry, as the file is on disk. */
+  readonly connectors?: ConnectorsSection;
+  /** The Research Centre section (UI-6d): the research runs recorded in the usage read, with no second read. */
+  readonly research?: ResearchSection;
 }
 
 export interface GatherInput {
@@ -428,6 +434,10 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
   const activity = activitySectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, notes });
   // Workers is computed LAST, after activity (UI-6c): it reads this checkout's configuration and takes the usage read above.
   const workers = workersSectionOf({ nar: id.checkout, root: input.root, projectId: id.project, budget, usage });
+  // Connectors and Research are computed LAST, after Workers (UI-6d): Connectors takes the installation registries read above, and
+  // Research takes the usage read of this gather (its no-project folder), with no second read.
+  const connectors = connectorsSectionOf({ nar: id.checkout, root: input.root, budget, registries: { actions: id.registries.actions, tenants: id.registries.registry } });
+  const research = researchSectionOf(usage);
 
   return {
     checkout: { ok: true, tenant: id.tenant, project: id.project },
@@ -441,6 +451,8 @@ export function gatherSnapshot(input: GatherInput): UiSnapshot {
     costs,
     activity,
     workers,
+    connectors,
+    research,
   };
 }
 

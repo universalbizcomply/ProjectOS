@@ -115,9 +115,9 @@ holds two radial gradients.
 - **Missing docs:** the design handoff and `IMPLEMENTATION_ORDER` docs cited in the code are absent
   from the repo. The README's view list is stale.
 
-## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), and the Workers section (UI-6c)
+## 7. The page's sections, the Costs section (UI-6a), the Activity section (UI-6b), the Workers section (UI-6c), and the Connectors and Research Centre sections (UI-6d)
 
-The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs and Activity, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
+The owner's page is one server-rendered page with no script. Its sections, in order, are: the summary (the decision count), the tiles (projects, the run, the running cost today, the latest AI work), the note box, "Needs your decision", the approved cards, "Your notes", "Status", "Costs", "Activity", "Workers", "Connectors", "Research Centre", "My projects" and "Recent decisions". The sidebar links to Inbox, Projects, Workers, Costs, Activity, Connectors and Research Centre, which are in-page anchors, and the phone bar links to Inbox, Projects and Workers. Every other entry says "Not wired yet". The phone copy shows the same sections and the same words, with no terminal commands.
 
 **Costs** (`projectos/agent/src/ui/costs.ts`) shows what the checkout's files record, and nothing else:
 
@@ -250,3 +250,47 @@ Each case has its own words on the page:
 | The page did not identify its checkout (the section is missing) | Not read: this page could not identify its checkout. (amber in the section's own line; the pill is the page's own rule) |
 
 Two sentences are never printed together: "No call recorded" and "No call was found in the part that was read" (one per card, by whether the read was complete); "No usage day file was read for this project" and the lower bound; the "Last recorded call" and the "Latest call found in the files read" wording. A failure line always names its part ("Calls not read", "Project configuration not read in full").
+
+**Connectors** (`projectos/agent/src/ui/connectors.ts`, UI-6d) lists the connectors registered in THIS checkout's connector registry, `projectos/connectors/registry.json` under the checkout root, as the file is on disk. The core reads that file nowhere in code (the committed registry is read by tests at the same relative path), so the page uses that path as the file's place in a checkout. The file is read through the page's narrowed System and the shared allowance, with the same checks as the project configuration: the allowance before the look, after the look and after the read; a plain file with one name; at most 1 MiB, checked again after the read. A throw is never shown. The text is parsed by the core's own `parseConnectorRegistry`, with the installation's action and tenant registries the gather has already read. A registry the parser refuses shows no connector, and the parser's own words are never shown.
+
+For each connector the page shows its `connectorId` and its `domain` (the registry has no kind or type field; `domain` is the closest, and it is a fixed list), each only when it matches `^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`; otherwise the fixed words stand in. Never shown: scopes, secret references, data categories, actions, release records, notes, or any other field. At most 20 connectors are listed; the rest are counted.
+
+| Case | Words on the page |
+|---|---|
+| No registry file | No connector registry file is recorded in this checkout. (muted; not amber) |
+| Not a plain file with one name (a link, a junction, a folder, a shared name, or a look that failed) | The connector registry could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read. (amber) |
+| Larger than the bound (before or after the read) | The connector registry is larger than this page reads, so it is not read. (amber) |
+| Read back as nothing, or a throw from the read | The connector registry could not be read, so no connector is shown. (amber) |
+| Not JSON, or refused by the core's parser | The connector registry is not in the form this page reads, so no connector is shown. (amber) |
+| Allowance spent before, during or after a look or a read | Connector registry not read in full: (the allowance's reason). (amber) |
+| Accepted, no connector | No connector is registered in this checkout's connector registry. (muted; not amber) |
+| Accepted, one connector | 1 connector is registered in this checkout's connector registry, then one line: `<connectorId>, domain <domain>.` (muted) |
+| Accepted, more than one connector | N connectors are registered in this checkout's connector registry, then one line per connector, up to 20 (muted) |
+| More than 20 connectors | N connectors past the limit of 20 are left out. / 1 connector past the limit of 20 is left out. (amber) |
+| An id or domain that does not match the shape (the parser refuses such values itself, so this is a second check) | a connector whose id this page cannot show / a domain this page cannot show, in place of the value |
+| Always | A connector listed here is registered in the file. This page does not check whether it is signed in or working. / Possible connectors that are not registered are not shown. (muted) |
+| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted here, as Workers, and the page's own rule covers it) |
+
+**Research Centre** (`projectos/agent/src/ui/research.ts`, UI-6d) lists the research runs RECORDED in the usage files. A research call is metered with role `researcher` and no project (`researchCallMeta`, `usage/record.ts`), so its record sits in the usage folder keyed `no-tenant__no-project`, not in any project's folder. The usage read reads that folder in the same gather, after the projects, with the same bounded reader (the newest seven day files, at most 20,000 lines of each, a file of at most 1 MiB, the allowance checked before the look, after the look and after the read). It counts the records with role `researcher` and a strict UTC start time. The Workers section's sentence "Calls made outside a project (research calls) are not in these files" is true of Workers' files and is kept as written.
+
+The latest run is the latest strict start. A later start replaces an earlier one; an equal start keeps the record met first (the newest day file is read first). Its outcome is that record's own `ok`. Prompts, answers, session ids, worker ids, model names and money are never shown.
+
+| Case | Words on the page |
+|---|---|
+| Checkout not identified | Not read: this page could not identify its checkout. (its line is amber; the section is not counted here, as Workers, and the page's own rule covers it) |
+| Usage read not available (no installation state folder, or the page clock not read) | Research runs not read: (the usage reader's reason). (amber) |
+| Research folder not a plain folder, or not read (a look, a read or a throw) | Research runs not read: (the reader's reason). (amber) |
+| Research folder not read in full (the allowance, before, during or after a look or read) | Research runs not read in full: (the allowance's reason). (amber) |
+| No usage folder for research, or no day file in it | No usage day file was read for research runs. (muted; not amber) |
+| No selected day file could be read | The one usage day file selected could not be read. / None of the N usage day files selected could be read. (amber) |
+| No research run, read in full | No research run is recorded in the usage files this page reads. (muted) |
+| No research run, read in part | No research run was found in the files read. (muted; the lower-bound line is amber) |
+| N research runs, read in full | 1 research run is recorded in the usage files this page reads. / N research runs are recorded in the usage files this page reads. (muted) |
+| N research runs, read in part | 1 research run found in the files read. / N research runs found in the files read. (muted) |
+| The latest run, read in full | Latest research run found started (date and time, UTC); it ended without an error. / ...; it ended with an error. / ...; how it ended is not recorded. |
+| The latest run, read in part | Latest research run found in the files read started (date and time, UTC); (the same outcome words). |
+| A day file not read in full, or a line skipped or past the bound | Day files not read in full, so every research figure is a lower bound. (amber) |
+| A name in the research usage folder that is not a day file of today or earlier | 1 name in the usage folder that holds research runs is not a day file of today or earlier, so it was not read. / N names ... (amber) |
+| Always | Research runs are recorded without a project, so they are not tied to this checkout. / This counts recorded runs only. Research questions and answers are not shown here. (muted) |
+
+**Amber causes, exactly, for the two sections.** The Connectors section is amber when it prints a registry that is not a plain file with one name, larger than the bound, unreadable, not in the form the page reads, read in part because of the allowance, or with more than 20 connectors left out. The Research Centre is amber when it prints a usage read that is not available, a research folder that is not read (in whole or in full), a day file that could not be read, a lower bound, or a name that is not a day file. Neither section is amber for a missing file, an empty registry or a zero count read in full. The page's pill turns amber on either section's flag. When a section is not identified, the page's own checkout rule covers it, as for Workers.

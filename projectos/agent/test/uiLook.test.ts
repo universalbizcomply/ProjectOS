@@ -156,7 +156,7 @@ describe('no editable or active element in any state (UI-1d D8, G7, G10)', () =>
   it.each(Object.keys(STATES))('%s: the only links are in-page anchors, and no attribute is an event handler, a source or a role other than alert', (name) => {
     const html = renderPage(STATES[name] as PageView);
     const anchors = tags(html).filter((t) => /^<a[\s>]/i.test(t));
-    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs|activity|workers)|\/)">$/);
+    for (const a of anchors) expect(a, name).toMatch(/^<a href="(#(decisions|projects|costs|activity|workers|connectors|research)|\/)">$/);
     expect(html.match(/href\s*=/gi)?.length ?? 0, `${name}: href count`).toBe(anchors.length);
     expect(html, name).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html, name).not.toMatch(/\bsrc\s*=/i);
@@ -493,22 +493,23 @@ describe('the projects tile and the run tile (UI-1d D6, G5)', () => {
 });
 
 describe('the sections keep their words, their order and their anchors (UI-1d G9)', () => {
-  it('Inbox, Projects, Costs and Activity are the only links, to in-page anchors; the other items say they are not wired', () => {
+  it('Inbox, Projects, Workers, Costs, Activity, Connectors and Research Centre are the only links, to in-page anchors; the other items say they are not wired', () => {
     const html = renderPage(view());
     expect(html).toContain('<li class="on"><a href="#decisions">Inbox</a>');
     expect(html).toContain('<li class="live"><a href="#projects">Projects</a></li>');
     expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
     expect(html).toContain('<li class="live"><a href="#activity">Activity</a></li>');
     expect(html).toContain('<li class="live"><a href="#workers">Workers</a></li>');
-    // Six sidebar items (Money, Chat, Decode this, Research Centre, Files, Connectors) and the two phone-bar items (Money, Chat).
-    expect(html.match(/Not wired yet/g)?.length).toBe(8);
+    expect(html).toContain('<li class="live"><a href="#connectors">Connectors</a></li>');
+    expect(html).toContain('<li class="live"><a href="#research">Research Centre</a></li>');
+    // Four sidebar items (Money, Chat, Decode this, Files) and the two phone-bar items (Money, Chat).
+    expect(html.match(/Not wired yet/g)?.length).toBe(6);
     const at = (s: string) => html.indexOf(s);
-    expect(at('id="decisions"')).toBeGreaterThan(-1);
-    expect(at('id="decisions"')).toBeLessThan(at('id="status"'));
-    expect(at('id="status"')).toBeLessThan(at('id="costs"'));
-    expect(at('id="costs"')).toBeLessThan(at('id="activity"'));
-    expect(at('id="activity"')).toBeLessThan(at('id="projects"'));
-    expect(at('id="projects"')).toBeLessThan(at('id="history"'));
+    // The sections in their order (UI-6d: Connectors and Research Centre come after Workers and before My projects). Every anchor is
+    // first asserted to be on the page, so a missing one cannot pass a comparison.
+    const order = ['decisions', 'status', 'costs', 'activity', 'workers', 'connectors', 'research', 'projects', 'history'];
+    for (const id of order) expect(at(`id="${id}"`), id).toBeGreaterThanOrEqual(0);
+    for (let i = 1; i < order.length; i += 1) expect(at(`id="${order[i - 1]}"`), `${order[i - 1]} before ${order[i]}`).toBeLessThan(at(`id="${order[i]}"`));
   });
 
   it('the footer rule and the read-only line stay on the page', () => {
