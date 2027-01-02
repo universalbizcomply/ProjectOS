@@ -14,6 +14,7 @@ import { startUiServer } from '../src/ui/server.js';
 import {
   AMOUNT_NOT_SHOWN,
   CAPS_ABSENT,
+  CAPS_INEXACT,
   CAPS_LINK,
   CAPS_NOT_CHECKED,
   CAPS_NOT_ENABLED,
@@ -30,6 +31,7 @@ import {
   costsSectionOf,
   costsTile,
   LEDGER_ABSENT,
+  LEDGER_INEXACT,
   LEDGER_LINK,
   LEDGER_MALFORMED,
   LEDGER_PATH,
@@ -40,6 +42,7 @@ import {
   NOT_BOUND,
   NOT_REAL_CHECKOUT,
   NOT_REGISTERED,
+  parseAmountsExact,
   parseLedgerText,
   usdOf,
   type CostsSection,
@@ -505,11 +508,22 @@ describe('each part fails on its own, with a stated reason: no usage files, and 
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'not-a-day.jsonl'), '');
     const one = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
-    expect(one).toContain('No usage day file was read for this project. 1 name in its usage folder is not a day file of today or earlier, so it was not read.');
-    expect(one).not.toContain(NO_USAGE_FILES);
+    expect(one).toContain(`${NO_USAGE_FILES} 1 name in its usage folder is not a day file of today or earlier, so it was not read.`);
     writeFileSync(join(dir, '2999-01-01.jsonl'), '');
     const two = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
     expect(two).toContain('2 names in its usage folder are not a day file of today or earlier, so they were not read.');
+  });
+
+  it('a usage folder holding only a name the usage read does not count (".jsonl") still says only what is true: no day file (PR133-03)', () => {
+    const stateDir = scratch('costs-dotname');
+    const dir = join(stateDir, 'usage', KEY);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, '.jsonl'), 'x');
+    writeFileSync(join(dir, 'notes.txt'), 'x');
+    const html = costsBlock(costsOf(wholeLedgerRoot(), stateDir));
+    expect(html).toContain('<p>No usage day file is recorded for this project.</p>');
+    expect(NO_USAGE_FILES).toBe('No usage day file is recorded for this project.');
+    expect(html).not.toMatch(/No usage files/);
   });
 
   it('a usage section that could not be read says "Not read" once, with the usage reader\'s own reason (UI6A-G4)', () => {
@@ -595,6 +609,8 @@ describe('the page: the section, the tile, the sidebar link, the pill, and the p
     const html = pageWith(costsOf(wholeLedgerRoot(), EMPTY_STATE()));
     expect(html).toContain('<li class="live"><a href="#costs">Costs</a></li>');
     const at = (s: string) => html.indexOf(s);
+    // Each anchor is there (a missing one would be -1 and pass a "less than" on its own: PR133-05).
+    for (const id of ['id="status"', 'id="costs"', 'id="projects"']) expect(at(id)).toBeGreaterThan(-1);
     expect(at('id="status"')).toBeLessThan(at('id="costs"'));
     expect(at('id="costs"')).toBeLessThan(at('id="projects"'));
   });
@@ -659,6 +675,11 @@ describe('the page: the section, the tile, the sidebar link, the pill, and the p
       { ok: false, reason: 'not read: the page clock could not be read' },
     ];
     for (const s of states) expect(costsBlock(s)).not.toContain('£');
+    // The only dollar figures are the ones the fixture's files hold (PR133-05): the whole ledger's total and today's
+    // amount, and the three stops. Every other state prints no dollar sign at all.
+    const figures = (s: CostsSection): string[] => costsBlock(s).match(/\$[0-9][0-9,.]*[0-9]/g) ?? [];
+    expect(figures(states[0] as CostsSection)).toEqual(['$3.66', '$2.66', '$240.00', '$50.00', '$10.00']);
+    for (const s of states.slice(1)) expect(costsBlock(s)).not.toContain('$');
   });
 
   it('the tile is a figure only when the ledger was read whole', () => {
@@ -1026,6 +1047,117 @@ describe('the paths the page reads are the gatekeeper paths (a drift in either f
   it('the ledger and the configuration are read from the same files the gatekeeper writes and reads', () => {
     expect(LEDGER_PATH.join('/')).toBe(GATEKEEPER_LEDGER_REL);
     expect(CONFIG_PATH.join('/')).toBe(GATEKEEPER_CONFIG_REL);
+  });
+});
+
+describe('an amount is checked on its own characters in the file, not only on its value (PR133-01)', () => {
+  /** A ledger whose one amount is written with exactly these characters (hand-written text: JSON.stringify cannot write them). */
+  const rawLedger = (chars: string): string => `{"entries":[${JSON.stringify(entryOf({ requestId: 'GKREQ-raw001', at: '2026-12-27T08:00:00Z', cost: 7 })).replace('"costMicroUsd":7', `"costMicroUsd":${chars}`)}]}`;
+  const rawCaps = (field: string, chars: string): string =>
+    JSON.stringify({ schemaVersion: '1.0.0', enabled: true, budget: { hardStopAtMicroUsd: 7, phaseHardStopAtMicroUsd: 8, dayHardStopAtMicroUsd: 9 } }).replace(new RegExp(`"${field}":[0-9]`), `"${field}":${chars}`);
+
+  it('the fixtures are what they say: the JSON reader turns each of these into a whole exact number', () => {
+    for (const chars of ['9007199254740990.5', '1e-400', '1.0', '1e3', '-0', '2.0E0', '0.0000000000000000000001e22']) {
+      expect(rawLedger(chars)).toContain(`"costMicroUsd":${chars}`);
+      const value = (JSON.parse(rawLedger(chars)) as { entries: { costMicroUsd: number }[] }).entries[0]?.costMicroUsd;
+      expect(Number.isSafeInteger(value)).toBe(true);
+    }
+  });
+
+  it.each(['9007199254740990.5', '1e-400', '1.0', '1e3', '-0', '2.0E0', '0.0000000000000000000001e22', '1000000.0'])(
+    'a ledger amount written as %s gives no amount at all, though its value reads as a whole number',
+    (chars) => {
+      const s = costsOf(rootWith({ [LEDGER]: rawLedger(chars), [CONFIG]: CAPS }), EMPTY_STATE());
+      const html = costsBlock(s);
+      expect(html).toContain(`Not read: ${LEDGER_INEXACT}.`);
+      expect(html).not.toContain('Recorded total');
+      expect(html).not.toContain('Dated today');
+      // The configuration is still read on its own; no ledger figure is anywhere.
+      expect(html.match(/\$[0-9][0-9,.]*[0-9]/g)).toEqual(['$240.00', '$50.00', '$10.00']);
+      expect(costsTile(s)).toContain(`Not read: ${LEDGER_INEXACT}.`);
+      expect(costsTile(s)).not.toContain('$');
+      expect(costsIncomplete(s)).toBe(true);
+    },
+  );
+
+  it.each(['7', '0', '1000000', '9007199254740991'])('a ledger amount written as plain digits (%s) is read', (chars) => {
+    const s = costsOf(rootWith({ [LEDGER]: rawLedger(chars) }), EMPTY_STATE());
+    if (!s.ok) throw new Error('section not ok');
+    expect(s.projects[0]?.ledger).toMatchObject({ kind: 'read', totalMicro: Number(chars) });
+  });
+
+  it('one amount that is not plain digits among good ones refuses the whole ledger', () => {
+    const good = JSON.stringify(entryOf({ requestId: 'GKREQ-ok0001', at: '2026-12-27T08:00:00Z', cost: 5 }));
+    const bad = JSON.stringify(entryOf({ requestId: 'GKREQ-bad002', at: '2026-12-26T08:00:00Z', cost: 7 })).replace('"costMicroUsd":7', '"costMicroUsd":7.0');
+    const html = costsBlock(costsOf(rootWith({ [LEDGER]: `{"entries":[${good},${bad}]}` }), EMPTY_STATE()));
+    expect(html).toContain(`Not read: ${LEDGER_INEXACT}.`);
+    expect(html).not.toContain('$');
+  });
+
+  it('a repeated amount key in one entry: the amount read is the last one, and its characters are the ones checked', () => {
+    const twice = (first: string, last: string): string => rawLedger(`${first},"costMicroUsd":${last}`);
+    const bad = costsBlock(costsOf(rootWith({ [LEDGER]: twice('5', '6.0') }), EMPTY_STATE()));
+    expect(bad).toContain(`Not read: ${LEDGER_INEXACT}.`);
+    expect(bad).not.toContain('$');
+    const good = costsOf(rootWith({ [LEDGER]: twice('5.5', '6') }), EMPTY_STATE());
+    if (!good.ok) throw new Error('section not ok');
+    expect(good.projects[0]?.ledger).toMatchObject({ kind: 'read', totalMicro: 6 });
+  });
+
+  it.each([
+    ['hardStopAtMicroUsd', '9007199254740990.5'],
+    ['hardStopAtMicroUsd', '7.0'],
+    ['phaseHardStopAtMicroUsd', '8e0'],
+    ['phaseHardStopAtMicroUsd', '1e-400'],
+    ['dayHardStopAtMicroUsd', '9.0'],
+    ['dayHardStopAtMicroUsd', '-0'],
+  ])('a hard stop (%s) written as %s shows no hard stop, though its value reads as a whole number', (field, chars) => {
+    const text = rawCaps(field, chars);
+    expect(text).toContain(`"${field}":${chars}`);
+    const s = costsOf(rootWith({ [CONFIG]: text }), EMPTY_STATE());
+    const html = costsBlock(s);
+    expect(html).toContain(`Not read: ${CAPS_INEXACT}.`);
+    expect(html).not.toContain('Hard stops written in');
+    expect(html).not.toContain('$');
+    expect(costsIncomplete(s)).toBe(true);
+  });
+
+  it('when the runtime hands over no characters for a number, no amount is shown (the check fails closed)', () => {
+    const real = JSON.parse.bind(JSON);
+    type Reviver = (this: unknown, key: string, value: unknown) => unknown;
+    // The same reader, with the third argument (the characters) withheld from the caller's function.
+    const spy = vi.spyOn(JSON, 'parse').mockImplementation((text: string, reviver?: Reviver) =>
+      real(text, reviver === undefined ? undefined : function (this: unknown, key: string, value: unknown) {
+        return reviver.call(this, key, value);
+      }),
+    );
+    try {
+      expect(parseAmountsExact('{"costMicroUsd":7}')).toEqual({ value: { costMicroUsd: 7 }, exact: false });
+      expect(parseLedgerText(ledgerText([{ requestId: 'GKREQ-nch001', at: '2026-12-27T08:00:00Z', cost: 7 }]), TODAY_MS)).toEqual({ kind: 'unread', reason: LEDGER_INEXACT });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(parseAmountsExact('{"costMicroUsd":7}')).toEqual({ value: { costMicroUsd: 7 }, exact: true });
+  });
+
+  it('only numbers under an amount key are checked: other numbers may be written any way', () => {
+    expect(parseAmountsExact('{"usage":{"inputTokens":1.0e2},"costMicroUsd":12}')).toEqual({ value: { usage: { inputTokens: 100 }, costMicroUsd: 12 }, exact: true });
+    expect(parseAmountsExact('{"deep":[{"dayHardStopAtMicroUsd":1.0}]}')?.exact).toBe(false);
+    expect(parseAmountsExact('{"costMicroUsd":01}')).toBeNull();
+    expect(parseAmountsExact('{"costMicroUsd":"7.0"}')?.exact).toBe(true);
+  });
+
+  it.each([
+    ['the ledger', 'gatekeeper-ledger.json', LEDGER_TOO_LARGE, 'Recorded total'],
+    ['the configuration', 'gatekeeper.json', CAPS_TOO_LARGE, 'Hard stops written in'],
+  ])('%s replaced by a larger file between the look and the read is refused as too large (PR133-02)', (_name, file, words, figure) => {
+    const base = fixedClock();
+    // The look sees the small file on disk; the read returns a valid document padded past the limit.
+    const pad = ' '.repeat(1024 * 1024 + 1);
+    const sys: System = { ...base, readText: (p) => (p.endsWith(file) ? `${base.readText(p) ?? ''}${pad}` : base.readText(p)) };
+    const html = costsBlock(costsOf(wholeLedgerRoot(), EMPTY_STATE(), { sys }));
+    expect(html).toContain(`Not read: ${words}.`);
+    expect(html).not.toContain(figure);
   });
 });
 

@@ -18,8 +18,15 @@
  * rule stricter: an amount must be a whole number of micro-dollars that a number holds exactly. The configuration check is
  * far NARROWER than `loadGatekeeperConfig` (the version, and the three stops), and the page says so beside the figures.
  *
- * AMOUNTS ARE EXACT OR NOT SHOWN (UI6A-G1). Every amount is a safe integer, every sum is checked to stay one, and a figure is
- * printed by whole-number division, never through a fraction. A ledger that breaks this gives no amount at all.
+ * WHAT A FIGURE PROMISES (UI6A-G1, PR133-01). A figure is shown only when the amount's OWN CHARACTERS in the file are plain
+ * digits (no sign, fraction, exponent or leading zero) AND its value is a whole number in the exact range of a number. The
+ * characters are checked because the JSON reader rounds before any check on the value can see it ("9007199254740990.5" reads
+ * as a whole number). Every sum is checked to stay exact, and a figure is cut by whole-number division. A file that breaks
+ * any of this gives no amount at all. If the runtime does not hand over the characters, no amount is shown either.
+ *
+ * WHAT THE SENTENCES PROMISE. Each says only what the read established: "could not be confirmed as a plain file" when the
+ * look did not confirm one (it does not say which of a link, a folder or a failed look it was), and "no usage day file" when
+ * no day file was found (whatever other names the folder holds).
  */
 import { join } from 'node:path';
 import { dedupeEntries, utcInstant, type LedgerEntry } from '@projectos/core';
@@ -32,10 +39,11 @@ export const LEDGER_PATH = ['.projectops', 'gatekeeper-ledger.json'] as const;
 export const CONFIG_PATH = ['.projectops', 'gatekeeper.json'] as const;
 
 /** The fixed sentences. Each is the whole of its reason; none carries file text. */
-export const NO_USAGE_FILES = 'No usage files are recorded for this project.';
+export const NO_USAGE_FILES = 'No usage day file is recorded for this project.';
 export const LEDGER_ABSENT = 'Ledger absent: no metered spend is recorded in this checkout.';
 export const LEDGER_UNREADABLE = 'the ledger file exists but could not be read, so no amount is shown';
-export const LEDGER_LINK = 'the ledger is a link, a junction, not a file, or shared with another name, so it is not read';
+export const LEDGER_LINK = 'the ledger could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read';
+export const LEDGER_INEXACT = 'an amount in the ledger is not written as plain digits, or its characters could not be checked, so no amount is shown';
 export const LEDGER_TOO_LARGE = 'the ledger is larger than this page reads, so no amount is shown';
 export const LEDGER_MALFORMED = 'the ledger is malformed (not JSON, no entries list, or an entry with a missing or invalid field), so no amount is shown';
 export const LEDGER_TOO_GREAT = 'the amounts in the ledger add up to more than this page can show exactly, so no amount is shown';
@@ -46,7 +54,8 @@ export const CAPS_NOT_CHECKED =
   'This page checks only the version of that file and these three figures. The gatekeeper checks more, and takes its limits from the committed copy, so it may enforce other figures or refuse this file.';
 export const CAPS_NOT_ENABLED = 'The gatekeeper is not enabled in that file.';
 export const AMOUNT_NOT_SHOWN = 'amount not shown (not an exact figure)';
-export const CAPS_LINK = 'the gatekeeper configuration is a link, a junction, not a file, or shared with another name, so it is not read';
+export const CAPS_LINK = 'the gatekeeper configuration could not be confirmed as a plain file with one name (it may be a link, a junction, a folder or shared with another name), so it is not read';
+export const CAPS_INEXACT = 'a hard stop in the gatekeeper configuration is not written as plain digits, or its characters could not be checked, so its hard stops are not shown';
 export const CAPS_TOO_LARGE = 'the gatekeeper configuration is larger than this page reads, so its hard stops are not shown';
 export const NO_METERED_TODAY = 'No metered spend recorded today';
 export const NO_CLOCK = 'not read: the page clock could not be read';
@@ -137,6 +146,33 @@ function isCost(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 }
 
+/** The fields that hold an amount. Their characters in the file are checked, wherever in the document they sit. */
+const AMOUNT_KEYS: ReadonlySet<string> = new Set(['costMicroUsd', 'hardStopAtMicroUsd', 'phaseHardStopAtMicroUsd', 'dayHardStopAtMicroUsd']);
+/** An amount as the gatekeeper writes one: plain digits, no leading zero, at most 16 of them. */
+const PLAIN_AMOUNT = /^(0|[1-9][0-9]{0,15})$/;
+
+/**
+ * The document, with every amount's own characters checked (PR133-01). `exact` is false when any number under an amount key
+ * is not written as plain digits, or when the runtime gave no characters for it: the value alone cannot show that, because
+ * the JSON reader has already rounded it. Null when the text is not JSON.
+ */
+export function parseAmountsExact(text: string): { readonly value: unknown; readonly exact: boolean } | null {
+  let exact = true;
+  const check = (key: string, value: unknown, context?: { readonly source?: unknown }): unknown => {
+    if (typeof value === 'number' && AMOUNT_KEYS.has(key)) {
+      const source = context?.source;
+      if (typeof source !== 'string' || !PLAIN_AMOUNT.test(source)) exact = false;
+    }
+    return value;
+  };
+  try {
+    const value: unknown = JSON.parse(text, check);
+    return { value, exact };
+  } catch {
+    return null;
+  }
+}
+
 /** One ledger entry, with the fields the page relies on: the checks of readLedgerStrict, with the amount held to isCost. */
 function isEntry(e: unknown): e is LedgerEntry {
   if (!isObject(e)) return false;
@@ -159,14 +195,12 @@ function isEntry(e: unknown): e is LedgerEntry {
  * gatekeeper's totals). A sum that leaves the exact range of a number gives no total either.
  */
 export function parseLedgerText(text: string, nowMs: number): LedgerRead {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return unread(LEDGER_MALFORMED);
-  }
+  const doc = parseAmountsExact(text);
+  if (doc === null) return unread(LEDGER_MALFORMED);
+  const parsed = doc.value;
   const list = isObject(parsed) ? parsed['entries'] : undefined;
   if (!Array.isArray(list) || !list.every(isEntry)) return unread(LEDGER_MALFORMED);
+  if (!doc.exact) return unread(LEDGER_INEXACT);
   const unique = dedupeEntries(list);
   const today = new Date(nowMs).toISOString().slice(0, 10);
   let totalMicro = 0;
@@ -209,6 +243,8 @@ export function ledgerOf(nar: NarrowedSystem, root: string, budget: Budget, nowM
   }
   const afterRead = spentReason(budget);
   if (afterRead !== null) return unread(`not read in full: ${afterRead}`);
+  // The size was checked before the read; a file replaced by a larger one in between is refused here (PR133-02).
+  if (Buffer.byteLength(text, 'utf8') > MAX_READ_BYTES) return unread(LEDGER_TOO_LARGE);
   return parseLedgerText(text, nowMs);
 }
 
@@ -234,12 +270,10 @@ export function capsOf(nar: NarrowedSystem, root: string, budget: Budget): CapsR
   }
   const afterRead = spentReason(budget);
   if (afterRead !== null) return unread(`not read in full: ${afterRead}`);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return unread(CAPS_UNREADABLE);
-  }
+  if (Buffer.byteLength(text, 'utf8') > MAX_READ_BYTES) return unread(CAPS_TOO_LARGE);
+  const doc = parseAmountsExact(text);
+  if (doc === null) return unread(CAPS_UNREADABLE);
+  const parsed = doc.value;
   if (!isObject(parsed)) return unread(CAPS_UNREADABLE);
   if (parsed['schemaVersion'] !== '1.0.0') return unread(CAPS_VERSION);
   const caps = parsed['budget'];
@@ -248,6 +282,7 @@ export function capsOf(nar: NarrowedSystem, root: string, budget: Budget): CapsR
   const phase = caps['phaseHardStopAtMicroUsd'];
   const day = caps['dayHardStopAtMicroUsd'];
   if (!isCost(total) || !isCost(phase) || !isCost(day)) return unread(CAPS_UNREADABLE);
+  if (!doc.exact) return unread(CAPS_INEXACT);
   return { kind: 'read', totalMicro: total, phaseMicro: phase, dayMicro: day, enabled: parsed['enabled'] === true };
 }
 
@@ -305,9 +340,10 @@ function aiLines(ai: CostsProject['ai']): string[] {
   const p = ai.project;
   if (p.state === 'absent') return [NO_USAGE_FILES];
   if (p.state === 'read' && p.dayFiles === 0) {
-    // Files that are there but were not taken as day files are said, never passed over as "no files" (UI6A-G6).
+    // The sentence is about day files only, so it is true whatever else the folder holds (PR133-03). Names the usage read
+    // counted as not a day file are said as well (UI6A-G6).
     if (p.ignored === 0) return [NO_USAGE_FILES];
-    return [`No usage day file was read for this project. ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is' : 'are'} not a day file of today or earlier, so ${p.ignored === 1 ? 'it was' : 'they were'} not read.`];
+    return [`${NO_USAGE_FILES} ${plural(p.ignored, 'name', 'names')} in its usage folder ${p.ignored === 1 ? 'is' : 'are'} not a day file of today or earlier, so ${p.ignored === 1 ? 'it was' : 'they were'} not read.`];
   }
   if (p.state === 'unread') return [notReadLine(p.reason)];
   const partial = p.unreadFiles + p.skipped + p.capped + p.ignored > 0;

@@ -123,18 +123,21 @@ The owner's page is one server-rendered page with no script. Its sections, in or
 
 - **AI work, as recorded.** For each project the page shows usage for (this checkout, and up to five `--status` projects of the same tenant): the calls in the newest seven usage day files, split into Builder and Reviewer, with subscription and metered counts, and turns and tokens where the record carries them. A subscription call has no price, so no money figure is shown for one, zero included.
 - **Metered spend, as recorded.** From `.projectops/gatekeeper-ledger.json` in the project's checkout: the number of entries (each request counted once), the first and last entry dates, the recorded total in US dollars, and the amount dated today (UTC). From `.projectops/gatekeeper.json`: the total, per-phase and per-day hard stops, followed by a sentence that says what the page did not check. Both files are read as they are on disk. The gatekeeper takes its limits from the committed copy of the configuration and checks far more of it, so the page shows what the file says, not what the gatekeeper enforces.
-- **Amounts are exact or not shown.** Every amount is a whole number of micro-dollars that a number holds exactly. A ledger with any other amount, or whose amounts add up past that range, gives no amount at all. A figure is printed by whole-number division, never rounded.
+- **What a figure promises.** A figure is shown only when the amount's own characters in the file are plain digits (no sign, fraction, exponent or leading zero) and its value is a whole number of micro-dollars that a number holds exactly. The characters are checked because the JSON reader rounds a number before any check on its value. A file with any other amount, or whose amounts add up past the exact range, gives no amount at all. A figure is cut by whole-number division, never rounded. The case this closes is a file edited by hand or damaged; the gatekeeper itself writes plain digits.
+- **What a sentence promises.** Each sentence says only what the read established. "Could not be confirmed as a plain file with one name" covers a link, a folder, a shared name and a look that failed, without saying which.
 - **The tile "running cost today".** This checkout's metered amount dated today (UTC), shown only when its ledger was read whole. Otherwise the tile says why, and shows no figure.
 
 Each part fails on its own, in these words:
 
 | Case | Words on the page |
 |---|---|
-| No usage folder, or an empty one | No usage files are recorded for this project. |
-| A usage folder with names that are not a day file of today or earlier, and no day file | No usage day file was read for this project. (the count of names) ... not read. |
+| No usage folder, or no day file in it | No usage day file is recorded for this project. |
+| No day file, and names the usage read counted as not a day file of today or earlier | No usage day file is recorded for this project. (the count of names) ... not read. |
 | The usage section itself was not read | Not read: (the usage reader's own reason, said once) |
 | No ledger file | Ledger absent: no metered spend is recorded in this checkout. |
-| Ledger cannot be read, is malformed, is a link or a folder, or is too large | Not read: (the reason; the fixed sentences are the constants at the top of `costs.ts`) |
+| An amount in the ledger is not written as plain digits | Not read: an amount in the ledger is not written as plain digits, or its characters could not be checked, so no amount is shown. |
+| A hard stop is not written as plain digits | Not read: a hard stop in the gatekeeper configuration is not written as plain digits, or its characters could not be checked, so its hard stops are not shown. |
+| Ledger cannot be read, is malformed, could not be confirmed as a plain file with one name, or is too large (before or after the read) | Not read: (the reason; the fixed sentences are the constants at the top of `costs.ts`) |
 | No entry dated today | No metered spend recorded today. |
 | No configuration file | No gatekeeper configuration file is recorded, so no hard stops are shown. |
 | Ledger amounts add up past the exact range | Not read: the amounts in the ledger add up to more than this page can show exactly, so no amount is shown. |
